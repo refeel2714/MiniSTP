@@ -276,6 +276,15 @@ def _trial(c: TxContext, p) -> TxResult:
     return TxResult({"main": ds}, meta)
 
 
+def _subledger(c: TxContext, p) -> TxResult:
+    ds, meta = q.fvpl_subledger(c.books.ledger, c.conn, p.get("day") or c.today)
+    return TxResult({"main": ds}, meta)
+
+
+def _subledger_moves(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.symbol_cost_moves(c.conn, p["symbol"], p.get("day") or c.today)})
+
+
 def _journal_templates(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.journal_templates()})
 
@@ -457,6 +466,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
                                             "symbol": "text", "seq": "int"}, _journal_events),
     Tx("STP3200R02", "이벤트의 분개", {"seq": "int"}, _journal),
     Tx("STP3300R01", "시산표", {"day": "date"}, _trial),
+    Tx("STP3301R01", "종목별 보조원장 (1100·1110)", {"day": "date"}, _subledger),
+    Tx("STP3301R02", "종목의 장부금액 변동", {"symbol": "text", "day": "date"}, _subledger_moves),
     Tx("STP4500R01", "분개 모형", {}, _journal_templates),
     Tx("STP4500R02", "분개 모형의 줄", {"code": "text"}, _journal_template_lines),
     Tx("STP3400R01", "계좌 요약", {}, _account),
