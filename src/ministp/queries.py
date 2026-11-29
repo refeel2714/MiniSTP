@@ -1090,7 +1090,8 @@ def company_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
 
 def company_profiles(conn: psycopg.Connection, company_id: str) -> Dataset:
     """One company's 법인 정보, newest first (a change is a new row holding the whole profile)."""
-    return _q(conn, "select id, legal_name, biz_reg_no, fiscal_end_month, effective_from, reason, created_at"
+    return _q(conn, "select id, legal_name, regexp_replace(biz_reg_no, '^(...)(..)(.....)$', '\\1-\\2-\\3') as biz_reg_no,"
+                    " fiscal_end_month, effective_from, reason, created_at"
                     " from company_profiles where company_id = %s order by effective_from desc, id desc",
               (company_id,))
 
