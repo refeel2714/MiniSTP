@@ -8,6 +8,7 @@ import psycopg
 from .. import queries as q
 from ..calendar import BusinessCalendar
 from ..fees import FeeSchedule
+from ..ledger import NavEvent
 from ..ops import GATE_DAYS, Books, clean_streak, load_books, load_instruments, stored_open_orders
 from ..queries import Dataset
 
@@ -106,7 +107,7 @@ MAX_CALENDAR_DAYS = 800   # 달력 보기는 두 해 남짓까지
 
 def _streak(c: TxContext) -> int:
     """무오류 연속 영업일 as of the last day that was closed (the number every screen shows)."""
-    last = max((r.date for r in c.books.ledger.nav_history()), default=None)
+    last = max((ev.date for ev in c.books.ledger.events if isinstance(ev, NavEvent)), default=None)
     return clean_streak(c.conn, c.calendar, last) if last else 0
 
 

@@ -145,6 +145,10 @@ class _State:
     units: int = 0
     last_nav: Decimal | None = None
     last_valuation: JournalEntry | None = None
+    # Running debit/credit per account over journal[:summed] (the journal only grows), so a balance
+    # costs the entries since the last ask instead of the whole journal: NAV history asks per NAV.
+    sums: dict = field(default_factory=dict)
+    summed: int = 0
 
 
 class Ledger:
@@ -235,12 +239,13 @@ class Ledger:
         return {k: v for k, v in self._s.positions.items() if v.qty}
 
     def account_balance(self, account: Account) -> int:
-        dr = cr = 0
-        for e in self._s.journal:
+        s = self._s
+        for e in s.journal[s.summed:]:
             for ln in e.lines:
-                if ln.account is account:
-                    dr += ln.debit
-                    cr += ln.credit
+                dr, cr = s.sums.get(ln.account, (0, 0))
+                s.sums[ln.account] = (dr + ln.debit, cr + ln.credit)
+        s.summed = len(s.journal)
+        dr, cr = s.sums.get(account, (0, 0))
         return dr - cr if account.normal_side == "D" else cr - dr
 
     def cash_balance(self) -> int:
