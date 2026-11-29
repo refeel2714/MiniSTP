@@ -282,12 +282,12 @@ def _trial(c: TxContext, p) -> TxResult:
 
 
 def _subledger(c: TxContext, p) -> TxResult:
-    ds, meta = q.fvpl_subledger(c.books.ledger, c.conn, p.get("day") or c.today)
+    ds, meta = q.fvpl_subledger(c.books.ledger, c.conn, p.get("day") or c.today, c.account_id)
     return TxResult({"main": ds}, meta)
 
 
 def _subledger_moves(c: TxContext, p) -> TxResult:
-    return TxResult({"main": q.symbol_cost_moves(c.conn, p["symbol"], p.get("day") or c.today)})
+    return TxResult({"main": q.symbol_cost_moves(c.conn, p["symbol"], p.get("day") or c.today, c.account_id)})
 
 
 def _journal_templates(c: TxContext, p) -> TxResult:
