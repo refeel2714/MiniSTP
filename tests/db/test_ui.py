@@ -580,5 +580,13 @@ def test_basket_screen_starts_from_current_weights_and_recomputes_what_is_typed(
     assert summary["allocated"] + summary["leftover"] == 1_000_000 and summary["ok"] is True
     bad = client.post("/api/tx/STP1310R02", json={"params": {"amount": 1_000_000, "basket": f"{rows[0]['symbol']}:50"}})
     assert "100%가 아니에요" in bad.json()["error"]
+    empty = client.post("/api/tx/STP1310R01", json={"params": {"start": "빈 바스켓"}}).json()["datasets"]["main"]
+    assert empty["rows"] == [] and "start_weight" in empty["columns"]
+    nothing = client.post("/api/tx/STP1310R02", json={"params": {"amount": 1_000_000, "start": "빈 바스켓"}}).json()
+    assert nothing["datasets"]["main"]["rows"] == [] and nothing["meta"]["ok"] is False
+    assert "종목을 추가" in nothing["datasets"]["summary"]["rows"][0][-1]
+    small = client.post("/api/tx/STP1310R02", json={"params": {"amount": 1_000}}).json()   # 1주 값에 못 미쳐요
+    assert small["meta"]["zero"].startswith(f"{len(rows)}종목")
+    assert client.post("/api/tx/STP1310R01", json={"params": {"start": "전부"}}).status_code == 400
     after = conn.execute("select (select count(*) from ledger_events), (select count(*) from broker_snapshots)").fetchone()
     assert before == after   # 계산만, DB에는 아무것도 쓰지 않아요
