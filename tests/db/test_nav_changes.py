@@ -49,7 +49,7 @@ def test_every_day_of_the_sample_is_explained_by_its_journal(ctx):
 def test_the_period_narrows_the_list_and_a_day_without_a_nav_is_refused(ctx, sample):
     one = run_tx("STP2210R01", ctx, {"date_from": sample.last_day, "date_to": sample.last_day})
     assert [r["date"] for r in one.datasets["main"].records()] == [sample.last_day]
-    with pytest.raises(TxError, match="기준가가 없어요"):
+    with pytest.raises(TxError, match="순자산이 없어요"):
         run_tx("STP2210R02", ctx, {"date": "2020-01-01"})
     with pytest.raises(TxError, match="기준일이 필요"):
         run_tx("STP2210R02", ctx, {})
