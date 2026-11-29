@@ -85,3 +85,14 @@ def test_a_failed_step_stops_the_rehearsal_and_is_reported(conn, tmp_path):  # n
     assert "mismatch" in report.steps[-1].output or "pg_dump" in report.steps[-1].output
     text = rh.render(report, "test", URL)
     assert "결과: 실패" in text and "| 2 | 원본 덤프 (pg_dump, 읽기만) | 실패 |" in text
+
+
+def test_tools_of_the_servers_version_come_first(tmp_path, monkeypatch):
+    v16 = tmp_path / "16"
+    v16.mkdir()
+    (v16 / "pg_dump").write_text("")
+    monkeypatch.setattr(rh, "tool_dirs", lambda major: [str(tmp_path / str(major))])
+    assert rh.find_tool("pg_dump", major=16) == str(v16 / "pg_dump")
+    assert rh.find_tool("pg_dump", pg_bin=str(v16)) == str(v16 / "pg_dump")
+    with pytest.raises(rh.RehearsalError, match="pg_restore"):
+        rh.find_tool("pg_restore", pg_bin=str(v16))

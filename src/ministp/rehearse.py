@@ -70,13 +70,26 @@ def pg_env(url: str, environ) -> dict[str, str]:
     return env
 
 
-def find_tool(name: str, pg_bin: str | None = None) -> str:
-    """pg_dump·pg_restore 찾기: --pg-bin, PATH, Windows 기본 설치 폴더(가장 새 버전) 순서."""
+def tool_dirs(major: int | None) -> list[str]:
+    """서버와 같은 메이저 버전의 PostgreSQL bin 폴더 후보. 더 새 pg_dump의 덤프는 옛 서버에 복원되지 않을 수 있어요
+    (예: 17의 transaction_timeout 설정을 16 서버가 모름)."""
+    if major is None:
+        return []
+    return [rf"C:\Program Files\PostgreSQL\{major}\bin", f"/usr/lib/postgresql/{major}/bin", f"/usr/pgsql-{major}/bin",
+            f"/opt/homebrew/opt/postgresql@{major}/bin", f"/usr/local/opt/postgresql@{major}/bin"]
+
+
+def find_tool(name: str, pg_bin: str | None = None, major: int | None = None) -> str:
+    """pg_dump·pg_restore 찾기: --pg-bin, 서버와 같은 버전의 설치 폴더, PATH, Windows 기본 설치 폴더(가장 새 버전) 순서."""
     if pg_bin:
         for cand in (Path(pg_bin) / name, Path(pg_bin) / f"{name}.exe"):
             if cand.is_file():
                 return str(cand)
         raise RehearsalError(f"{pg_bin} 에 {name}이 없어요.")
+    for d in tool_dirs(major):
+        for cand in (Path(d) / name, Path(d) / f"{name}.exe"):
+            if cand.is_file():
+                return str(cand)
     found = shutil.which(name)
     if found:
         return found
@@ -86,6 +99,13 @@ def find_tool(name: str, pg_bin: str | None = None) -> str:
         return installs[-1]
     raise RehearsalError(f"{name}을 찾지 못했어요. --pg-bin에 PostgreSQL bin 폴더를 알려 주세요 "
                          r"(예: C:\Program Files\PostgreSQL\18\bin).")
+
+
+def tool_version(tool: str, runner=subprocess.run) -> str:
+    try:
+        return runner([tool, "--version"], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
 
 
 def table_counts(conn) -> dict[str, int]:
@@ -125,6 +145,7 @@ def rehearse(source_url: str, target_db: str, out_dir: Path, *, run_cli, environ
     target_url = psycopg.conninfo.make_conninfo(source_url, dbname=target_db)
     admin_url = psycopg.conninfo.make_conninfo(source_url, dbname="postgres")
     with connect(admin_url, autocommit=True) as conn:
+        server_major = conn.info.server_version // 10000
         if conn.execute("select 1 from pg_database where datname = %s", (target_db,)).fetchone() and not replace:
             raise RehearsalError(f"'{target_db}'가 이미 있어요. 지우고 다시 만들려면 --replace를 붙여 주세요.")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -148,11 +169,12 @@ def rehearse(source_url: str, target_db: str, out_dir: Path, *, run_cli, environ
         return True, f"테이블 {len(report.counts[label])}개"
 
     def dump_source():
-        tool = find_tool("pg_dump", pg_bin)
+        tool = find_tool("pg_dump", pg_bin, server_major)
         r = runner([tool, "--format=custom", "--no-owner", "--no-privileges", f"--file={dump}"],
                    env=pg_env(source_url, environ), capture_output=True, text=True)
         size = dump.stat().st_size if dump.exists() else 0
-        return r.returncode == 0, (r.stdout + r.stderr) or f"{dump.name} {size:,}바이트"
+        return r.returncode == 0, (f"{tool_version(tool, runner)} (서버 {server_major})\n" + (r.stdout + r.stderr
+                                   or f"{dump.name} {size:,}바이트"))
 
     def make_target():
         with connect(admin_url, autocommit=True) as conn:
@@ -163,7 +185,7 @@ def rehearse(source_url: str, target_db: str, out_dir: Path, *, run_cli, environ
         return True, ("지우고 다시 만들었어요" if exists else "새로 만들었어요")
 
     def restore():
-        tool = find_tool("pg_restore", pg_bin)
+        tool = find_tool("pg_restore", pg_bin, server_major)
         r = runner([tool, "--no-owner", "--no-privileges", "--exit-on-error", f"--dbname={target_db}", str(dump)],
                    env=pg_env(target_url, environ), capture_output=True, text=True)
         return r.returncode == 0, r.stdout + r.stderr
