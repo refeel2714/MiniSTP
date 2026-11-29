@@ -281,6 +281,15 @@ def _trial(c: TxContext, p) -> TxResult:
     return TxResult({"main": ds}, meta)
 
 
+def _subledger(c: TxContext, p) -> TxResult:
+    ds, meta = q.fvpl_subledger(c.books.ledger, c.conn, p.get("day") or c.today, c.account_id)
+    return TxResult({"main": ds}, meta)
+
+
+def _subledger_moves(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.symbol_cost_moves(c.conn, p["symbol"], p.get("day") or c.today, c.account_id)})
+
+
 def _journal_templates(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.journal_templates()})
 
@@ -392,14 +401,24 @@ def _basket_portfolio(c: TxContext):
 
 
 def _basket_current(c: TxContext, p) -> TxResult:
-    """바스켓의 첫 모습: 보유 종목을 현재 편입비 그대로 (R-97)."""
+    """바스켓의 처음 구성 (R-97): 보유 전체, 비중 상위 20종목, 빈 바스켓 가운데 조회조건으로 골라요."""
     from ..basket import current_weights
     pf = _basket_portfolio(c)
-    rows = tuple((s, pf.instruments[s].name if s in pf.instruments else "",
-                  pf.instruments[s].asset_type.value if s in pf.instruments else "", w, w, pf.prices.get(s))
-                 for s, w in current_weights(pf).items())
+    now = current_weights(pf)
+    rows = tuple((t.symbol, pf.instruments[t.symbol].name if t.symbol in pf.instruments else "",
+                  pf.instruments[t.symbol].asset_type.value if t.symbol in pf.instruments else "",
+                  now.get(t.symbol), t.weight, pf.prices.get(t.symbol), t.weight)
+                 for t in _starting(pf, p))
     return TxResult({"main": Dataset(("symbol", "instrument_name", "asset_type", "current_weight", "target_weight",
-                                      "price"), rows)}, {"basis": pf.price_basis or "가격 없음"})
+                                      "price", "start_weight"), rows)}, {"basis": pf.price_basis or "가격 없음"})
+
+
+def _starting(pf, p):
+    from ..basket import START_ALL, BasketError, starting_targets
+    try:
+        return starting_targets(pf, p.get("start") or START_ALL)
+    except BasketError as e:
+        raise TxError(str(e)) from e
 
 
 BASKET_SIDES = {"BUY": "BUY", "SELL": "SELL"}
@@ -421,14 +440,24 @@ def parse_basket(text: str):
     return out
 
 
+PLAN_COLUMNS = ("symbol", "instrument_name", "asset_type", "order_price", "tick_text", "order_kind", "target_amount",
+                "qty", "amount", "actual_weight", "weight_gap", "costs", "post_weight", "ok", "check_text")
+SUMMARY_COLUMNS = ("total_amount", "allocated", "leftover", "costs", "required_cash", "available_cash", "ok", "verdict")
+
+
 def _basket_plan(c: TxContext, p) -> TxResult:
     """종목별 주문안과 요약 (R-97). 계산만 하고 DB에는 쓰지 않아요."""
     from decimal import Decimal
 
-    from ..basket import BasketError, PriceBasis, default_targets, issue_text, simulate
+    from ..basket import BasketError, PriceBasis, issue_text, simulate
     from ..ledger import Side
     pf = _basket_portfolio(c)
-    targets = parse_basket(p["basket"]) if p.get("basket") else default_targets(pf)
+    targets = parse_basket(p["basket"]) if p.get("basket") else _starting(pf, p)
+    if not targets:   # 빈 바스켓: 종목을 담기 전에는 계산할 게 없어요
+        amount = p.get("amount") or 0
+        return TxResult({"main": Dataset(PLAN_COLUMNS, ()), "summary": Dataset(SUMMARY_COLUMNS, (
+            (amount, 0, amount, 0, 0, pf.available_cash, False, "왼쪽에서 종목을 추가해 주세요"),))},
+            {"basis": pf.price_basis or "가격 없음", "ok": False, "limit": f"{p.get('limit') or 30}%", "zero": "없음"})
     side = (p.get("side") or "BUY").upper()
     if side not in BASKET_SIDES:
         raise TxError(f"매매구분은 BUY 또는 SELL이에요: {side}")
@@ -444,14 +473,12 @@ def _basket_plan(c: TxContext, p) -> TxResult:
                    "지정가" if ln.limit_price else ("시장가" if ln.order_price else ""), ln.target_amount, ln.qty,
                    ln.amount, ln.actual_weight, ln.weight_gap, ln.commission + ln.taxes, ln.post_weight,
                    not ln.blocked, issue_text(ln.issues)) for ln in r.lines)
+    zero = [ln for ln in r.lines if ln.qty == 0 and ln.weight > 0]   # 배분 금액이 1주 값에 못 미친 줄
     summary = ((r.total_amount, r.allocated, r.leftover, r.commission + r.taxes, r.required_cash, r.available_cash,
                 r.ok, issue_text(r.issues) if r.issues else ("결재로 넘길 수 있어요" if r.ok else "검사에 걸린 종목이 있어요")),)
-    return TxResult({"main": Dataset(("symbol", "instrument_name", "asset_type", "order_price", "tick_text",
-                                      "order_kind", "target_amount", "qty", "amount", "actual_weight", "weight_gap",
-                                      "costs", "post_weight", "ok", "check_text"), lines),
-                     "summary": Dataset(("total_amount", "allocated", "leftover", "costs", "required_cash",
-                                         "available_cash", "ok", "verdict"), summary)},
-                    {"basis": pf.price_basis or "가격 없음", "ok": r.ok, "limit": f"{r.weight_limit}%"})
+    return TxResult({"main": Dataset(PLAN_COLUMNS, lines), "summary": Dataset(SUMMARY_COLUMNS, summary)},
+                    {"basis": pf.price_basis or "가격 없음", "ok": r.ok, "limit": f"{r.weight_limit}%",
+                     "zero": f"{len(zero)}종목, 배분 금액 {sum(ln.target_amount for ln in zero):,}원" if zero else "없음"})
 
 
 def _risk(c: TxContext, p) -> TxResult:
@@ -505,9 +532,9 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1300R01", "종목별 주문가능", {}, _capacities),
     Tx("STP1300R02", "주문가능 판단", {"symbol": "text", "side": "text", "qty": "int", "limit_price": "int"},
        _order_check),
-    Tx("STP1310R01", "바스켓 (현재 편입비)", {}, _basket_current),
+    Tx("STP1310R01", "바스켓 (처음 구성)", {"start": "text"}, _basket_current),
     Tx("STP1310R02", "종목별 주문안", {"amount": "int", "side": "text", "basis": "text", "limit": "int",
-                                   "basket": "text"}, _basket_plan),
+                                   "basket": "text", "start": "text"}, _basket_plan),
     Tx("STP1200R01", "주문·체결 블로터", {"day": "date"}, _blotter),
     Tx("STP1200R02", "주문의 접수와 체결별 결제", {"client_id": "text"}, _order),
     Tx("STP2100R01", "대사 결과", {"date_from": "date", "date_to": "date", "kind": "text", "only_breaks": "bool"},
@@ -531,6 +558,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
                                             "symbol": "text", "seq": "int"}, _journal_events),
     Tx("STP3200R02", "이벤트의 분개", {"seq": "int"}, _journal),
     Tx("STP3300R01", "시산표", {"day": "date"}, _trial),
+    Tx("STP3301R01", "종목별 보조원장 (1100·1110)", {"day": "date"}, _subledger),
+    Tx("STP3301R02", "종목의 장부금액 변동", {"symbol": "text", "day": "date"}, _subledger_moves),
     Tx("STP4500R01", "분개 모형", {}, _journal_templates),
     Tx("STP4500R02", "분개 모형의 줄", {"code": "text"}, _journal_template_lines),
     Tx("STP3400R01", "계좌 요약", {}, _account),
