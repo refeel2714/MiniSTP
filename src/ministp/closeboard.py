@@ -1,6 +1,6 @@
 """마감 점검: what one business day's work left behind, step by step.
 
-`daily` does its steps in order (결제 → 체결 반영 → 평가 → 기준가 → 대사 → 일 마감 → 원장 검증) and prints the
+`daily` does its steps in order (결제 → 체결 반영 → 평가 → 순자산 → 대사 → 일 마감 → 원장 검증) and prints the
 result once. This module reads the same steps back from what was recorded, for any day, so the question
 "is this day finished, and if not, what is it waiting for" has one answer on one screen. Each step
 names the screen that shows its detail. Nothing is fetched.
@@ -48,7 +48,7 @@ STEP_DEFAULTS: tuple[StepDef, ...] = (
     StepDef("ORDERS", "주문·체결", 2, screen="STP-1200", description="낸 주문마다 접수·체결·결제 진행"),
     StepDef("DIVIDENDS", "배당", 3, screen="STP-3200", description="그날 인식·입금할 배당이 기록됐는지 (R-57~59)"),
     StepDef("PRICES", "시세", 4, screen="STP-2300", description="보유 종목 종가를 받았고 크게 튄 값이 없는지"),
-    StepDef("NAV", "기준가", 5, screen="STP-2210", description="기준가를 냈고 순자산 변동이 분개로 설명되는지"),
+    StepDef("NAV", "순자산", 5, screen="STP-2210", description="순자산을 냈고 그 변동이 분개로 설명되는지"),
     StepDef("RECON", "증권사 대사", 6, screen="STP-2100", description="일 마감 대사의 불일치를 모두 판단했는지"),
     StepDef("DAY_CLOSE", "일 마감", 7, screen="STP-2200", description="장부를 그날까지 마감했는지 (R-77)"),
     StepDef("ERP_EXPORT", "ERP 전송", 8, required=False,
@@ -297,7 +297,7 @@ def board(ledger: Ledger, calendar, today: dt.date, outside: Outside,
     def nav(day):
         c = navs.get(day)
         if c is None:
-            return owed(day), "기준가를 아직 내지 않았어요" if day >= today else "이날 낸 기준가가 없어요"
+            return owed(day), "순자산을 아직 내지 않았어요" if day >= today else "이날 낸 순자산이 없어요"
         if c.unexplained:
             return BAD, f"순자산 변동 {c.change:+,}원 중 {c.unexplained:+,}원이 분개로 설명되지 않아요"
         return DONE, f"순자산 {c.net_assets:,}원 (전일 대비 {c.change:+,}원, 모두 분개로 설명돼요)"
