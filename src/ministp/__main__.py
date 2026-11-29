@@ -166,6 +166,9 @@ def audited(args, today: dt.date):
         return ("RIGHT_GRANT" if what == "grant" else "RIGHT_REVOKE"), args.account_id, args.user_id, {
             "right": args.right, "max_order_value": getattr(args, "max_value", None),
             "self_approve": getattr(args, "self_approve", None) or None, "reason": args.reason}
+    if cmd == "limit" and what == "set":
+        return "LIMIT_SET", args.account, f"{args.account}:{args.kind}", {
+            "kind": args.kind, "after": args.value, "reason": args.reason, "effective_from": args.effective_from}
     if cmd == "request" and what == "add":
         return "ORDER_REQUEST", args.account, None, {"lines": args.line, "basket": args.basket or None}
     if cmd == "request" and what in REQUEST_ACTIONS:
@@ -175,6 +178,22 @@ def audited(args, today: dt.date):
         return CODE_ACTIONS[what], None, target, {"name": getattr(args, "name", None),
                                                   "state": getattr(args, "state", None)}
     return None
+
+
+def _limits(conn, args, today: dt.date) -> int:
+    """`limit list | set`: 계좌의 투자 지침 한도 (R-107)."""
+    from . import limits
+    if args.what == "set":
+        day = args.effective_from or today
+        row = limits.set_limit(conn, args.account, args.kind, args.value, day, args.reason, today)
+        print(f"{args.account} {row.name} 한도: {limits.fmt(row.kind, row.value)} ({day}부터)."
+              " 이전 한도는 이력에 남아 있어요.")
+        return 0
+    print(f"{args.account} 투자 지침 ({today} 적용)")
+    for r in limits.rows_on(conn, args.account, today):
+        since = f"{r.effective_from}부터, {r.reason} ({r.set_by})" if r.effective_from else "기본값 (지침 없음)"
+        print(f"  {r.name:10} {limits.fmt(r.kind, r.value):>16}  {since}")
+    return 0
 
 
 def _approval(conn, args, today: dt.date, day: dt.date) -> int:
@@ -434,12 +453,14 @@ def _basket(url: str, connect, calendar, fees, args, now: dt.datetime) -> int:
             print("바스켓 파일이 없어서 지금 보유 종목을 현재 편입비 그대로 배분 비율로 써요.")
         side = Side.SELL if args.side == "sell" else Side.BUY
         result = basket.simulate(pf, targets, args.amount, side, basket.PriceBasis(args.price), fees,
-                                 Decimal(str(args.limit)))
+                                 Decimal(str(args.limit)) if args.limit is not None else None)
     except (basket.BasketError, OSError) as e:
         print(f"계산하지 않았어요: {e}")
         return 1
     print(f"{'매수' if side is Side.BUY else '매도'} 바스켓 {args.amount:,}원 · 주문가 {basket.BASIS_TEXT[result.basis]}"
-          f" · 계산 기준 {pf.price_basis or '가격 없음'} · 종목당 한도 {result.weight_limit}%")
+          f" · 계산 기준 {pf.price_basis or '가격 없음'} · 종목당 한도 "
+          f"{'없음' if result.weight_limit is None else f'{result.weight_limit}%'}"
+          f" ({'시험값' if args.limit is not None else '투자 지침'})")
     print(f"  {'종목':8} {'현재%':>7} {'배분%':>7} {'주문가':>9} {'수량':>6} {'주문금액':>13} {'실제%':>7} {'차이%p':>7}"
           f" {'수수료':>7} {'주문후%':>7}  검사")
     for ln in result.lines:
@@ -562,6 +583,14 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         if name == "grant":
             q.add_argument("--max-value", type=int, metavar="원", help="주문 승인: 1건 승인 한도 (없으면 한도 없음)")
             q.add_argument("--self-approve", action="store_true", help="주문 승인: 자기가 쓴 요청도 승인할 수 있게")
+    p = sub.add_parser("limit", help="투자 지침 한도: 종목당 비중, 총 투자한도, 일일 매수 한도, 1회 주문 금액 (R-107)")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list", parents=[by_account])
+    q = what.add_parser("set", parents=[by_account], help="한도를 바꿔요. 고치지 않고 이력에 새 행으로")
+    q.add_argument("kind", choices=["SYMBOL_WEIGHT", "TOTAL_STOCK", "DAILY_BUY", "ORDER_VALUE"])
+    q.add_argument("value", metavar="한도", help="비중은 %%, 금액은 원. none이면 그날부터 한도 없음")
+    q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("add", parents=[by_account])
@@ -693,7 +722,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--side", choices=["buy", "sell"], default="buy")
     p.add_argument("--price", choices=["current", "tick1", "market"], default="current",
                    help="current: 현재가 지정가, tick1: 현재가 +1호가(매도는 -1), market: 시장가")
-    p.add_argument("--limit", type=float, default=30.0, help="종목당 주문 후 비중 한도(%%), 투자 지침 전까지의 예시값")
+    p.add_argument("--limit", type=float, default=None,
+                   help="종목당 주문 후 비중 한도 시험값(%%). 없으면 계좌의 투자 지침 (limit list)")
     p.add_argument("--out", nargs="?", const="", default=None, help="결과를 CSV로 저장 (경로를 안 주면 basket/바스켓_날짜.csv)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로 계산")
     p = sub.add_parser("ui", help="업무화면(STP-UI)을 이 PC에서만 열기 (기본은 조회 전용)")
@@ -777,6 +807,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 add_instrument(conn, Instrument(args.symbol, args.name, market, asset))
                 print(f"등록: {args.symbol} {args.name} ({market.value} {asset.value})")
                 return 0
+
+            if args.cmd == "limit":
+                require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _limits(conn, args, today)
 
             if args.cmd in ("user", "right") or (args.cmd == "request" and args.what != "add"):
                 require_current_schema(conn)    # 결재는 원장에 쓰지 않아요: run이 떠 있어도 돼요

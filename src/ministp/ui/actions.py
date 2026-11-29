@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import psycopg
 
-from .. import accounts, approval, codes
+from .. import accounts, approval, codes, limits
 from ..calendar import BusinessCalendar
 from ..fees import FeeSchedule
 from ..ops import OpsError, load_books, resolve_break
@@ -104,6 +104,15 @@ def _company_profile(c: ActionContext, p) -> str:
                                biz_reg_no=p.get("biz_reg_no") or None, fiscal_end_month=p.get("fiscal_end_month"))
     return (f"법인 {p['company_id']}의 정보를 바꿨어요: {new.legal_name}, 결산 {new.fiscal_end_month}월 ({day}부터)."
             " 이전 정보는 이력에 남아 있어요.")
+
+
+# ---------- 투자 지침 (STP-5300): the `limit set` command ----------
+
+def _limit_set(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    row = limits.set_limit(c.conn, c.account_id, p["kind"], p.get("limit_value"), day, p["reason"], c.today)
+    return (f"{c.account_id}의 {row.name} 한도를 {limits.fmt(row.kind, row.value)}로 정했어요 ({day}부터)."
+            " 이전 한도는 이력에 남아 있어요.")
 
 
 # ---------- 코드 관리 (STP-4600): the `code` command ----------
@@ -282,6 +291,9 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                     "effective_from": "date", "reason": "text"}, _revoke,
            optional=("account_id", "effective_from"),
            audit="RIGHT_REVOKE", target=("user_id",), account="account_id", writer=False),
+    Action("STP5300U01", "한도 변경", {"kind": "text", "limit_value": "text", "effective_from": "date",
+                                    "reason": "text"}, _limit_set, optional=("limit_value", "effective_from"),
+           audit="LIMIT_SET", target=("kind",), writer=False),
 ]}
 
 

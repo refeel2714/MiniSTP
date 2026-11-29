@@ -10,8 +10,9 @@
 - 주문가: 현재가를 호가단위에 맞춘 값(매수는 올림, 매도는 내림), +1호가, 또는 시장가(현재가로 어림).
 - 검사는 묶음 검증(`precheck.check_set`, R-98)이 해요: 종목마다 주문 검증 함수(`risk.check_order`, R-36~38)로
   영업일, 수량, 호가단위, 1회 주문 금액 한도, 매도가능수량(공매도 금지), 주문가능금액을 보고, 앞 줄을 보냈다고
-  친 채로 다음 줄을 검사해요(보낼 때와 같은 순서, 같은 결과). 여기에 주문 후 종목 비중 한도(투자 지침이 생기기
-  전까지 예시값, 매수에만, 미체결 매수 포함)를 더해요.
+  친 채로 다음 줄을 검사해요(보낼 때와 같은 순서, 같은 결과). 여기에 계좌의 투자 지침 한도(R-107: 종목당 비중,
+  총 투자한도, 일일 매수 한도, 1회 주문 금액. 지침이 없으면 종목당 30%)를 더해요. 종목당 비중은 시험값으로
+  바꿔 볼 수 있어요(`weight_limit`).
 - 화면을 처음 열 때 배분 비율은 현재 편입비(보유 종목의 평가금액 비중, 예수금 제외)예요. 그대로 사면 비중이 유지돼요.
 """
 import csv
@@ -25,7 +26,8 @@ from enum import StrEnum
 from .fees import FeeSchedule
 from .instruments import Instrument
 from .ledger import Side
-from .precheck import DEFAULT_WEIGHT_LIMIT, AccountState, Proposed, check_set
+from .limits import Guide
+from .precheck import AccountState, Proposed, check_set
 from .precheck import ISSUE_TEXT as CHECK_TEXT
 from .risk import RiskLimits
 from .ticks import round_to_tick, tick_size
@@ -63,6 +65,8 @@ class Portfolio:
     price_basis: str = ""           # 화면 머리에 적는 "계산 기준" (예: 현재가 14:32)
     business_day: bool = True       # 오늘이 영업일인지 (R-38: 휴장일에는 주문하지 않음)
     open_buy_value: dict[str, int] = field(default_factory=dict)   # 종목별 미체결 매수 예약 (비중 한도용)
+    guide: Guide = Guide()          # 그날 적용되는 투자 지침 한도 (R-107)
+    bought_today: int = 0           # 오늘 체결된 매수 금액 (일일 매수 한도용)
 
     @property
     def pending_buy_value(self) -> int:
@@ -88,7 +92,7 @@ class Portfolio:
                             projected_cash=self.projected_cash, reserved_buy=self.pending_buy_value,
                             open_buy_value=self.open_buy_value,
                             open_sell_qty={s: q - self.sellable_qty.get(s, 0) for s, q in self.held_qty.items()},
-                            business_day=self.business_day)
+                            business_day=self.business_day, guide=self.guide, bought_today=self.bought_today)
 
 
 @dataclass(frozen=True)
@@ -132,7 +136,7 @@ class Result:
     side: Side
     basis: PriceBasis
     total_amount: int
-    weight_limit: Decimal
+    weight_limit: Decimal | None    # 실제로 건 종목당 한도 (None = 없음)
     lines: tuple[Line, ...]
     available_cash: int
     required_cash: int              # 매수: Σ 주문금액 × (1 + 여유분율), 주문 검증(R-37)과 같은 계산
@@ -244,7 +248,8 @@ def validate(targets: list[Target], total_amount: int) -> None:
 
 def simulate(pf: Portfolio, targets: list[Target], total_amount: int, side: Side = Side.BUY,
              basis: PriceBasis = PriceBasis.CURRENT, fees: FeeSchedule | None = None,
-             weight_limit: Decimal = DEFAULT_WEIGHT_LIMIT, limits: RiskLimits = RiskLimits()) -> Result:
+             weight_limit: Decimal | None = None, limits: RiskLimits = RiskLimits()) -> Result:
+    """`weight_limit`: 종목당 비중 시험값. 없으면 계좌의 투자 지침(`pf.guide`)이에요."""
     validate(targets, total_amount)
     fees = fees or FeeSchedule.spec_v1()
     now_w = current_weights(pf)
@@ -285,7 +290,7 @@ def simulate(pf: Portfolio, targets: list[Target], total_amount: int, side: Side
         lines.append(Line(**row, issues=issues))
     required = checked.required_cash if side is Side.BUY else 0
     issues = ("INSUFFICIENT_CASH",) if side is Side.BUY and required > pf.available_cash else ()
-    return Result(side, basis, total_amount, weight_limit, tuple(lines), pf.available_cash, required, issues)
+    return Result(side, basis, total_amount, checked.weight_limit, tuple(lines), pf.available_cash, required, issues)
 
 
 # ---------- 바스켓 파일 (CSV) ----------
@@ -356,6 +361,8 @@ def default_out(today: dt.date) -> pathlib.Path:
 def load_portfolio(books, conn, today: dt.date, now: dt.datetime | None = None) -> Portfolio:
     """보유, 현재가(R-68: 오늘 `run`이 받은 현재가, 없으면 최근 종가), 주문가능금액(R-37)."""
     from .capacity import pending_buy_value
+    from .ledger import ExecutionEvent
+    from .limits import guide_on
     from .ops import stored_open_orders
     from .queries import last_closes, valuation_basis
     from .quotes import latest_quotes, marks
@@ -373,7 +380,9 @@ def load_portfolio(books, conn, today: dt.date, now: dt.datetime | None = None) 
         elif (price := o.limit_price or prices.get(o.symbol)) is not None:
             buying[o.symbol] = buying.get(o.symbol, 0) + o.remaining_qty * price
     projected = books.ledger.projected_cash()
-    return Portfolio(business_day=books.ledger.calendar.is_business_day(today), open_buy_value=buying,
+    bought = sum(e.qty * e.price for e in books.ledger.events
+                 if isinstance(e, ExecutionEvent) and e.trade_date == today and e.side is Side.BUY)
+    return Portfolio(guide=guide_on(conn, books.account_id, today), bought_today=bought,business_day=books.ledger.calendar.is_business_day(today), open_buy_value=buying,
                      instruments=dict(books.instruments), prices=prices, held_qty=held,
                      sellable_qty={s: max(q - selling.get(s, 0), 0) for s, q in held.items()},
                      available_cash=projected - reserved, projected_cash=projected,

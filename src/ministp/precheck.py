@@ -11,22 +11,25 @@
 - 매도 대금은 매수 자금으로 쓰지 않아요(체결·결제 전이니까요).
 - 비중 한도는 매수에만 걸어요: (보유 평가금액 + 미체결 매수 + 앞서 잡힌 매수 + 이 줄) ÷ 총자산.
   한도를 넘은 종목을 줄이는 매도는 막지 않아요.
+- 한도는 계좌의 투자 지침(`limits`, R-107)에서 그날 적용되는 값을 읽어요(`AccountState.guide`): 종목당 비중,
+  총 투자한도(주식 보유 평가금액 + 미체결·앞 줄 매수 + 이 줄), 일일 매수 한도(그날 체결된 매수 + 미체결·앞 줄
+  매수 + 이 줄), 1회 주문 금액. 앞의 셋은 매수에만 걸어요. 지침이 없으면 종목당 30%, 나머지는 한도 없음.
 - 묶음(`group`, 예: 바스켓 번호)은 전부 아니면 전무예요: 한 줄이 막히면 나머지 줄도 `GROUP_BLOCKED`.
 - 같은 계산을 네 번 써요: 체크박스를 바꿀 때, 결재 요청 때, 승인 때(고른 줄만 다시), `run`이 보내기 직전.
 
 계산만 하고 DB에 쓰지 않아요.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from .instruments import Instrument
 from .ledger import Side
+from .limits import DEFAULT_WEIGHT_LIMIT, Guide
 from .risk import REASON_TEXT, RiskLimits, check_order
 from .ticks import tick_size
 
 HUNDRED = Decimal(100)
 CENT = Decimal("0.01")
-DEFAULT_WEIGHT_LIMIT = Decimal(30)   # 종목당 비중 한도(%), 투자 지침(D9 더할 것 2) 전까지의 예시값
 
 ISSUE_TEXT = {
     "ACCOUNT_NOT_OPEN": "정상 상태의 계좌가 아니에요 (정지·해지 계좌는 주문을 받지 않아요)",
@@ -34,6 +37,8 @@ ISSUE_TEXT = {
     "NOT_REGISTERED": "등록되지 않은 종목이에요",
     "NO_PRICE": "현재가가 없어요: 가격을 넣어 주세요",
     "WEIGHT_LIMIT": "주문 후 비중이 종목당 한도를 넘어요",
+    "TOTAL_STOCK_LIMIT": "주문 후 주식 투자금액이 총 투자한도를 넘어요 (투자 지침)",
+    "DAILY_BUY_LIMIT": "오늘 매수 금액이 일일 매수 한도를 넘어요 (투자 지침)",
     "INSUFFICIENT_CASH": "필요 금액이 주문가능금액보다 커요 (R-37)",
     "GROUP_BLOCKED": "같은 묶음의 다른 줄이 막혀서 함께 보낼 수 없어요",
 }
@@ -68,6 +73,8 @@ class AccountState:
     business_day: bool = True
     halted: bool = False                # 킬 스위치
     active: bool = True                 # 계좌 상태 (해지·정지 계좌는 False)
+    guide: Guide = Guide()              # 그날 적용되는 투자 지침 한도 (R-107)
+    bought_today: int = 0               # 오늘 체결된 매수 금액 (일일 매수 한도용)
 
     @property
     def available_cash(self) -> int:
@@ -79,9 +86,14 @@ class AccountState:
         return self.held_qty.get(symbol, 0) * price if price else 0
 
     @property
+    def market_value(self) -> int:
+        """주식 보유 평가금액."""
+        return sum(self.held_value(s) for s in self.held_qty)
+
+    @property
     def total_assets(self) -> int:
         """비중의 분모: 보유 평가금액 + 결제 후 예수금 (매수는 현금이 주식으로 바뀔 뿐이라 분모가 그대로예요)."""
-        return sum(self.held_value(s) for s in self.held_qty) + self.projected_cash
+        return self.market_value + self.projected_cash
 
 
 @dataclass(frozen=True)
@@ -107,6 +119,11 @@ class SetCheck:
     issues: tuple[str, ...]             # 계좌 전체: 킬 스위치, 계좌 상태, 합계 주문가능금액
     available_cash: int                 # 먼저 잡힌 요청을 뺀 주문가능금액
     required_cash: int                  # 선택한 매수 Σ 주문금액 × (1 + 여유분율)
+    weight_limit: Decimal | None = DEFAULT_WEIGHT_LIMIT   # 실제로 건 종목당 한도 (None = 없음)
+    max_order_value: int | None = None  # 실제로 건 1회 주문 금액 한도
+    guide: Guide = Guide()
+    stock_after: int = 0                # 선택한 줄을 모두 보낸 뒤 주식 투자금액 (총 투자한도의 대상)
+    buy_today_after: int = 0            # 선택한 줄을 모두 보낸 뒤 오늘 매수 금액 (일일 매수 한도의 대상)
 
     @property
     def ok(self) -> bool:
@@ -144,8 +161,27 @@ class _Running:
         return _Running(self.reserved, dict(self.buys), dict(self.sell_qty), dict(self.sell_value))
 
 
+def _stock(state: AccountState, run: _Running) -> int:
+    """주식 투자금액: 보유 평가금액 + 미체결 매수 + 앞서 잡힌 매수."""
+    return state.market_value + state.reserved_buy + run.reserved
+
+
+def _bought(state: AccountState, run: _Running) -> int:
+    """오늘 매수 금액: 체결된 매수 + 미체결 매수 + 앞서 잡힌 매수."""
+    return state.bought_today + state.reserved_buy + run.reserved
+
+
+def effective(state: AccountState, limits: RiskLimits = RiskLimits(),
+              weight_limit: Decimal | None = None) -> tuple[RiskLimits, Decimal | None]:
+    """실제로 거는 한도: 1회 주문 금액은 지침과 `limits` 중 작은 쪽, 종목당 비중은 `weight_limit`(시험값)이
+    있으면 그것, 없으면 지침."""
+    caps = [v for v in (limits.max_order_value, state.guide.order_value) if v is not None]
+    limits = replace(limits, max_order_value=min(caps) if caps else None)
+    return limits, weight_limit if weight_limit is not None else state.guide.weight_pct
+
+
 def _check(state: AccountState, p: Proposed, run: _Running, limits: RiskLimits,
-           weight_limit: Decimal) -> tuple[tuple[str, ...], Decimal | None]:
+           weight_limit: Decimal | None) -> tuple[tuple[str, ...], Decimal | None]:
     inst = state.instruments.get(p.symbol)
     if inst is None:
         return ("NOT_REGISTERED",), None
@@ -164,16 +200,23 @@ def _check(state: AccountState, p: Proposed, run: _Running, limits: RiskLimits,
     exposure = state.held_value(s) + state.open_buy_value.get(s, 0) + run.buys.get(s, 0)
     if p.side is Side.BUY:
         post = _pct(exposure + p.amount, state.total_assets)
-        if post is not None and post > weight_limit:
+        if weight_limit is not None and post is not None and post > weight_limit:
             issues.append("WEIGHT_LIMIT")
+        g = state.guide
+        if g.total_stock is not None and _stock(state, run) + p.amount > g.total_stock:
+            issues.append("TOTAL_STOCK_LIMIT")
+        if g.daily_buy is not None and _bought(state, run) + p.amount > g.daily_buy:
+            issues.append("DAILY_BUY_LIMIT")
     else:   # 보여 주기만 해요: 줄이는 매도는 한도로 막지 않아요
         post = _pct(exposure - run.sell_value.get(s, 0) - p.amount, state.total_assets)
     return tuple(issues), post
 
 
 def check_set(state: AccountState, selected: list[Proposed], committed: list[Proposed] = (),
-              limits: RiskLimits = RiskLimits(), weight_limit: Decimal = DEFAULT_WEIGHT_LIMIT) -> SetCheck:
-    """`selected`를 순서대로 쌓아 가며 검사해요. `committed`는 이미 결재 대기·승인 후 미전송인 요청이에요."""
+              limits: RiskLimits = RiskLimits(), weight_limit: Decimal | None = None) -> SetCheck:
+    """`selected`를 순서대로 쌓아 가며 검사해요. `committed`는 이미 결재 대기·승인 후 미전송인 요청이에요.
+    한도는 계좌의 투자 지침(`state.guide`)에서 읽어요. `weight_limit`을 주면 종목당 비중만 그 값으로 봐요(시험용)."""
+    limits, weight_limit = effective(state, limits, weight_limit)
     base = _Running()
     for p in committed:
         base.add(p)
@@ -197,7 +240,8 @@ def check_set(state: AccountState, selected: list[Proposed], committed: list[Pro
         issues.append("ACCOUNT_NOT_OPEN")
     if required > available:
         issues.append("INSUFFICIENT_CASH")
-    return SetCheck(tuple(lines), tuple(issues), available, required)
+    return SetCheck(tuple(lines), tuple(issues), available, required, weight_limit, limits.max_order_value,
+                    state.guide, _stock(state, run), _bought(state, run))
 
 
 def issue_text(issues) -> str:

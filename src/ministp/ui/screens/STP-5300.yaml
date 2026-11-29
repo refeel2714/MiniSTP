@@ -1,0 +1,53 @@
+id: STP-5300
+title: 투자 지침
+purpose: 계좌의 투자 지침 한도를 보고 바꿔요(R-107, D9 더할 것 2). 주문 전 검증(STP-1210 주식 주문, STP-5100 승인, `run`이 보내기 직전)과 바스켓 시뮬레이션(STP-1310)은 모두 여기서 오늘 적용되는 한도를 읽어요. 왼쪽은 한도 종류마다 오늘의 한도와 지금 쓰고 있는 양이에요. 종목당 비중은 (보유 평가금액 + 미체결 매수) ÷ 총자산이 가장 큰 종목, 총 투자한도는 주식 보유 평가금액 + 미체결 매수, 일일 매수 한도는 오늘 체결된 매수 + 미체결 매수예요. 셋은 매수에만 걸고, 주문 한 줄을 더했을 때 한도를 넘으면 그 줄이 막혀요. 1회 주문 금액은 매수·매도 모두 줄마다 봐요. 사용률이 80% 이상이면 한도 근접, 100%를 넘으면 초과예요(초과여도 지금 보유를 팔라는 뜻은 아니고, 새 매수가 막혀요). 지침을 정하지 않은 종류는 기본값(종목당 30%, 나머지 한도 없음)이에요. 한도는 고치지 않고 바꿀 때마다 이력에 새 행으로 쌓이고, 왼쪽에서 종류를 고르면 오른쪽에 그 종류의 이력이 나와요. 한도를 비우고 바꾸면 그날부터 한도 없음이에요. 결재 사용자가 있으면 그 계좌의 권한 관리 권한이 있는 사람만 바꿔요. 같은 일을 `limit list`, `limit set` 명령으로도 해요.
+layout: split
+left: 58
+grids:
+  - id: limits
+    title: 오늘 적용되는 한도
+    tx: STP5300R01
+    load: open
+    key: kind
+    live: true
+    meta: {account: 계좌, day: 기준일}
+    columns:
+      - {name: kind, source: investment_limits.limit_kind, format: code, hidden: true}
+      - {name: kind_name, label: 한도 종류}
+      - {name: limit_text, label: 한도}
+      - {name: used_text, label: 지금 사용}
+      - {name: room_text, label: 여유}
+      - {name: usage, label: 사용률(%), format: rate}
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: basis, label: 계산}
+      - {name: effective_from, source: investment_limits.effective_from, format: date}
+      - {name: reason, source: investment_limits.reason}
+      - {name: set_by, source: investment_limits.set_by}
+      - {name: limit_value, label: 한도 값, hidden: true}
+    actions:
+      - id: set
+        label: 한도 변경
+        tx: STP5300U01
+        lock: limit_lock
+        needs_row: true
+        shows: [kind_name, limit_text, used_text]
+        note: 고치지 않고 이력에 새 행으로 덧붙여요. 비중은 %, 금액은 원으로 넣어요. 한도를 비우면 그날부터 한도 없음이에요. 적용 시작일은 지금 한도의 시작일보다 빠를 수 없어요.
+        fields:
+          - {name: kind, source: investment_limits.limit_kind, column: kind, readonly: true}
+          - {name: limit_value, source: investment_limits.limit_value, column: limit_value}
+          - {name: effective_from, source: investment_limits.effective_from, type: date, default: today}
+          - {name: reason, source: investment_limits.reason}
+  - id: history
+    title: 한도 변경 이력
+    tx: STP5300R02
+    load: master
+    master: limits
+    link: {kind: kind}
+    columns:
+      - {name: kind_name, label: 한도 종류}
+      - {name: limit_text, label: 한도}
+      - {name: effective_from, source: investment_limits.effective_from, format: date}
+      - {name: state, label: 적용, display: pill, color: status}
+      - {name: reason, source: investment_limits.reason}
+      - {name: set_by, source: investment_limits.set_by}
+      - {name: created_at, source: investment_limits.created_at, format: datetime}

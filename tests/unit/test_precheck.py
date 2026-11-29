@@ -128,3 +128,65 @@ def test_basket_reads_the_same_numbers_as_the_set_check():
     again = check_set(st, [Proposed(ln.symbol, BUY, ln.qty, ln.order_price, ln.limit_price) for ln in r.lines])
     assert [ln.together for ln in again.lines] == [ln.issues for ln in r.lines]
     assert again.required_cash == r.required_cash
+
+
+# ---------- 투자 지침 한도 (R-107) ----------
+
+def test_without_a_guide_the_limits_stay_as_they_were():
+    from ministp.limits import Guide
+    assert CASH_ONLY.guide == Guide() and Guide().weight_pct == D(30)
+    r = check_set(CASH_ONLY, [buy("005930", 120)])     # 34.86% > 30%
+    assert r.lines[0].together == ("WEIGHT_LIMIT",) and r.weight_limit == D(30) and r.max_order_value is None
+
+
+def test_the_guide_sets_the_weight_limit_and_a_trial_value_overrides_it():
+    from ministp.limits import Guide
+    st = replace(CASH_ONLY, guide=Guide(weight_pct=D(40)))
+    assert check_set(st, [buy("005930", 120)]).ok                                  # 34.86% <= 40%
+    assert check_set(st, [buy("005930", 120)], weight_limit=D(20)).lines[0].together == ("WEIGHT_LIMIT",)
+    none = replace(CASH_ONLY, guide=Guide(weight_pct=None))                        # 한도 없음
+    r = check_set(none, [buy("005930", 300)])                                      # 87.15%
+    assert r.ok and r.weight_limit is None and r.lines[0].post_weight == D("87.15")
+
+
+def test_total_stock_limit_counts_holdings_open_buys_and_earlier_lines():
+    from ministp.limits import Guide
+    # 보유 069500 100주 = 8,295,000 + 미체결 매수 1,000,000 → 한도 1,200만이면 270만 원 남짓만 더 살 수 있어요
+    st = AccountState(INST, PRICES, {"069500": 100}, projected_cash=20_000_000, reserved_buy=1_000_000,
+                      guide=Guide(weight_pct=None, total_stock=12_000_000))
+    r = check_set(st, [buy("005930", 30), buy("005930", 30)])                      # 1,743,000씩
+    assert [ln.together for ln in r.lines] == [(), ("TOTAL_STOCK_LIMIT",)] and r.lines[1].breaks_set
+    assert r.stock_after == 8_295_000 + 1_000_000 + 3_486_000
+    assert check_set(st, [sell("069500", 50)]).ok                                  # 매도에는 걸지 않아요
+    assert "총 투자한도" in issue_text(("TOTAL_STOCK_LIMIT",))
+
+
+def test_daily_buy_limit_counts_todays_fills_and_waiting_requests():
+    from ministp.limits import Guide
+    st = replace(CASH_ONLY, bought_today=4_000_000, guide=Guide(daily_buy=5_050_000))
+    waiting = [buy("069500", 10)]                                                  # 결재 대기 829,500
+    r = check_set(st, [buy("000660", 1)], waiting)                                # 4,000,000 + 829,500 + 187,300
+    assert r.ok and r.buy_today_after == 5_016_800
+    r = check_set(st, [buy("000660", 1)], waiting + [buy("005930", 1)])           # + 58,100 → 5,074,900
+    assert r.lines[0].together == ("DAILY_BUY_LIMIT",)
+
+
+def test_order_value_limit_is_the_smaller_of_the_guide_and_the_risk_limits():
+    from ministp.limits import Guide
+    st = replace(CASH_ONLY, guide=Guide(order_value=2_000_000))
+    r = check_set(st, [buy("005930", 30)], weight_limit=D(100))
+    assert r.lines[0].together == ()                                               # 1,743,000
+    r = check_set(st, [buy("005930", 40)], weight_limit=D(100))                    # 2,324,000
+    assert r.lines[0].together == ("MAX_ORDER_VALUE",) and r.max_order_value == 2_000_000
+    r = check_set(st, [buy("005930", 30)], limits=RiskLimits(max_order_value=1_000_000), weight_limit=D(100))
+    assert r.lines[0].together == ("MAX_ORDER_VALUE",) and r.max_order_value == 1_000_000
+
+
+def test_basket_simulation_reads_the_guide_and_reports_the_limit_it_used():
+    from ministp.limits import Guide
+    pf = Portfolio(INST, PRICES, {}, {}, available_cash=20_000_000, projected_cash=20_000_000,
+                   guide=Guide(weight_pct=D(10)))
+    r = simulate(pf, [Target("005930", D(100))], 3_000_000, Side.BUY, PriceBasis.CURRENT)
+    assert r.weight_limit == D(10) and r.lines[0].issues == ("WEIGHT_LIMIT",)     # 51주 2,963,100 / 20,000,000 = 14.82%
+    r = simulate(pf, [Target("005930", D(100))], 3_000_000, Side.BUY, PriceBasis.CURRENT, weight_limit=D(20))
+    assert r.weight_limit == D(20) and not r.lines[0].issues

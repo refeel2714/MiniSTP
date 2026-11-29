@@ -25,8 +25,9 @@
 |  | 44 계좌 관리 | [STP-4400](STP-4400.md) 계좌 관리 |
 |  | 45 회계 기준 | [STP-4500](STP-4500.md) 분개 모형 |
 |  | 46 공통코드 | [STP-4600](STP-4600.md) 코드 관리 |
-| **5 운용 통제**<br>주문이 나가기 전의 결재와 그 권한. 승인 없는 주문은 나가지 않아요 (D9, R-99~101) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 요청의 줄) |
+| **5 운용 통제**<br>주문이 나가기 전의 결재와 그 권한, 주문 전 검증이 읽는 투자 지침 한도. 승인 없는 주문은 나가지 않아요 (D9, R-99~101, R-107) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 요청의 줄) |
 |  | 52 결재 권한 | [STP-5200](STP-5200.md) 결재 권한 |
+|  | 53 투자 지침 | [STP-5300](STP-5300.md) 투자 지침 |
 | **6 성과**<br>원장과 순자산에서 나온 결과. 입출금은 수익률에 섞이지 않아요 | 61 수익률 | [STP-6100](STP-6100.md) 수익률 |
 
 ## 화면
@@ -60,6 +61,7 @@
 | [STP-5100](STP-5100.md) | 주문 결재 | 3 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100U01`, `STP5100U02`, `STP5100U03` |
 | [STP-5101](STP-5101.md) | 요청의 줄 | 3 | `STP5101R01`, `STP5101R02` |
 | [STP-5200](STP-5200.md) | 결재 권한 | 2 | `STP5200R01`, `STP5200R02`, `STP5200U01`, `STP5200U02`, `STP5200U03` |
+| [STP-5300](STP-5300.md) | 투자 지침 | 2 | `STP5300R01`, `STP5300R02`, `STP5300U01` |
 | [STP-6100](STP-6100.md) | 수익률 | 2 | `STP6100R01`, `STP6100R02` |
 
 ## 바로 가기 창 (Ctrl+K)
@@ -68,7 +70,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 28개 모두 |
+| 화면 | - | 화면 29개 모두 |
 | 종목 | `STP4100R05` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -126,6 +128,12 @@
 | `instruments.market` | 시장 | STP-4100 조회조건, STP-4300 fees |
 | `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-5100 requests, STP-5100 lines, STP-5101 lines |
 | `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements |
+| `investment_limits.created_at` | 기록 시각 | STP-5300 history |
+| `investment_limits.effective_from` | 적용 시작일 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
+| `investment_limits.limit_kind` | 한도 종류 | STP-5300 limits, STP-5300 limits 버튼 set |
+| `investment_limits.limit_value` | 한도 | STP-5300 limits 버튼 set |
+| `investment_limits.reason` | 사유 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
+| `investment_limits.set_by` | 정한 사람 | STP-5300 limits, STP-5300 history |
 | `journal_entries.date` | 회계일 | STP-3200 journal |
 | `journal_entries.entry_id` | 전표 번호 | STP-3200 journal |
 | `journal_entries.kind` | 전표 유형 | STP-4500 templates |

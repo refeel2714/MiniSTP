@@ -45,7 +45,8 @@ class CodeGroup:
 # 0005 the dividend codes and two groups (v2.4), 0006 the cash movement codes (v2.5),
 # 0007 the adjustment codes and their reasons (v2.6), 0008 the market master groups and match results (v2.7),
 # 0009 the approval groups (v2.9), 0010 two status codes (v2.10), 0011 the ERP export groups and actions (v2.11),
-# 0012 the close check states (v2.12), 0014 the company audit actions (v2.14), 0015 one more (v2.15).
+# 0012 the close check states (v2.12), 0014 the company audit actions (v2.14), 0015 one more (v2.15),
+# 0016 the investment limit kinds and their action (v2.16).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -241,6 +242,12 @@ SEED: tuple[CodeGroup, ...] = (
         ("DONE", "처리", "요청대로 처리함"),
         ("REFUSED", "거부", "규칙에 맞지 않아 시스템이 거부함. 바뀐 것은 없어요"),
         ("FAILED", "실패", "증권사 응답 등 바깥 문제로 끝내지 못함"))),
+    CodeGroup("LIMIT_KIND", "투자 지침 한도 종류", "주문 전 검증이 읽는 계좌별 한도 (R-107).",
+              "investment_limits.limit_kind", (
+        ("SYMBOL_WEIGHT", "종목당 비중", "주문 후 한 종목의 비중(%) 상한. 매수에만 (보유 + 미체결·앞 줄 매수)"),
+        ("TOTAL_STOCK", "총 투자한도", "주식 보유 평가금액 + 미체결·앞 줄 매수의 상한(원)"),
+        ("DAILY_BUY", "일일 매수 한도", "그날 체결된 매수 + 미체결·앞 줄 매수의 상한(원)"),
+        ("ORDER_VALUE", "1회 주문 금액", "주문 한 줄 금액의 상한(원)"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -279,7 +286,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("CLOSE_STEP_SET", "마감 점검 단계 변경", "단계 이름·순서·사용·필수·화면·자산 유형을 바꿈"),
         ("COMPANY_ADD", "법인 등록", "장부를 가진 법인(회사)을 별칭으로 등록"),
         ("COMPANY_ERP_CODE", "ERP 회사코드 지정", "법인의 ERP 회사코드를 적용시작일과 함께 기록"),
-        ("COMPANY_PROFILE", "법인 정보 변경", "법인명·사업자등록번호·결산월을 적용시작일과 함께 기록"))),
+        ("COMPANY_PROFILE", "법인 정보 변경", "법인명·사업자등록번호·결산월을 적용시작일과 함께 기록"),
+        ("LIMIT_SET", "투자 지침 변경", "계좌의 한도를 적용시작일과 함께 기록 (비우면 한도 없음)"))),
 )
 
 
@@ -330,6 +338,7 @@ def program_codes() -> dict[str, set[str]]:
     from .rights import ACTION_TYPES
     from .oms import OrderStatus
     from .recon import Cause, Status
+    from .limits import KINDS as LIMIT_KINDS
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
     return {
@@ -358,6 +367,7 @@ def program_codes() -> dict[str, set[str]]:
         "ERP_EXPORT_UNIT": set(erp.UNITS.values()),
         "ERP_EXPORT_STATUS": set(erp.EXPORT_STATUSES),
         "CLOSE_STEP_STATE": set(closeboard.STATE_CODES.values()),
+        "LIMIT_KIND": set(LIMIT_KINDS),
         "CLOSE_DAY_STATE": set(closeboard.DAY_STATE_CODES.values()),
     }
 

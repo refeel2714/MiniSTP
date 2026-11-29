@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.15  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.16  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -315,6 +315,22 @@ create table if not exists user_rights (
 );
 create index if not exists user_rights_user_idx on user_rights (user_id, right_code);
 
+-- v2.16: 투자 지침 한도 (R-107). 계좌마다 한도 종류별로 적용시작일과 함께 쌓는다. 지침이 없는 종류는 기본값
+-- (종목당 30%, 나머지 없음), 값을 비운 행은 그날부터 한도 없음.
+create table if not exists investment_limits (
+    id             bigserial primary key,
+    account_id     text not null references trading_accounts (account_id),
+    limit_kind     text not null check (limit_kind in ('SYMBOL_WEIGHT', 'TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE')),
+    limit_value    numeric(18, 2) check (limit_value > 0),      -- 비우면 그날부터 한도 없음
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now(),
+    check (limit_kind <> 'SYMBOL_WEIGHT' or limit_value <= 100),
+    check (limit_kind = 'SYMBOL_WEIGHT' or limit_value = trunc(limit_value))
+);
+create index if not exists investment_limits_account_idx on investment_limits (account_id, limit_kind, effective_from);
+
 create table if not exists order_requests (
     trade_date  date not null,
     request_no  integer not null check (request_no > 0),
@@ -501,7 +517,7 @@ begin
                              'app_users', 'user_rights', 'order_requests', 'order_request_lines',
                              'order_approvals', 'order_sends', 'erp_exports', 'erp_export_docs',
                              'erp_export_voids', 'close_checks', 'close_check_steps', 'company_erp_codes',
-                             'company_profiles'] loop
+                             'company_profiles', 'investment_limits'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1084,6 +1100,15 @@ comment on column company_profiles.fiscal_end_month is '결산월';
 comment on column company_profiles.effective_from is '적용 시작일';
 comment on column company_profiles.reason is '사유';
 comment on column company_profiles.created_at is '기록 시각';
+comment on table investment_limits is '투자 지침 한도 이력 (변경은 새 행으로 추가)';
+comment on column investment_limits.id is '행 번호';
+comment on column investment_limits.account_id is '계좌 ID';
+comment on column investment_limits.limit_kind is '한도 종류';
+comment on column investment_limits.limit_value is '한도 (비중은 %, 금액은 원, 비우면 한도 없음)';
+comment on column investment_limits.effective_from is '적용 시작일';
+comment on column investment_limits.reason is '사유';
+comment on column investment_limits.set_by is '정한 사람';
+comment on column investment_limits.created_at is '기록 시각';
 
 comment on column ledger_events.account_id is '계좌 ID';
 comment on column journal_entries.account_id is '계좌 ID';

@@ -451,6 +451,13 @@ PLAN_COLUMNS = ("symbol", "instrument_name", "asset_type", "order_price", "tick_
 SUMMARY_COLUMNS = ("total_amount", "allocated", "leftover", "costs", "required_cash", "available_cash", "ok", "verdict")
 
 
+def _weight_text(limit, trial: bool) -> str:
+    """주문안 머리의 종목당 한도: 조회조건의 시험값이면 그렇다고, 아니면 투자 지침의 값."""
+    if limit is None:
+        return "없음 (투자 지침)"
+    return f"{limit}% (시험값)" if trial else f"{limit}% (투자 지침)"
+
+
 def _basket_plan(c: TxContext, p) -> TxResult:
     """종목별 주문안과 요약 (R-97). 계산만 하고 DB에는 쓰지 않아요."""
     from decimal import Decimal
@@ -463,7 +470,9 @@ def _basket_plan(c: TxContext, p) -> TxResult:
         amount = p.get("amount") or 0
         return TxResult({"main": Dataset(PLAN_COLUMNS, ()), "summary": Dataset(SUMMARY_COLUMNS, (
             (amount, 0, amount, 0, 0, pf.available_cash, False, "왼쪽에서 종목을 추가해 주세요"),))},
-            {"basis": pf.price_basis or "가격 없음", "ok": False, "limit": f"{p.get('limit') or 30}%", "zero": "없음"})
+            {"basis": pf.price_basis or "가격 없음", "ok": False, "limit": _weight_text(
+                Decimal(str(p["limit"])) if p.get("limit") not in (None, "") else pf.guide.weight_pct,
+                p.get("limit") not in (None, "")), "zero": "없음"})
     side = (p.get("side") or "BUY").upper()
     if side not in BASKET_SIDES:
         raise TxError(f"매매구분은 BUY 또는 SELL이에요: {side}")
@@ -472,7 +481,7 @@ def _basket_plan(c: TxContext, p) -> TxResult:
         raise TxError(f"주문가 기준은 {', '.join(BASKET_BASES)} 가운데 하나예요")
     try:
         r = simulate(pf, targets, p.get("amount") or 0, Side(side), PriceBasis(basis), c.fees,
-                     Decimal(p["limit"]) if p.get("limit") is not None else Decimal(30))
+                     Decimal(str(p["limit"])) if p.get("limit") not in (None, "") else None)
     except BasketError as e:
         raise TxError(str(e)) from e
     lines = tuple((ln.symbol, ln.name, ln.asset_type, ln.order_price, f"호가 {ln.tick:,}원" if ln.tick else "",
@@ -485,7 +494,8 @@ def _basket_plan(c: TxContext, p) -> TxResult:
     summary = ((r.total_amount, r.allocated, r.leftover, r.commission + r.taxes, r.required_cash, r.available_cash,
                 r.ok, issue_text(r.issues) if r.issues else ("결재로 넘길 수 있어요" if r.ok else "검사에 걸린 종목이 있어요")),)
     return TxResult({"main": Dataset(PLAN_COLUMNS, lines), "summary": Dataset(SUMMARY_COLUMNS, summary)},
-                    {"basis": pf.price_basis or "가격 없음", "ok": r.ok, "limit": f"{r.weight_limit}%",
+                    {"basis": pf.price_basis or "가격 없음", "ok": r.ok,
+                     "limit": _weight_text(r.weight_limit, p.get("limit") not in (None, "")),
                      "zero": f"{len(zero)}종목, 배분 금액 {sum(ln.target_amount for ln in zero):,}원" if zero else "없음"})
 
 
@@ -560,6 +570,7 @@ CHECK_SHORT = {   # 칸에 들어가는 짧은 말. 긴 설명은 묶음 검증 
     "BAD_QTY": "수량", "BAD_TICK": "호가단위", "MAX_ORDER_VALUE": "1회 한도", "SHORT_SELL": "매도가능 초과",
     "INSUFFICIENT_CASH": "예수금 부족", "NO_PRICE": "가격 없음", "NOT_REGISTERED": "미등록 종목",
     "WEIGHT_LIMIT": "비중 한도", "GROUP_BLOCKED": "묶음 막힘",
+    "TOTAL_STOCK_LIMIT": "총 투자한도", "DAILY_BUY_LIMIT": "일일 매수 한도",
 }
 NOT_PICKED = "선택 안 함"
 DRAFT = "작성 중"
@@ -625,9 +636,9 @@ def _limit_text(right) -> str:
 
 
 def _limits_and_weight():
-    from ..precheck import DEFAULT_WEIGHT_LIMIT
+    """화면이 거는 한도: 코드에 따로 정한 값은 없고, 묶음 검증이 계좌의 투자 지침(R-107)을 읽어요."""
     from ..risk import RiskLimits
-    return RiskLimits(), DEFAULT_WEIGHT_LIMIT
+    return RiskLimits(), None
 
 
 def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]:
@@ -643,10 +654,23 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
     buys = [ln for ln in lines if ln.item.side is Side.BUY and ln.post_weight is not None]
     top = max(buys, key=lambda ln: ln.post_weight, default=None)
     weight_bad = "WEIGHT_LIMIT" in together
+    weight_limit = result.weight_limit
     rows.append(("종목별 비중", f"주문 후 최대 {state.instruments[top.item.symbol].name} {top.post_weight}%"
                  if top and top.item.symbol in state.instruments else "매수 없음",
-                 f"한도 종목당 {weight_limit}% (보유 + 미체결·앞 줄 매수)",
+                 (f"한도 종목당 {weight_limit}% (보유 + 미체결·앞 줄 매수)" if weight_limit is not None
+                  else "종목당 한도 없음 (투자 지침)"),
                  "초과" if weight_bad else ("통과" if top else "없음"), False if weight_bad else (True if top else None)))
+    any_buy = any(ln.item.side is Side.BUY for ln in lines)
+    for code, item, after, cap, how in (
+            ("TOTAL_STOCK_LIMIT", "총 투자한도", result.stock_after, result.guide.total_stock,
+             "보유 평가 + 미체결·앞 줄 매수"),
+            ("DAILY_BUY_LIMIT", "일일 매수 한도", result.buy_today_after, result.guide.daily_buy,
+             "오늘 체결 매수 + 미체결·앞 줄 매수")):
+        if cap is None:
+            continue
+        bad = code in together
+        rows.append((item, f"주문 후 {after:,}원", f"한도 {cap:,}원 ({how})",
+                     "초과" if bad else ("통과" if any_buy else "없음"), False if bad else (True if any_buy else None)))
     sells = [ln for ln in lines if ln.item.side is Side.SELL]
     sell_bad = "SHORT_SELL" in together
     rows.append(("매도가능수량", f"매도 {len(sells)}줄" if sells else "매도 없음", "보유 − 미체결 매도 − 앞 줄 매도",
@@ -654,10 +678,11 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
     biggest = max((ln.item.amount for ln in lines), default=0)
     max_bad = "MAX_ORDER_VALUE" in together
     rows.append(("1회 주문 금액", f"최대 {biggest:,}원",
-                 "한도 없음" if limits.max_order_value is None else f"건당 {limits.max_order_value:,}원",
+                 "한도 없음" if result.max_order_value is None else f"건당 {result.max_order_value:,}원",
                  "초과" if max_bad else "통과", not max_bad))
     form = [i for i in dict.fromkeys([*result.issues, *together])
-            if i not in ("INSUFFICIENT_CASH", "WEIGHT_LIMIT", "SHORT_SELL", "MAX_ORDER_VALUE", "GROUP_BLOCKED")]
+            if i not in ("INSUFFICIENT_CASH", "WEIGHT_LIMIT", "SHORT_SELL", "MAX_ORDER_VALUE", "GROUP_BLOCKED",
+                         "TOTAL_STOCK_LIMIT", "DAILY_BUY_LIMIT")]
     rows.append(("주문 형식·계좌", "호가단위, 수량, 가격, 영업일, 계좌 상태, 킬 스위치",
                  check_short(form) if form else "모두 맞아요", check_short(form), not form))
     if not picked_n:
@@ -1018,6 +1043,86 @@ def _user_rights(c: TxContext, p) -> TxResult:
                     {"admin_lock": _admin_lock(c, user)})
 
 
+# ---------- 투자 지침 (STP-5300, R-107) ----------
+NEAR_LIMIT = 80   # 사용률(%)이 이 이상이면 '한도 근접'
+
+LIMIT_COLUMNS = ("kind", "kind_name", "limit_text", "used_text", "room_text", "usage", "state", "effective_from",
+                 "reason", "set_by", "limit_value", "basis")
+
+
+def _limit_lock(c: TxContext) -> str:
+    """한도 변경 버튼: 결재 사용자가 있으면 이 계좌의 권한 관리 권한이 있어야 해요."""
+    from .. import approval
+    if not approval.has_users(c.conn):
+        return ""
+    user = approval.actor()
+    if "RIGHTS_ADMIN" not in approval.rights_of(c.conn, user, c.account_id, c.today):
+        return f"{user}에게 이 계좌의 권한 관리 권한이 없어요"
+    return ""
+
+
+def _limit_usage(state) -> dict:
+    """한도 종류마다 지금 쓰고 있는 양: (값, 설명). 주문 전 검증과 같은 계산이에요."""
+    from decimal import Decimal
+    total = state.total_assets
+    top, top_sym = None, None
+    for s in set(state.held_qty) | set(state.open_buy_value):
+        if total > 0:
+            w = (Decimal(state.held_value(s) + state.open_buy_value.get(s, 0)) * 100 / total).quantize(Decimal("0.01"))
+            if top is None or w > top:
+                top, top_sym = w, s
+    name = state.instruments[top_sym].name if top_sym in state.instruments else (top_sym or "")
+    return {"SYMBOL_WEIGHT": (top, f"가장 큰 종목 {name}" if top_sym else "보유 없음"),
+            "TOTAL_STOCK": (state.market_value + state.reserved_buy, "보유 평가 + 미체결 매수"),
+            "DAILY_BUY": (state.bought_today + state.reserved_buy, "오늘 체결 매수 + 미체결 매수"),
+            "ORDER_VALUE": (None, "주문 한 줄마다 봐요")}
+
+
+def _limit_status(c: TxContext, p) -> TxResult:
+    """STP-5300 왼쪽: 한도 종류마다 오늘 적용되는 한도와 지금 사용."""
+    from decimal import Decimal
+
+    from .. import approval, limits
+    state = approval.account_state(c.books, c.today)
+    usage = _limit_usage(state)
+    rows = []
+    for r in limits.rows_on(c.conn, c.account_id, c.today):
+        used, basis = usage[r.kind]
+        unit = limits.UNIT[r.kind]
+        fmt_v = (lambda v: f"{v}%") if unit == "%" else (lambda v: f"{int(v):,}원")
+        rate = (Decimal(used) * 100 / Decimal(r.value)).quantize(Decimal("0.01")) if (
+            r.value is not None and used is not None) else None
+        state_text = ("한도 없음" if r.value is None else "여유" if rate is None or rate < NEAR_LIMIT
+                      else "한도 근접" if rate <= 100 else "초과")
+        room = None if r.value is None or used is None else r.value - used
+        rows.append((r.kind, r.name, limits.fmt(r.kind, r.value), "" if used is None else fmt_v(used),
+                     "" if room is None else (fmt_v(room) if room >= 0 else f"−{fmt_v(-room)} 넘음"),
+                     rate, state_text, r.effective_from, r.reason or "기본값 (지침 없음)", r.set_by or "",
+                     "" if r.value is None else str(r.value), basis))
+    return TxResult({"main": Dataset(LIMIT_COLUMNS, tuple(rows))},
+                    {"limit_lock": _limit_lock(c), "account": c.account_id, "day": str(c.today)})
+
+
+def _limit_history(c: TxContext, p) -> TxResult:
+    """STP-5300 오른쪽: 고른 한도 종류의 변경 이력 (고치지 않고 쌓인 행). 지금 적용 중인 행과 예정인 행을 표시해요."""
+    from .. import limits
+    kind = p.get("kind") or ""
+    rows, seen = [], set()
+    hist = [h for h in limits.history(c.conn, c.account_id) if not kind or h[0] == kind]
+    for k, v, since, reason, by, at in hist:   # 종류마다 시작일이 늦은 행부터
+        if since > c.today:
+            state = "예정"
+        elif k not in seen:
+            state = "적용 중"
+            seen.add(k)
+        else:
+            state = "지난 행"
+        rows.append((k, limits.KINDS[k], limits.fmt(k, v), since, state, reason, by, at))
+    return TxResult({"main": Dataset(("kind", "kind_name", "limit_text", "effective_from", "state", "reason",
+                                      "set_by", "created_at"), tuple(rows))},
+                    {"limit_lock": _limit_lock(c)})
+
+
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),
     Tx("STP1100R02", "예수금·주문가능금액", {}, _cash),
@@ -1079,6 +1184,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),
+    Tx("STP5300R01", "투자 지침 현황", {}, _limit_status),
+    Tx("STP5300R02", "한도 변경 이력", {"kind": "text"}, _limit_history),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines),

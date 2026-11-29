@@ -265,6 +265,12 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 |---|---|---|
 | close_checks_last_v | account_id, check_date, check_id, day_state, done, steps, command, checked_by, checked_at | 계좌·영업일마다 마지막 점검 |
 
+## 투자 지침 한도 (v1.50, ERD v2.16, 초안)
+
+| 테이블 | 주요 컬럼 | 비고 |
+|---|---|---|
+| investment_limits | id, account_id, limit_kind, limit_value, effective_from, reason, set_by, created_at | 계좌의 한도 이력(R-107). 종류 SYMBOL_WEIGHT(%, 0.01 단위, 100 이하) / TOTAL_STOCK / DAILY_BUY / ORDER_VALUE(원, 정수). 값이 비면 그날부터 한도 없음. 수정·삭제 금지. 종류마다 그날 적용되는 행은 적용 시작일이 가장 늦은 행(같으면 나중 행) |
+
 ## 원장 무결성 점검 (v1.11)
 
 `python -m ministp verify`는 저장된 원장이 이벤트를 처음부터 다시 계산한 결과와 같은지 읽기 전용으로 확인한다. 쓰기 잠금을 잡지 않으므로 `run`이 떠 있어도 실행할 수 있다. 하나라도 어긋나면 종료 코드 1을 돌려준다.

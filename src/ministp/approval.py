@@ -26,7 +26,7 @@ from psycopg.types.json import Jsonb
 from . import audit
 from .ledger import Side
 from .ops import Books, OpsError
-from .precheck import DEFAULT_WEIGHT_LIMIT, AccountState, Proposed, SetCheck, check_set, issue_text
+from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
 from .risk import RiskLimits
 
 RIGHTS = {"ORDER_WRITE": "주문 작성", "ORDER_APPROVE": "주문 승인", "RIGHTS_ADMIN": "권한 관리"}
@@ -334,7 +334,7 @@ def _next_no(conn, trade_date: dt.date) -> int:
 
 def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line], *, basket: bool = False,
            self_approve: bool = False, limits: RiskLimits = RiskLimits(),
-           weight_limit: Decimal = DEFAULT_WEIGHT_LIMIT, now: dt.datetime | None = None,
+           weight_limit: Decimal | None = None, now: dt.datetime | None = None,
            prices: dict[str, int] | None = None) -> tuple[list[Key], SetCheck]:
     """결재 요청. 묶음 검증(R-98)을 통과해야 요청으로 남아요. `basket`이면 모든 줄이 요청 한 건(바스켓),
     아니면 줄마다 단건 요청 한 건이에요. `self_approve`면 같은 자리에서 셀프 승인까지 해요(권한이 있을 때만)."""
@@ -406,7 +406,7 @@ def _approval_row(conn, r: Request, action: str, user: str | None, reason=None, 
 
 
 def approve(books: Books, today: dt.date, keys, *, limits: RiskLimits = RiskLimits(),
-            weight_limit: Decimal = DEFAULT_WEIGHT_LIMIT, now: dt.datetime | None = None,
+            weight_limit: Decimal | None = None, now: dt.datetime | None = None,
             prices: dict[str, int] | None = None) -> SetCheck:
     """고른 요청을 승인해요. 권한(한도, 셀프 승인)과 묶음 검증(고른 요청 + 승인 후 미전송 줄)을 통과해야 해요."""
     conn, user = books.conn, actor()
@@ -498,7 +498,7 @@ class Sent:
 
 
 def send_approved(books: Books, session, day: dt.date, *, keys=None, limits: RiskLimits = RiskLimits(),
-                  weight_limit: Decimal = DEFAULT_WEIGHT_LIMIT, now: dt.datetime | None = None) -> list[Sent]:
+                  weight_limit: Decimal | None = None, now: dt.datetime | None = None) -> list[Sent]:
     """오늘 승인된 요청의 보내지 않은 줄을 보내요. 보내기 직전에 묶음 검증을 다시 하고(막힌 바스켓은 통째로
     전송 실패), 통과한 줄은 주문 경로(`session.submit`, R-36~38)로 한 줄씩 보내요.
 

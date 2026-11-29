@@ -69,6 +69,7 @@ ACTIONS = {
     "COMPANY_ADD": "법인 등록",
     "COMPANY_ERP_CODE": "ERP 회사코드 지정",
     "COMPANY_PROFILE": "법인 정보 변경",
+    "LIMIT_SET": "투자 지침 변경",
 }
 MESSAGE_MAX = 500
 

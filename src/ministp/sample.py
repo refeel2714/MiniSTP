@@ -215,6 +215,21 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
         approval.approve(books, day, approved)
     with audit.acting_as("SYSTEM", "choi.cfo"):
         approval.reject(conn, DEFAULT_ACCOUNT, day, rejected, "샘플: 한 번에 사지 말고 나눠서")
+    _sample_limits(conn, calendar, fees, day)
+
+
+def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
+    """투자 지침 (R-107): 한 달 전부터의 지침과 오늘 바꾼 총 투자한도. 샘플 요청은 이미 만들어 둔 뒤라 그대로예요."""
+    from . import approval, limits
+    state = approval.account_state(_books(conn, calendar, fees), day)
+    since = day - dt.timedelta(days=28)
+    room = -(-(state.total_assets * 12 // 10) // 10_000_000) * 10_000_000   # 총자산의 120%를 천만 원 단위로 올림
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        for kind, value, why in (("SYMBOL_WEIGHT", 30, "투자 지침 제정: 종목당 30%"),
+                                 ("TOTAL_STOCK", room - 10_000_000, "투자 지침 제정"),
+                                 ("DAILY_BUY", 50_000_000, "투자 지침 제정: 하루 매수 5천만 원")):
+            limits.set_limit(conn, DEFAULT_ACCOUNT, kind, value, since, why, day)
+        limits.set_limit(conn, DEFAULT_ACCOUNT, "TOTAL_STOCK", room, day, "샘플: 자금 대체 반영해 한도 상향", day)
 
 
 # 시장 종목 마스터 (ERD v2.7): the three instruments the books use and a few made-up codes around them,
