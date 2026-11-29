@@ -91,6 +91,10 @@ def test_recon_history_shows_judgement_next_to_the_break(conn, broker):
     assert all(r["resolved_cause"] == "FEE_DIFF" and r["resolved_note"] == "모의계좌 수수료" for r in breaks)
     assert [r["item"] for r in recon_history(conn, only_breaks=True).records()] == [r["item"] for r in breaks]
     assert len(recon_history(conn, kind="INTRADAY_RECON")) == 0
+    # 판단을 다시 하면 가장 나중 판단이 보여요
+    later = resolve_break(conn, breaks[0]["id"], Cause.TIMING, "다시 봄")
+    again = {r["id"]: r for r in recon_history(conn, DAY, DAY).records()}[breaks[0]["id"]]
+    assert (again["resolved_by"], again["resolved_note"]) == (later, "다시 봄")
 
 
 def test_recon_history_puts_the_breaks_of_a_day_first_and_names_the_symbol(conn, broker):

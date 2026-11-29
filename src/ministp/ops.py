@@ -294,16 +294,22 @@ class ReconDay:
         return self.open_breaks == 0
 
 
+# Breaks somebody has judged: a later row supersedes them (R-73). As a join and not a correlated
+# NOT EXISTS, whose cost estimate (rows x rows) made PostgreSQL JIT-compile the query: 0.25 s of
+# compiling for 0.05 s of work once a year of recon rows had piled up.
+JUDGED_JOIN = ("left join (select distinct supersedes_id from recon_results where supersedes_id is not null) j"
+               " on j.supersedes_id = r.id")
+
+
 def recon_days(conn: psycopg.Connection, kind: str = "DAILY_RECON", date_from: dt.date | None = None,
                date_to: dt.date | None = None) -> dict[dt.date, ReconDay]:
     """Each date's latest run of `kind`, summed up. The gate count and the 대사 달력 both read this,
     so a day the calendar draws as clean is a day the gate counts."""
     rows = conn.execute(
         "select r.date, r.run_id, count(*), count(*) filter (where r.status <> 'MATCH'),"
-        " count(*) filter (where r.status <> 'MATCH' and not exists"
-        " (select 1 from recon_results x where x.supersedes_id = r.id))"
+        " count(*) filter (where r.status <> 'MATCH' and j.supersedes_id is null)"
         " from recon_results r join broker_snapshots b on b.snapshot_id = r.run_id"
-        " where b.kind = %(kind)s and r.supersedes_id is null"
+        f" {JUDGED_JOIN} where b.kind = %(kind)s and r.supersedes_id is null"
         " and (%(f)s::date is null or r.date >= %(f)s) and (%(t)s::date is null or r.date <= %(t)s)"
         " group by r.date, r.run_id order by r.date, r.run_id",
         {"kind": kind, "f": date_from, "t": date_to}).fetchall()
