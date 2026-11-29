@@ -34,7 +34,7 @@ from .calendar import CalendarNotLoadedError
 from .cli import ask_missing, krx_calendar
 from .fees import FeeSchedule
 from .instruments import AssetType, Instrument, Market
-from .ledger import Side
+from .ledger import INITIAL_NAV, Side
 from .oms import OrderStatus
 from .accounts import STATUSES, add_account, add_customer, list_accounts, set_status
 from .ops import (GATE_DAYS, IntradayRunner, OpsError, acquire_writer, add_instrument, cancel_order, clean_streak, daily_close, load_books, open_books,
@@ -46,6 +46,11 @@ from .store import migrate as mg
 
 DB_NAME = "ministp"
 MARKET_OPEN, MARKET_CLOSE, DAILY_FROM = dt.time(9, 0), dt.time(15, 20), dt.time(15, 40)
+
+
+def since_start(nav) -> float:
+    """설정 이후 수익률(%): the NAV against 1,000.00. The screens and the commands show this, not 기준가·좌수."""
+    return float(nav.nav_per_1000 / INITIAL_NAV - 1) * 100
 
 
 def database_url(environ) -> str:
@@ -321,7 +326,7 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
                 navs = led.nav_history()
                 if navs:
                     row = navs[-1]
-                    print(f"최근 NAV {row.date}: 순자산 {row.net_assets:,}, 기준가 {row.nav_per_1000}")
+                    print(f"최근 순자산 {row.date}: {row.net_assets:,} (설정 이후 수익률 {since_start(row):+.2f}%)")
                 last = navs[-1].date if navs else today
                 print(f"무오류 연속 영업일: {clean_streak(conn, calendar, last, args.account)} / {GATE_DAYS}")
                 return 0
@@ -402,7 +407,7 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
                 report = daily_close(books, broker, day)
                 print(f"[{day}] 결제 {len(report.settled)}건, 신규 체결 {len(report.booked)}건")
                 if report.nav:
-                    print(f"NAV: 순자산 {report.nav.net_assets:,}, 기준가 {report.nav.nav_per_1000}")
+                    print(f"순자산 {report.nav.net_assets:,} (설정 이후 수익률 {since_start(report.nav):+.2f}%)")
                 for n in report.notes:
                     print(n)
                 print("대사 결과:")
