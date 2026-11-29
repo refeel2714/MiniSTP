@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from ministp.basket import (BasketError, Portfolio, PriceBasis, Target, current_weights, default_targets,
-                            read_targets, simulate, write_csv)
+                            read_targets, simulate, starting_targets, write_csv)
 from ministp.fees import FeeSchedule
 from ministp.instruments import AssetType, Instrument, Market
 from ministp.ledger import Side
@@ -29,6 +29,23 @@ def test_current_weights_sum_to_exactly_100():
     assert w == {"069500": D("59.56"), "360750": D("23.96"), "005930": D("16.48")}
     assert sum(w.values()) == D("100.00")
     assert [t.symbol for t in default_targets(PF)] == ["069500", "360750", "005930"]
+
+
+def test_starting_targets_all_top20_or_empty():
+    assert starting_targets(PF, "보유 전체") == default_targets(PF)
+    assert starting_targets(PF, "비중 상위 20종목") == default_targets(PF)   # 20종목 이하면 보유 전체와 같아요
+    assert starting_targets(PF, "빈 바스켓") == []
+    with pytest.raises(BasketError, match="처음 구성"):
+        starting_targets(PF, "전부")
+    syms = [f"{i:06d}" for i in range(1, 26)]   # 25종목, 1번이 가장 크게
+    many = Portfolio(instruments={s: Instrument(s, s, Market.KOSPI, AssetType.STOCK) for s in syms},
+                     prices={s: 10_000 for s in syms}, held_qty={s: 100 + 10 * (25 - i) for i, s in enumerate(syms)},
+                     sellable_qty={}, available_cash=0, projected_cash=0)
+    top = starting_targets(many, "비중 상위 20종목")
+    assert [t.symbol for t in top] == syms[:20]
+    assert sum(t.weight for t in top) == D("100.00")
+    now = current_weights(many)
+    assert all(t.weight > now[t.symbol] for t in top)   # 빠진 다섯 종목 몫을 20종목이 나눠 가져요
 
 
 def test_picture_example_buy():
