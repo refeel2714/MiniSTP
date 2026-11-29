@@ -156,7 +156,8 @@ def trial_balance(conn: psycopg.Connection, day: dt.date,
         now = prev + dr - cr
         d_now, d_prev = (now, prev) if side == "D" else (None, None)
         c_prev, c_now = (-prev, -now) if side == "C" else (None, None)
-        return (d_now, dr or None, d_prev, code, name, c_prev, cr or None, c_now, level)
+        opens = "STP-3301" if code in ("1100", "1110") else None   # 종목별 보조원장으로 나눠 보는 계정
+        return (d_now, dr or None, d_prev, code, name, c_prev, cr or None, c_now, level, opens, day if opens else None)
 
     out, totals = [], {"D": [0, 0, 0, 0], "C": [0, 0, 0, 0]}
     for cls, cls_name in ACCOUNT_CLASSES.items():
@@ -171,9 +172,10 @@ def trial_balance(conn: psycopg.Connection, day: dt.date,
         for i, v in enumerate((prev + dr - cr, dr, prev, cr)):
             t[i] += v
     d, c = totals["D"], totals["C"]
-    out.append((d[0], (d[1] + c[1]) or None, d[2], "", "총합계", -c[2], (d[3] + c[3]) or None, -c[0], "total"))
+    out.append((d[0], (d[1] + c[1]) or None, d[2], "", "총합계", -c[2], (d[3] + c[3]) or None, -c[0], "total", None, None))
     debit_total, credit_total = d[0], -c[0]
-    return (Dataset(("d_now", "d_change", "d_prev", "code", "name", "c_prev", "c_change", "c_now", "level"),
+    return (Dataset(("d_now", "d_change", "d_prev", "code", "name", "c_prev", "c_change", "c_now", "level", "opens",
+                     "day"),
                     tuple(out)),
             {"day": day.isoformat(), "balanced": "예" if debit_total == credit_total else "아니요"})
 
@@ -1100,3 +1102,66 @@ TRANSACTIONS = {
     "STP4300R04": holiday_calendar,
     "STP4300R05": risk_rules,
 }
+
+
+# ---------- STP-3301 종목별 보조원장 ----------
+
+def _event_day(ev) -> dt.date:
+    return getattr(ev, "trade_date", None) or ev.date
+
+
+def fvpl_subledger(ledger: Ledger, conn: psycopg.Connection, day: dt.date) -> tuple[Dataset, dict]:
+    """1100 FVPL 주식과 1110 평가조정의 기준일 잔액을 종목으로 나눠요. 종목 합계는 시산표(STP-3300) 잔액과 같아야 해요.
+
+    1100의 종목 몫은 기준일까지의 이벤트로 다시 만든 보유의 장부금액이에요. 1110은 마지막 평가 전표 한 장의 금액이라
+    (앞 평가는 역분개로 지워요), 그 평가 때의 보유 수량 × 그날 종가 - 장부금액을 종목마다 다시 계산해요. 평가 뒤에
+    사거나 판 종목은 두 값의 기준 시점이 달라서 "평가 뒤 매매"로 표시해요."""
+    from .ledger import RevaluationEvent
+    events = [ev for ev in ledger.events if _event_day(ev) <= day]
+
+    def replay(evs):
+        return Ledger.replay(evs, ledger.calendar, ledger.fees, ledger.instruments, ledger.settlement_cycle).positions()
+
+    last = max((n for n, ev in enumerate(events) if isinstance(ev, RevaluationEvent)), default=None)
+    at_val: dict[str, tuple[int, int, int]] = {}
+    val_date = None
+    if last is not None:
+        val_date, closes = events[last].date, dict(events[last].closes)
+        at_val = {s: (p.qty, closes[s], p.qty * closes[s] - p.book_cost)
+                  for s, p in replay(events[:last + 1]).items()}
+    now = replay(events)
+    names = {s: (n, a) for s, n, a in conn.execute("select symbol, name, asset_type from instruments")}
+    rows = []
+    for s in set(now) | set(at_val):
+        p = now.get(s)
+        qty, cost = (p.qty, p.book_cost) if p else (0, 0)
+        val_qty, close, adj = at_val.get(s, (0, None, 0))
+        name, asset = names.get(s, (s, None))
+        rows.append((s, name, asset, qty, cost, val_qty, close, adj, cost + adj,
+                     f"{adj / cost * 100:+.2f}%" if cost else None, "평가 뒤 매매" if qty != val_qty else ""))
+    rows.sort(key=lambda r: (-r[8], r[0]))
+    gl = dict(conn.execute("""
+        select l.account_code, sum(l.debit - l.credit) from journal_lines l
+          join journal_entries e on e.entry_id = l.entry_id
+         where e.date <= %s and l.account_code in ('1100', '1110') group by l.account_code""", (day,)).fetchall())
+    sub = {"1100": sum(r[4] for r in rows), "1110": sum(r[7] for r in rows)}
+
+    def tie(code):
+        g = gl.get(code, 0)
+        return f"일치 {g:,}" if g == sub[code] else f"차이 {g - sub[code]:,} (시산표 {g:,})"
+    return (Dataset(("symbol", "instrument_name", "asset_type", "qty", "book_cost", "val_qty", "close", "valuation",
+                     "carrying", "val_rate", "note"), tuple(rows)),
+            {"day": day.isoformat(), "tie_1100": tie("1100"), "tie_1110": tie("1110"),
+             "val_date": val_date.isoformat() if val_date else "평가 전",
+             "ok": "예" if all(gl.get(c, 0) == sub[c] for c in sub) else "아니요"})
+
+
+def symbol_cost_moves(conn: psycopg.Connection, symbol: str, day: dt.date) -> Dataset:
+    """한 종목의 1100 변동: 매매일마다 수량과 장부금액이 얼마나 늘고 줄었는지와 쌓인 잔고, 최근 것부터."""
+    return _q(conn, """
+        select x.trade_date, x.event_seq as seq, e.event_type, x.qty_delta, x.cost_delta,
+               sum(x.qty_delta) over w as qty_after, sum(x.cost_delta) over w as cost_after, x.realized_pnl
+          from position_ledger x join ledger_events e on e.seq = x.event_seq
+         where x.symbol = %(s)s and x.trade_date <= %(d)s
+        window w as (order by x.event_seq, x.id)
+         order by x.event_seq desc, x.id desc""", {"s": symbol, "d": day})
