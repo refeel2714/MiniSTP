@@ -31,3 +31,6 @@ data/master/
 # ERP 전표 내보내기: 회사 계정 매핑과 내보낸 파일 (python -m ministp erp export)
 erp-mapping.yaml
 erp-export/
+
+# 운영 적용 리허설 (python -m ministp db-rehearse): 운영 DB 덤프와 보고서, 실제 데이터가 들어 있어요
+rehearsal/
