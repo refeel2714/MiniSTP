@@ -1111,7 +1111,8 @@ def _event_day(ev) -> dt.date:
     return getattr(ev, "trade_date", None) or ev.date
 
 
-def fvpl_subledger(ledger: Ledger, conn: psycopg.Connection, day: dt.date) -> tuple[Dataset, dict]:
+def fvpl_subledger(ledger: Ledger, conn: psycopg.Connection, day: dt.date,
+                   account_id: str = DEFAULT_ACCOUNT) -> tuple[Dataset, dict]:
     """1100 FVPL 주식과 1110 평가조정의 기준일 잔액을 종목으로 나눠요. 종목 합계는 시산표(STP-3300) 잔액과 같아야 해요.
 
     1100의 종목 몫은 기준일까지의 이벤트로 다시 만든 보유의 장부금액이에요. 1110은 마지막 평가 전표 한 장의 금액이라
@@ -1144,7 +1145,8 @@ def fvpl_subledger(ledger: Ledger, conn: psycopg.Connection, day: dt.date) -> tu
     gl = dict(conn.execute("""
         select l.account_code, sum(l.debit - l.credit) from journal_lines l
           join journal_entries e on e.entry_id = l.entry_id
-         where e.date <= %s and l.account_code in ('1100', '1110') group by l.account_code""", (day,)).fetchall())
+         where e.date <= %s and e.account_id = %s and l.account_code in ('1100', '1110')
+         group by l.account_code""", (day, account_id)).fetchall())
     sub = {"1100": sum(r[4] for r in rows), "1110": sum(r[7] for r in rows)}
 
     def tie(code):
@@ -1157,12 +1159,13 @@ def fvpl_subledger(ledger: Ledger, conn: psycopg.Connection, day: dt.date) -> tu
              "ok": "예" if all(gl.get(c, 0) == sub[c] for c in sub) else "아니요"})
 
 
-def symbol_cost_moves(conn: psycopg.Connection, symbol: str, day: dt.date) -> Dataset:
+def symbol_cost_moves(conn: psycopg.Connection, symbol: str, day: dt.date,
+                      account_id: str = DEFAULT_ACCOUNT) -> Dataset:
     """한 종목의 1100 변동: 매매일마다 수량과 장부금액이 얼마나 늘고 줄었는지와 쌓인 잔고, 최근 것부터."""
     return _q(conn, """
         select x.trade_date, x.event_seq as seq, e.event_type, x.qty_delta, x.cost_delta,
                sum(x.qty_delta) over w as qty_after, sum(x.cost_delta) over w as cost_after, x.realized_pnl
           from position_ledger x join ledger_events e on e.seq = x.event_seq
-         where x.symbol = %(s)s and x.trade_date <= %(d)s
+         where x.symbol = %(s)s and x.trade_date <= %(d)s and x.account_id = %(a)s
         window w as (order by x.event_seq, x.id)
-         order by x.event_seq desc, x.id desc""", {"s": symbol, "d": day})
+         order by x.event_seq desc, x.id desc""", {"s": symbol, "d": day, "a": account_id})
