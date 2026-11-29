@@ -590,7 +590,7 @@ class IntradayRunner:
             self.out(f"  {sym}: {pos.qty}주, 매입금액 {pos.book_cost:,}, {m.label} {m.price:,}, "
                      f"평가금액 {v:,}, 평가손익 {v - pos.book_cost:+,}")
         if led.positions():
-            self.out(f"  평가금액 합계 {value:,}, 평가손익 합계 {pnl:+,} (IBOR, 기준가에는 쓰지 않아요)")
+            self.out(f"  평가금액 합계 {value:,}, 평가손익 합계 {pnl:+,} (IBOR, 장부 순자산에는 쓰지 않아요)")
         open_orders = self.session._open_orders()
         for o in open_orders:
             self.out(f"  미체결 {o.order_id} {o.side} {o.symbol} {o.filled_qty}/{o.qty}"

@@ -116,7 +116,7 @@ SEED: tuple[CodeGroup, ...] = (
                   ("ExecutionEvent", "체결", "매수·매도 체결"),
                   ("SettlementEvent", "결제", "체결 대금이 예수금에 반영되는 날"),
                   ("RevaluationEvent", "평가", "종가로 다시 평가"),
-                  ("NavEvent", "기준가", "하루의 기준가 산출"))),
+                  ("NavEvent", "순자산", "하루의 순자산 산출"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
         ("DEPOSIT", "입금", ""),
         ("OPENING", "시작 보유", ""),

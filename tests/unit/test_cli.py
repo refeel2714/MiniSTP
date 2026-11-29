@@ -43,3 +43,14 @@ def test_wrong_db_password_prints_hint(capsys):
     env = {"MINISTP_DATABASE_URL": "postgresql://postgres:x@localhost/ministp"}
     assert cli.run(["db-init"], environ=env, connect=connect) == 1
     assert "비밀번호가 맞지 않아요" in capsys.readouterr().out
+
+
+def test_the_commands_show_the_return_since_the_start_not_the_nav_per_unit():
+    """기준가·좌수 stay inside the return calculation: `status`·`daily` print 순자산 and 설정 이후 수익률."""
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from ministp.__main__ import since_start
+    assert f"{since_start(SimpleNamespace(nav_per_1000=Decimal('999.92'))):+.2f}%" == "-0.01%"
+    assert f"{since_start(SimpleNamespace(nav_per_1000=Decimal('1014.63'))):+.2f}%" == "+1.46%"
+    assert since_start(SimpleNamespace(nav_per_1000=Decimal("1000.00"))) == 0
