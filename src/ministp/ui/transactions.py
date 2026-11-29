@@ -886,6 +886,26 @@ def _request_lines(c: TxContext, p) -> TxResult:
     return TxResult({"main": Dataset(cols, tuple(rows))})
 
 
+def _request_wide(c: TxContext, p) -> TxResult:
+    """STP-5101 요청의 줄 (넓게): 5100과 같은 줄에 요청 안 금액 비중, 위에 요청 요약 한 줄."""
+    from .. import approval
+    base = _request_lines(c, p).datasets["main"]
+    amt = base.columns.index("amount")
+    total = sum(r[amt] or 0 for r in base.rows)
+    lines = Dataset((*base.columns, "share"),
+                    tuple((*r, round((r[amt] or 0) / total, 4) if total else None) for r in base.rows))
+    head = ()
+    if p.get("request_key"):
+        k = approval.parse_key(p["request_key"], c.today)
+        for r in approval.requests(c.conn, account_id=c.account_id, keys=[k]):
+            sent = sum(1 for ln in r.lines if ln.send_outcome == "SENT")
+            head = ((f"{r.trade_date:%Y%m%d}-{r.request_no}", approval.ORDER_TYPES.get(r.order_type, r.order_type),
+                     r.status, len(r.lines), total, f"{sent} / {len(r.lines)}",
+                     f"{r.created_by} → {r.approved_by or '승인 전'}"),)
+    return TxResult({"main": lines, "head": Dataset(("request_key", "order_type", "status", "line_count", "total",
+                                                     "sent", "people"), head)})
+
+
 def _approval_set(c: TxContext, p) -> TxResult:
     """STP-5100 선택 묶음 검증: 체크한 결재 대기 요청 + 이미 승인했지만 아직 안 나간 요청. 내 승인 한도도."""
     from .. import approval
@@ -1032,6 +1052,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
        _approval_set),
     Tx("STP5100R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5100R04", "요청의 줄", {"request_key": "text"}, _request_lines),
+    Tx("STP5101R01", "요청의 줄 (넓게)", {"request_key": "text"}, _request_wide),
+    Tx("STP5101R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5200R01", "사용자", {}, _app_users),
     Tx("STP5200R02", "권한 이력", {"user_id": "text"}, _user_rights),
 ]}
