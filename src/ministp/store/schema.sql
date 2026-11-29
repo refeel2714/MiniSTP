@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.14  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.15  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -48,6 +48,19 @@ create table if not exists company_erp_codes (
     created_at       timestamptz not null default now()
 );
 create index if not exists company_erp_codes_company_idx on company_erp_codes (company_id, effective_from);
+
+-- v2.15: 법인 정보(법인명·사업자등록번호·결산월). 법인 테이블은 별칭만 두고 추가 전용이라, 바뀌는 정보는 여기에 새 행으로 쌓는다.
+create table if not exists company_profiles (
+    id               bigserial primary key,
+    company_id       text not null references companies (company_id),
+    legal_name       text not null check (length(btrim(legal_name)) between 1 and 100),
+    biz_reg_no       text check (biz_reg_no ~ '^[0-9]{10}$'),
+    fiscal_end_month smallint not null default 12 check (fiscal_end_month between 1 and 12),
+    effective_from   date not null,
+    reason           text,
+    created_at       timestamptz not null default now()
+);
+create index if not exists company_profiles_company_idx on company_profiles (company_id, effective_from);
 
 -- 원장은 하나, 순번도 하나. 모든 이벤트와 그 파생 행은 계좌 하나에 속한다 (account_id).
 create table if not exists ledger_events (
@@ -487,7 +500,8 @@ begin
                              'audit_log', 'corporate_actions', 'master_loads', 'instrument_master',
                              'app_users', 'user_rights', 'order_requests', 'order_request_lines',
                              'order_approvals', 'order_sends', 'erp_exports', 'erp_export_docs',
-                             'erp_export_voids', 'close_checks', 'close_check_steps', 'company_erp_codes'] loop
+                             'erp_export_voids', 'close_checks', 'close_check_steps', 'company_erp_codes',
+                             'company_profiles'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1060,6 +1074,16 @@ comment on column company_erp_codes.erp_company_code is 'ERP 회사코드';
 comment on column company_erp_codes.effective_from is '적용 시작일';
 comment on column company_erp_codes.reason is '사유';
 comment on column company_erp_codes.created_at is '기록 시각';
+
+comment on table company_profiles is '법인 정보 이력 (변경은 새 행으로 추가)';
+comment on column company_profiles.id is '행 번호';
+comment on column company_profiles.company_id is '법인 ID';
+comment on column company_profiles.legal_name is '법인명';
+comment on column company_profiles.biz_reg_no is '사업자등록번호 (숫자 10자리, 없으면 비움)';
+comment on column company_profiles.fiscal_end_month is '결산월';
+comment on column company_profiles.effective_from is '적용 시작일';
+comment on column company_profiles.reason is '사유';
+comment on column company_profiles.created_at is '기록 시각';
 
 comment on column ledger_events.account_id is '계좌 ID';
 comment on column journal_entries.account_id is '계좌 ID';

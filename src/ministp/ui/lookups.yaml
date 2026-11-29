@@ -31,6 +31,7 @@ company:
   shows: alias
   columns:
     - {name: company_id, source: companies.company_id, format: code}
+    - {name: legal_name, source: company_profiles.legal_name}
     - {name: alias, source: companies.alias}
     - {name: erp_company_code, source: company_erp_codes.erp_company_code, format: code}
     - {name: accounts, label: 계좌 수, format: number}

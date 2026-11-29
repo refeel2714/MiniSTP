@@ -86,6 +86,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 | 테이블 | 주요 컬럼 | 비고 |
 |---|---|---|
 | companies (v2.14, 예전 customers) | company_id(`C0001` 형식, C는 Company), alias | 법인 1 : 계좌 N. 장부를 가진 회사(계열사마다 하나) |
+| company_profiles (v2.15) | company_id, legal_name, biz_reg_no, fiscal_end_month, effective_from, reason | 법인 정보(법인명, 사업자등록번호 숫자 10자리, 결산월). 법인 행은 별칭만 두고 고치지 않으므로, 바뀌는 정보는 여기에 새 행으로 쌓는다. 행마다 그날의 전체 정보를 담고(넣지 않은 값은 앞 행 그대로), 화면과 명령은 그날 적용되는 법인명을, 없으면 별칭을 쓴다 |
 | company_erp_codes (v2.14) | company_id, erp_company_code, effective_from, reason | 법인의 ERP 회사코드. 바꿀 때는 새 행을 더하고, 날짜마다 그날 적용되는 코드를 쓴다. 두 법인이 같은 날 같은 코드를 쓰지 않는다 |
 | trading_accounts | account_id(`A0001` 형식), company_id, alias, broker(KIS), env(PAPER/LIVE), account_type(GENERAL), credential_ref, opened_on | 계좌번호와 인증키는 두지 않는다. `credential_ref`는 PC 환경변수 묶음의 이름표일 뿐이고, 같은 증권사·환경에서 한 계좌만 쓸 수 있다 |
 | account_status_history | account_id, status(OPEN/SUSPENDED/CLOSED), effective_from, reason | 상태는 행을 고치지 않고 이력을 쌓는다. 현재 상태는 `account_status_v` |
@@ -101,7 +102,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 
 ### 계좌 운영 (v1.13)
 
-1. 법인과 계좌는 명령으로 등록한다(`company add`, `account add`). 법인의 ERP 회사코드는 `company add --erp-code` 또는 `company erp-code`로 정한다(v2.14). 계좌를 등록하면 `OPEN` 상태 행이 함께 생긴다. Phase 4 전에는 모의투자(PAPER) 계좌만 등록한다.
+1. 법인과 계좌는 명령으로 등록한다(`company add`, `account add`). 법인의 ERP 회사코드는 `company add --erp-code` 또는 `company erp-code`로 정한다(v2.14). 법인 정보는 `company add --name` 또는 `company profile`로 정한다(v2.15). 계좌를 등록하면 `OPEN` 상태 행이 함께 생긴다. Phase 4 전에는 모의투자(PAPER) 계좌만 등록한다.
 2. 계좌의 인증정보는 `credential_ref`를 머리말로 하는 환경변수에서만 읽는다. `KIS_2`이면 `MINISTP_KIS_2_APP_KEY`, `MINISTP_KIS_2_APP_SECRET`, `MINISTP_KIS_2_ACCOUNT`, `MINISTP_KIS_2_HTS_ID`. 값이 없으면 실행할 때 물어보고 저장하지 않는다. 다른 계좌의 값으로 대신하지 않는다.
 3. `credential_ref`는 계좌마다 달라야 한다(DB 유일 제약). 두 계좌의 환경변수가 같은 증권사 계좌번호를 가리키면 명령을 시작하지 않는다. 접근 토큰 캐시 파일도 계좌마다 따로 둔다(토큰은 앱키 하나에 속한다).
 4. `open`, `run`, `order`, `daily`, `status`는 고른 계좌의 원장만 읽고 쓴다. 마감, 대사, 무오류 연속 영업일(R-74)도 계좌별이다.

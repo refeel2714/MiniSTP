@@ -11,7 +11,7 @@
 | **1 주문·잔고**<br>주문에서 체결까지, 그리고 지금 들고 있는 것 (IBOR) | 11 잔고 | [STP-1100](STP-1100.md) 실시간 잔고 |
 |  | 13 주문 준비 | [STP-1300](STP-1300.md) 주문가능 조회, [STP-1310](STP-1310.md) 바스켓 주문 시뮬레이션 |
 |  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1200](STP-1200.md) 주문·체결 블로터 |
-|  | 14 법인별 보유 | [STP-1400](STP-1400.md) 법인별 보유 |
+|  | 14 법인별 보유 | [STP-1400](STP-1400.md) 법인별 보유 (딸린 화면 [STP-1401](STP-1401.md) 법인 정보 이력) |
 | **2 대사·평가**<br>증권사와 맞는지, 하루의 값이 얼마인지 | 21 대사 | [STP-2100](STP-2100.md) 일일 대사 결과, [STP-2110](STP-2110.md) 원장 내부 대사 |
 |  | 22 순자산 | [STP-2200](STP-2200.md) 순자산·무오류 현황, [STP-2210](STP-2210.md) 순자산 이력 |
 |  | 23 시세 | [STP-2300](STP-2300.md) 시세 추이 |
@@ -38,7 +38,8 @@
 | [STP-1210](STP-1210.md) | 주식 주문 | 3 | `STP1210R01`, `STP1210R02`, `STP1210R03`, `STP1210U01`, `STP1210U02` |
 | [STP-1300](STP-1300.md) | 주문가능 조회 | 2 | `STP1300R02`, `STP1300R01` |
 | [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02` |
-| [STP-1400](STP-1400.md) | 법인별 보유 | 4 | `STP1400R01`, `STP1400R02`, `STP1400R03`, `STP1400R04`, `STP1400U01`, `STP1400U02` |
+| [STP-1400](STP-1400.md) | 법인별 보유 | 4 | `STP1400R01`, `STP1400R02`, `STP1400R03`, `STP1400R04`, `STP1400U01`, `STP1400U03`, `STP1400U02` |
+| [STP-1401](STP-1401.md) | 법인 정보 이력 | 1 | `STP1401R01` |
 | [STP-2100](STP-2100.md) | 일일 대사 결과 | 2 | `STP2100R02`, `STP2100R01`, `STP2100U01` |
 | [STP-2110](STP-2110.md) | 원장 내부 대사 | 3 | `STP2110R01`, `STP2110R02` |
 | [STP-2200](STP-2200.md) | 순자산·무오류 현황 | 1 | `STP2200R01` |
@@ -67,7 +68,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 27개 모두 |
+| 화면 | - | 화면 28개 모두 |
 | 종목 | `STP4100R05` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -102,13 +103,19 @@
 | `common_codes.in_use` | 사용 여부 | STP-4600 codes, STP-4600 codes 버튼 use |
 | `common_codes.name` | 코드명 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename |
 | `companies.alias` | 법인 별칭 | STP-1400 companies, STP-1400 companies 버튼 add, STP-4400 accounts |
-| `companies.company_id` | 법인 ID | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 erp_code |
+| `companies.company_id` | 법인 ID | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 profile, STP-1400 companies 버튼 erp_code, STP-1401 조회조건 |
 | `company_erp_codes.effective_from` | 적용 시작일 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.erp_company_code` | ERP 회사코드 | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.reason` | 사유 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_positions_v.book_cost` | 장부금액 | STP-1400 positions |
 | `company_positions_v.qty` | 보유수량 | STP-1400 positions |
 | `company_positions_v.symbol` | 종목코드 | STP-1400 positions |
+| `company_profiles.biz_reg_no` | 사업자등록번호 | STP-1400 companies 버튼 profile, STP-1401 profiles |
+| `company_profiles.created_at` | 기록 시각 | STP-1401 profiles |
+| `company_profiles.effective_from` | 적용 시작일 | STP-1400 companies 버튼 profile, STP-1401 profiles |
+| `company_profiles.fiscal_end_month` | 결산월 | STP-1400 companies, STP-1400 companies 버튼 profile, STP-1401 profiles |
+| `company_profiles.legal_name` | 법인명 | STP-1400 companies, STP-1400 companies 버튼 profile, STP-1401 profiles |
+| `company_profiles.reason` | 사유 | STP-1400 companies 버튼 profile, STP-1401 profiles |
 | `instrument_master.load_id` | 적재 번호 | STP-4100 attrs |
 | `instrument_master.market` | 시장 | STP-4100 instruments |
 | `instrument_master.name` | 종목명 | STP-4100 instruments, STP-4101 changes |

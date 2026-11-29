@@ -68,6 +68,7 @@ ACTIONS = {
     "CLOSE_STEP_SET": "마감 점검 단계 변경",
     "COMPANY_ADD": "법인 등록",
     "COMPANY_ERP_CODE": "ERP 회사코드 지정",
+    "COMPANY_PROFILE": "법인 정보 변경",
 }
 MESSAGE_MAX = 500
 

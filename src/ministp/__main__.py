@@ -45,7 +45,8 @@ from .fees import FeeSchedule
 from .instruments import AssetType, Instrument, Market
 from .ledger import INITIAL_NAV, Side
 from .oms import OrderStatus
-from .accounts import STATUSES, add_account, add_company, erp_code_on, list_accounts, set_erp_code, set_status
+from .accounts import (STATUSES, add_account, add_company, erp_code_on, list_accounts, profile_on, set_erp_code,
+                       set_profile, set_status)
 from .ops import (GATE_DAYS, IntradayRunner, OpsError, acquire_writer, add_instrument, cancel_order, clean_streak, confirm_order, close_books, daily_close, load_books, open_books,
                   require_current_schema, resolve_break)
 from .recon import Cause, Status
@@ -123,10 +124,15 @@ def audited(args, today: dt.date):
     if cmd == "resolve":
         return "RESOLVE", None, str(args.result_id), {"cause": args.cause, "note": args.note}
     if cmd == "company" and what == "add":
-        return "COMPANY_ADD", None, args.company_id, {"alias": args.alias, "erp_code": args.erp_code}
+        return "COMPANY_ADD", None, args.company_id, {"alias": args.alias, "erp_code": args.erp_code,
+                                                     "legal_name": args.name}
     if cmd == "company" and what == "erp-code":
         return "COMPANY_ERP_CODE", None, args.company_id, {"erp_code": args.erp_code, "reason": args.reason,
                                                           "effective_from": args.effective_from}
+    if cmd == "company" and what == "profile":
+        return "COMPANY_PROFILE", None, args.company_id, {"legal_name": args.name, "biz_reg_no": args.biz_no,
+                                                         "fiscal_end_month": args.fiscal_end, "reason": args.reason,
+                                                         "effective_from": args.effective_from}
     if cmd == "account" and what == "add":
         return "ACCOUNT_ADD", args.account_id, args.account_id, {"company_id": args.company_id, "alias": args.alias,
                                                                 "credential_ref": args.credential}
@@ -509,15 +515,22 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--asset-type", help="이 자산 유형을 거래·보유한 계좌에만 (빈 값이면 모든 계좌)")
     q.add_argument("--description", help="설명")
     sub.add_parser("status", parents=[by_account])
-    p = sub.add_parser("company", help="법인 목록·등록, ERP 회사코드 지정 (장부를 가진 회사)")
+    p = sub.add_parser("company", help="법인 목록·등록, 법인 정보 변경, ERP 회사코드 지정 (장부를 가진 회사)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
     q = what.add_parser("add")
     q.add_argument("company_id", metavar="법인ID"), q.add_argument("alias", metavar="별칭")
     q.add_argument("--erp-code", metavar="코드", help="ERP 회사코드 (나중에 company erp-code로 정해도 돼요)")
+    q.add_argument("--name", help="법인명 (나중에 company profile로 정해도 돼요)")
     q = what.add_parser("erp-code")
     q.add_argument("company_id", metavar="법인ID"), q.add_argument("erp_code", metavar="ERP회사코드")
     q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("profile", help="법인 정보(법인명·사업자등록번호·결산월)를 바꿔요. 고치지 않고 이력에 새 행으로")
+    q.add_argument("company_id", metavar="법인ID"), q.add_argument("reason", metavar="사유")
+    q.add_argument("--name", help="법인명 (처음 정할 때는 꼭)")
+    q.add_argument("--biz-no", metavar="번호", help="사업자등록번호 10자리 (하이픈은 빼도 돼요)")
+    q.add_argument("--fiscal-end", type=int, metavar="월", help="결산월 1~12 (처음 정할 때 기본 12)")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
     p = sub.add_parser("account", help="위탁계좌 목록·등록·상태 변경 (계좌번호와 키는 DB에 넣지 않아요)")
     what = p.add_subparsers(dest="what", required=True)
@@ -1027,7 +1040,7 @@ def _sample_db(url: str, environ, connect, calendar, days: int, accounts: int = 
 
 
 def _accounts(conn, args, today: dt.date) -> int:
-    """`company list | add | erp-code`, `account list | add | status`."""
+    """`company list | add | profile | erp-code`, `account list | add | status`."""
     if args.cmd == "company":
         return _companies(conn, args, today)
     if args.what == "add":
@@ -1053,8 +1066,9 @@ def _accounts(conn, args, today: dt.date) -> int:
 
 def _companies(conn, args, today: dt.date) -> int:
     if args.what == "add":
-        add_company(conn, args.company_id, args.alias, erp_code=args.erp_code, effective_from=today)
-        print(f"법인 등록: {args.company_id} {args.alias}"
+        add_company(conn, args.company_id, args.alias, erp_code=args.erp_code, effective_from=today,
+                    legal_name=args.name)
+        print(f"법인 등록: {args.company_id} {args.name or args.alias}"
               + (f" (ERP 회사코드 {args.erp_code}, {today}부터)" if args.erp_code else
                  ". ERP로 전표를 보낼 법인이면 company erp-code로 회사코드를 정해 주세요."))
         return 0
@@ -1063,12 +1077,25 @@ def _companies(conn, args, today: dt.date) -> int:
         set_erp_code(conn, args.company_id, args.erp_code, day, args.reason)
         print(f"법인 {args.company_id} ERP 회사코드: {args.erp_code} ({day}부터). 이전 코드는 이력에 남아 있어요.")
         return 0
+    if args.what == "profile":
+        day = args.effective_from or today
+        p = set_profile(conn, args.company_id, day, args.reason, legal_name=args.name, biz_reg_no=args.biz_no,
+                        fiscal_end_month=args.fiscal_end)
+        print(f"법인 {args.company_id} 정보: {p.legal_name}, 사업자등록번호 {_biz_no(p.biz_reg_no)}, "
+              f"결산 {p.fiscal_end_month}월 ({day}부터). 이전 정보는 이력에 남아 있어요.")
+        return 0
     for cid, alias, n in conn.execute(
             "select c.company_id, c.alias, count(t.account_id) from companies c"
             " left join trading_accounts t using (company_id) group by 1, 2 order by 1"):
-        code = erp_code_on(conn, cid, today)
-        print(f"{cid} {alias}: 계좌 {n}개, ERP 회사코드 {code or '없음'}")
+        code, p = erp_code_on(conn, cid, today), profile_on(conn, cid, today)
+        who = (f"{p.legal_name} (별칭 {alias}), 결산 {p.fiscal_end_month}월" if p else
+               f"{alias} (법인 정보 없음: company profile로 법인명을 정해 주세요)")
+        print(f"{cid} {who}: 계좌 {n}개, ERP 회사코드 {code or '없음'}")
     return 0
+
+
+def _biz_no(no: str | None) -> str:
+    return f"{no[:3]}-{no[3:5]}-{no[5:]}" if no else "없음"
 
 
 def _dividends(conn, args, calendar) -> int:

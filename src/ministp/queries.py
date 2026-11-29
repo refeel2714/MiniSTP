@@ -1059,9 +1059,10 @@ def company_positions(conn: psycopg.Connection, company_id: str | None = None) -
 
 
 def company_list(conn: psycopg.Connection) -> Dataset:
-    """법인 목록: every company with its ERP company code today, the number of accounts and what they add up to."""
+    """법인 목록: every company with its legal name and ERP company code today, the number of accounts and what they
+    add up to. A company without 법인 정보 yet has no legal name; the screens then show its alias."""
     return _q(conn, """
-        select c.company_id, c.alias,
+        select c.company_id, c.alias, pr.legal_name, pr.fiscal_end_month,
                (select e.erp_company_code from company_erp_codes e
                  where e.company_id = c.company_id and e.effective_from <= current_date
                  order by e.effective_from desc, e.id desc limit 1) as erp_company_code,
@@ -1069,7 +1070,10 @@ def company_list(conn: psycopg.Connection) -> Dataset:
                coalesce(sum((select balance from cash_balance_v b where b.account_id = t.account_id)), 0) as cash_d0,
                coalesce(sum((select sum(p.book_cost) from positions_v p where p.account_id = t.account_id)), 0) as book_cost
           from companies c left join trading_accounts t using (company_id)
-         group by c.company_id, c.alias
+          left join lateral (select p.legal_name, p.fiscal_end_month from company_profiles p
+                              where p.company_id = c.company_id and p.effective_from <= current_date
+                              order by p.effective_from desc, p.id desc limit 1) pr on true
+         group by c.company_id, c.alias, pr.legal_name, pr.fiscal_end_month
          order by c.company_id""")
 
 
@@ -1082,6 +1086,13 @@ def company_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
           from trading_accounts t join account_status_v s using (account_id)
          where t.company_id = %s
          order by t.account_id""", (company_id,))
+
+
+def company_profiles(conn: psycopg.Connection, company_id: str) -> Dataset:
+    """One company's 법인 정보, newest first (a change is a new row holding the whole profile)."""
+    return _q(conn, "select id, legal_name, biz_reg_no, fiscal_end_month, effective_from, reason, created_at"
+                    " from company_profiles where company_id = %s order by effective_from desc, id desc",
+              (company_id,))
 
 
 def company_erp_codes(conn: psycopg.Connection, company_id: str) -> Dataset:

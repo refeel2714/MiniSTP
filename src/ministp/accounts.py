@@ -2,6 +2,8 @@
 
 A company (법인) keeps its own books; its accounts add up to them, and its ERP company code says which
 books of the ERP its journal goes to. The code can change: each change is a new row in `company_erp_codes`.
+The company row keeps only the alias it was registered with; its 법인 정보 (legal name, business registration
+number, fiscal year end) is a history of its own (`company_profiles`, v2.15), and the screens use the name of the day.
 
 The database holds an alias, the broker, the environment and a *name* for the
 credentials (`credential_ref`). The account number and the keys themselves stay
@@ -21,6 +23,8 @@ from .ops import OpsError
 STATUSES = ("OPEN", "SUSPENDED", "CLOSED")
 COMPANY_ID_RE = re.compile(r"^C[0-9]{4}$")
 ERP_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,20}$")
+BIZ_REG_NO_RE = re.compile(r"^[0-9]{10}$")
+LEGAL_NAME_MAX = 100
 ACCOUNT_ID_RE = re.compile(r"^A[0-9]{4}$")
 CREDENTIAL_REF_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,30}$")
 
@@ -75,9 +79,9 @@ def get_account(conn: psycopg.Connection, account_id: str) -> AccountInfo:
 
 
 def add_company(conn: psycopg.Connection, company_id: str, alias: str, *, erp_code: str | None = None,
-                effective_from: dt.date | None = None) -> None:
-    """`alias` is a short name for the screens. With `erp_code`, its ERP company code from `effective_from`
-    (today when not given) is registered in the same transaction."""
+                effective_from: dt.date | None = None, legal_name: str | None = None) -> None:
+    """`alias` is a short name for the screens. With `erp_code` or `legal_name`, its ERP company code or its first
+    법인 정보 from `effective_from` (today when not given) is registered in the same transaction."""
     if not COMPANY_ID_RE.match(company_id):
         raise OpsError(f"법인 ID는 C와 숫자 4자리예요 (예: C0002). 받은 값: {company_id}")
     if not alias.strip():
@@ -89,6 +93,8 @@ def add_company(conn: psycopg.Connection, company_id: str, alias: str, *, erp_co
         audit.record(conn, "COMPANY_ADD", target=company_id, detail={"alias": alias.strip()})
         if erp_code:
             set_erp_code(conn, company_id, erp_code, effective_from or dt.date.today(), "법인 등록")
+        if legal_name:
+            set_profile(conn, company_id, effective_from or dt.date.today(), "법인 등록", legal_name=legal_name)
 
 
 def erp_code_on(conn: psycopg.Connection, company_id: str, day: dt.date) -> str | None:
@@ -127,6 +133,77 @@ def set_erp_code(conn: psycopg.Connection, company_id: str, erp_code: str, effec
         audit.record(conn, "COMPANY_ERP_CODE", target=company_id,
                      detail={"erp_code": erp_code, "from": last[0] if last else None,
                              "effective_from": effective_from, "reason": reason.strip()})
+
+
+@dataclass(frozen=True)
+class CompanyProfile:
+    legal_name: str
+    biz_reg_no: str | None
+    fiscal_end_month: int
+    effective_from: dt.date
+
+
+def profile_on(conn: psycopg.Connection, company_id: str, day: dt.date) -> CompanyProfile | None:
+    """The company's 법인 정보 on `day`: the last row that started on or before it."""
+    row = conn.execute("select legal_name, biz_reg_no, fiscal_end_month, effective_from from company_profiles"
+                       " where company_id = %s and effective_from <= %s order by effective_from desc, id desc limit 1",
+                       (company_id, day)).fetchone()
+    return CompanyProfile(*row) if row else None
+
+
+def company_name(conn: psycopg.Connection, company_id: str, day: dt.date) -> str:
+    """What the screens call the company on `day`: its legal name then, else the alias it was registered with."""
+    p = profile_on(conn, company_id, day)
+    if p:
+        return p.legal_name
+    row = conn.execute("select alias from companies where company_id = %s", (company_id,)).fetchone()
+    return row[0] if row else company_id
+
+
+def set_profile(conn: psycopg.Connection, company_id: str, effective_from: dt.date, reason: str, *,
+                legal_name: str | None = None, biz_reg_no: str | None = None,
+                fiscal_end_month: int | None = None) -> CompanyProfile:
+    """Add a row to the company's 법인 정보 history. Each row is the whole profile: what is not given is carried
+    over from the row before, so the history reads one row a change. The first row needs the legal name."""
+    if not reason.strip():
+        raise OpsError("법인 정보를 바꾸는 사유를 적어 주세요.")
+    if conn.execute("select 1 from companies where company_id = %s", (company_id,)).fetchone() is None:
+        raise OpsError(f"등록되지 않은 법인이에요: {company_id}. company list로 확인해 주세요.")
+    last = conn.execute("select legal_name, biz_reg_no, fiscal_end_month, effective_from from company_profiles"
+                        " where company_id = %s order by effective_from desc, id desc limit 1",
+                        (company_id,)).fetchone()
+    last = CompanyProfile(*last) if last else None
+    if legal_name is not None:
+        legal_name = " ".join(legal_name.split())
+        if not legal_name or len(legal_name) > LEGAL_NAME_MAX:
+            raise OpsError(f"법인명은 1~{LEGAL_NAME_MAX}자예요.")
+    elif last is None:
+        raise OpsError("처음 정하는 법인 정보에는 법인명이 있어야 해요.")
+    if biz_reg_no is not None:
+        biz_reg_no = biz_reg_no.replace("-", "").strip()
+        if not BIZ_REG_NO_RE.match(biz_reg_no):
+            raise OpsError(f"사업자등록번호는 숫자 10자리예요 (하이픈은 빼도 돼요). 받은 값: {biz_reg_no}")
+    if fiscal_end_month is not None and not 1 <= fiscal_end_month <= 12:
+        raise OpsError(f"결산월은 1~12예요. 받은 값: {fiscal_end_month}")
+    new = CompanyProfile(legal_name if legal_name is not None else last.legal_name,
+                         biz_reg_no if biz_reg_no is not None else (last.biz_reg_no if last else None),
+                         fiscal_end_month if fiscal_end_month is not None else (last.fiscal_end_month if last else 12),
+                         effective_from)
+    if last and (new.legal_name, new.biz_reg_no, new.fiscal_end_month) == (
+            last.legal_name, last.biz_reg_no, last.fiscal_end_month):
+        raise OpsError(f"법인 {company_id}의 정보가 지금과 같아요. 바꿀 값을 넣어 주세요.")
+    if last and effective_from < last.effective_from:
+        raise OpsError(f"적용 시작일이 지금 정보의 시작일({last.effective_from})보다 빨라요.")
+    with conn.transaction():
+        conn.execute("insert into company_profiles (company_id, legal_name, biz_reg_no, fiscal_end_month,"
+                     " effective_from, reason) values (%s, %s, %s, %s, %s, %s)",
+                     (company_id, new.legal_name, new.biz_reg_no, new.fiscal_end_month, effective_from,
+                      reason.strip()))
+        changed = {k: getattr(new, k) for k in ("legal_name", "biz_reg_no", "fiscal_end_month")
+                   if last is None or getattr(new, k) != getattr(last, k)}
+        audit.record(conn, "COMPANY_PROFILE", target=company_id,
+                     detail={**changed, "effective_from": effective_from, "reason": reason.strip()})
+    return new
 
 
 def add_account(conn: psycopg.Connection, account_id: str, company_id: str, alias: str, *,
