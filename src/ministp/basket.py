@@ -184,6 +184,31 @@ def default_targets(pf: Portfolio) -> list[Target]:
     return [Target(s, w) for s, w in current_weights(pf).items()]
 
 
+START_ALL, START_TOP, START_EMPTY = "보유 전체", "비중 상위 20종목", "빈 바스켓"
+START_OPTIONS = (START_ALL, START_TOP, START_EMPTY)
+TOP_COUNT = 20
+
+
+def starting_targets(pf: Portfolio, start: str = START_ALL) -> list[Target]:
+    """바스켓의 처음 구성. 보유 전체는 현재 편입비 그대로, 비중 상위 20종목은 그 20종목 안에서 다시 100%로
+    나눈 비율(0.01% 단위, 남는 몫은 내림에서 많이 잘린 종목부터), 빈 바스켓은 종목 없이 시작해요."""
+    if start not in START_OPTIONS:
+        raise BasketError(f"처음 구성은 {', '.join(START_OPTIONS)} 가운데 하나예요: {start}")
+    if start == START_EMPTY:
+        return []
+    weights = current_weights(pf)
+    if start == START_ALL or len(weights) <= TOP_COUNT:
+        return [Target(s, w) for s, w in weights.items()]
+    top = dict(list(weights.items())[:TOP_COUNT])
+    whole = sum(top.values())
+    exact = {s: w * HUNDRED / whole for s, w in top.items()}
+    floor = {s: x.quantize(CENT, rounding=ROUND_DOWN) for s, x in exact.items()}
+    short = int((HUNDRED - sum(floor.values())) / CENT)
+    for s in sorted(exact, key=lambda s: (floor[s] - exact[s], -top[s], s))[:short]:
+        floor[s] += CENT
+    return [Target(s, floor[s]) for s in top]
+
+
 def _order_price(price: int, inst: Instrument, side: Side, basis: PriceBasis) -> tuple[int, int | None, int]:
     """(계산 단가, 지정가 또는 None, 호가단위)."""
     buy = side is Side.BUY
