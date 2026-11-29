@@ -733,7 +733,12 @@
     function search() {
       const list = def.grids.filter(g => g.load !== "master");
       def.grids.filter(g => g.load === "master").forEach(g => grids[g.id].clear("목록에서 행을 고르세요"));
-      return load(list, searchParams);
+      const typed = list.filter(g => g.edit);
+      if (!typed.length) return load(list, searchParams);
+      // 조회는 입력 그리드를 새로 채워요: 고친 값과 추가한 행을 버리고, 새 행이 온 뒤에 그 행으로 계산 그리드를 불러요
+      typed.forEach(g => grids[g.id].forget());
+      return load(list.filter(g => g.load !== "input"), searchParams)
+        .then(() => load(list.filter(g => g.load === "input"), searchParams));
     }
 
     function onSelect(master, row) {
@@ -1574,7 +1579,8 @@
       chartBox.replaceChildren(s);
     }
 
-    return { el, fill, clear, busy, fail, skeleton, about, editValue: () => (ed ? editValue() : undefined) };
+    return { el, fill, clear, busy, fail, skeleton, about, editValue: () => (ed ? editValue() : undefined),
+      forget: () => { edits = new Map(); added = []; } };
   }
 
   // The tree starts shut where the viewer shut it, and on a narrow window (it would push the screen down).
