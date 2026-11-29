@@ -18,7 +18,7 @@
 |  | 24 마감 점검 | [STP-2400](STP-2400.md) 마감 점검 |
 | **3 원장·회계**<br>기록된 이벤트와 그 분개, 거기서 나온 계좌 현황 (ABOR) | 31 원장 | [STP-3100](STP-3100.md) 원장 조회 |
 |  | 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |
-|  | 33 시산표 | [STP-3300](STP-3300.md) 시산표 |
+|  | 33 시산표 | [STP-3300](STP-3300.md) 시산표 (딸린 화면 [STP-3301](STP-3301.md) 종목별 보조원장) |
 |  | 34 계좌 현황 | [STP-3400](STP-3400.md) 예수금·결제 현황 |
 | **4 기준정보**<br>위 세 단계가 함께 쓰는 종목, 거래 기준, 분개 모형, 계좌 등록 정보, 공통코드 (보유와 잔액은 1~3에 있어요) | 41 종목 | [STP-4100](STP-4100.md) 종목정보 (딸린 화면 [STP-4101](STP-4101.md) 마스터 적재 이력) |
 |  | 43 거래 기준 | [STP-4300](STP-4300.md) 거래 기준 |
@@ -48,6 +48,7 @@
 | [STP-3100](STP-3100.md) | 원장 조회 | 3 | `STP3100R01`, `STP3100R02` |
 | [STP-3200](STP-3200.md) | 분개 조회 | 2 | `STP3200R01`, `STP3200R02` |
 | [STP-3300](STP-3300.md) | 시산표 | 1 | `STP3300R01` |
+| [STP-3301](STP-3301.md) | 종목별 보조원장 | 2 | `STP3301R01`, `STP3301R02` |
 | [STP-3400](STP-3400.md) | 예수금·결제 현황 | 3 | `STP3400R01`, `STP3400R02`, `STP3400R03` |
 | [STP-4100](STP-4100.md) | 종목정보 | 2 | `STP4100R01`, `STP4100R06` |
 | [STP-4101](STP-4101.md) | 마스터 적재 이력 | 2 | `STP4101R01`, `STP4101R02` |
@@ -66,7 +67,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 26개 모두 |
+| 화면 | - | 화면 27개 모두 |
 | 종목 | `STP4100R05` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -114,10 +115,10 @@
 | `instrument_master.sec_group` | 증권그룹 구분 | STP-4100 instruments, STP-4100 조회조건, STP-4101 changes |
 | `instrument_master.symbol` | 단축코드 | STP-4100 instruments, STP-4101 changes |
 | `instrument_master_match_v.status` | 대조 결과 | STP-4100 instruments |
-| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-5100 requests, STP-5100 lines, STP-5101 lines |
+| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-5100 requests, STP-5100 lines, STP-5101 lines |
 | `instruments.market` | 시장 | STP-4100 조회조건, STP-4300 fees |
-| `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3400 settlements, STP-5100 requests, STP-5100 lines, STP-5101 lines |
-| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3400 settlements |
+| `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-5100 requests, STP-5100 lines, STP-5101 lines |
+| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements |
 | `journal_entries.date` | 회계일 | STP-3200 journal |
 | `journal_entries.entry_id` | 전표 번호 | STP-3200 journal |
 | `journal_entries.kind` | 전표 유형 | STP-4500 templates |
@@ -126,7 +127,7 @@
 | `journal_lines.account_code` | 계정코드 | STP-3200 journal |
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
-| `ledger_events.event_type` | 이벤트 유형 | STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-4500 templates |
+| `ledger_events.event_type` | 이벤트 유형 | STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 moves, STP-4500 templates |
 | `ledger_events.payload` | 이벤트 내용 | STP-3100 events |
 | `ledger_events.recorded_at` | 기록 시각 | STP-3100 events |
 | `ledger_events.seq` | 이벤트 순번 | STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건 |
@@ -166,12 +167,13 @@
 | `order_sends.client_id` | 주문 ID | STP-1210 history, STP-5101 history, STP-5101 lines |
 | `order_sends.line_no` | 줄 번호 | STP-1210 history, STP-5101 history |
 | `order_sends.outcome` | 전송 결과 | STP-5100 lines, STP-5101 lines |
-| `position_ledger.cost_delta` | 장부금액 증감 | STP-3100 positions |
+| `position_ledger.cost_delta` | 장부금액 증감 | STP-3100 positions, STP-3301 moves |
+| `position_ledger.event_seq` | 원장 이벤트 순번 | STP-3301 moves |
 | `position_ledger.exec_id` | 체결 ID | STP-1200 fills, STP-3100 positions |
-| `position_ledger.qty_delta` | 수량 증감 | STP-3100 positions |
-| `position_ledger.realized_pnl` | 실현손익 | STP-3100 positions |
+| `position_ledger.qty_delta` | 수량 증감 | STP-3100 positions, STP-3301 moves |
+| `position_ledger.realized_pnl` | 실현손익 | STP-3100 positions, STP-3301 moves |
 | `position_ledger.symbol` | 종목코드 | STP-3100 positions |
-| `position_ledger.trade_date` | 매매일 | STP-3100 positions |
+| `position_ledger.trade_date` | 매매일 | STP-3100 positions, STP-3301 moves |
 | `positions_v.book_cost` | 장부금액 | STP-1100 holdings |
 | `positions_v.qty` | 보유수량 | STP-1100 holdings, STP-1300 symbols |
 | `recon_results.broker_value` | 증권사 값 | STP-2100 results |
