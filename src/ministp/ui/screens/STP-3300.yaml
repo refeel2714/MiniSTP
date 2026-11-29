@@ -1,6 +1,6 @@
 id: STP-3300
 title: 시산표
-purpose: 합계잔액시산표 모양으로, 가운데 계정과목을 두고 왼쪽에 차변(당일잔액·당일증감·전일잔액), 오른쪽에 대변(전일잔액·당일증감·당일잔액)을 적어요. 자산·비용은 차변에, 부채·자본·수익은 대변에 잔액이 서고, 계정 분류마다 합계 줄이 먼저 와요. 맨 아래 총합계의 차변과 대변이 같아야 하고, 그 결과를 표 위에 함께 보여줘요. 어느 이벤트가 그 잔액을 만들었는지는 분개 조회(STP-3200)에서 따라가요.
+purpose: 합계잔액시산표 모양으로, 가운데 계정과목을 두고 왼쪽에 차변(당일잔액·당일증감·전일잔액), 오른쪽에 대변(전일잔액·당일증감·당일잔액)을 적어요. 자산·비용은 차변에, 부채·자본·수익은 대변에 잔액이 서고, 계정 분류마다 합계 줄이 먼저 와요. 맨 아래 총합계의 차변과 대변이 같아야 하고, 그 결과를 표 위에 함께 보여줘요. 어느 이벤트가 그 잔액을 만들었는지는 분개 조회(STP-3200)에서 따라가요. 1100·1110 줄을 두 번 누르면 종목별 보조원장(STP-3301)에서 그 잔액을 종목으로 나눠 봐요.
 conditions:
   - {name: day, type: date, label: 기준일, default: today}
 grids:
@@ -16,6 +16,7 @@ grids:
       - {label: 계정과목, span: 2}
       - {label: 대변, span: 3}
     emphasis: level
+    drill: {by: opens, screens: [STP-3301], params: {day: day}}
     columns:
       - {name: d_now, label: 당일잔액, format: money}
       - {name: d_change, label: 당일증감, format: money}
@@ -26,3 +27,5 @@ grids:
       - {name: c_change, label: 당일증감, format: money}
       - {name: c_now, label: 당일잔액, format: money}
       - {name: level, label: 줄 종류, hidden: true}
+      - {name: opens, label: 여는 화면, hidden: true}
+      - {name: day, label: 기준일, format: date, hidden: true}
