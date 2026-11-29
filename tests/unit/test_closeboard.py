@@ -37,7 +37,7 @@ def test_a_finished_day_has_every_step_done_and_says_what_each_found(ledger, cal
     assert (cb.day_state(day), cb.finished(day), cb.needing(day)) == (cb.DAY_DONE, 7, 0)
     said = {s.name: s.detail for s in day}
     assert said["주문·체결"] == "주문 1건: 결제 대기 1건" and "종가 1개가 모두 정상" in said["시세"]
-    assert "모두 분개로 설명" in said["기준가"] and "5개 항목이 모두 일치" in said["증권사 대사"]
+    assert "모두 분개로 설명" in said["순자산"] and "5개 항목이 모두 일치" in said["증권사 대사"]
     assert "점검 7개가 모두 일치" in said["원장 내부 대사"] and "원으로 장부를 마감했어요" in said["일 마감"]
 
 
@@ -58,11 +58,11 @@ def test_today_waits_for_what_daily_has_not_done_yet(ledger, calendar):
 def test_a_day_that_passed_without_its_steps_is_missing_not_waiting(ledger, calendar):
     orders = traded(ledger)
     got = steps(ledger, calendar, "11-04", "11-03", outside(orders, {d("11-02"): CLEAN}))
-    assert [got[n].state for n in ("시세", "기준가", "증권사 대사")] == [cb.MISSING] * 3
+    assert [got[n].state for n in ("시세", "순자산", "증권사 대사")] == [cb.MISSING] * 3
     day = list(got.values())
     assert (cb.day_state(day), cb.needing(day)) == (cb.DAY_BAD, 4)       # and so the books were never closed
     assert got["일 마감"].state == cb.BAD and "날이 지났는데" in got["일 마감"].detail
-    assert "이날 낸 기준가가 없어요" in got["기준가"].detail
+    assert "이날 낸 순자산이 없어요" in got["순자산"].detail
 
 
 def test_each_step_can_stop_the_day(ledger, calendar):
@@ -76,7 +76,7 @@ def test_each_step_can_stop_the_day(ledger, calendar):
     assert [got[n].state for n in cb.STEPS] == [cb.NONE, cb.BAD, cb.BAD, cb.BAD, cb.BAD, cb.WAIT, cb.BAD]
     assert "접수 기록 없음 1건" in got["주문·체결"].detail and "증권사 주문내역" in got["주문·체결"].detail
     assert "1개는 확인이 필요해요" in got["시세"].detail          # valuation and NAV took different closes
-    assert "분개로 설명되지 않아요" in got["기준가"].detail
+    assert "분개로 설명되지 않아요" in got["순자산"].detail
     assert "불일치 1건을 아직 판단하지 않았어요" in got["증권사 대사"].detail
     assert "7개 중 2개가 맞지 않아요" in got["원장 내부 대사"].detail
     # judged breaks do not hold the day, and the books as they are now are said on every day
