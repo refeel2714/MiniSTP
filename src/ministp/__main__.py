@@ -590,6 +590,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     how.add_argument("--dry-run", action="store_true", help="적용해 보고 전부 되돌려요 (리허설)")
     how.add_argument("--apply", action="store_true", help="실제로 적용해요. 먼저 pg_dump로 백업하세요")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)에 실행")
+    p = sub.add_parser("db-rehearse", help="운영 적용 리허설: 운영 DB를 복사본으로 떠서 복사본에만 마이그레이션을 적용해 보고 보고서를 남겨요. 운영 DB는 읽기만 해요")
+    p.add_argument("--target", default="ministp_rehearsal", help="복사본 DB 이름 ('rehearsal'이 들어가야 해요)")
+    p.add_argument("--out", default="rehearsal", help="덤프와 보고서를 둘 폴더 (실제 데이터가 들어 있어요)")
+    p.add_argument("--replace", action="store_true", help="복사본 DB가 이미 있으면 지우고 다시 만들기")
+    p.add_argument("--pg-bin", help=r"pg_dump·pg_restore가 있는 폴더 (예: C:\Program Files\PostgreSQL\18\bin)")
+    p.add_argument("--then", action="append", metavar="명령", help='적용 뒤 복사본에 이어서 돌릴 명령. 여러 번 줄 수 있어요 (예: --then "status")')
     p = sub.add_parser("verify", help="원장 무결성 점검: 저장된 행이 이벤트를 다시 계산한 결과와 같은지 (읽기 전용)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)를 점검")
     p = sub.add_parser("master", help="시장 전체 종목정보: KIS 마스터 파일 받기(fetch), 점검(check), DB 이력에 넣기(load)")
@@ -662,6 +668,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 target = (environ.get("MINISTP_SAMPLE_DATABASE_URL")
                           or psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB))
             return _db_migrate(target, connect, calendar, fees, dry_run=args.dry_run, apply=args.apply)
+
+        if args.cmd == "db-rehearse":
+            return _db_rehearse(url, environ, connect, args)
 
         if args.cmd == "erp":
             target = url
@@ -1416,6 +1425,29 @@ def _db_migrate(url: str, connect, calendar, fees, *, dry_run: bool, apply: bool
     except (mg.MigrationError, OpsError) as e:
         print(f"오류: {e}")
         return 1
+
+
+def _db_rehearse(url: str, environ, connect, args) -> int:
+    """운영 DB(url)는 pg_dump로 읽기만 하고, 복사본에만 db-migrate·verify를 돌려요."""
+    from pathlib import Path
+
+    from . import rehearse as rh
+    out = Path(args.out)
+    print(f"원본 {rh.masked(url)} → 복사본 {args.target} (운영 DB는 읽기만 해요)")
+    try:
+        report = rh.rehearse(
+            url, args.target, out, environ=environ, connect=connect, replace=args.replace, pg_bin=args.pg_bin,
+            then=args.then or [], run_cli=lambda argv, environ: run(argv, environ=environ, connect=connect),
+            on_step=lambda i, s: print(f"{i:>2}. {'통과' if s.ok else '실패'}  {s.title} ({s.seconds:.1f}초)"
+                                       + ("" if s.ok else "\n" + "\n".join("      " + ln for ln in s.output.splitlines()[-10:]))))
+    except rh.RehearsalError as e:
+        print(f"오류: {e}")
+        return 1
+    path = out / f"리허설_{report.started:%Y%m%d_%H%M}.md"
+    path.write_text(rh.render(report, rh.code_label(Path(__file__).resolve().parents[2]), url), encoding="utf-8")
+    print(("리허설 통과" if report.ok else "리허설 실패: 보고서에서 실패한 단계의 출력을 확인해 주세요") + f". 보고서: {path}")
+    print(f"덤프 {out / (report.source_db + '.dump')}에는 실제 데이터가 있어요. 확인이 끝나면 지워 주세요.")
+    return 0 if report.ok else 1
 
 
 def ui_database_url(url: str, environ, sample: bool) -> str:
