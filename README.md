@@ -62,9 +62,10 @@ python -m ministp sample-db            # ministp_sample DB에 영업일 40일치
 python -m ministp db-migrate            # 상태와 계획만 (DB를 바꾸지 않아요)
 python -m ministp db-migrate --dry-run  # 적용해 보고 전부 되돌려요 (리허설)
 python -m ministp db-migrate --apply    # 실제 적용. 먼저 pg_dump로 백업
+python -m ministp db-rehearse           # 운영 적용 리허설: 운영 DB 복사본에서 위 과정을 한 번에
 ```
 
-새 DB는 `schema.sql`로 만들고, 운영 중인 DB는 번호가 붙은 SQL 파일로 다음 ERD 버전에 올립니다. 원장은 고칠 수 없는 기록이라, 마이그레이션은 "실행됐다"가 아니라 "기존 행이 하나도 바뀌지 않았다"를 보여줘야 합니다. 그래서 적용 전후로 모든 테이블의 지문(행 수와 기존 컬럼 기준 행 해시)을 비교하고, 다르면 전체를 되돌립니다. `--sample`을 붙이면 샘플 DB에서 먼저 해 볼 수 있습니다. 아직 마이그레이션은 없고, 첫 번째는 게이트 통과 후의 다계좌(ERD v2.0)입니다([스키마 변경 규칙](docs/spec/03-data-model.md)).
+새 DB는 `schema.sql`로 만들고, 운영 중인 DB는 번호가 붙은 SQL 파일로 다음 ERD 버전에 올립니다. 원장은 고칠 수 없는 기록이라, 마이그레이션은 "실행됐다"가 아니라 "기존 행이 하나도 바뀌지 않았다"를 보여줘야 합니다. 그래서 적용 전후로 모든 테이블의 지문(행 수와 기존 컬럼 기준 행 해시)을 비교하고, 다르면 전체를 되돌립니다. `--sample`을 붙이면 샘플 DB에서 먼저 해 볼 수 있습니다. 운영 DB에 적용하기 전에는 `db-rehearse`로 실제 데이터에서 리허설합니다. 운영 DB는 pg_dump로 읽기만 하고, `ministp_rehearsal` 복사본에 복원해 행 수를 대조한 뒤 상태·`--dry-run`·`--apply`·`verify`를 차례로 돌려 단계별 결과와 걸린 시간을 `rehearsal/` 폴더의 보고서로 남깁니다(`--then "status"`로 명령 추가, `--replace`로 복사본 다시 만들기, `--pg-bin`으로 PostgreSQL bin 폴더 지정). 증권사에 닿는 명령은 막혀 있고, 덤프와 보고서에는 실제 데이터가 있어 저장소에 올리지 않습니다. 아직 마이그레이션은 없고, 첫 번째는 게이트 통과 후의 다계좌(ERD v2.0)입니다([스키마 변경 규칙](docs/spec/03-data-model.md)).
 
 ## 원장 무결성 점검
 
