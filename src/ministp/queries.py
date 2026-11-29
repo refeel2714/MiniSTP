@@ -14,7 +14,7 @@ from decimal import Decimal
 import psycopg
 
 from .journal_templates import KIND_NAMES as JOURNAL_KIND_NAMES  # 전표 유형 이름: 분개 모형과 같은 표
-from .ledger import Ledger
+from .ledger import Ledger, NavEvent
 from .risk import REASON_TEXT
 from .store import DEFAULT_ACCOUNT
 
@@ -253,8 +253,9 @@ def recon_history(conn: psycopg.Connection, date_from: dt.date | None = None, da
           from recon_results r
           join broker_snapshots s on s.snapshot_id = r.run_id
           left join instruments i on i.symbol = r.key
-          left join lateral (select x.id, x.cause_code, x.note, x.created_at from recon_results x
-                              where x.supersedes_id = r.id order by x.id desc limit 1) j on true
+          left join (select distinct on (x.supersedes_id) x.supersedes_id, x.id, x.cause_code, x.note, x.created_at
+                       from recon_results x where x.supersedes_id is not null
+                      order by x.supersedes_id, x.id desc) j on j.supersedes_id = r.id
          where r.status <> 'RESOLVED'
            and r.account_id = %(a)s
            and s.kind = %(kind)s
@@ -1196,7 +1197,7 @@ def instrument_rules(books, symbol: str, today: dt.date, inst=None) -> Dataset:
 
 def account_summary(books, calendar, today: dt.date) -> Dataset:
     """계좌 요약 (원장 기준). 계좌번호와 키는 DB에 없고 화면에도 나오지 않아요."""
-    from .ops import clean_streak
+    from .ops import JUDGED_JOIN, clean_streak
     led = books.ledger
     pending = led.pending_settlements()
     close_day, closes = last_closes(led)
@@ -1205,12 +1206,11 @@ def account_summary(books, calendar, today: dt.date) -> Dataset:
     first = led.events[0] if led.events else None
     opened = getattr(first, "date", None) or getattr(first, "trade_date", None)
     recon = books.conn.execute(
-        "select b.date, b.taken_at, count(*) filter (where r.status = 'BREAK' and not exists"
-        " (select 1 from recon_results x where x.supersedes_id = r.id))"
+        "select b.date, b.taken_at, count(*) filter (where r.status = 'BREAK' and j.supersedes_id is null)"
         " from broker_snapshots b join recon_results r on r.run_id = b.snapshot_id"
-        " where b.kind = 'DAILY_RECON' and b.account_id = %s"
+        f" {JUDGED_JOIN} where b.kind = 'DAILY_RECON' and b.account_id = %s"
         " group by b.snapshot_id order by b.snapshot_id desc limit 1", (books.account_id,)).fetchone()
-    last_nav = max((r.date for r in led.nav_history()), default=None)
+    last_nav = max((ev.date for ev in led.events if isinstance(ev, NavEvent)), default=None)
     alias = books.conn.execute("select alias from trading_accounts where account_id = %s",
                                (books.account_id,)).fetchone()[0]
     return Dataset(
