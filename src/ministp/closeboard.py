@@ -1,6 +1,6 @@
 """마감 점검: what one business day's work left behind, step by step.
 
-`daily` does its steps in order (결제 → 체결 반영 → 평가 → 기준가 → 대사 → 일 마감 → 원장 검증) and prints the
+`daily` does its steps in order (결제 → 체결 반영 → 평가 → 순자산 → 대사 → 일 마감 → 원장 검증) and prints the
 result once. This module reads the same steps back from what was recorded, for any day, so the question
 "is this day finished, and if not, what is it waiting for" has one answer on one screen. Each step
 names the screen that shows its detail. Nothing is fetched and nothing is written.
@@ -15,7 +15,7 @@ from .ledger import ExecutionEvent, Ledger, book_date
 
 DONE, NONE, WAIT, WARN, BAD, MISSING = "완료", "대상 없음", "대기", "주의", "확인 필요", "누락"
 DAY_DONE, DAY_OPEN, DAY_BAD = "점검 완료", "진행 중", "확인 필요"
-STEPS = ("결제", "주문·체결", "시세", "기준가", "증권사 대사", "일 마감", "원장 내부 대사")
+STEPS = ("결제", "주문·체결", "시세", "순자산", "증권사 대사", "일 마감", "원장 내부 대사")
 SCREENS = ("STP-3400", "STP-1200", "STP-2300", "STP-2210", "STP-2100", "STP-2200", "STP-2110")
 _FINISHED = (DONE, NONE, WARN)
 
@@ -137,7 +137,7 @@ def board(ledger: Ledger, calendar, today: dt.date, outside: Outside) -> dict[dt
     def nav(day):
         c = navs.get(day)
         if c is None:
-            return owed(day), "기준가를 아직 내지 않았어요" if day >= today else "이날 낸 기준가가 없어요"
+            return owed(day), "순자산을 아직 내지 않았어요" if day >= today else "이날 낸 순자산이 없어요"
         if c.unexplained:
             return BAD, f"순자산 변동 {c.change:+,}원 중 {c.unexplained:+,}원이 분개로 설명되지 않아요"
         return DONE, f"순자산 {c.net_assets:,}원 (전일 대비 {c.change:+,}원, 모두 분개로 설명돼요)"
