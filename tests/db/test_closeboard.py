@@ -20,7 +20,7 @@ from db.test_ops import CAL, FEES  # noqa: E402
 
 URL = os.environ.get("MINISTP_TEST_DATABASE_URL")
 pytestmark = [pytest.mark.db, pytest.mark.skipif(not URL, reason="MINISTP_TEST_DATABASE_URL not set")]
-STEPS = ["결제", "주문·체결", "시세", "기준가", "증권사 대사", "일 마감", "원장 내부 대사"]
+STEPS = ["결제", "주문·체결", "시세", "순자산", "증권사 대사", "일 마감", "원장 내부 대사"]
 
 
 @pytest.fixture(scope="module")
@@ -62,7 +62,7 @@ def test_the_next_business_day_is_in_progress_until_daily_runs(conn, sample):
     assert (days[0]["date"], days[0]["state"], days[0]["attention"]) == (tomorrow, "진행 중", 0)
     assert days[1]["state"] == "점검 완료"
     steps = {s["step"]: s["state"] for s in tx(conn, tomorrow, "STP2400R02", date=tomorrow).datasets["main"].records()}
-    assert [steps[n] for n in ("시세", "기준가", "증권사 대사", "일 마감", "원장 내부 대사")] == ["대기"] * 4 + ["완료"]
+    assert [steps[n] for n in ("시세", "순자산", "증권사 대사", "일 마감", "원장 내부 대사")] == ["대기"] * 4 + ["완료"]
     # two days on, the day nobody closed is missing and the list says how many days need a look
     later = CAL.add_business_days(tomorrow, 1)
     res = tx(conn, later, "STP2400R01")
