@@ -150,7 +150,7 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('EVENT_TYPE', 'ExecutionEvent', '체결', '매수·매도 체결', 3),
     ('EVENT_TYPE', 'SettlementEvent', '결제', '체결 대금이 예수금에 반영되는 날', 4),
     ('EVENT_TYPE', 'RevaluationEvent', '평가', '종가로 다시 평가', 5),
-    ('EVENT_TYPE', 'NavEvent', '기준가', '하루의 기준가 산출', 6),
+    ('EVENT_TYPE', 'NavEvent', '순자산', '하루의 순자산 산출', 6),
     ('JOURNAL_KIND', 'DEPOSIT', '입금', null, 1),
     ('JOURNAL_KIND', 'OPENING', '시작 보유', null, 2),
     ('JOURNAL_KIND', 'EXECUTION', '체결', '체결일에 미수금·미지급금으로 인식', 3),
