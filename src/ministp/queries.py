@@ -608,7 +608,7 @@ def nav_change_bridge(ledger: Ledger, date: dt.date) -> Dataset:
     KeyError when no NAV was struck that day."""
     c = next((c for c in nav_changes(ledger) if c.date == date), None)
     if c is None:
-        raise KeyError(f"{date} 기준가가 없어요")
+        raise KeyError(f"{date} 순자산이 없어요")
     rows, running = [("전일 순자산", None, None, None, c.prev_net_assets)], c.prev_net_assets
     for kind, code, name, amount in c.moves:
         running += amount
