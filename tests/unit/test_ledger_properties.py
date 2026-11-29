@@ -186,6 +186,14 @@ class LedgerMachine(RuleBasedStateMachine):
         assert acct(Account.CONTRIBUTED_CAPITAL) == self.contributed
 
     @invariant()
+    def running_balances_equal_a_full_recount(self):
+        # account_balance keeps running sums and adds only the entries since the last ask
+        for acct in Account:
+            dr = sum(ln.debit for e in self.led.journal for ln in e.lines if ln.account is acct)
+            cr = sum(ln.credit for e in self.led.journal for ln in e.lines if ln.account is acct)
+            assert self.led.account_balance(acct) == (dr - cr if acct.normal_side == "D" else cr - dr)
+
+    @invariant()
     def every_entry_fits_a_journal_template(self):
         # 분개 모형 표(STP-4500)가 원장이 실제로 만드는 전표를 빠짐없이 설명하는지
         assert all(template_of(e) is not None for e in self.led.journal)
