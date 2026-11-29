@@ -5,9 +5,9 @@ import pytest
 from db.test_ops import CAL, D, books, broker, conn  # noqa: F401
 from ministp.accounting import Account
 from ministp.ledger import Side
-from ministp.ops import clean_streak, daily_close, open_books, place_order, recon_days, resolve_break
+from ministp.ops import clean_streak, daily_close, open_books, place_order, recon_days, resolve_break, session_for
 from ministp.queries import (TRANSACTIONS, blotter_view, event_journal, event_trace, journal_events, ledger_events,
-                             nav_series, order_blotter,
+                             fvpl_subledger, nav_series, order_blotter, symbol_cost_moves,
                              order_detail, order_progress, recon_calendar, recon_history, trial_balance)
 from ministp.recon import Cause
 
@@ -202,3 +202,37 @@ def test_nav_series_keeps_each_day_as_it_was(conn, broker):
 def test_every_transaction_is_registered_once():
     assert len(set(TRANSACTIONS.values())) == len(TRANSACTIONS)
     assert all(k[:7] in {"STP1100", "STP1200", "STP1300", "STP2100", "STP2110", "STP2200", "STP2210", "STP2300", "STP2400", "STP3100", "STP3200", "STP3300", "STP3400", "STP4100", "STP4300", "STP4500", "STP6100"} for k in TRANSACTIONS)
+
+
+def test_fvpl_subledger_splits_1100_and_1110_by_symbol_and_ties_to_the_trial_balance(conn, broker):
+    _a_day(conn, broker)
+    broker.set_day(D("2026-11-23"))
+    broker.prices["069500"] = 81_000
+    daily_close(books(conn), broker, D("2026-11-23"))
+    later = D("2026-11-24")
+    broker.set_day(later)
+    broker.orders[later] = {}
+    place_order(books(conn), broker, later, "069500", Side.BUY, 1, limit_price=81_000)   # 평가 뒤 매매
+    broker.fill(next(iter(broker.orders[later])), 81_000)
+    b = books(conn)
+    assert session_for(b, broker, later).sync(later)           # 장중 체결 반영, 평가는 아직
+    led = books(conn).ledger
+    trial = {r["code"]: r for r in trial_balance(conn, D("2026-11-23"))[0].records()}
+    ds, meta = fvpl_subledger(led, conn, D("2026-11-23"))
+    (row,) = ds.records()
+    assert (row["symbol"], row["qty"], row["val_qty"], row["close"], row["note"]) == ("069500", 3, 3, 81_000, "")
+    assert row["book_cost"] == trial["1100"]["d_now"] and row["valuation"] == trial["1110"]["d_now"]
+    assert row["carrying"] == 3 * 81_000                       # 평가 직후에는 장부금액 합계 = 수량 × 종가
+    assert meta["tie_1100"].startswith("일치") and meta["tie_1110"].startswith("일치") and meta["ok"] == "예"
+    assert meta["val_date"] == "2026-11-23"
+    assert (trial["1100"]["opens"], trial["1100"]["day"]) == ("STP-3301", D("2026-11-23"))
+    assert trial["1010"]["opens"] is None
+    ds, meta = fvpl_subledger(led, conn, later)
+    (now,) = ds.records()
+    assert (now["qty"], now["val_qty"], now["note"]) == (4, 3, "평가 뒤 매매") and meta["ok"] == "예"
+    first, _ = fvpl_subledger(led, conn, DAY)                  # 그날의 평가로 돌아가요
+    assert first.records()[0]["close"] == 80_540
+    moves = symbol_cost_moves(conn, "069500", later).records()
+    assert moves[0]["trade_date"] == later and moves[0]["qty_after"] == 4
+    assert moves[0]["cost_after"] == now["book_cost"] and moves[-1]["qty_after"] == moves[-1]["qty_delta"]
+    assert len(symbol_cost_moves(conn, "069500", D("2026-11-23"))) == len(moves) - 1
