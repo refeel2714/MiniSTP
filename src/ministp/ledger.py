@@ -266,6 +266,10 @@ class _State:
     closed_days: dict[dt.date, NavRow] = field(default_factory=dict)  # closed date -> the NAV it was closed at
     closed_at: int = 0                                              # events up to and including the last close
     dividends: dict[int, Dividend] = field(default_factory=dict)    # corporate action id -> its state here (R-57)
+    # Running debit/credit per account over journal[:summed] (the journal only grows), so a balance
+    # costs the entries since the last ask instead of the whole journal: NAV history asks per NAV.
+    sums: dict = field(default_factory=dict)
+    summed: int = 0
 
 
 class Ledger:
@@ -474,12 +478,13 @@ class Ledger:
         return dict(self._s.dividends)
 
     def account_balance(self, account: Account) -> int:
-        dr = cr = 0
-        for e in self._s.journal:
+        s = self._s
+        for e in s.journal[s.summed:]:
             for ln in e.lines:
-                if ln.account is account:
-                    dr += ln.debit
-                    cr += ln.credit
+                dr, cr = s.sums.get(ln.account, (0, 0))
+                s.sums[ln.account] = (dr + ln.debit, cr + ln.credit)
+        s.summed = len(s.journal)
+        dr, cr = s.sums.get(account, (0, 0))
         return dr - cr if account.normal_side == "D" else cr - dr
 
     def cash_balance(self) -> int:
