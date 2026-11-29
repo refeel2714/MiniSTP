@@ -64,7 +64,7 @@ def test_the_bridge_reads_from_yesterday_to_today(ledger):
     assert rows[0]["running"] == 1_000_000 and rows[0]["amount"] is None
     assert [r["name"] for r in rows[1:3]] == ["평가손실", "지급수수료"] and rows[1]["amount"] == -10_000
     assert rows[-2]["amount"] == 0 and rows[-2]["running"] == rows[-1]["running"] == day(ledger, "11-03").net_assets
-    with pytest.raises(KeyError, match="기준가가 없어요"):
+    with pytest.raises(KeyError, match="순자산이 없어요"):
         q.nav_change_bridge(ledger, d("11-04"))
 
 
