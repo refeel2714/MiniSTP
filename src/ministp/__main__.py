@@ -35,7 +35,7 @@ from .fees import FeeSchedule
 from .instruments import AssetType, Instrument, Market
 from .ledger import INITIAL_NAV, Side
 from .oms import OrderStatus
-from .ops import (GATE_DAYS, IntradayRunner, OpsError, acquire_writer, add_instrument, cancel_order, clean_streak, daily_close, load_books, open_books,
+from .ops import (IntradayRunner, OpsError, acquire_writer, add_instrument, cancel_order, daily_close, gate_status, load_books, open_books,
                   place_order, resolve_break)
 from .recon import Cause, Status
 from .session import failure_text
@@ -292,7 +292,7 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
                     row = navs[-1]
                     print(f"최근 순자산 {row.date}: {row.net_assets:,} (설정 이후 수익률 {since_start(row):+.2f}%)")
                 last = navs[-1].date if navs else today
-                print(f"무오류 연속 영업일: {clean_streak(conn, calendar, last)} / {GATE_DAYS}")
+                print(gate_status(conn, calendar, led, last).line())
                 return 0
 
             broker = _broker(environ, client_factory)
@@ -376,9 +376,8 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
                     print(n)
                 print("대사 결과:")
                 _print_recon(report)
-                streak = clean_streak(conn, calendar, day)
                 verdict = "무오류" if report.clean else "불일치 있음"
-                print(f"{verdict}. 무오류 연속 영업일 {streak} / {GATE_DAYS}")
+                print(f"{verdict}. {gate_status(conn, calendar, books.ledger, day).line()}")
                 return 0 if report.clean else 3
     except (OpsError, KisError, CalendarNotLoadedError) as e:
         print(f"오류: {e}")

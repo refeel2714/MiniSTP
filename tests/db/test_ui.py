@@ -187,7 +187,7 @@ def test_the_t_accounts_of_every_event_balance_entry_by_entry(client, conn):
 
 def test_values_are_json_ready(client, sample):
     nav = client.post("/api/tx/STP2200R01", json={"params": {}}).json()
-    assert nav["meta"] == {"clean_streak": sample.streak, "gate_days": 20}
+    assert nav["meta"] == {"clean_streak": sample.streak, "gate_days": 10, "gate_sell": nav["meta"]["gate_sell"]}
     first = dict(zip(nav["datasets"]["main"]["columns"], nav["datasets"]["main"]["rows"][0]))
     assert first["nav_per_1000"] == 1000 and isinstance(first["date"], str)
 
@@ -511,7 +511,7 @@ def test_recon_calendar_opens_on_the_latest_day_and_counts_the_gate(client, samp
     days, meta = _rows(client, "STP2100R02")
     last = sample.last_day.isoformat()
     assert days[0]["date"] == last
-    assert meta == {"clean_streak": sample.streak, "gate_left": 20 - sample.streak, "selected": last}
+    assert meta == {"clean_streak": sample.streak, "gate_left": max(0, 10 - sample.streak), "gate_sell": meta["gate_sell"], "selected": last}
     states = {r["state"] for r in days}
     assert "불일치(판단함)" in states and states <= {"일치", "불일치(판단함)", "휴장"}   # 샘플은 불일치를 모두 판단해 둬요
     # 오른쪽 상세는 달력의 한 칸이 가리키는 그날의 대사 결과
