@@ -10,11 +10,14 @@
  * a row = move to the linked screen, Ctrl+Enter anywhere = 조회, F2 in an input
  * with a 찾기 button = open the list, Ctrl+K anywhere = 바로 가기 창 (a screen, or a code and the screen to open for it).
  * The left 메뉴트리 is the screen classification (대분류 > 중분류 > 화면) the server read from menu.yaml.
+ * 알림: cards in the bottom right when something finishes (GET /api/live `notice`), and their list under the
+ * 알림 button at the right end of the top bar (GET /api/notices). A card's link opens its screen at its row (?row=).
  */
 (function () {
   "use strict";
   const DATA = JSON.parse(document.getElementById("stpui-data").textContent);
   const app = document.getElementById("app");
+  const WANT = { row: new URLSearchParams(location.search).get("row") };   // the row an 알림 opened this screen for
   const NUMERIC = new Set(["number", "money", "rate"]);
   const LEVELS = new Set(["class", "total"]);   // emphasis: rows drawn as 분류 합계 and 총합계
   const nf = new Intl.NumberFormat("ko-KR");
@@ -581,7 +584,8 @@
         h("span", { class: "dot", id: "live-dot" }),
         // 실전 테두리: which environment this is, said in a word next to the DB (the frame itself is CSS on body[data-env])
         h("b", { class: "envchip " + DATA.env, title: ENV_TITLES[DATA.env], text: DATA.env_name }),
-        `${DATA.env === "sample" ? "" : DATA.db + " · "}기준일 ${DATA.today} · ${DATA.writable ? "처리 가능" : "조회 전용"}`));
+        `${DATA.env === "sample" ? "" : DATA.db + " · "}기준일 ${DATA.today} · ${DATA.writable ? "처리 가능" : "조회 전용"}`),
+      Notices.button());     // 알림: at the right end of the bar
   }
 
   // 메뉴트리: 대분류 > (중분류) > 화면. A 중분류 holding one screen is not drawn as a branch of its own:
@@ -612,6 +616,7 @@
   // header on top, then the menu tree on the left and the page on the right
   function frame(screen, main) {
     app.append(topbar(), h("div", { class: "frame" }, sidebar(screen), main));
+    Notices.start();
   }
   // Keep the current screen's line in view when the tree is taller than the window.
   function revealLeaf() {
@@ -629,6 +634,253 @@
           h("span", { class: "sid", text: m.id }), h("span", { class: "tt", text: m.title }),
           h("span", { class: "tg", text: g.name })))))))));
   }
+
+  // ---------- 실시간 연결 ----------
+  // One stream a page: grids that reload and 알림 both listen to it.
+  let liveES = null;
+  function liveStream() {
+    if (liveES || !window.EventSource) return liveES;
+    liveES = new EventSource("/api/live");
+    const dot = document.getElementById("live-dot");
+    if (dot) {
+      liveES.addEventListener("open", () => { dot.classList.remove("off"); dot.classList.add("on"); dot.title = "실시간 연결됨"; });
+      liveES.addEventListener("error", () => { dot.classList.remove("on"); dot.classList.add("off"); dot.title = "실시간 연결 끊김 (자동 재연결)"; });
+    }
+    return liveES;
+  }
+
+  // ---------- 알림 ----------
+  // What just finished (a fill, an order the broker answered, settlements, the day's NAV, a reconciliation run),
+  // said once as a card in the bottom right corner, and kept in a list under the 알림 button at the right end of the top bar.
+  // The server rebuilds notices from the records, so nothing is lost; what was read is kept in this browser only.
+  // A card goes by itself after 6 s (the line under it is the time left; the mouse on it stops the clock); a warning
+  // (a refused order, a reconciliation break) stays until closed. Fills of one order update one card.
+  // Only a tab that is in view shows cards; with 창 밖 알림 on, a hidden page asks the system to say it (one per notice).
+  const Notices = (() => {
+    const KINDS = ["체결", "주문", "결제", "마감", "대사", "입출금"];
+    const TABS = [["전체", null], ["체결", ["체결", "결제"]], ["주문", ["주문"]], ["마감", ["마감", "입출금"]], ["대사·오류", null, true]];
+    const GO = { "STP-1200": "블로터에서 보기", "STP-2100": "대사 결과 보기", "STP-2400": "마감 점검 보기", "STP-3400": "예수금 보기" };
+    const MAX_CARDS = 4, LIFE_MS = 6000;
+    const at = k => "notice." + DATA.db + "." + k;   // read marks are per DB: the sample and 모의 are not the same list
+    const clock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+    const dayOf = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" });
+    let list = [];                                   // newest first
+    let readTo = prefs.get(at("readTo"));            // everything up to this time is read
+    const readIds = new Set((prefs.get(at("read")) || "").split(",").filter(Boolean));
+    const off = new Set((prefs.get("notice.off") || "").split(",").filter(Boolean));   // kinds that get no card
+    let osOn = prefs.get("notice.os") === "on";
+    let btn = null, badge = null, drawer = null, tab = 0, started = false, dropped = 0;
+    const stack = h("div", { class: "nstack", role: "region", "aria-label": "새 알림" });
+
+    const unread = n => !(readTo && n.at <= readTo) && !readIds.has(n.id);
+    const tone = n => n.level === "warn" ? "warn" : n.kind === "체결" ? (n.side === "SELL" ? "sell" : "buy")
+      : n.kind === "마감" ? "close" : n.level === "ok" ? "ok" : "info";
+    // a notice is one account's: with several accounts its link opens that account, and the card names it
+    const href = n => {
+      const q = new URLSearchParams(n.params || {});
+      if (n.account && ACCOUNTS.length > 1) q.set("account", n.account);
+      const s = q.toString();
+      return "/screen/" + n.screen + (s ? "?" + s : "");
+    };
+    const acctOf = n => n.account && ACCOUNTS.length > 1 ? n.account : null;
+    const time = iso => clock.format(new Date(iso));
+    const inTab = (n, i) => { const t = TABS[i]; return t[2] ? n.level === "warn" || n.kind === "대사" : !t[1] || t[1].includes(n.kind); };
+
+    function saveRead() {
+      prefs.set(at("readTo"), readTo || "");
+      prefs.set(at("read"), [...readIds].slice(-300).join(","));
+    }
+    function markRead(ids) { ids.forEach(id => readIds.add(id)); saveRead(); paint(); }
+    function markAll() { if (list.length) readTo = list[0].at; readIds.clear(); saveRead(); paint(); }
+
+    // fills of one order that come one after another are one line: the newest says where the order is now
+    function merged(items) {
+      const out = [];
+      for (const n of items) {
+        const last = out[out.length - 1];
+        if (last && n.group && last.group === n.group) { last.ids.push(n.id); last.count++; last.unread ||= unread(n); continue; }
+        out.push(Object.assign({}, n, { ids: [n.id], count: 1, unread: unread(n) }));
+      }
+      return out;
+    }
+
+    function paint() {
+      if (!badge) return;
+      const k = list.filter(unread).length;
+      badge.textContent = k > 99 ? "99+" : String(k);
+      badge.hidden = k === 0;
+      btn.title = k ? `안 읽은 알림 ${k}건` : "알림 내역";
+      if (drawer && drawer.open) renderDrawer();
+    }
+
+    // ---- 카드 ----
+    function card(n) {
+      const sticky = n.level === "warn";
+      const go = () => { markRead([n.id]); location.href = href(n); };
+      const close = h("button", { type: "button", class: "nx", "aria-label": "알림 닫기", title: "닫기",
+        onclick: e => { e.stopPropagation(); remove(el); } }, "✕");
+      const el = h("div", { class: "ncard t-" + tone(n) + (sticky ? " sticky" : ""), role: sticky ? "alert" : "status", tabindex: "0",
+        "data-group": n.group || null, onclick: go, onkeydown: e => { if (e.key === "Enter") go(); if (e.key === "Escape") remove(el); } },
+        h("div", { class: "nh" }, h("span", { class: "nk", text: n.kind }),
+          acctOf(n) ? h("span", { class: "sid", text: acctOf(n) }) : null, h("span", { class: "ntm", text: time(n.at) }),
+          h("span", { class: "sid", text: n.screen }), close),
+        h("div", { class: "ntl", text: n.title }),
+        h("div", { class: "nd", text: n.detail }),
+        h("span", { class: "ngo", text: (GO[n.screen] || "화면 보기") + " →" }),
+        sticky ? null : h("div", { class: "nbar" }));
+      el.notice = n;
+      if (!sticky) live(el);
+      return el;
+    }
+    function live(el) {      // the line under a card runs out, then the card goes (paused while the mouse is on it)
+      const bar = el.querySelector(".nbar");
+      if (REDUCED.matches) { clearTimeout(el.timer); el.timer = setTimeout(() => { if (!el.matches(":hover")) remove(el); else live(el); }, LIFE_MS); return; }
+      bar.style.animation = "none"; void bar.offsetWidth; bar.style.animation = "";
+      bar.onanimationend = () => remove(el);
+    }
+    function remove(el) {
+      if (!el.isConnected || el.classList.contains("going")) return;
+      clearTimeout(el.timer);
+      if (REDUCED.matches) { el.remove(); return tidy(); }
+      el.classList.add("going");
+      el.addEventListener("animationend", () => { el.remove(); tidy(); }, { once: true });
+    }
+    function tidy() {
+      const more = stack.querySelector(".nmore");
+      if (!stack.querySelector(".ncard")) { dropped = 0; if (more) more.remove(); }
+      else if (more) more.firstChild.textContent = `알림 ${dropped}건 더`;
+    }
+    function show(n) {
+      if (off.has(n.kind)) return;
+      const same = n.group && [...stack.querySelectorAll(".ncard")].find(c => c.dataset.group === n.group && !c.classList.contains("going"));
+      if (same) { same.replaceWith(card(n)); return; }       // the order's card now says 2/4 → 4/4
+      stack.prepend(card(n));
+      const cards = [...stack.querySelectorAll(".ncard:not(.going)")];
+      if (cards.length > MAX_CARDS) {                      // the oldest that would go by itself goes first
+        const out = cards.slice(MAX_CARDS).reverse().find(c => !c.classList.contains("sticky")) || cards[cards.length - 1];
+        out.remove(); dropped++;
+        let more = stack.querySelector(".nmore");
+        if (!more) { more = h("button", { type: "button", class: "nmore", onclick: () => openDrawer() }, h("span"), h("b", { text: " · 내역 보기" })); stack.append(more); }
+        more.firstChild.textContent = `알림 ${dropped}건 더`;
+      }
+    }
+    function system(n) {       // 창 밖 알림: the tag makes several open tabs one notification
+      if (!osOn || !("Notification" in window) || Notification.permission !== "granted" || off.has(n.kind)) return;
+      try {
+        const x = new Notification(`[${n.kind}] ${n.title}`, { body: n.detail, tag: "stpui-" + DATA.db + "-" + n.id });
+        x.onclick = () => { window.focus(); markRead([n.id]); location.href = href(n); };
+      } catch (e) { /* the browser said no */ }
+    }
+
+    function arrive(items) {
+      const have = new Set(list.map(n => n.id));
+      const fresh = items.filter(n => !have.has(n.id));
+      if (!fresh.length) return;
+      list = [...fresh.slice().reverse(), ...list].slice(0, 200);
+      if (document.visibilityState === "visible") fresh.forEach(show);
+      else fresh.forEach(system);
+      paint();
+    }
+
+    // ---- 알림 내역 ----
+    function renderDrawer() {
+      const items = merged(list.filter(n => inTab(n, tab)));
+      const unreadN = list.filter(unread).length;
+      const rows = [];
+      let day = null;
+      const today = dayOf.format(new Date());
+      for (const n of items) {
+        const d = dayOf.format(new Date(n.at));
+        if (d !== day) { day = d; rows.push(h("li", { class: "nday", text: (d === today ? "오늘 " : "") + d })); }
+        rows.push(h("li", {}, h("a", { class: "nrow t-" + tone(n) + (n.unread ? "" : " read"), href: href(n),
+          onclick: () => markRead(n.ids) },
+          h("span", { class: "ndot", "aria-hidden": "true" }),
+          h("span", { class: "nbody" },
+            h("span", { class: "nk2", text: [n.kind, acctOf(n), n.screen].filter(Boolean).join(" · ") }),
+            h("span", { class: "ntl", text: n.title }),
+            h("span", { class: "nd", text: (n.count > 1 ? `${n.count}회 체결 · ` : "") + n.detail })),
+          h("span", { class: "ntm", text: time(n.at).slice(0, 5) }))));
+      }
+      const settings = h("details", { class: "nset" }, h("summary", { text: "알림 설정" }),
+        h("p", { class: "nhint", text: "카드를 띄울 종류 (끈 종류도 내역에는 남아요)" }),
+        h("div", { class: "nkinds" }, KINDS.map(k => h("label", {},
+          h("input", { type: "checkbox", checked: !off.has(k), onchange: e => {
+            if (e.target.checked) off.delete(k); else off.add(k);
+            prefs.set("notice.off", [...off].join(","));
+          } }), " " + k))),
+        h("label", { class: "nos" }, h("input", { type: "checkbox", checked: osOn, onchange: async e => {
+          osOn = e.target.checked;
+          if (osOn && "Notification" in window && Notification.permission === "default") osOn = (await Notification.requestPermission()) === "granted";
+          e.target.checked = osOn;
+          prefs.set("notice.os", osOn ? "on" : "off");
+        } }), " 창 밖 알림 (이 화면이 안 보일 때 윈도우 알림으로)"));
+      drawer.replaceChildren(
+        h("div", { class: "ndh" }, h("h2", { text: "알림 내역" }), h("span", { class: "count", text: `안 읽음 ${unreadN}` }),
+          h("button", { type: "button", class: "ghost", disabled: !unreadN, onclick: markAll }, "모두 읽음"),
+          h("button", { type: "button", class: "nx", "aria-label": "닫기", onclick: closeDrawer }, "✕")),
+        h("div", { class: "ntabs", role: "tablist" }, TABS.map((t, i) => h("button", { type: "button", role: "tab",
+          class: i === tab ? "on" : null, "aria-selected": i === tab ? "true" : "false",
+          onclick: () => { tab = i; renderDrawer(); } }, t[0]))),
+        items.length ? h("ul", { class: "nlist" }, rows) : h("div", { class: "empty", text: "알림이 없어요" }),
+        h("div", { class: "nfoot" }, settings,
+          h("p", { class: "nhint", text: "알림은 원장·주문 응답·대사 기록에서 다시 만들어서 지워지지 않아요. 읽음 표시만 이 브라우저에 남아요." })));
+    }
+    function openDrawer() {
+      if (!drawer) {
+        drawer = h("aside", { class: "ndrawer", "aria-label": "알림 내역", tabindex: "-1" });
+        drawer.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+        document.body.append(drawer);
+        document.addEventListener("mousedown", e => {
+          if (drawer.open && !drawer.contains(e.target) && !btn.contains(e.target) && !stack.contains(e.target)) closeDrawer();
+        });
+      }
+      drawer.open = true; drawer.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+      renderDrawer(); drawer.focus();
+      fetchList();
+    }
+    function closeDrawer() {
+      if (!drawer || !drawer.open) return;
+      drawer.open = false; drawer.hidden = true;
+      btn.setAttribute("aria-expanded", "false"); btn.focus();
+    }
+
+    async function fetchList() {
+      try {
+        const r = await fetch("/api/notices");
+        if (!r.ok) return;
+        const got = (await r.json()).notices;
+        const have = new Set(got.map(n => n.id));
+        list = [...got, ...list.filter(n => !have.has(n.id))].sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).slice(0, 200);
+        if (readTo === null) { readTo = list.length ? list[0].at : new Date().toISOString(); saveRead(); }   // a first visit starts read
+        paint();
+      } catch (e) { /* the list comes next time */ }
+    }
+
+    function bellIcon() {
+      const s = svg("svg", { viewBox: "0 0 24 24", class: "bell", "aria-hidden": "true" });
+      s.append(svg("path", { d: "M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" }), svg("path", { d: "M10 20a2 2 0 0 0 4 0" }));
+      return s;
+    }
+
+    return {
+      button() {
+        badge = h("span", { class: "nbadge", hidden: true });
+        btn = h("button", { type: "button", class: "bellbtn", "aria-haspopup": "dialog", "aria-expanded": "false", title: "알림 내역",
+          onclick: () => (drawer && drawer.open ? closeDrawer() : openDrawer()) },
+          bellIcon(), "알림", badge);
+        return btn;
+      },
+      start() {
+        if (started) return;
+        started = true;
+        document.body.append(stack);
+        fetchList();
+        const es = liveStream();
+        if (es) es.addEventListener("notice", e => { try { arrive(JSON.parse(e.data)); } catch (x) { /* not a list */ } });
+      },
+    };
+  })();
 
   // ---------- screen ----------
   function Screen(def) {
@@ -883,9 +1135,8 @@
 
     // 실시간: the server says when the DB head moves; live grids reload with their last conditions.
     const liveGrids = def.grids.filter(g => g.live);
-    if (liveGrids.length && window.EventSource) {
-      const dot = document.getElementById("live-dot");
-      const es = new EventSource("/api/live");
+    const es = liveStream();
+    if (liveGrids.length && es) {
       let first = true, pending = false;
       es.addEventListener("change", () => {
         if (first) { first = false; return; }          // the opening head, nothing changed yet
@@ -896,8 +1147,6 @@
         const list = [...liveGrids, ...follow].filter(g => grids[g.id].params);
         load(list, g => grids[g.id].params, { live: true }).finally(() => { pending = false; });
       });
-      es.onopen = () => { dot.classList.remove("off"); dot.classList.add("on"); dot.title = "실시간 연결됨"; };
-      es.onerror = () => { dot.classList.remove("on"); dot.classList.add("off"); dot.title = "실시간 연결 끊김 (자동 재연결)"; };
     }
   }
 
@@ -1027,9 +1276,12 @@
       // 기초 정보 → 상세: a grid with details under it opens with a row already picked
       // (the one the transaction names in meta.selected, else the first), so the details are never empty.
       if (!live && leads && view.length) {
+        // an 알림 link names its row (?row=), once: the first fill of the list that has it
+        const wanted = WANT.row != null ? view.findIndex(r => rowKey(r) === WANT.row) : -1;
+        if (wanted >= 0) WANT.row = null;
         const named = meta && meta.selected != null ? view.findIndex(r => rowKey(r) === String(meta.selected)) : -1;
-        sel = named >= 0 ? named : 0;
-        mark(false);
+        sel = wanted >= 0 ? wanted : named >= 0 ? named : 0;
+        mark(wanted >= 0);
         onSelect(view[sel]);
       }
       if (hadFocus) { const t = body.querySelector(".grid, button.day.sel"); if (t) t.focus({ preventScroll: true }); }
