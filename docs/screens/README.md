@@ -61,7 +61,7 @@
 | [STP-5100](STP-5100.md) | 주문 결재 | 3 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100U01`, `STP5100U02`, `STP5100U03` |
 | [STP-5101](STP-5101.md) | 요청의 줄 | 3 | `STP5101R01`, `STP5101R02` |
 | [STP-5200](STP-5200.md) | 결재 권한 | 2 | `STP5200R01`, `STP5200R02`, `STP5200U01`, `STP5200U02`, `STP5200U03` |
-| [STP-5300](STP-5300.md) | 투자 지침 | 2 | `STP5300R01`, `STP5300R02`, `STP5300U01` |
+| [STP-5300](STP-5300.md) | 투자 지침 | 6 | `STP5300R01`, `STP5300R02`, `STP5300R03`, `STP5300R04`, `STP5300R05`, `STP5300R06`, `STP5300U01`, `STP5300U02`, `STP5300U03` |
 | [STP-6100](STP-6100.md) | 수익률 | 2 | `STP6100R01`, `STP6100R02` |
 
 ## 바로 가기 창 (Ctrl+K)
@@ -79,6 +79,11 @@
 
 | DB 컬럼 | 한글명 | 쓰는 화면·그리드 |
 |---|---|---|
+| `account_guides.account_id` | 계좌 ID | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign |
+| `account_guides.effective_from` | 적용 시작일 | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign |
+| `account_guides.guide_id` | 지침 ID | STP-5300 mapping, STP-5300 mapping 버튼 assign |
+| `account_guides.reason` | 사유 | STP-5300 accounts, STP-5300 mapping 버튼 assign |
+| `account_guides.set_by` | 정한 사람 | STP-5300 accounts |
 | `account_status_history.effective_from` | 적용 시작일 | STP-4400 accounts 버튼 status, STP-4400 status_history |
 | `account_status_history.reason` | 사유 | STP-4400 accounts 버튼 status, STP-4400 status_history |
 | `account_status_history.status` | 상태 | STP-4400 accounts 버튼 status, STP-4400 status_history |
@@ -118,6 +123,13 @@
 | `company_profiles.fiscal_end_month` | 결산월 | STP-1400 companies, STP-1400 companies 버튼 profile, STP-1401 profiles |
 | `company_profiles.legal_name` | 법인명 | STP-1400 companies, STP-1400 companies 버튼 profile, STP-1401 profiles |
 | `company_profiles.reason` | 사유 | STP-1400 companies 버튼 profile, STP-1401 profiles |
+| `guide_limits.created_at` | 기록 시각 | STP-5300 history |
+| `guide_limits.effective_from` | 적용 시작일 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
+| `guide_limits.guide_id` | 지침 ID | STP-5300 limits 버튼 set |
+| `guide_limits.limit_kind` | 한도 종류 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 usage |
+| `guide_limits.limit_value` | 한도 | STP-5300 limits 버튼 set |
+| `guide_limits.reason` | 사유 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
+| `guide_limits.set_by` | 정한 사람 | STP-5300 limits, STP-5300 history |
 | `instrument_master.load_id` | 적재 번호 | STP-4100 attrs |
 | `instrument_master.market` | 시장 | STP-4100 instruments |
 | `instrument_master.name` | 종목명 | STP-4100 instruments, STP-4101 changes |
@@ -128,12 +140,11 @@
 | `instruments.market` | 시장 | STP-4100 조회조건, STP-4300 fees |
 | `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-5100 requests, STP-5100 lines, STP-5101 lines |
 | `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements |
-| `investment_limits.created_at` | 기록 시각 | STP-5300 history |
-| `investment_limits.effective_from` | 적용 시작일 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
-| `investment_limits.limit_kind` | 한도 종류 | STP-5300 limits, STP-5300 limits 버튼 set |
-| `investment_limits.limit_value` | 한도 | STP-5300 limits 버튼 set |
-| `investment_limits.reason` | 사유 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
-| `investment_limits.set_by` | 정한 사람 | STP-5300 limits, STP-5300 history |
+| `investment_guides.created_at` | 등록 시각 | STP-5300 guides |
+| `investment_guides.created_by` | 만든 사람 | STP-5300 guides |
+| `investment_guides.description` | 설명 | STP-5300 guides, STP-5300 guides 버튼 add |
+| `investment_guides.guide_id` | 지침 ID | STP-5300 guides, STP-5300 guides 버튼 add |
+| `investment_guides.name` | 지침 이름 | STP-5300 guides, STP-5300 guides 버튼 add, STP-5300 mapping |
 | `journal_entries.date` | 회계일 | STP-3200 journal |
 | `journal_entries.entry_id` | 전표 번호 | STP-3200 journal |
 | `journal_entries.kind` | 전표 유형 | STP-4500 templates |
@@ -203,9 +214,9 @@
 | `recon_results.status` | 상태 | STP-2100 results |
 | `trading_accounts.account_id` | 계좌 ID | STP-1400 accounts, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status |
 | `trading_accounts.account_type` | 계좌 유형 | STP-4400 accounts |
-| `trading_accounts.alias` | 계좌 별칭 | STP-1400 accounts, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add |
+| `trading_accounts.alias` | 계좌 별칭 | STP-1400 accounts, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-5300 accounts, STP-5300 mapping |
 | `trading_accounts.broker` | 증권사 | STP-4400 accounts |
-| `trading_accounts.company_id` | 법인 ID | STP-4400 accounts 버튼 add |
+| `trading_accounts.company_id` | 법인 ID | STP-4400 accounts 버튼 add, STP-5300 mapping |
 | `trading_accounts.credential_ref` | 인증정보 참조 | STP-4400 accounts 버튼 add |
 | `trading_accounts.env` | 환경 | STP-4400 accounts |
 | `trading_accounts.opened_on` | 개설일 | STP-4400 accounts |

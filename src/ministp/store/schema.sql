@@ -315,21 +315,42 @@ create table if not exists user_rights (
 );
 create index if not exists user_rights_user_idx on user_rights (user_id, right_code);
 
--- v2.16: 투자 지침 한도 (R-107). 계좌마다 한도 종류별로 적용시작일과 함께 쌓는다. 지침이 없는 종류는 기본값
--- (종목당 30%, 나머지 없음), 값을 비운 행은 그날부터 한도 없음.
-create table if not exists investment_limits (
+-- v2.16: 투자 지침 (R-107). 지침(한도 묶음)과 종류별 한도 이력, 계좌 매핑 이력. 데이터(G01과 기본 계좌 매핑)는
+-- init_schema가 0016 마이그레이션과 같게 넣는다.
+create table if not exists investment_guides (
+    guide_id    text primary key check (guide_id ~ '^G[0-9]{2}$'),
+    name        text not null check (length(btrim(name)) between 1 and 50),
+    description text,
+    created_by  text not null check (created_by <> ''),
+    created_at  timestamptz not null default now()
+);
+
+create table if not exists guide_limits (
     id             bigserial primary key,
-    account_id     text not null references trading_accounts (account_id),
-    limit_kind     text not null check (limit_kind in ('SYMBOL_WEIGHT', 'TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE')),
+    guide_id       text not null references investment_guides (guide_id),
+    limit_kind     text not null check (limit_kind in ('SYMBOL_WEIGHT', 'TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE',
+                                                       'OWNERSHIP', 'PRICE_DEVIATION', 'FLAGGED_BUY')),
     limit_value    numeric(18, 2) check (limit_value > 0),      -- 비우면 그날부터 한도 없음
     effective_from date not null,
     reason         text not null check (length(btrim(reason)) > 0),
     set_by         text not null check (set_by <> ''),
     created_at     timestamptz not null default now(),
-    check (limit_kind <> 'SYMBOL_WEIGHT' or limit_value <= 100),
-    check (limit_kind = 'SYMBOL_WEIGHT' or limit_value = trunc(limit_value))
+    check (limit_kind not in ('SYMBOL_WEIGHT', 'OWNERSHIP', 'PRICE_DEVIATION') or limit_value <= 100),
+    check (limit_kind not in ('TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE') or limit_value = trunc(limit_value)),
+    check (limit_kind <> 'FLAGGED_BUY' or limit_value = 1)
 );
-create index if not exists investment_limits_account_idx on investment_limits (account_id, limit_kind, effective_from);
+create index if not exists guide_limits_guide_idx on guide_limits (guide_id, limit_kind, effective_from);
+
+create table if not exists account_guides (
+    id             bigserial primary key,
+    account_id     text not null references trading_accounts (account_id),
+    guide_id       text references investment_guides (guide_id),   -- 비우면 그날부터 지침 없음
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now()
+);
+create index if not exists account_guides_account_idx on account_guides (account_id, effective_from);
 
 create table if not exists order_requests (
     trade_date  date not null,
@@ -517,7 +538,8 @@ begin
                              'app_users', 'user_rights', 'order_requests', 'order_request_lines',
                              'order_approvals', 'order_sends', 'erp_exports', 'erp_export_docs',
                              'erp_export_voids', 'close_checks', 'close_check_steps', 'company_erp_codes',
-                             'company_profiles', 'investment_limits'] loop
+                             'company_profiles', 'investment_guides', 'guide_limits',
+                             'account_guides'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1100,15 +1122,29 @@ comment on column company_profiles.fiscal_end_month is '결산월';
 comment on column company_profiles.effective_from is '적용 시작일';
 comment on column company_profiles.reason is '사유';
 comment on column company_profiles.created_at is '기록 시각';
-comment on table investment_limits is '투자 지침 한도 이력 (변경은 새 행으로 추가)';
-comment on column investment_limits.id is '행 번호';
-comment on column investment_limits.account_id is '계좌 ID';
-comment on column investment_limits.limit_kind is '한도 종류';
-comment on column investment_limits.limit_value is '한도 (비중은 %, 금액은 원, 비우면 한도 없음)';
-comment on column investment_limits.effective_from is '적용 시작일';
-comment on column investment_limits.reason is '사유';
-comment on column investment_limits.set_by is '정한 사람';
-comment on column investment_limits.created_at is '기록 시각';
+comment on table investment_guides is '투자 지침 (한도 묶음, 지우지 않음)';
+comment on column investment_guides.guide_id is '지침 ID';
+comment on column investment_guides.name is '지침 이름';
+comment on column investment_guides.description is '설명';
+comment on column investment_guides.created_by is '만든 사람';
+comment on column investment_guides.created_at is '등록 시각';
+comment on table guide_limits is '투자 지침 한도 이력 (변경은 새 행으로 추가)';
+comment on column guide_limits.id is '행 번호';
+comment on column guide_limits.guide_id is '지침 ID';
+comment on column guide_limits.limit_kind is '한도 종류';
+comment on column guide_limits.limit_value is '한도 (비중·지분율·괴리는 %, 금액은 원, 주의 종목은 1=켬, 비우면 한도 없음)';
+comment on column guide_limits.effective_from is '적용 시작일';
+comment on column guide_limits.reason is '사유';
+comment on column guide_limits.set_by is '정한 사람';
+comment on column guide_limits.created_at is '기록 시각';
+comment on table account_guides is '계좌 지침 매핑 이력 (변경은 새 행으로 추가)';
+comment on column account_guides.id is '행 번호';
+comment on column account_guides.account_id is '계좌 ID';
+comment on column account_guides.guide_id is '지침 ID (비우면 지침 없음)';
+comment on column account_guides.effective_from is '적용 시작일';
+comment on column account_guides.reason is '사유';
+comment on column account_guides.set_by is '정한 사람';
+comment on column account_guides.created_at is '기록 시각';
 
 comment on column ledger_events.account_id is '계좌 ID';
 comment on column journal_entries.account_id is '계좌 ID';

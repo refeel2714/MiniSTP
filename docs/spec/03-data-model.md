@@ -265,11 +265,13 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 |---|---|---|
 | close_checks_last_v | account_id, check_date, check_id, day_state, done, steps, command, checked_by, checked_at | 계좌·영업일마다 마지막 점검 |
 
-## 투자 지침 한도 (v1.50, ERD v2.16, 초안)
+## 투자 지침 (v1.50, ERD v2.16, 초안)
 
 | 테이블 | 주요 컬럼 | 비고 |
 |---|---|---|
-| investment_limits | id, account_id, limit_kind, limit_value, effective_from, reason, set_by, created_at | 계좌의 한도 이력(R-107). 종류 SYMBOL_WEIGHT(%, 0.01 단위, 100 이하) / TOTAL_STOCK / DAILY_BUY / ORDER_VALUE(원, 정수). 값이 비면 그날부터 한도 없음. 수정·삭제 금지. 종류마다 그날 적용되는 행은 적용 시작일이 가장 늦은 행(같으면 나중 행) |
+| investment_guides | guide_id, name, description, created_by, created_at | 지침(이름 붙은 한도 묶음, R-107). ID는 G와 숫자 2자리. 수정·삭제 금지. 0016이 기본 지침 G01을 만든다 |
+| guide_limits | id, guide_id, limit_kind, limit_value, effective_from, reason, set_by, created_at | 지침의 한도 이력. 내부 SYMBOL_WEIGHT(%) / TOTAL_STOCK / DAILY_BUY / ORDER_VALUE(원, 정수), 외부 OWNERSHIP(%, 지분율) / PRICE_DEVIATION(%, 가격 괴리) / FLAGGED_BUY(1=켬). %는 0.01 단위 100 이하. 값이 비면 그날부터 한도 없음. 종류마다 그날 적용되는 행은 적용 시작일이 가장 늦은 행(같으면 나중 행). 수정·삭제 금지 |
+| account_guides | id, account_id, guide_id, effective_from, reason, set_by, created_at | 계좌의 지침 매핑 이력. guide_id가 비면 그날부터 지침 없음(지침 한도를 걸지 않음). 매핑 행이 없는 계좌도 지침 없음. 0016이 있던 계좌를 개설일부터 G01에 매핑. 수정·삭제 금지 |
 
 ## 원장 무결성 점검 (v1.11)
 

@@ -38,7 +38,8 @@
     "등록": "info", "신규": "info", "변경": "warn", "빠짐": "miss", "상장폐지": "miss",
     "거래정지": "bad", "정리매매": "bad", "관리종목": "warn", "투자주의": "warn", "투자경고": "warn", "투자위험": "bad",
     "작성 중": "info", APPROVED: "info", SENT: "ok", SEND_FAILED: "bad", EXPIRED: "miss",   // 주문 결재 (R-100)
-    "여유": "ok", "한도 근접": "warn", "초과": "bad", "한도 없음": "info",   // 투자 지침 (R-107)
+    "여유": "ok", "한도 근접": "warn", "초과": "bad", "한도 없음": "info", "주문마다": "info",   // 투자 지침 (R-107)
+    "지침 없음": "miss", "매핑 안 함": "miss", "내부": "info", "외부": "warn",
   };
   // 검사 칸(check): 통과는 초록, 걸린 사유는 빨강, 아직 볼 것이 없는 칸은 색 없이
   const CHECK_QUIET = new Set(["", "선택 안 함", "보낸 요청", "없음"]);

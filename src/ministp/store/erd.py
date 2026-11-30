@@ -181,8 +181,9 @@ GROUPS = [
      ["erp_exports", "erp_export_docs", "erp_export_voids"]),
     ("마감 점검", "하루 작업 단계의 기준(이름·순서·사용·필수·화면·자산 유형, 고치되 지우지 않음)과 점검할 때마다 남는 단계별 결과.",
      ["close_steps", "close_checks", "close_check_steps"]),
-    ("투자 지침", "계좌별 한도(종목당 비중, 총 투자한도, 일일 매수 한도, 1회 주문 금액). 바꿀 때마다 한 행씩 쌓이고, "
-     "주문 전 검증과 바스켓 시뮬레이션은 그날 적용되는 한도를 읽어요.", ["investment_limits"]),
+    ("투자 지침", "이름 붙은 한도 묶음(지침)과 종류별 한도 이력(내부: 종목당 비중·총 투자한도·일일 매수·1회 금액, "
+     "외부: 지분율·가격 괴리·주의 종목), 계좌마다 지침(또는 지침 없음) 매핑 이력. 주문 전 검증과 바스켓 시뮬레이션은 "
+     "계좌의 그날 지침을 읽어요.", ["investment_guides", "guide_limits", "account_guides"]),
 ]
 
 
@@ -204,7 +205,7 @@ LAYOUT = [
     ("주문 결재", [["app_users"], ["user_rights"], ["order_requests", "order_request_lines"], ["order_approvals", "order_sends"]]),
     ("ERP 전송", [["erp_exports"], ["erp_export_docs"], ["erp_export_voids"], []]),
     ("마감 점검", [["close_steps"], ["close_checks"], ["close_check_steps"], []]),
-    ("투자 지침", [["investment_limits"], [], [], []]),
+    ("투자 지침", [["investment_guides"], ["guide_limits"], ["account_guides"], []]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22

@@ -138,6 +138,18 @@ class PostgresLedgerStore:
             self.conn.execute(
                 "insert into account_status_history (account_id, status, effective_from, reason)"
                 " values (%s, 'OPEN', coalesce(%s, current_date), '기본 계좌')", (DEFAULT_ACCOUNT, opened_on))
+            # The default guide and its mapping, as the 0016 migration leaves them (R-107). Without an opening date
+            # they start in 2000, so a day the books are opened on later still reads the guide (as before 0016).
+            self.conn.execute("insert into investment_guides (guide_id, name, description, created_by) values"
+                              " ('G01', '기본 지침', '지침 전의 예시값 그대로 (종목당 30%%, 나머지 한도 없음)', 'migration')")
+            self.conn.execute(
+                "insert into guide_limits (guide_id, limit_kind, limit_value, effective_from, reason, set_by)"
+                " values ('G01', 'SYMBOL_WEIGHT', 30, coalesce(%s, date '2000-01-01'), '지침 전의 예시값', 'migration')",
+                (opened_on,))
+            self.conn.execute(
+                "insert into account_guides (account_id, guide_id, effective_from, reason, set_by)"
+                " values (%s, 'G01', coalesce(%s, date '2000-01-01'), '지침 전의 동작 그대로', 'migration')",
+                (DEFAULT_ACCOUNT, opened_on))
 
     # ----- write path -----
 

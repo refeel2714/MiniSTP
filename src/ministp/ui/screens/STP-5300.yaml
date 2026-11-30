@@ -1,53 +1,131 @@
 id: STP-5300
 title: 투자 지침
-purpose: 계좌의 투자 지침 한도를 보고 바꿔요(R-107, D9 더할 것 2). 주문 전 검증(STP-1210 주식 주문, STP-5100 승인, `run`이 보내기 직전)과 바스켓 시뮬레이션(STP-1310)은 모두 여기서 오늘 적용되는 한도를 읽어요. 왼쪽은 한도 종류마다 오늘의 한도와 지금 쓰고 있는 양이에요. 종목당 비중은 (보유 평가금액 + 미체결 매수) ÷ 총자산이 가장 큰 종목, 총 투자한도는 주식 보유 평가금액 + 미체결 매수, 일일 매수 한도는 오늘 체결된 매수 + 미체결 매수예요. 셋은 매수에만 걸고, 주문 한 줄을 더했을 때 한도를 넘으면 그 줄이 막혀요. 1회 주문 금액은 매수·매도 모두 줄마다 봐요. 사용률이 80% 이상이면 한도 근접, 100%를 넘으면 초과예요(초과여도 지금 보유를 팔라는 뜻은 아니고, 새 매수가 막혀요). 지침을 정하지 않은 종류는 기본값(종목당 30%, 나머지 한도 없음)이에요. 한도는 고치지 않고 바꿀 때마다 이력에 새 행으로 쌓이고, 왼쪽에서 종류를 고르면 오른쪽에 그 종류의 이력이 나와요. 한도를 비우고 바꾸면 그날부터 한도 없음이에요. 결재 사용자가 있으면 그 계좌의 권한 관리 권한이 있는 사람만 바꿔요. 같은 일을 `limit list`, `limit set` 명령으로도 해요.
+purpose: 투자 지침을 만들고 계좌에 매핑해요(R-107, D9 더할 것 2). 지침은 이름 붙은 한도 묶음이에요(예 G01 기본 지침). 왼쪽에서 지침을 고르면 오른쪽에 그 지침의 오늘 한도, 한도 변경 이력, 이 지침이 매핑된 계좌가 나와요. 한도는 둘로 나뉘어요. 내부 한도는 우리 돈을 얼마나 쓰는지(종목당 비중, 총 투자한도, 일일 매수 한도, 1회 주문 금액), 외부 한도는 이 주문이 시장에서 얼마나 큰지(지분율 = 법인 전체 보유 + 미체결·앞 줄 매수 + 이 줄 ÷ 상장주식수, 가격 괴리 = 지정가와 현재가의 차이, 주의 종목 = 거래정지·정리매매·관리종목·투자경고·투자위험 종목 매수 막기)예요. 외부 한도는 종목 마스터(STP-4100)의 상장주식수와 종목 상태를 읽어요. 지분율은 주식에만 걸고(ETF 상장좌수는 매일 바뀌어요), 상장주식수를 모르면 막아요. 아래에는 모든 계좌의 오늘 매핑과, 보고 있는 계좌에 걸리는 한도와 지금 사용이 나와요. 계좌는 지침 하나 또는 "지침 없음"에 매핑되고(예 단일종목 투자 계좌), 지침 없음이면 지침 한도를 걸지 않아요. 새로 등록한 계좌는 매핑하기 전까지 지침 없음이에요. 주문 전 검증(STP-1210 주식 주문, STP-5100 승인, `run`이 보내기 직전)과 바스켓 시뮬레이션(STP-1310)은 계좌에 그날 매핑된 지침을 읽어요. 지침·한도·매핑은 고치지 않고 바꿀 때마다 이력에 새 행으로 쌓여요. 지침을 만들고 한도를 바꾸는 일은 모든 계좌의 권한 관리 권한이, 계좌를 매핑하는 일은 그 계좌의 권한 관리 권한이 있어야 해요(결재 사용자가 아직 없으면 누구나). 같은 일을 `guide list`, `guide add`, `guide limit`, `guide assign` 명령으로도 해요.
 layout: split
-left: 58
+left: 40
 grids:
-  - id: limits
-    title: 오늘 적용되는 한도
+  - id: guides
+    title: 투자 지침
     tx: STP5300R01
     load: open
-    key: kind
+    key: guide_id
     live: true
-    meta: {account: 계좌, day: 기준일}
+    meta: {day: 기준일}
     columns:
-      - {name: kind, source: investment_limits.limit_kind, format: code, hidden: true}
+      - {name: guide_id, source: investment_guides.guide_id, format: code}
+      - {name: name, source: investment_guides.name}
+      - {name: accounts, label: 매핑 계좌, format: number}
+      - {name: internal, label: 내부 한도 (오늘)}
+      - {name: external, label: 외부 한도 (오늘)}
+      - {name: description, source: investment_guides.description}
+      - {name: created_by, source: investment_guides.created_by}
+      - {name: created_at, source: investment_guides.created_at, format: datetime}
+    actions:
+      - id: add
+        label: 지침 추가
+        tx: STP5300U01
+        lock: guide_lock
+        note: 지침 ID는 G와 숫자 2자리예요(예 G02). 만든 뒤 오른쪽 '한도 변경'으로 종류마다 한도를 넣어요. 한도를 넣지 않은 종류는 한도 없음이에요.
+        fields:
+          - {name: guide_id, source: investment_guides.guide_id}
+          - {name: name, source: investment_guides.name}
+          - {name: description, source: investment_guides.description}
+  - id: limits
+    title: 이 지침의 오늘 한도
+    tx: STP5300R02
+    load: master
+    master: guides
+    link: {guide_id: guide_id}
+    weight: 2
+    columns:
+      - {name: kind, source: guide_limits.limit_kind, format: code, hidden: true}
       - {name: kind_name, label: 한도 종류}
+      - {name: scope, label: 구분, display: pill, color: status}
+      - {name: limit_text, label: 한도}
+      - {name: effective_from, source: guide_limits.effective_from, format: date}
+      - {name: basis, label: 계산}
+      - {name: reason, source: guide_limits.reason}
+      - {name: set_by, source: guide_limits.set_by}
+      - {name: limit_value, label: 한도 값, hidden: true}
+    actions:
+      - id: set
+        label: 한도 변경
+        tx: STP5300U02
+        lock: guide_lock
+        needs_row: true
+        shows: [kind_name, limit_text]
+        note: 고치지 않고 이력에 새 행으로 덧붙여요. 비중·지분율·괴리는 %(0.01 단위), 금액은 원, 주의 종목은 on/off로 넣어요. 한도를 비우면 그날부터 한도 없음이에요. 이 지침이 매핑된 모든 계좌에 걸려요.
+        fields:
+          - {name: guide_id, source: guide_limits.guide_id, column: guide_id, readonly: true}
+          - {name: kind, source: guide_limits.limit_kind, column: kind, lookup: code, lookup_params: {group_id: LIMIT_KIND}}
+          - {name: limit_value, source: guide_limits.limit_value, column: limit_value}
+          - {name: effective_from, source: guide_limits.effective_from, type: date, default: today}
+          - {name: reason, source: guide_limits.reason}
+  - id: history
+    title: 이 지침의 한도 변경 이력
+    tx: STP5300R03
+    load: master
+    master: guides
+    link: {guide_id: guide_id}
+    columns:
+      - {name: kind_name, label: 한도 종류}
+      - {name: limit_text, label: 한도}
+      - {name: effective_from, source: guide_limits.effective_from, format: date}
+      - {name: state, label: 적용, display: pill, color: status}
+      - {name: reason, source: guide_limits.reason}
+      - {name: set_by, source: guide_limits.set_by}
+      - {name: created_at, source: guide_limits.created_at, format: datetime}
+  - id: accounts
+    title: 이 지침이 매핑된 계좌 (오늘)
+    tx: STP5300R04
+    load: master
+    master: guides
+    link: {guide_id: guide_id}
+    drill: {screen: STP-3400, account: account_id}
+    columns:
+      - {name: account_id, source: account_guides.account_id, format: code}
+      - {name: alias, source: trading_accounts.alias}
+      - {name: effective_from, source: account_guides.effective_from, format: date}
+      - {name: reason, source: account_guides.reason}
+      - {name: set_by, source: account_guides.set_by}
+  - id: mapping
+    title: 계좌별 지침 (오늘)
+    tx: STP5300R05
+    load: open
+    key: account_id
+    columns:
+      - {name: account_id, source: account_guides.account_id, format: code}
+      - {name: alias, source: trading_accounts.alias}
+      - {name: company_id, source: trading_accounts.company_id, format: code}
+      - {name: guide_id, source: account_guides.guide_id, format: code}
+      - {name: guide_name, source: investment_guides.name}
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: effective_from, source: account_guides.effective_from, format: date}
+    actions:
+      - id: assign
+        label: 계좌 매핑
+        tx: STP5300U03
+        lock: assign_lock
+        needs_row: true
+        shows: [account_id, alias, guide_name]
+        note: 고치지 않고 이력에 새 행으로 덧붙여요. 지침을 비우면 그날부터 지침 없음이에요(예 단일종목 투자 계좌). 그 계좌의 권한 관리 권한이 있어야 해요.
+        fields:
+          - {name: account_id, source: account_guides.account_id, column: account_id, readonly: true}
+          - {name: guide_id, source: account_guides.guide_id, column: guide_id, lookup: guide}
+          - {name: effective_from, source: account_guides.effective_from, type: date, default: today}
+          - {name: reason, source: account_guides.reason}
+  - id: usage
+    title: 보고 있는 계좌의 한도와 지금 사용
+    tx: STP5300R06
+    load: open
+    meta: {account: 계좌, guide: 지침}
+    columns:
+      - {name: kind, source: guide_limits.limit_kind, format: code, hidden: true}
+      - {name: kind_name, label: 한도 종류}
+      - {name: scope, label: 구분, display: pill, color: status}
       - {name: limit_text, label: 한도}
       - {name: used_text, label: 지금 사용}
       - {name: room_text, label: 여유}
       - {name: usage, label: 사용률(%), format: rate}
       - {name: state, label: 상태, display: pill, color: status}
       - {name: basis, label: 계산}
-      - {name: effective_from, source: investment_limits.effective_from, format: date}
-      - {name: reason, source: investment_limits.reason}
-      - {name: set_by, source: investment_limits.set_by}
-      - {name: limit_value, label: 한도 값, hidden: true}
-    actions:
-      - id: set
-        label: 한도 변경
-        tx: STP5300U01
-        lock: limit_lock
-        needs_row: true
-        shows: [kind_name, limit_text, used_text]
-        note: 고치지 않고 이력에 새 행으로 덧붙여요. 비중은 %, 금액은 원으로 넣어요. 한도를 비우면 그날부터 한도 없음이에요. 적용 시작일은 지금 한도의 시작일보다 빠를 수 없어요.
-        fields:
-          - {name: kind, source: investment_limits.limit_kind, column: kind, readonly: true}
-          - {name: limit_value, source: investment_limits.limit_value, column: limit_value}
-          - {name: effective_from, source: investment_limits.effective_from, type: date, default: today}
-          - {name: reason, source: investment_limits.reason}
-  - id: history
-    title: 한도 변경 이력
-    tx: STP5300R02
-    load: master
-    master: limits
-    link: {kind: kind}
-    columns:
-      - {name: kind_name, label: 한도 종류}
-      - {name: limit_text, label: 한도}
-      - {name: effective_from, source: investment_limits.effective_from, format: date}
-      - {name: state, label: 적용, display: pill, color: status}
-      - {name: reason, source: investment_limits.reason}
-      - {name: set_by, source: investment_limits.set_by}
-      - {name: created_at, source: investment_limits.created_at, format: datetime}

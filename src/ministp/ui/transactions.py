@@ -571,6 +571,8 @@ CHECK_SHORT = {   # 칸에 들어가는 짧은 말. 긴 설명은 묶음 검증 
     "INSUFFICIENT_CASH": "예수금 부족", "NO_PRICE": "가격 없음", "NOT_REGISTERED": "미등록 종목",
     "WEIGHT_LIMIT": "비중 한도", "GROUP_BLOCKED": "묶음 막힘",
     "TOTAL_STOCK_LIMIT": "총 투자한도", "DAILY_BUY_LIMIT": "일일 매수 한도",
+    "OWNERSHIP_LIMIT": "지분율 한도", "NO_LISTED_SHARES": "상장주식수 없음", "PRICE_DEVIATION": "가격 괴리",
+    "FLAGGED_ISSUE": "주의 종목",
 }
 NOT_PICKED = "선택 안 함"
 DRAFT = "작성 중"
@@ -671,6 +673,25 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
         bad = code in together
         rows.append((item, f"주문 후 {after:,}원", f"한도 {cap:,}원 ({how})",
                      "초과" if bad else ("통과" if any_buy else "없음"), False if bad else (True if any_buy else None)))
+    g = result.guide
+    if g.ownership_pct is not None:
+        owned = [ln for ln in lines if ln.post_ownership is not None]
+        big = max(owned, key=lambda ln: ln.post_ownership, default=None)
+        bad = [i for i in ("OWNERSHIP_LIMIT", "NO_LISTED_SHARES") if i in together]
+        rows.append(("지분율", f"주문 후 최대 {state.instruments[big.item.symbol].name} {big.post_ownership}%"
+                     if big and big.item.symbol in state.instruments else "주식 매수 없음",
+                     f"한도 {g.ownership_pct}% (법인 전체 보유 + 미체결·앞 줄 매수 ÷ 상장주식수)",
+                     check_short(bad) if bad else ("통과" if owned else "없음"),
+                     False if bad else (True if owned else None)))
+    if g.price_dev_pct is not None:
+        bad = "PRICE_DEVIATION" in together
+        priced = any(ln.item.limit_price for ln in lines)
+        rows.append(("가격 괴리", "지정가 줄" if priced else "지정가 없음", f"한도 현재가 ±{g.price_dev_pct}%",
+                     "초과" if bad else ("통과" if priced else "없음"), False if bad else (True if priced else None)))
+    if g.block_flagged:
+        bad = "FLAGGED_ISSUE" in together
+        rows.append(("주의 종목", "거래정지·정리매매·관리종목·투자경고·투자위험", "매수를 막아요 (종목 마스터)",
+                     "걸림" if bad else ("통과" if any_buy else "없음"), False if bad else (True if any_buy else None)))
     sells = [ln for ln in lines if ln.item.side is Side.SELL]
     sell_bad = "SHORT_SELL" in together
     rows.append(("매도가능수량", f"매도 {len(sells)}줄" if sells else "매도 없음", "보유 − 미체결 매도 − 앞 줄 매도",
@@ -682,7 +703,8 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
                  "초과" if max_bad else "통과", not max_bad))
     form = [i for i in dict.fromkeys([*result.issues, *together])
             if i not in ("INSUFFICIENT_CASH", "WEIGHT_LIMIT", "SHORT_SELL", "MAX_ORDER_VALUE", "GROUP_BLOCKED",
-                         "TOTAL_STOCK_LIMIT", "DAILY_BUY_LIMIT")]
+                         "TOTAL_STOCK_LIMIT", "DAILY_BUY_LIMIT", "OWNERSHIP_LIMIT", "NO_LISTED_SHARES",
+                         "PRICE_DEVIATION", "FLAGGED_ISSUE")]
     rows.append(("주문 형식·계좌", "호가단위, 수량, 가격, 영업일, 계좌 상태, 킬 스위치",
                  check_short(form) if form else "모두 맞아요", check_short(form), not form))
     if not picked_n:
@@ -1046,12 +1068,30 @@ def _user_rights(c: TxContext, p) -> TxResult:
 # ---------- 투자 지침 (STP-5300, R-107) ----------
 NEAR_LIMIT = 80   # 사용률(%)이 이 이상이면 '한도 근접'
 
-LIMIT_COLUMNS = ("kind", "kind_name", "limit_text", "used_text", "room_text", "usage", "state", "effective_from",
-                 "reason", "set_by", "limit_value", "basis")
+LIMIT_BASIS = {   # 한도 종류마다 무엇을 재는지 (주문 전 검증과 같은 계산)
+    "SYMBOL_WEIGHT": "(보유 평가 + 미체결·앞 줄 매수 + 이 줄) ÷ 총자산, 매수에만",
+    "TOTAL_STOCK": "보유 평가 + 미체결·앞 줄 매수 + 이 줄, 매수에만",
+    "DAILY_BUY": "오늘 체결 매수 + 미체결·앞 줄 매수 + 이 줄, 매수에만",
+    "ORDER_VALUE": "주문 한 줄 금액, 매수·매도 모두",
+    "OWNERSHIP": "법인 전체 보유 + 미체결·앞 줄 매수 + 이 줄 ÷ 상장주식수, 주식 매수에만",
+    "PRICE_DEVIATION": "지정가와 현재가의 차이, 매수·매도 모두 (시장가는 안 봄)",
+    "FLAGGED_BUY": "거래정지·정리매매·관리종목·투자경고·투자위험 종목 매수를 막음",
+}
 
 
-def _limit_lock(c: TxContext) -> str:
-    """한도 변경 버튼: 결재 사용자가 있으면 이 계좌의 권한 관리 권한이 있어야 해요."""
+def _guide_lock(c: TxContext) -> str:
+    """지침 추가·한도 변경 버튼: 지침은 매핑된 모든 계좌에 걸려서 모든 계좌의 권한 관리 권한이 있어야 해요."""
+    from .. import approval
+    if not approval.has_users(c.conn):
+        return ""
+    user = approval.actor()
+    if "RIGHTS_ADMIN" not in approval.rights_of(c.conn, user, None, c.today):
+        return f"{user}에게 모든 계좌의 권한 관리 권한이 없어요 (지침은 매핑된 모든 계좌에 걸려요)"
+    return ""
+
+
+def _assign_lock(c: TxContext) -> str:
+    """계좌 매핑 버튼: 그 계좌의 권한 관리 권한 (계좌마다 다시 확인해요)."""
     from .. import approval
     if not approval.has_users(c.conn):
         return ""
@@ -1061,55 +1101,49 @@ def _limit_lock(c: TxContext) -> str:
     return ""
 
 
-def _limit_usage(state) -> dict:
-    """한도 종류마다 지금 쓰고 있는 양: (값, 설명). 주문 전 검증과 같은 계산이에요."""
-    from decimal import Decimal
-    total = state.total_assets
-    top, top_sym = None, None
-    for s in set(state.held_qty) | set(state.open_buy_value):
-        if total > 0:
-            w = (Decimal(state.held_value(s) + state.open_buy_value.get(s, 0)) * 100 / total).quantize(Decimal("0.01"))
-            if top is None or w > top:
-                top, top_sym = w, s
-    name = state.instruments[top_sym].name if top_sym in state.instruments else (top_sym or "")
-    return {"SYMBOL_WEIGHT": (top, f"가장 큰 종목 {name}" if top_sym else "보유 없음"),
-            "TOTAL_STOCK": (state.market_value + state.reserved_buy, "보유 평가 + 미체결 매수"),
-            "DAILY_BUY": (state.bought_today + state.reserved_buy, "오늘 체결 매수 + 미체결 매수"),
-            "ORDER_VALUE": (None, "주문 한 줄마다 봐요")}
+def _scope(kind: str) -> str:
+    from ..limits import EXTERNAL
+    return "외부" if kind in EXTERNAL else "내부"
 
 
-def _limit_status(c: TxContext, p) -> TxResult:
-    """STP-5300 왼쪽: 한도 종류마다 오늘 적용되는 한도와 지금 사용."""
-    from decimal import Decimal
-
-    from .. import approval, limits
-    state = approval.account_state(c.books, c.today)
-    usage = _limit_usage(state)
-    rows = []
-    for r in limits.rows_on(c.conn, c.account_id, c.today):
-        used, basis = usage[r.kind]
-        unit = limits.UNIT[r.kind]
-        fmt_v = (lambda v: f"{v}%") if unit == "%" else (lambda v: f"{int(v):,}원")
-        rate = (Decimal(used) * 100 / Decimal(r.value)).quantize(Decimal("0.01")) if (
-            r.value is not None and used is not None) else None
-        state_text = ("한도 없음" if r.value is None else "여유" if rate is None or rate < NEAR_LIMIT
-                      else "한도 근접" if rate <= 100 else "초과")
-        room = None if r.value is None or used is None else r.value - used
-        rows.append((r.kind, r.name, limits.fmt(r.kind, r.value), "" if used is None else fmt_v(used),
-                     "" if room is None else (fmt_v(room) if room >= 0 else f"−{fmt_v(-room)} 넘음"),
-                     rate, state_text, r.effective_from, r.reason or "기본값 (지침 없음)", r.set_by or "",
-                     "" if r.value is None else str(r.value), basis))
-    return TxResult({"main": Dataset(LIMIT_COLUMNS, tuple(rows))},
-                    {"limit_lock": _limit_lock(c), "account": c.account_id, "day": str(c.today)})
-
-
-def _limit_history(c: TxContext, p) -> TxResult:
-    """STP-5300 오른쪽: 고른 한도 종류의 변경 이력 (고치지 않고 쌓인 행). 지금 적용 중인 행과 예정인 행을 표시해요."""
+def _guide_summary(rows, scope: str) -> str:
     from .. import limits
-    kind = p.get("kind") or ""
+    parts = [f"{r.name} {limits.fmt(r.kind, r.value)}" for r in rows if r.value is not None and _scope(r.kind) == scope]
+    return ", ".join(parts) or "없음"
+
+
+def _guides(c: TxContext, p) -> TxResult:
+    """STP-5300 왼쪽: 지침 목록. 한도는 오늘 적용되는 값, 계좌 수는 오늘 매핑된 계좌."""
+    from .. import limits
+    rows = []
+    for gid, name, desc, by, at in limits.guides(c.conn):
+        today = limits.rows_on(c.conn, gid, c.today)
+        rows.append((gid, name, desc or "", len(limits.accounts_of(c.conn, gid, c.today)),
+                     _guide_summary(today, "내부"), _guide_summary(today, "외부"), by, at))
+    return TxResult({"main": Dataset(("guide_id", "name", "description", "accounts", "internal", "external",
+                                      "created_by", "created_at"), tuple(rows))},
+                    {"guide_lock": _guide_lock(c), "day": str(c.today)})
+
+
+def _guide_limits(c: TxContext, p) -> TxResult:
+    """STP-5300 오른쪽: 고른 지침의 종류마다 오늘 적용되는 한도."""
+    from .. import limits
+    gid = p.get("guide_id") or ""
+    rows = tuple((r.kind, r.name, _scope(r.kind), limits.fmt(r.kind, r.value),
+                  "" if r.value is None else ("on" if r.value is True else str(r.value)),
+                  r.effective_from, r.reason or "정하지 않음 (한도 없음)", r.set_by or "", LIMIT_BASIS[r.kind])
+                 for r in (limits.rows_on(c.conn, gid, c.today) if gid else ()))
+    return TxResult({"main": Dataset(("kind", "kind_name", "scope", "limit_text", "limit_value", "effective_from",
+                                      "reason", "set_by", "basis"), rows)},
+                    {"guide_lock": _guide_lock(c)})
+
+
+def _guide_history(c: TxContext, p) -> TxResult:
+    """STP-5300 오른쪽: 고른 지침의 한도 변경 이력 (고치지 않고 쌓인 행). 적용 중·지난 행·예정을 표시해요."""
+    from .. import limits
+    gid = p.get("guide_id") or ""
     rows, seen = [], set()
-    hist = [h for h in limits.history(c.conn, c.account_id) if not kind or h[0] == kind]
-    for k, v, since, reason, by, at in hist:   # 종류마다 시작일이 늦은 행부터
+    for k, v, since, reason, by, at in (limits.history(c.conn, gid) if gid else ()):   # 시작일이 늦은 행부터
         if since > c.today:
             state = "예정"
         elif k not in seen:
@@ -1119,8 +1153,105 @@ def _limit_history(c: TxContext, p) -> TxResult:
             state = "지난 행"
         rows.append((k, limits.KINDS[k], limits.fmt(k, v), since, state, reason, by, at))
     return TxResult({"main": Dataset(("kind", "kind_name", "limit_text", "effective_from", "state", "reason",
-                                      "set_by", "created_at"), tuple(rows))},
-                    {"limit_lock": _limit_lock(c)})
+                                      "set_by", "created_at"), tuple(rows))}, {})
+
+
+def _guide_accounts(c: TxContext, p) -> TxResult:
+    """STP-5300 오른쪽: 오늘 이 지침이 매핑된 계좌."""
+    from .. import limits
+    gid = p.get("guide_id") or ""
+    rows = tuple(limits.accounts_of(c.conn, gid, c.today)) if gid else ()
+    return TxResult({"main": Dataset(("account_id", "alias", "effective_from", "reason", "set_by"), rows)}, {})
+
+
+def _account_guides(c: TxContext, p) -> TxResult:
+    """STP-5300 아래: 모든 계좌와 오늘 매핑된 지침 (지침 없음 포함)."""
+    from .. import limits
+    names = {g[0]: g[1] for g in limits.guides(c.conn)}
+    rows = []
+    for acct, alias, company in c.conn.execute(
+            "select account_id, alias, company_id from trading_accounts order by account_id"):
+        gid, since = limits.assigned_on(c.conn, acct, c.today)
+        rows.append((acct, alias, company, gid or "", names.get(gid, "지침 없음"), since,
+                     "매핑 안 함" if since is None else ("지침 없음" if gid is None else "적용 중")))
+    return TxResult({"main": Dataset(("account_id", "alias", "company_id", "guide_id", "guide_name",
+                                      "effective_from", "state"), tuple(rows))},
+                    {"assign_lock": _assign_lock(c)})
+
+
+def _limit_usage(state) -> dict:
+    """한도 종류마다 지금 쓰고 있는 양: (값, 설명). 주문 전 검증과 같은 계산이에요(주문 한 줄을 더하기 전)."""
+    from decimal import Decimal
+
+    from ..instruments import AssetType
+
+    def name(s):
+        return state.instruments[s].name if s in state.instruments else s
+
+    total = state.total_assets
+    top, top_sym = None, None
+    for s in set(state.held_qty) | set(state.open_buy_value):
+        if total > 0:
+            w = (Decimal(state.held_value(s) + state.open_buy_value.get(s, 0)) * 100 / total).quantize(Decimal("0.01"))
+            if top is None or w > top:
+                top, top_sym = w, s
+    own, own_sym = None, None
+    for s in set(state.held_qty) | set(state.open_buy_qty) | set(state.company_held):
+        facts = state.market.get(s)
+        inst = state.instruments.get(s)
+        if facts is None or facts.listed_shares <= 0 or inst is None or inst.asset_type is not AssetType.STOCK:
+            continue
+        qty = state.company_held.get(s, 0) + state.held_qty.get(s, 0) + state.open_buy_qty.get(s, 0)
+        w = (Decimal(qty) * 100 / facts.listed_shares).quantize(Decimal("0.0001"))
+        if own is None or w > own:
+            own, own_sym = w, s
+    flagged = [f"{name(s)} {'·'.join(state.market[s].flags)}" for s in sorted(state.held_qty)
+               if s in state.market and state.market[s].flags]
+    return {"SYMBOL_WEIGHT": (top, f"가장 큰 종목 {name(top_sym)}" if top_sym else "보유 없음"),
+            "TOTAL_STOCK": (state.market_value + state.reserved_buy, "보유 평가 + 미체결 매수"),
+            "DAILY_BUY": (state.bought_today + state.reserved_buy, "오늘 체결 매수 + 미체결 매수"),
+            "ORDER_VALUE": (None, "주문 한 줄마다 봐요"),
+            "OWNERSHIP": (own, f"가장 큰 종목 {name(own_sym)} (법인 전체)" if own_sym else "보유 주식 없음"),
+            "PRICE_DEVIATION": (None, "주문 한 줄마다 봐요"),
+            "FLAGGED_BUY": (None, ("보유 중 " + ", ".join(flagged)) if flagged else "보유 중 주의 종목 없음")}
+
+
+def _limit_status(c: TxContext, p) -> TxResult:
+    """STP-5300 아래: 보고 있는 계좌에 오늘 걸리는 지침의 한도와 지금 사용."""
+    from decimal import Decimal
+
+    from .. import approval, limits
+    state = approval.account_state(c.books, c.today)
+    g = state.guide
+    usage = _limit_usage(state)
+    rows = []
+    for kind, kind_name in limits.KINDS.items():
+        value = g.value(kind) if g.guide_id else None
+        value = None if value is False else value
+        used, basis = usage[kind]
+        unit = limits.UNIT[kind]
+        fmt_v = (lambda v: f"{v}%") if unit == "%" else (lambda v: f"{int(v):,}원")
+        numeric = value is not None and used is not None and kind != "FLAGGED_BUY"
+        rate = (Decimal(used) * 100 / Decimal(value)).quantize(Decimal("0.01")) if numeric else None
+        if not g.guide_id:
+            state_text = "지침 없음"
+        elif value is None:
+            state_text = "한도 없음"
+        elif rate is None:
+            state_text = "주문마다"
+        else:
+            state_text = "여유" if rate < NEAR_LIMIT else "한도 근접" if rate <= 100 else "초과"
+        room = value - used if numeric else None
+        rows.append((kind, kind_name, _scope(kind), limits.fmt(kind, value),
+                     "" if used is None or unit == "" else fmt_v(used),
+                     "" if room is None else (fmt_v(room) if room >= 0 else f"−{fmt_v(-room)} 넘음"),
+                     rate, state_text, basis))
+    since = limits.assigned_on(c.conn, c.account_id, c.today)[1]
+    head = f"{g.guide_id} {g.name}" if g.guide_id else "지침 없음 (한도를 걸지 않아요)"
+    return TxResult({"main": Dataset(("kind", "kind_name", "scope", "limit_text", "used_text", "room_text", "usage",
+                                      "state", "basis"), tuple(rows))},
+                    {"account": c.account_id, "guide": head + (f", {since}부터" if since else ""),
+                     "day": str(c.today)})
 
 
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
@@ -1184,8 +1315,12 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),
-    Tx("STP5300R01", "투자 지침 현황", {}, _limit_status),
-    Tx("STP5300R02", "한도 변경 이력", {"kind": "text"}, _limit_history),
+    Tx("STP5300R01", "투자 지침 목록", {}, _guides),
+    Tx("STP5300R02", "지침의 오늘 한도", {"guide_id": "text"}, _guide_limits),
+    Tx("STP5300R03", "지침의 한도 변경 이력", {"guide_id": "text"}, _guide_history),
+    Tx("STP5300R04", "지침이 매핑된 계좌", {"guide_id": "text"}, _guide_accounts),
+    Tx("STP5300R05", "계좌별 지침 매핑", {}, _account_guides),
+    Tx("STP5300R06", "이 계좌의 한도 사용", {}, _limit_status),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines),

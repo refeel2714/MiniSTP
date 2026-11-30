@@ -106,13 +106,28 @@ def _company_profile(c: ActionContext, p) -> str:
             " 이전 정보는 이력에 남아 있어요.")
 
 
-# ---------- 투자 지침 (STP-5300): the `limit set` command ----------
+# ---------- 투자 지침 (STP-5300): the `guide` command ----------
 
-def _limit_set(c: ActionContext, p) -> str:
+def _guide_add(c: ActionContext, p) -> str:
+    limits.add_guide(c.conn, p["guide_id"], p["name"], c.today, p.get("description"))
+    return (f"지침 {p['guide_id']} {p['name']}을 만들었어요. 한도는 '한도 변경'으로 종류마다 넣고,"
+            " 계좌는 아래 '계좌 매핑'으로 이 지침에 붙여요.")
+
+
+def _guide_limit(c: ActionContext, p) -> str:
     day = p.get("effective_from") or c.today
-    row = limits.set_limit(c.conn, c.account_id, p["kind"], p.get("limit_value"), day, p["reason"], c.today)
-    return (f"{c.account_id}의 {row.name} 한도를 {limits.fmt(row.kind, row.value)}로 정했어요 ({day}부터)."
-            " 이전 한도는 이력에 남아 있어요.")
+    row = limits.set_limit(c.conn, p["guide_id"], p["kind"], p.get("limit_value"), day, p["reason"], c.today)
+    n = len(limits.accounts_of(c.conn, p["guide_id"], max(day, c.today)))
+    return (f"{p['guide_id']}의 {row.name} 한도를 {limits.fmt(row.kind, row.value)}로 정했어요 ({day}부터,"
+            f" 매핑된 계좌 {n}개에 걸려요). 이전 한도는 이력에 남아 있어요.")
+
+
+def _guide_assign(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    gid = p.get("guide_id")
+    limits.assign(c.conn, p["account_id"], gid, day, p["reason"], c.today)
+    what = f"지침 {gid}" if gid else "지침 없음"
+    return f"{p['account_id']}를 {day}부터 {what}으로 매핑했어요. 이전 매핑은 이력에 남아 있어요."
 
 
 # ---------- 코드 관리 (STP-4600): the `code` command ----------
@@ -291,9 +306,15 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                     "effective_from": "date", "reason": "text"}, _revoke,
            optional=("account_id", "effective_from"),
            audit="RIGHT_REVOKE", target=("user_id",), account="account_id", writer=False),
-    Action("STP5300U01", "한도 변경", {"kind": "text", "limit_value": "text", "effective_from": "date",
-                                    "reason": "text"}, _limit_set, optional=("limit_value", "effective_from"),
-           audit="LIMIT_SET", target=("kind",), writer=False),
+    Action("STP5300U01", "지침 추가", {"guide_id": "text", "name": "text", "description": "text"}, _guide_add,
+           optional=("description",), audit="GUIDE_ADD", target=("guide_id",), writer=False),
+    Action("STP5300U02", "한도 변경", {"guide_id": "text", "kind": "text", "limit_value": "text",
+                                    "effective_from": "date", "reason": "text"}, _guide_limit,
+           optional=("limit_value", "effective_from"), audit="LIMIT_SET", target=("guide_id", "kind"), writer=False),
+    Action("STP5300U03", "계좌 매핑", {"account_id": "text", "guide_id": "text", "effective_from": "date",
+                                    "reason": "text"}, _guide_assign,
+           optional=("guide_id", "effective_from"), audit="GUIDE_ASSIGN", target=("account_id",),
+           account="account_id", writer=False),
 ]}
 
 
