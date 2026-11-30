@@ -9,7 +9,7 @@ from .. import queries as q
 from ..calendar import BusinessCalendar
 from ..fees import FeeSchedule
 from ..ledger import NavEvent
-from ..ops import GATE_DAYS, Books, clean_streak, load_books, load_instruments, stored_open_orders
+from ..ops import GATE_DAYS, Books, GateStatus, gate_status, load_books, load_instruments, stored_open_orders
 from ..queries import Dataset
 from ..store import DEFAULT_ACCOUNT
 
@@ -114,10 +114,10 @@ def _recon(c: TxContext, p) -> TxResult:
 MAX_CALENDAR_DAYS = 800   # 달력 보기는 두 해 남짓까지
 
 
-def _streak(c: TxContext) -> int:
-    """무오류 연속 영업일 of the account in view, as of the last day that was closed (the number every screen shows)."""
+def _gate(c: TxContext) -> GateStatus:
+    """R-74 gate of the account in view, as of the last day that was closed (the numbers every screen shows)."""
     last = max((ev.date for ev in c.books.ledger.events if isinstance(ev, NavEvent)), default=None)
-    return clean_streak(c.conn, c.calendar, last, c.account_id) if last else 0
+    return gate_status(c.conn, c.calendar, c.books.ledger, last, c.account_id) if last else GateStatus(0, None, None, None)
 
 
 def _recon_days(c: TxContext, p) -> TxResult:
@@ -130,8 +130,8 @@ def _recon_days(c: TxContext, p) -> TxResult:
     ran = [r for r in ds.records() if r["items"] is not None]   # newest first
     # The day to open with: the latest one that still has a break to judge, else the latest run.
     opens = next((r for r in ran if r["open_breaks"]), ran[0] if ran else None)
-    streak = _streak(c)
-    meta = {"clean_streak": streak, "gate_left": max(0, GATE_DAYS - streak)}
+    gate = _gate(c)
+    meta = {"clean_streak": gate.streak, "gate_left": max(0, GATE_DAYS - gate.streak), "gate_sell": gate.sell_text()}
     if opens:
         meta["selected"] = opens["date"].isoformat()
     return TxResult({"main": ds}, meta)
@@ -159,7 +159,8 @@ def _integrity_rows(c: TxContext, p) -> TxResult:
 
 def _nav(c: TxContext, p) -> TxResult:
     ds = q.nav_series(c.books.ledger, p.get("date_from"), p.get("date_to"))
-    return TxResult({"main": ds}, {"clean_streak": _streak(c), "gate_days": GATE_DAYS})
+    gate = _gate(c)
+    return TxResult({"main": ds}, {"clean_streak": gate.streak, "gate_days": GATE_DAYS, "gate_sell": gate.sell_text()})
 
 
 def _nav_changes(c: TxContext, p) -> TxResult:
