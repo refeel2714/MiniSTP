@@ -174,7 +174,7 @@ def test_cli_two_accounts_from_registration_to_the_daily_close(conn, capsys):
 
     assert cli.run(["status", "--account", "A0002"], now=at(16, 5), **kw) == 0
     out = capsys.readouterr().out
-    assert "069500 KODEX 200: 2주" in out and "무오류 연속 영업일: 1 / 20" in out
+    assert "069500 KODEX 200: 2주" in out and "무오류 연속 영업일 1 / 10 · 매도 체결 X" in out
     assert cli.run(["account", "list"], now=at(16, 5), **kw) == 0
     out = capsys.readouterr().out
     assert "A0001 기본 계좌: 고객 C0001" in out and "A0002 연습 계좌: 고객 C0002" in out and "MINISTP_KIS_2_*" in out
