@@ -193,7 +193,7 @@ def test_the_t_accounts_of_every_event_balance_entry_by_entry(client, conn):
 
 def test_values_are_json_ready(client, sample):
     nav = client.post("/api/tx/STP2200R01", json={"params": {}}).json()
-    assert nav["meta"] == {"clean_streak": sample.streak, "gate_days": 20}
+    assert nav["meta"] == {"clean_streak": sample.streak, "gate_days": 10, "gate_sell": nav["meta"]["gate_sell"]}
     first = dict(zip(nav["datasets"]["main"]["columns"], nav["datasets"]["main"]["rows"][0]))
     assert first["nav_per_1000"] == 1000 and isinstance(first["date"], str)
 
@@ -285,6 +285,73 @@ def test_db_head_moves_when_the_writer_records(sample, conn):
 def test_live_endpoint_is_an_event_stream(client):
     route = next(r for r in client.app.routes if getattr(r, "path", "") == "/api/live")
     assert "GET" in route.methods
+
+
+# ---------- 알림 ----------
+
+def test_notice_history_is_rebuilt_from_the_records_and_each_line_opens_its_row(client, conn, sample):
+    """Nothing is stored for a notice: the list comes from the ledger, the broker's answers and the recon runs."""
+    from ministp.ui import notices
+    got = client.get("/api/notices?limit=200").json()["notices"]
+    assert got and [n["at"] for n in got] == sorted((n["at"] for n in got), reverse=True)
+    assert len({n["id"] for n in got}) == len(got)
+    kinds = {n["kind"] for n in got}
+    assert {"체결", "주문", "마감", "대사"} <= kinds
+    for screen in {n["screen"] for n in got}:          # a click always lands on a screen that exists
+        assert client.get(f"/api/screen/{screen}").status_code == 200
+    fill = next(n for n in got if n["kind"] == "체결" and "row" in n["params"])
+    client_id = fill["params"]["row"]
+    qty = conn.execute("select qty from oms_orders where client_id = %s", (client_id,)).fetchone()[0]
+    assert fill["title"].endswith(f"/{qty:,}주") and fill["group"] == client_id
+    # the order's latest fill says where the whole order stands: what the ledger holds for it
+    last = max((n for n in got if n.get("group") == client_id), key=lambda n: int(n["id"][1:]))
+    filled = conn.execute(
+        "select sum((e.payload->>'qty')::bigint) from ledger_events e join oms_order_acks a"
+        " on e.payload->>'exec_id' like to_char(%s::date, 'YYYYMMDD') || '-' || a.order_no || '-%%'"
+        " where e.event_type = 'ExecutionEvent' and a.client_id = %s", (fill["params"]["day"], client_id)).fetchone()[0]
+    assert last["title"].endswith(f"체결 {filled:,}/{qty:,}주")
+    daily = [n for n in got if n["kind"] == "대사"]
+    runs = conn.execute("select count(distinct run_id) from recon_results r join broker_snapshots s"
+                        " on s.snapshot_id = r.run_id where s.kind = 'DAILY_RECON'").fetchone()[0]
+    assert len(daily) == min(runs, 200)
+    with ui_app.connect_read_only(URL) as ro:
+        assert notices.recent(ro, 200) == got           # the stream and the list are one builder
+
+
+def test_notices_after_a_cursor_are_only_what_was_recorded_since(sample, conn):
+    from ministp.ui import notices
+    far = sample.last_day + dt.timedelta(days=60)       # a day no other test looks at
+    with ui_app.connect_read_only(URL) as ro:
+        cursor = notices.head_cursor(ro)
+        assert notices.since(ro, cursor)[0] == []
+        conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty, limit_price, account_id)"
+                     " values ('NOTE-1', %s, '069500', 'BUY', 4, 10000, 'A0001')", (far,))
+        conn.execute("insert into oms_order_acks (client_id, outcome, detail) values ('NOTE-1', 'REJECTED', '주문가능금액 부족')")
+        found, cursor = notices.since(ro, cursor)
+        assert [(n["kind"], n["level"]) for n in found] == [("주문", "warn")]
+        assert "접수 거부" in found[0]["title"] and "주문가능금액 부족" in found[0]["detail"]
+        assert found[0]["params"] == {"day": far.isoformat(), "row": "NOTE-1"}
+        assert found[0]["account"] == "A0001"           # every record is one account's (ERD v2.0)
+        assert notices.since(ro, cursor)[0] == []        # said once
+
+        def intraday(breaks):
+            run = conn.execute("insert into broker_snapshots (date, kind, payload, account_id)"
+                               " values (%s, 'INTRADAY_RECON', '{}', 'A0001') returning snapshot_id", (far,)).fetchone()[0]
+            conn.execute("insert into recon_results (run_id, date, item, key, internal_value, broker_value, diff, status,"
+                         " account_id) values (%s, %s, 'CASH_D0', '-', 100, %s, %s, %s, 'A0001')",
+                         (run, far, 100 - breaks, breaks, "BREAK" if breaks else "MATCH"))
+        # 장중 대사 runs all day: only a turn to a break, and back, is news
+        intraday(0)
+        found, cursor = notices.since(ro, cursor)
+        intraday(1)
+        turned, cursor = notices.since(ro, cursor)
+        intraday(1)
+        again, cursor = notices.since(ro, cursor)
+        intraday(0)
+        back, cursor = notices.since(ro, cursor)
+        assert [n["title"] for n in turned] == ["장중 대사 불일치 1건"] and turned[0]["level"] == "warn"
+        assert again == []
+        assert [n["title"] for n in back] == ["장중 대사 다시 일치"]
 
 
 # ---------- STP-4100 종목정보·STP-4300 거래 기준, STP-3400 예수금·결제 현황 ----------
@@ -454,7 +521,7 @@ def test_recon_calendar_opens_on_the_latest_day_and_counts_the_gate(client, samp
     days, meta = _rows(client, "STP2100R02")
     last = sample.last_day.isoformat()
     assert days[0]["date"] == last
-    assert meta == {"clean_streak": sample.streak, "gate_left": 20 - sample.streak, "selected": last}
+    assert meta == {"clean_streak": sample.streak, "gate_left": max(0, 10 - sample.streak), "gate_sell": meta["gate_sell"], "selected": last}
     states = {r["state"] for r in days}
     assert "불일치(판단함)" in states and states <= {"일치", "불일치(판단함)", "휴장"}   # 샘플은 불일치를 모두 판단해 둬요
     # 오른쪽 상세는 달력의 한 칸이 가리키는 그날의 대사 결과

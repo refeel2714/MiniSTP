@@ -293,7 +293,7 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | company_template_maps | id, company_id, template_code, side, ministp_account, asset_type, company_account, memo, effective_from, reason, created_by, created_at | 모형 줄 매핑: (모형, 차대, MiniSTP 계정, 자산유형 조건) → 법인 계정. 계정 매핑보다 먼저. 법인 계정이 비면 그날부터 예외를 끔. 적요는 비면 MiniSTP 적요. 평가 환입·조정 취소는 받지 않음 |
 | company_erp_settings | id, company_id, document_type, currency, effective_from, reason, created_by, created_at | ERP 전표유형·통화(기본 KRW). 회사코드는 company_erp_codes |
 
-## 기초 잔고 (v1.54, ERD v2.20, 초안)
+## 기초 잔고 (v1.55, ERD v2.20, 초안)
 
 | 테이블 | 컬럼 | 설명 |
 |---|---|---|
