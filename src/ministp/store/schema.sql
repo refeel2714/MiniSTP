@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.17  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.18  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -507,6 +507,38 @@ create table if not exists close_check_steps (
     primary key (check_id, step_no)
 );
 
+-- v2.18 일괄 업로드 (R-108): 법인이 가진 기준정보를 엑셀·CSV 한 파일로 넣은 이력. 파일마다 한 행과 행별 결과.
+create table if not exists upload_batches (
+    batch_id     bigserial primary key,
+    file_name    text not null check (file_name <> ''),
+    file_sha256  text not null check (file_sha256 ~ '^[0-9a-f]{64}$'),
+    kinds        text not null check (kinds <> ''),
+    outcome      text not null check (outcome in ('APPLIED', 'REFUSED')),
+    rows_total   integer not null check (rows_total >= 0),
+    rows_new     integer not null check (rows_new >= 0),
+    rows_changed integer not null check (rows_changed >= 0),
+    rows_same    integer not null check (rows_same >= 0),
+    rows_error   integer not null check (rows_error >= 0),
+    uploaded_by  text not null check (uploaded_by <> ''),
+    uploaded_at  timestamptz not null default now(),
+    check (rows_total = rows_new + rows_changed + rows_same + rows_error),
+    check ((outcome = 'APPLIED') = (rows_error = 0))
+);
+
+create table if not exists upload_rows (
+    batch_id  bigint not null references upload_batches (batch_id),
+    row_no    integer not null check (row_no > 0),
+    kind      text not null check (kind in ('COMPANY', 'ACCOUNT', 'USER', 'RIGHT', 'LIMIT_KIND', 'GUIDE',
+                                            'GUIDE_LIMIT', 'ACCOUNT_GUIDE')),
+    sheet_row integer not null check (sheet_row >= 0),
+    row_key   text not null,
+    action    text not null check (action in ('NEW', 'CHANGE', 'SAME', 'ERROR')),
+    changes   jsonb not null default '{}',
+    message   text,
+    primary key (batch_id, row_no),
+    check ((action = 'ERROR') = (message is not null))
+);
+
 -- 공통코드 (v2.1): 코드와 코드명. 원장이 직접 참조하는 코드(계정과목)는 전용 테이블에 둔다.
 create table if not exists code_groups (
     group_id    text primary key check (group_id ~ '^[A-Z][A-Z0-9_]{1,39}$'),
@@ -562,7 +594,7 @@ begin
                              'order_approvals', 'order_sends', 'erp_exports', 'erp_export_docs',
                              'erp_export_voids', 'close_checks', 'close_check_steps', 'company_erp_codes',
                              'company_profiles', 'investment_guides', 'guide_limits',
-                             'account_guides', 'master_volumes'] loop
+                             'account_guides', 'master_volumes', 'upload_batches', 'upload_rows'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1591,6 +1623,29 @@ comment on column order_request_lines_v.ack_detail is '접수 결과 내용 (거
 comment on column order_request_lines_v.awaiting_ack is '보냈지만 접수 결과를 모름 (R-103)';
 
 -- 마이그레이션 적용 기록. 새 DB는 이 스키마로 만들어지면서 그때까지의 마이그레이션이 적용된 것으로 기록된다.
+comment on table upload_batches is '일괄 업로드 이력 (파일마다 한 행, 적용했거나 거부된 것, 미리보기는 남기지 않음)';
+comment on column upload_batches.batch_id is '업로드 번호';
+comment on column upload_batches.file_name is '파일 이름';
+comment on column upload_batches.file_sha256 is '파일 해시 (SHA-256)';
+comment on column upload_batches.kinds is '업로드 종류 (쉼표로 이어 적음)';
+comment on column upload_batches.outcome is '결과 (APPLIED 적용, REFUSED 거부)';
+comment on column upload_batches.rows_total is '행 수';
+comment on column upload_batches.rows_new is '새로 넣은 행 수';
+comment on column upload_batches.rows_changed is '바꾼 행 수';
+comment on column upload_batches.rows_same is '같아서 건너뛴 행 수';
+comment on column upload_batches.rows_error is '오류 행 수';
+comment on column upload_batches.uploaded_by is '올린 사람';
+comment on column upload_batches.uploaded_at is '올린 시각';
+comment on table upload_rows is '일괄 업로드 행별 결과';
+comment on column upload_rows.batch_id is '업로드 번호';
+comment on column upload_rows.row_no is '결과 순번';
+comment on column upload_rows.kind is '업로드 종류';
+comment on column upload_rows.sheet_row is '파일의 행 번호 (0이면 시트 전체)';
+comment on column upload_rows.row_key is '행의 키 (예: 법인 ID)';
+comment on column upload_rows.action is '처리 (NEW 새로, CHANGE 바뀜, SAME 같음, ERROR 오류)';
+comment on column upload_rows.changes is '바뀌는 값 (항목마다 [전, 후])';
+comment on column upload_rows.message is '오류 사유';
+
 create table if not exists schema_migrations (
     version     integer primary key check (version > 0),
     name        text not null,

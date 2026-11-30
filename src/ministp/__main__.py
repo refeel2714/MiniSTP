@@ -166,6 +166,8 @@ def audited(args, today: dt.date):
         return ("RIGHT_GRANT" if what == "grant" else "RIGHT_REVOKE"), args.account_id, args.user_id, {
             "right": args.right, "max_order_value": getattr(args, "max_value", None),
             "self_approve": getattr(args, "self_approve", None) or None, "reason": args.reason}
+    if cmd == "upload" and what == "apply":
+        return "UPLOAD", None, os.path.basename(args.file), {"kind": args.kind}
     if cmd == "guide" and what == "add":
         return "GUIDE_ADD", None, args.guide_id, {"name": args.name, "description": args.desc}
     if cmd == "guide" and what == "limit":
@@ -188,6 +190,65 @@ def audited(args, today: dt.date):
                                                   "state": getattr(args, "state", None)}
     return None
 
+
+
+def _upload(conn, args, today: dt.date) -> int:
+    """`upload template | check | apply | history | show` (R-108)."""
+    from . import upload as up
+    if args.what == "template":
+        kinds = [up.kind_by_name(k) for k in args.kind] if args.kind else list(up.KINDS.values())
+        path = up.write_template(args.out, kinds, conn, today)
+        print(f"양식을 만들었어요: {path} ({', '.join(k.sheet for k in kinds)}"
+              + (", 지금 DB 값 채움" if conn is not None else "") + ")")
+        print("채운 뒤: python -m ministp upload check 파일 → upload apply 파일")
+        return 0
+    if args.what == "history":
+        rows = up.history(conn, args.limit)
+        if not rows:
+            print("업로드 이력이 없어요.")
+        for bid, at, by, name, kinds, outcome, new, changed, same, err in rows:
+            print(f"  UPLOAD-{bid} {at:%Y-%m-%d %H:%M} {by} {name} [{kinds}] {up.OUTCOMES[outcome]}"
+                  f" 새로 {new} · 바뀜 {changed} · 같음 {same}" + (f" · 오류 {err}" if err else ""))
+        return 0
+    if args.what == "show":
+        for no, kind, sheet_row, key, action, changes, message in up.rows_of(conn, args.batch_id):
+            print(f"  {no:>4} {up.KINDS[kind].sheet} {sheet_row:>4}행 {key or '-'}: {up.ACTIONS[action]}"
+                  + (f" {_changes_text(changes)}" if changes else "") + (f" - {message}" if message else ""))
+        return 0
+    try:
+        out = (up.check if args.what == "check" else up.apply)(conn, args.file, today, args.kind)
+    except up.UploadError:
+        if args.what == "apply":
+            out = up.check(conn, args.file, today, args.kind)
+            _upload_report(out, up, errors_only=True)
+        raise
+    _upload_report(out, up)
+    if args.what == "check":
+        print("미리보기예요. DB에는 아무것도 쓰지 않았어요."
+              + (f" 오류 {len(out.errors)}행을 고쳐야 적용할 수 있어요." if out.errors else " upload apply로 넣어요."))
+        return 2 if out.errors else 0
+    print(f"적용했어요: UPLOAD-{out.batch_id} (upload show {out.batch_id}로 행별 결과)")
+    return 0
+
+
+def _changes_text(changes: dict) -> str:
+    return ", ".join(f"{k} {v[0]}→{v[1]}" if isinstance(v, list) else f"{k} {v}" for k, v in changes.items())
+
+
+def _upload_report(out, up, errors_only: bool = False) -> None:
+    print(f"{out.file_name} (SHA-256 {out.sha256[:12]}…)")
+    by_kind: dict[str, list] = {}
+    for r in out.results:
+        by_kind.setdefault(r.kind, []).append(r)
+    for kind, rows in by_kind.items():
+        counts = " · ".join(f"{up.ACTIONS[a]} {n}" for a in up.ACTIONS if (n := sum(r.action == a for r in rows)))
+        print(f"[{up.KINDS[kind].sheet}] {counts}")
+        for r in rows:
+            if r.action == "SAME" or (errors_only and r.action != "ERROR"):
+                continue
+            where = f"{r.sheet_row}행" if r.sheet_row else "시트"
+            text = (f"[{r.column}] " if r.column else "") + r.message if r.action == "ERROR" else _changes_text(r.changes)
+            print(f"  {where} {r.key or ''} {up.ACTIONS[r.action]}: {text}")
 
 def _guides(conn, args, today: dt.date) -> int:
     """`guide list | kinds | kind-add | kind-set | add | limit | assign`: 한도 종류, 투자 지침과 계좌 매핑 (R-107)."""
@@ -814,6 +875,22 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                    help="종목당 주문 후 비중 한도 시험값(%%). 없으면 계좌의 투자 지침 (guide list)")
     p.add_argument("--out", nargs="?", const="", default=None, help="결과를 CSV로 저장 (경로를 안 주면 basket/바스켓_날짜.csv)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로 계산")
+    p = sub.add_parser("upload", help="일괄 업로드: 법인·계좌·사용자·권한·한도 종류·투자 지침을 엑셀·CSV 한 파일로 (R-108)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("template", help="양식 만들기 (.xlsx는 종류마다 시트 하나와 안내 시트, .csv는 종류 하나)")
+    q.add_argument("--out", default="upload/도입양식.xlsx", help="저장할 파일 (기본 upload/도입양식.xlsx)")
+    q.add_argument("--kind", action="append", metavar="종류",
+                   help="이 종류만 (여러 번 줄 수 있음): company, account, user, right, limit-kind, guide, guide-limit, account-guide")
+    q.add_argument("--current", action="store_true", help="지금 DB 값을 채운 양식 (고쳐서 다시 올리기)")
+    for name, text in (("check", "미리보기: 행마다 새로·바뀜·같음·오류 (DB에 쓰지 않아요)"),
+                       ("apply", "적용: 오류가 하나도 없을 때만 파일 전체를 넣고 이력에 남겨요")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("file", metavar="파일", help=".xlsx 또는 .csv")
+        q.add_argument("--kind", metavar="종류", help="CSV의 종류(머리글로 알 수 없을 때), .xlsx는 이 시트만")
+    q = what.add_parser("history", help="업로드 이력")
+    q.add_argument("--limit", type=int, default=20)
+    q = what.add_parser("show", help="업로드 한 건의 행별 결과")
+    q.add_argument("batch_id", type=int, metavar="업로드번호")
     p = sub.add_parser("ui", help="업무화면(STP-UI)을 이 PC에서만 열기 (기본은 조회 전용)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로 열기. 연습용이라 처리 버튼도 켜져요")
     p.add_argument("--write", action="store_true", help="운영 DB에서 화면의 처리 버튼을 켜기 (없으면 조회 전용)")
@@ -826,6 +903,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     fees = FeeSchedule.kis_paper()
     if args.cmd == "master" and (args.action == "fetch" or (args.no_db and args.action == "check")):
         return _master(args, environ, None, connect, calendar, fees, started, master_download)
+    if args.cmd == "upload" and args.what == "template" and not args.current:
+        return _upload(None, args, today)
     url = database_url(environ)
 
     try:
@@ -895,6 +974,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 add_instrument(conn, Instrument(args.symbol, args.name, market, asset))
                 print(f"등록: {args.symbol} {args.name} ({market.value} {asset.value})")
                 return 0
+
+            if args.cmd == "upload":
+                require_current_schema(conn)
+                if args.what == "apply":
+                    acquire_writer(conn)        # 계좌·법인을 넣을 수 있어서 다른 쓰기와 함께 돌지 않아요
+                return _upload(conn, args, today)
 
             if args.cmd == "guide":
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요

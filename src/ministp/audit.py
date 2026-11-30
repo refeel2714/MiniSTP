@@ -74,6 +74,7 @@ ACTIONS = {
     "GUIDE_ASSIGN": "계좌 지침 매핑",
     "LIMIT_KIND_ADD": "한도 종류 등록",
     "LIMIT_KIND_SET": "한도 종류 변경",
+    "UPLOAD": "일괄 업로드",
 }
 MESSAGE_MAX = 500
 
