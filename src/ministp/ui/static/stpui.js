@@ -667,9 +667,10 @@
   // (a refused order, a reconciliation break) stays until closed. Fills of one order update one card.
   // Only a tab that is in view shows cards; with 창 밖 알림 on, a hidden page asks the system to say it (one per notice).
   const Notices = (() => {
-    const KINDS = ["체결", "주문", "결제", "마감", "대사", "입출금"];
-    const TABS = [["전체", null], ["체결", ["체결", "결제"]], ["주문", ["주문"]], ["마감", ["마감", "입출금"]], ["대사·오류", null, true]];
-    const GO = { "STP-1200": "블로터에서 보기", "STP-2100": "대사 결과 보기", "STP-2400": "마감 점검 보기", "STP-3400": "예수금 보기" };
+    const KINDS = ["체결", "주문", "결재", "결제", "마감", "대사", "입출금"];
+    const TABS = [["전체", null], ["체결", ["체결", "결제"]], ["주문·결재", ["주문", "결재"]], ["마감", ["마감", "입출금"]], ["대사·오류", null, true]];
+    const GO = { "STP-1200": "블로터에서 보기", "STP-2100": "대사 결과 보기", "STP-2400": "마감 점검 보기", "STP-3400": "예수금 보기",
+                 "STP-5100": "결재 화면 보기" };
     const MAX_CARDS = 4, LIFE_MS = 6000;
     const at = k => "notice." + DATA.db + "." + k;   // read marks are per DB: the sample and 모의 are not the same list
     const clock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });

@@ -282,3 +282,26 @@ def test_run_sends_what_another_person_approves_and_expires_the_rest_at_the_clos
     assert status(team, a).status == "SENT" and broker.calls[-1] == ("order", "069500", "BUY", 2)
     r.run(dt.time(15, 20))                # 장 마감: 나가지 않은 요청은 만료
     assert status(team, b).status == "EXPIRED" and any("만료했어요" in line for line in out)
+
+
+def test_every_step_of_a_request_is_a_notice(team):
+    """알림 (#122 위): 요청·승인·반려가 결재 알림이 되고, 누르면 결재 화면의 그 요청이 열려요."""
+    from ministp.ui import notices
+    b = books(team)
+    cursor = notices.head_cursor(team)
+    with as_("lee"):
+        (rid,), _ = approval.submit(b, DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW)
+        (other,), _ = approval.submit(b, DAY, DAY, [Line("069500", BUY, 1, 80_000)], now=NOW)
+    with as_("park"):
+        approval.approve(b, DAY, [rid], now=NOW)
+        approval.reject(team, "A0001", DAY, [other], "가격 다시")
+    found, cursor = notices.since(team, cursor)
+    said = [(n["kind"], n["level"], n["title"]) for n in found]
+    key = f"{DAY:%Y%m%d}-{rid.request_no}"
+    assert said[0] == ("결재", "info", f"결재 요청 {key} · 1줄")
+    assert ("결재", "ok", f"승인 {key} · 1줄") in said
+    rejected = next(n for n in found if n["title"].startswith("반려"))
+    assert rejected["level"] == "warn" and "가격 다시" in rejected["detail"]
+    assert rejected["screen"] == "STP-5100" and rejected["params"]["status"] == "REJECTED"
+    assert found[0]["account"] == "A0001" and notices.since(team, cursor)[0] == []
+    assert {n["id"] for n in notices.recent(team)} >= {n["id"] for n in found}
