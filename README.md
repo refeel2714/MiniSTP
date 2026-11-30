@@ -293,7 +293,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 일괄 업로드 (ERD v2.18부터, R-108): 법인이 도입할 때 기준정보는 그 법인이 주인이라 위 명령을 한 건씩 치지 않고 엑셀 한 파일로 넣습니다.
 
 ```bat
-.venv\Scripts\python -m ministp upload template                   :: upload\도입양식.xlsx: 시트 14개(법인·법인계정·계정매핑·모형매핑·ERP설정·위탁계좌·사용자·결재권한·한도종류·투자지침·지침한도·계좌지침·계좌수수료·기초잔고)와 안내
+.venv\Scripts\python -m ministp upload template                   :: upload\도입양식.xlsx: 시트 15개(법인·법인계정·계정매핑·모형매핑·ERP설정·위탁계좌·사용자·결재권한·한도종류·투자지침·지침한도·계좌지침·계좌수수료·기초잔고·공통코드)와 안내
 .venv\Scripts\python -m ministp upload template --current --out upload\지금.xlsx   :: 지금 DB 값을 채운 양식 (고쳐서 다시 올리기)
 .venv\Scripts\python -m ministp upload check upload\도입양식.xlsx      :: 미리보기: 행마다 새로·바뀜·같음·오류 (DB에 쓰지 않음, 오류가 있으면 종료코드 2)
 .venv\Scripts\python -m ministp upload apply upload\도입양식.xlsx      :: 오류가 하나도 없을 때만 파일 전체를 넣고 이력에 남김
@@ -308,6 +308,8 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 기초 잔고 (ERD v2.20부터, R-110): `open`이 증권사 잔고로 원장을 시작하는 대신, 법인이 쓰던 장부의 예수금과 종목별 수량·장부가를 기초잔고 시트로 올려 원장 첫날을 엽니다(계좌마다 한 번, 원장이 비어 있을 때만). 증권사매입금액 열을 채우면 일 대사는 장부가와의 차이를 빼고 증권사와 맞춰 봅니다. 기초 전표는 이미 ERP에 있으므로 `erp export`가 내보내지 않습니다.
 
 계좌별 수수료율 (ERD v2.21부터, R-111): 증권사·계좌마다 다른 협의 수수료는 계좌수수료 시트(계좌ID, 적용시작일, 수수료율(%), 절사단위, 사유)로 올립니다. 원장은 체결일에 적용 중인 수수료율로 계산하고, 행이 없는 계좌는 시스템 기본값(0.015%, 10원 절사)을 씁니다. 이미 체결이 있는 날은 바꿀 수 없습니다. 이력은 STP-4300 거래 기준 화면에서 봅니다.
+
+공통코드명 일괄 변경 (ERD v2.22부터, R-112): 법인 용어로 코드명을 바꾸려면 `upload template --current`로 받은 양식의 공통코드 시트(지금 코드가 모두 채워져 있음)에서 코드명·설명만 고쳐 다시 올립니다. 프로그램이 정한 그룹은 이름만 바뀌고, `code group-add`로 만든 그룹은 코드 추가와 사용 여부도 됩니다. 같은 그룹에 같은 이름이 둘이면 거부됩니다.
 
 ```bat
 .venv\Scripts\python -m ministp erp mapping check --company C0001 --as-of 2026-12-21   :: 계정·모형 줄마다 어느 법인 계정으로 가는지, 빈 줄이 있으면 종료코드 3
