@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import accounts, approval, audit, limits
+from . import accounts, approval, audit, company_chart, limits
 from .ops import OpsError
 
 ACTIONS = {"NEW": "새로", "CHANGE": "바뀜", "SAME": "같음", "ERROR": "오류"}
@@ -76,6 +76,7 @@ class Plan:
     action: str                       # NEW, CHANGE, SAME
     changes: dict = field(default_factory=dict)
     apply: Callable[[], None] | None = None
+    warning: str | None = None        # goes in anyway (v2.19), shown in the preview and kept in history
 
 
 @dataclass(frozen=True)
@@ -479,11 +480,225 @@ def _current_account_guides(conn, today: dt.date) -> list[list]:
         " order by account_id, effective_from desc, id desc")]
 
 
+# ---------- 법인 계정과목표·매핑 (R-109, v2.19) ----------
+
+def _mapping_error(fn):
+    try:
+        return fn()
+    except company_chart.MappingError as e:
+        raise RowError(str(e)) from None
+
+
+COMPANY_ACCOUNT_COLUMNS = (
+    Column("company_id", "법인ID", True, "법인 시트나 이미 등록된 법인"),
+    Column("code", "계정코드", True, "법인 ERP의 계정코드. 영문·숫자·-·. 20자 이내"),
+    Column("name", "계정명", True, "1~60자. 바뀌면 이력에 새 행"),
+    Column("normal_side", "정상잔액", True, "차변·대변"),
+    Column("in_use", "사용", False, "Y·N (새 계정은 비우면 Y). N이면 그날부터 새 매핑이 가리킬 수 없어요"),
+    Column("effective_from", "적용시작일", False, "비우면 오늘"),
+    Column("reason", "사유", False, f"비우면 '{DEFAULT_REASON}'"),
+)
+
+
+def _side(text: str, column: str) -> str:
+    try:
+        return company_chart.side_of(text)
+    except company_chart.MappingError as e:
+        raise RowError(str(e), column) from None
+
+
+def _plan_company_account(conn, row: Row, today: dt.date) -> Plan:
+    cid, code, name = row.get("company_id"), row.get("code"), " ".join(row.get("name").split())
+    side = _side(row.get("normal_side"), "정상잔액")
+    in_use = _flag(row.get("in_use"), "사용")
+    eff = _date(row.get("effective_from"), "적용시작일", today)
+    last = conn.execute("select name, normal_side, in_use from company_accounts where company_id = %s and code = %s"
+                        " order by effective_from desc, id desc limit 1", (cid, code)).fetchone()
+    want = {"name": name, "normal_side": side, "in_use": True if in_use is None and last is None else in_use}
+    if last is None:
+        changes = {k: v for k, v in want.items() if v is not None}
+    else:
+        have = dict(zip(("name", "normal_side", "in_use"), last))
+        changes = {k: [have[k], v] for k, v in want.items() if v is not None and have[k] != v}
+        if not changes:
+            return Plan("SAME")
+    final = {k: (want[k] if want[k] is not None else (have[k] if last else True)) for k in want}
+    return Plan("NEW" if last is None else "CHANGE", changes, lambda: _mapping_error(lambda: company_chart.add_account(
+        conn, cid, code, final["name"], final["normal_side"], final["in_use"], eff, _reason(row))))
+
+
+def _current_company_accounts(conn, today: dt.date) -> list[list]:
+    return [[c, code, n, company_chart.SIDES[s], _yn(u), f.isoformat(), r or ""] for c, code, n, s, u, f, r in conn.execute(
+        "select distinct on (company_id, code) company_id, code, name, normal_side, in_use, effective_from, reason"
+        " from company_accounts order by company_id, code, effective_from desc, id desc")]
+
+
+ACCOUNT_MAP_COLUMNS = (
+    Column("company_id", "법인ID", True, "법인 시트나 이미 등록된 법인"),
+    Column("ministp_account", "MiniSTP계정", True, "MiniSTP 계정과목 코드 (1010·1100 등, STP-4500)"),
+    Column("company_account", "법인계정", True, "그 법인의 법인계정에 있고 사용 중인 코드. 여러 MiniSTP 계정을 한 법인 계정으로 모아도 돼요"),
+    Column("effective_from", "적용시작일", False, "비우면 오늘"),
+    Column("reason", "사유", False, f"비우면 '{DEFAULT_REASON}'"),
+)
+
+
+def _warning(conn, cid: str, ministp: str, code: str | None, eff: dt.date) -> str | None:
+    acc = company_chart.Resolver(conn, cid).account(code, eff) if code else None
+    try:
+        return company_chart.side_warning(conn, ministp, acc) if acc else None
+    except company_chart.MappingError:
+        return None
+
+
+def _plan_account_map(conn, row: Row, today: dt.date) -> Plan:
+    cid, m, c = row.get("company_id"), row.get("ministp_account"), row.get("company_account")
+    eff = _date(row.get("effective_from"), "적용시작일", today)
+    last = conn.execute("select company_account from company_account_maps where company_id = %s and ministp_account = %s"
+                        " order by effective_from desc, id desc limit 1", (cid, m)).fetchone()
+    if last and last[0] == c:
+        return Plan("SAME")
+    return Plan("NEW" if last is None else "CHANGE", {"company_account": [last[0], c] if last else c},
+                lambda: _mapping_error(lambda: company_chart.set_account_map(conn, cid, m, c, eff, _reason(row))),
+                _warning(conn, cid, m, c, eff))
+
+
+def _current_account_maps(conn, today: dt.date) -> list[list]:
+    return [[c, m, a, f.isoformat(), r or ""] for c, m, a, f, r in conn.execute(
+        "select distinct on (company_id, ministp_account) company_id, ministp_account, company_account, effective_from,"
+        " reason from company_account_maps order by company_id, ministp_account, effective_from desc, id desc")]
+
+
+TEMPLATE_MAP_COLUMNS = (
+    Column("company_id", "법인ID", True, "법인 시트나 이미 등록된 법인"),
+    Column("template_code", "모형코드", True, "JT-01~ (STP-4500에 보이는 코드). 평가 환입·조정 취소는 원 전표를 따라 받지 않아요"),
+    Column("side", "차대", True, "차변·대변, 그 모형에 있는 줄"),
+    Column("ministp_account", "MiniSTP계정", True, "그 모형에 있는 줄의 계정"),
+    Column("asset_type", "자산유형", False, "STOCK·ETF, 비우면 모두"),
+    Column("company_account", "법인계정", True, "그 법인의 사용 중인 법인 계정. '없음'이면 이 예외를 꺼요"),
+    Column("memo", "적요", False, "비우면 MiniSTP 적요(전표 유형·종목)"),
+    Column("effective_from", "적용시작일", False, "비우면 오늘"),
+    Column("reason", "사유", False, f"비우면 '{DEFAULT_REASON}'"),
+)
+
+
+def _template_key(r: Row) -> str:
+    side = SIDE_KEYS.get(r.get("side").strip().upper(), r.get("side"))
+    return (f"{r.get('company_id')}:{r.get('template_code').upper()}:{side}:{r.get('ministp_account')}"
+            f":{r.get('asset_type').upper() or '*'}")
+
+
+SIDE_KEYS = {**{k.upper(): v for k, v in company_chart.SIDE_WORDS.items()}}
+
+
+def _plan_template_map(conn, row: Row, today: dt.date) -> Plan:
+    cid, t, m = row.get("company_id"), row.get("template_code").upper(), row.get("ministp_account")
+    side = _side(row.get("side"), "차대")
+    asset = row.get("asset_type").upper() or None
+    raw = row.get("company_account")
+    c = None if raw.strip().lower() in limits.NONE_WORDS else raw
+    memo = row.get("memo") or None
+    eff = _date(row.get("effective_from"), "적용시작일", today)
+    try:
+        company_chart.template_line(t, side, m)
+    except company_chart.MappingError as e:
+        raise RowError(str(e), "모형코드") from None
+    last = conn.execute(
+        "select company_account, memo from company_template_maps where company_id = %s and template_code = %s"
+        " and side = %s and ministp_account = %s and coalesce(asset_type, '') = %s"
+        " order by effective_from desc, id desc limit 1", (cid, t, side, m, asset or "")).fetchone()
+    if (last and (last[0], last[1]) == (c, memo)) or (c is None and (last is None or last[0] is None)):
+        return Plan("SAME")
+    changes = {"company_account": [last[0], c] if last else c}
+    if memo is not None or (last and last[1]):
+        changes["memo"] = [last[1], memo] if last else memo
+    return Plan("NEW" if last is None else "CHANGE", changes, lambda: _mapping_error(
+        lambda: company_chart.set_template_map(conn, cid, t, side, m, asset, c, memo, eff, _reason(row))),
+        _warning(conn, cid, m, c, eff))
+
+
+def _current_template_maps(conn, today: dt.date) -> list[list]:
+    return [[c, t, company_chart.SIDES[s], m, a or "", ca or "없음", memo or "", f.isoformat(), r or ""]
+            for c, t, s, m, a, ca, memo, f, r in conn.execute(
+                "select distinct on (company_id, template_code, side, ministp_account, coalesce(asset_type, ''))"
+                " company_id, template_code, side, ministp_account, asset_type, company_account, memo, effective_from,"
+                " reason from company_template_maps order by company_id, template_code, side, ministp_account,"
+                " coalesce(asset_type, ''), effective_from desc, id desc")]
+
+
+ERP_SETTING_COLUMNS = (
+    Column("company_id", "법인ID", True, "법인 시트나 이미 등록된 법인. 회사코드는 법인 시트의 ERP회사코드예요"),
+    Column("document_type", "전표유형", True, "예: SA(일반전표)"),
+    Column("currency", "통화", False, "비우면 KRW"),
+    Column("effective_from", "적용시작일", False, "비우면 오늘"),
+    Column("reason", "사유", False, f"비우면 '{DEFAULT_REASON}'"),
+)
+
+
+def _plan_erp_setting(conn, row: Row, today: dt.date) -> Plan:
+    cid, doc, cur = row.get("company_id"), row.get("document_type"), (row.get("currency") or "KRW").upper()
+    eff = _date(row.get("effective_from"), "적용시작일", today)
+    last = conn.execute("select document_type, currency from company_erp_settings where company_id = %s"
+                        " order by effective_from desc, id desc limit 1", (cid,)).fetchone()
+    if last and tuple(last) == (doc, cur):
+        return Plan("SAME")
+    changes = ({"document_type": doc, "currency": cur} if last is None else
+               {k: [b, a] for k, b, a in zip(("document_type", "currency"), last, (doc, cur)) if b != a})
+    return Plan("NEW" if last is None else "CHANGE", changes, lambda: _mapping_error(
+        lambda: company_chart.set_erp_setting(conn, cid, doc, cur, eff, _reason(row))))
+
+
+def _current_erp_settings(conn, today: dt.date) -> list[list]:
+    return [[c, d, cur, f.isoformat(), r or ""] for c, d, cur, f, r in conn.execute(
+        "select distinct on (company_id) company_id, document_type, currency, effective_from, reason"
+        " from company_erp_settings order by company_id, effective_from desc, id desc")]
+
+
+MAPPING_KINDS = ("COMPANY_ACCOUNT", "ACCOUNT_MAP", "TEMPLATE_MAP")
+
+
+def _mapping_conflicts(conn, sheets: list[Sheet], today: dt.date) -> list[tuple[Sheet, str]]:
+    """After every row went in: co-fitting templates whose shared lines now go to different company accounts
+    (R-109). Checked once at the end, so the two lines of a pair can come in any order in the file."""
+    touched: dict[str, set[dt.date]] = {}
+    for s in sheets:
+        if s.kind.code in MAPPING_KINDS and not s.problems:
+            for row in s.rows:
+                try:
+                    eff = _date(row.get("effective_from"), "적용시작일", today)
+                except RowError:
+                    continue
+                touched.setdefault(row.get("company_id"), {today}).add(eff)
+    if not touched:
+        return []
+    target = next((s for code in ("TEMPLATE_MAP", "ACCOUNT_MAP", "COMPANY_ACCOUNT") for s in sheets
+                   if s.kind.code == code), sheets[0])
+    out = []
+    for cid, days in sorted(touched.items()):
+        if conn.execute("select 1 from companies where company_id = %s", (cid,)).fetchone() is None:
+            continue
+        r = company_chart.Resolver(conn, cid)
+        seen = set()
+        for day in sorted(days):
+            for msg in r.conflicts(day):
+                if msg not in seen:
+                    seen.add(msg)
+                    out.append((target, f"법인 {cid} {day} 기준: {msg}"))
+    return out
+
+
 # ---------- 종류 목록 (적용 순서) ----------
 
 KINDS: dict[str, Kind] = {k.code: k for k in (
     Kind("COMPANY", "company", "법인", "법인·법인 정보·ERP 회사코드", COMPANY_COLUMNS, _plan_company,
          lambda r: r.get("company_id"), _current_companies),
+    Kind("COMPANY_ACCOUNT", "company-account", "법인계정", "법인 ERP의 계정과목표", COMPANY_ACCOUNT_COLUMNS,
+         _plan_company_account, lambda r: f"{r.get('company_id')}:{r.get('code')}", _current_company_accounts),
+    Kind("ACCOUNT_MAP", "account-map", "계정매핑", "MiniSTP 계정 → 법인 계정 (기본 매핑)", ACCOUNT_MAP_COLUMNS,
+         _plan_account_map, lambda r: f"{r.get('company_id')}:{r.get('ministp_account')}", _current_account_maps),
+    Kind("TEMPLATE_MAP", "template-map", "모형매핑", "분개 모형 줄 → 법인 계정 (계정 매핑을 줄 단위로 덮어씀)",
+         TEMPLATE_MAP_COLUMNS, _plan_template_map, _template_key, _current_template_maps),
+    Kind("ERP_SETTING", "erp-setting", "ERP설정", "ERP 전표유형·통화", ERP_SETTING_COLUMNS, _plan_erp_setting,
+         lambda r: r.get("company_id"), _current_erp_settings),
     Kind("ACCOUNT", "account", "위탁계좌", "위탁계좌와 상태", ACCOUNT_COLUMNS, _plan_account,
          lambda r: r.get("account_id"), _current_accounts),
     Kind("USER", "user", "사용자", "결재 사용자", USER_COLUMNS, _plan_user, lambda r: r.get("user_id"), _current_users),
@@ -638,6 +853,7 @@ class Result:
     changes: dict
     message: str = ""
     column: str | None = None
+    warning: str | None = None
 
 
 @dataclass
@@ -719,9 +935,9 @@ def _run(conn: psycopg.Connection, sheets: list[Sheet], today: dt.date) -> list[
     for seq, (si, s, row) in enumerate(tasks):
         key = s.kind.key_of(row)
 
-        def put(action, changes=None, message="", column=None):
+        def put(action, changes=None, message="", column=None, warning=None):
             out.append((si, row.sheet_row, Result(s.kind.code, s.name, row.sheet_row, key, action, changes or {},
-                                                  message, column)))
+                                                  message, column, warning)))
         missing = [c.header for c in s.kind.columns if c.required and not row.get(c.key)]
         if missing:
             put("ERROR", message=f"필수 칸이 비었어요: {', '.join(missing)}")
@@ -735,11 +951,13 @@ def _run(conn: psycopg.Connection, sheets: list[Sheet], today: dt.date) -> list[
                 plan = s.kind.plan(conn, row, today)
                 if plan.apply:
                     plan.apply()
-            put(plan.action, plan.changes)
+            put(plan.action, plan.changes, warning=plan.warning)
         except RowError as e:
             put("ERROR", message=str(e), column=e.column)
         except (OpsError, psycopg.Error) as e:
             put("ERROR", message=(str(e).splitlines()[0] if str(e) else type(e).__name__))
+    for s, msg in _mapping_conflicts(conn, sheets, today):
+        out.append((sheets.index(s), 10 ** 9, Result(s.kind.code, s.name, 0, "", "ERROR", {}, msg)))
     return [r for _, _, r in sorted(out, key=lambda t: (t[0], t[1]))]
 
 
@@ -787,10 +1005,11 @@ def _record(conn, out: Outcome) -> int:
          by)).fetchone()[0]
     with conn.cursor() as cur:
         cur.executemany(
-            "insert into upload_rows (batch_id, row_no, kind, sheet_row, row_key, action, changes, message)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s)",
+            "insert into upload_rows (batch_id, row_no, kind, sheet_row, row_key, action, changes, message, warning)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             [(bid, i, r.kind, r.sheet_row, r.key, r.action, Jsonb(r.changes),
-              ((f"[{r.column}] " if r.column else "") + r.message) or None) for i, r in enumerate(out.results, 1)])
+              ((f"[{r.column}] " if r.column else "") + r.message) or None, r.warning)
+             for i, r in enumerate(out.results, 1)])
     if out.applied:
         audit.record(conn, "UPLOAD", target=f"UPLOAD-{bid}",
                      detail={"file": out.file_name, "sha256": out.sha256, "kinds": out.kinds,
@@ -867,7 +1086,7 @@ def history(conn: psycopg.Connection, limit: int = 20) -> list[tuple]:
 
 
 def rows_of(conn: psycopg.Connection, batch_id: int) -> list[tuple]:
-    rows = conn.execute("select row_no, kind, sheet_row, row_key, action, changes, message from upload_rows"
+    rows = conn.execute("select row_no, kind, sheet_row, row_key, action, changes, message, warning from upload_rows"
                         " where batch_id = %s order by row_no", (batch_id,)).fetchall()
     if not rows and not conn.execute("select 1 from upload_batches where batch_id = %s", (batch_id,)).fetchone():
         raise UploadError(f"없는 업로드 번호예요: {batch_id}. upload history로 확인해 주세요.")

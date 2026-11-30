@@ -124,7 +124,7 @@ TEMPLATES += (
         "돈이 들어오기 전에 수익으로 잡아요"),
     JournalTemplate("JT-15", "DividendPaymentEvent", "DIVIDEND", "배당 입금", (
         D(A.CASH, "세전 배당금 − 원천징수"),
-        D(A.WITHHOLDING_TAX, "원천징수 세액", "R-23"),
+        D(A.PREPAID_TAX, "원천징수 세액 (선납세금, 계정과목표 v2)", "R-23"),
         C(A.DIVIDEND_RECEIVABLE, "기준일에 잡은 미수배당금", "R-57"),
         C(A.DIVIDEND_INCOME, "더 받은 만큼 (세전 배당금 − 미수배당금)"),
         D(A.DIVIDEND_INCOME, "덜 받은 만큼 (미수배당금 − 세전 배당금)")),
@@ -164,7 +164,7 @@ def _adjustment_templates() -> tuple[JournalTemplate, ...]:
     for n, (reason, (income, expense)) in enumerate(ADJUSTMENT_ACCOUNTS.items()):
         lines = []
         if income is not None:
-            lines += [D(A.CASH, "+ 조정 금액 − 원천징수", "R-66"), D(A.WITHHOLDING_TAX, "+ 원천징수"),
+            lines += [D(A.CASH, "+ 조정 금액 − 원천징수", "R-66"), D(A.PREPAID_TAX, "+ 원천징수 (선납세금)"),
                       C(income, "+ 조정 금액", "R-66")]
         if expense is not None:
             lines += [D(expense, "− 조정 금액", "R-66"), C(A.CASH, "− 조정 금액", "R-66")]
@@ -186,3 +186,32 @@ TEMPLATES += (
 def template_of(e: JournalEntry) -> JournalTemplate | None:
     """The template a journal entry fits, or None (the ledger made an entry this table does not describe)."""
     return next((t for t in TEMPLATES if t.fits(e)), None)
+
+
+# ---------- 법인 계정 매핑 (R-109) ----------
+# 전표 줄 하나는 (모형 코드, 차대, MiniSTP 계정)으로 자리가 정해져요. 한 모형 안에서 이 셋이 겹치는 줄은 없어요(시험이 확인).
+
+TEMPLATES_BY_CODE = {t.code: t for t in TEMPLATES}
+# 평가 환입·조정 취소: 되돌리는 원 전표의 줄을 차대만 바꿔 쓰므로 법인 계정도 원 전표를 따라요.
+REVERSALS = frozenset(t.code for t in TEMPLATES if any(ln.account is None for ln in t.lines))
+# 손익이 0인 매도처럼 줄 하나가 빠지면 두 모형이 다 맞아요. 이 쌍의 공통 줄은 법인 계정도 같아야 해요.
+# 무작위 장부 시험(tests/unit/test_ledger_properties.py)이 이 쌍 밖에서는 두 모형이 함께 맞는 전표가 없는지 확인해요.
+CO_FIT: tuple[tuple[str, str], ...] = (("JT-04", "JT-05"), ("JT-12", "JT-13"))
+
+
+def line_keys(t: JournalTemplate) -> list[tuple[str, str]]:
+    """(차대, MiniSTP 계정코드) of each line of a template that is not a reversal."""
+    return list(dict.fromkeys((ln.side, ln.account.code) for ln in t.lines if ln.account is not None))
+
+
+def fitting(kind: str, lines) -> list[JournalTemplate]:
+    """Templates (not reversals) an entry of `kind` with these (account code, is_debit) lines fits, in table order."""
+    have = {(code, bool(debit)) for code, debit in lines}
+    return [t for t in TEMPLATES if t.kind == kind and t.code not in REVERSALS
+            and have <= {(ln.account.code, ln.side == "D") for ln in t.lines}]
+
+
+def shared_lines(a: str, b: str) -> list[tuple[str, str]]:
+    """Lines two co-fitting templates both have: they must go to the same company account."""
+    kb = set(line_keys(TEMPLATES_BY_CODE[b]))
+    return [k for k in line_keys(TEMPLATES_BY_CODE[a]) if k in kb]

@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.18 · 스키마 해시: `015710053a59`
+ERD 버전: v2.19 · 스키마 해시: `f8edbac65a49`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -400,6 +400,53 @@ erDiagram
         text action "처리 (NEW 새로, CHANGE 바뀜, SAME 같음, ERROR 오류)"
         jsonb changes "바뀌는 값 (항목마다 [전, 후])"
         text message "오류 사유"
+        text warning "경고 (적용은 됨, 예: 정상잔액 방향이 다른 매핑)"
+    }
+    company_accounts {
+        bigint id PK "행 번호"
+        text company_id FK "법인 ID"
+        text code "법인 계정코드"
+        text name "법인 계정명"
+        char1 normal_side "정상잔액 방향 (D 차변 / C 대변)"
+        boolean in_use "사용 여부 (사용 안 함이면 그날부터 새 매핑이 가리킬 수 없음)"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        text created_by "기록한 사람"
+        timestamptz created_at "기록 시각"
+    }
+    company_account_maps {
+        bigint id PK "행 번호"
+        text company_id FK "법인 ID"
+        text ministp_account FK "MiniSTP 계정코드"
+        text company_account "법인 계정코드"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        text created_by "기록한 사람"
+        timestamptz created_at "기록 시각"
+    }
+    company_template_maps {
+        bigint id PK "행 번호"
+        text company_id FK "법인 ID"
+        text template_code "분개 모형 코드 (JT-01~)"
+        char1 side "차대 (D 차변 / C 대변)"
+        text ministp_account FK "MiniSTP 계정코드"
+        text asset_type "자산 유형 조건 (STOCK / ETF, 비어 있으면 모두)"
+        text company_account "법인 계정코드 (비어 있으면 이 예외를 끔)"
+        text memo "적요 (비어 있으면 MiniSTP 적요)"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        text created_by "기록한 사람"
+        timestamptz created_at "기록 시각"
+    }
+    company_erp_settings {
+        bigint id PK "행 번호"
+        text company_id FK "법인 ID"
+        text document_type "ERP 전표유형 (예: SA 일반전표)"
+        text currency "통화"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        text created_by "기록한 사람"
+        timestamptz created_at "기록 시각"
     }
     code_groups {
         text group_id PK "코드 그룹 ID"
@@ -470,6 +517,12 @@ erDiagram
     close_checks ||--o{ close_check_steps : "check_id"
     close_steps ||--o{ close_check_steps : "step_code"
     upload_batches ||--o{ upload_rows : "batch_id"
+    companies ||--o{ company_accounts : "company_id"
+    companies ||--o{ company_account_maps : "company_id"
+    accounts_chart ||--o{ company_account_maps : "ministp_account"
+    companies ||--o{ company_template_maps : "company_id"
+    accounts_chart ||--o{ company_template_maps : "ministp_account"
+    companies ||--o{ company_erp_settings : "company_id"
     code_groups ||--o{ common_codes : "group_id"
 ```
 
@@ -987,6 +1040,65 @@ erDiagram
 | `action` | 처리 (NEW 새로, CHANGE 바뀜, SAME 같음, ERROR 오류) | text | Y |  |
 | `changes` | 바뀌는 값 (항목마다 [전, 후]) | jsonb | Y |  |
 | `message` | 오류 사유 | text |  |  |
+| `warning` | 경고 (적용은 됨, 예: 정상잔액 방향이 다른 매핑) | text |  |  |
+
+### company_accounts — 법인 계정과목표 이력 (법인 ERP의 계정, 바뀌면 새 행) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `code` | 법인 계정코드 | text | Y |  |
+| `name` | 법인 계정명 | text | Y |  |
+| `normal_side` | 정상잔액 방향 (D 차변 / C 대변) | character(1) | Y |  |
+| `in_use` | 사용 여부 (사용 안 함이면 그날부터 새 매핑이 가리킬 수 없음) | boolean | Y |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_by` | 기록한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### company_account_maps — 계정 매핑 이력 (MiniSTP 계정 → 법인 계정, 기본 매핑) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `ministp_account` | MiniSTP 계정코드 | text | Y | FK → accounts_chart.code |
+| `company_account` | 법인 계정코드 | text | Y |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_by` | 기록한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### company_template_maps — 분개 모형 줄 매핑 이력 (모형 + 차대 + MiniSTP 계정 [+ 자산유형] → 법인 계정, 계정 매핑보다 먼저) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `template_code` | 분개 모형 코드 (JT-01~) | text | Y |  |
+| `side` | 차대 (D 차변 / C 대변) | character(1) | Y |  |
+| `ministp_account` | MiniSTP 계정코드 | text | Y | FK → accounts_chart.code |
+| `asset_type` | 자산 유형 조건 (STOCK / ETF, 비어 있으면 모두) | text |  |  |
+| `company_account` | 법인 계정코드 (비어 있으면 이 예외를 끔) | text |  |  |
+| `memo` | 적요 (비어 있으면 MiniSTP 적요) | text |  |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_by` | 기록한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### company_erp_settings — 법인 ERP 설정 이력 (전표유형·통화) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `document_type` | ERP 전표유형 (예: SA 일반전표) | text | Y |  |
+| `currency` | 통화 | text | Y |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_by` | 기록한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
 
 ### code_groups — 공통코드 그룹 (테이블)
 
@@ -1337,3 +1449,4 @@ erDiagram
 | v2.16 | 2026-11-30 | 투자 지침(스펙 R-107, D9 더할 것 2, 초안). `limit_kinds`(한도 종류: 사용자가 만들고 이름·위반 기준·근거·사용·순서·설명을 고침, 계산 방식 SYMBOL_WEIGHT·TOTAL_STOCK·DAILY_BUY·ORDER_VALUE·OWNERSHIP·PRICE_DEVIATION·FLAGGED_BUY 하나, 코드·계산 방식 변경과 삭제는 트리거가 막음, 처음 일곱은 계산 방식과 같은 코드), `investment_guides`(지침: ID G+숫자 2자리, 이름, 설명), `guide_limits`(지침의 한도 이력: 종류는 limit_kinds 참조, 값이 비면 한도 없음, 단위는 종류의 계산 방식을 따름(%는 100 이하, 금액은 원 단위, 주의 종목은 1, 트리거)), `account_guides`(계좌 매핑 이력, 지침 ID는 비지 않고 G00이 지침 없음) 신설. 뒤의 셋은 사유·정한 사람, 수정·삭제·비우기 금지(트리거). 공통코드 그룹 LIMIT_MEASURE(계산 방식, 코드 일곱)와 감사 행위 GUIDE_ADD·LIMIT_SET·GUIDE_ASSIGN·LIMIT_KIND_ADD·LIMIT_KIND_SET. G00 지침 없음(한도를 넣을 수 없음, CHECK)과 기본 지침 G01(종목당 30%)을 만들고 있던 계좌를 개설일부터 매핑하므로 동작은 전과 같다. 기존 행은 그대로. |
 | v2.17 | 2026-11-30 | 거래량 대비 비율(스펙 R-107 v1.51, 초안). `master_volumes`(적재별 종목 전일 거래량: 적재 번호, 종목코드, 전일 거래량, 수정·삭제·비우기 금지) 신설. 종목 마스터 이력은 속성이 바뀐 날에만 한 행이라 매일 바뀌는 거래량은 따로 둔다. `limit_kinds.measure`에 VOLUME_SHARE(거래량 비율, %)를 더하고 비율 단위 CHECK와 한도 단위 트리거 함수에 넣음. 한도 종류 VOLUME_SHARE(값 없음)와 공통코드 LIMIT_MEASURE 코드 하나. 기존 행은 그대로. |
 | v2.18 | 2026-11-30 | 일괄 업로드(R-108, 초안). 법인이 가진 기준정보(법인·위탁계좌·사용자·결재 권한·한도 종류·투자 지침·지침 한도·계좌 지침)를 엑셀·CSV 한 파일로 넣은 이력: 업로드마다 한 행 `upload_batches`(파일 이름·해시, 적용·거부, 새로·바뀜·같음·오류 건수, 올린 사람)와 행별 결과 `upload_rows`(종류, 파일 행 번호, 키, 처리, 바뀌는 값 [전, 후], 오류 사유) 신설, 둘 다 수정·삭제 금지. 공통코드 그룹 3개(업로드 종류·행 처리·결과)와 감사 행위 `UPLOAD` 추가. 넣는 일은 지금 명령과 같은 함수가 해서 기존 테이블은 바뀌지 않는다. 마이그레이션 `0018_uploads`. |
+| v2.19 | 2026-11-30 | 법인 계정과목표와 분개 모형 줄 매핑(R-109, 11/30 사용자 '줄마다 법인 계정 매핑', 초안). 원장은 MiniSTP 계정으로 분개하고 ERP 전표·화면의 계정은 법인이 올린 표로 정한다. `company_accounts`(법인 계정과목표 이력: 계정코드, 계정명, 정상잔액, 사용), `company_account_maps`(계정 매핑 이력: MiniSTP 계정 → 법인 계정), `company_template_maps`(모형 줄 매핑 이력: 모형 + 차대 + MiniSTP 계정 + 자산유형 조건 → 법인 계정(비면 예외 끔), 적요), `company_erp_settings`(전표유형·통화 이력) 신설, 넷 다 적용시작일·사유·기록한 사람, 수정·삭제 금지. `upload_rows`에 경고 열(`warning`)을 더하고 업로드 종류 CHECK에 넷을 더함. 공통코드 UPLOAD_KIND 넷과 감사 행위 `COMPANY_MAPPING`. 기존 행은 그대로. 마이그레이션 `0019_company_mapping`. |

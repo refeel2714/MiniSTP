@@ -111,6 +111,8 @@
 | `common_codes.name` | 코드명 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename |
 | `companies.alias` | 법인 별칭 | STP-1400 companies, STP-1400 companies 버튼 add, STP-4400 accounts |
 | `companies.company_id` | 법인 ID | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 profile, STP-1400 companies 버튼 erp_code, STP-1401 조회조건 |
+| `company_accounts.code` | 법인 계정코드 | STP-3200 journal, STP-4500 lines |
+| `company_accounts.name` | 법인 계정명 | STP-3200 journal, STP-4500 lines |
 | `company_erp_codes.effective_from` | 적용 시작일 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.erp_company_code` | ERP 회사코드 | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.reason` | 사유 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |

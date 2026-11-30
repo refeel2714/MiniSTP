@@ -108,13 +108,22 @@ def _balanced(journal: Dataset) -> bool:
 
 
 def _journal_of(conn: psycopg.Connection, seq: int) -> Dataset:
-    return _q(conn, """
+    """The entries of one event, each line with its company account when the company keeps mapping tables (R-109):
+    the account the ERP export would use. Blank for a company without tables or a line still unmapped."""
+    from .erp import company_lines
+    d = _q(conn, """
         select j.entry_id, j.date, j.kind, coalesce(%s::jsonb ->> j.kind, j.kind) as kind_name,
                j.source_id, j.reverses_entry_id,
                l.line_id, l.account_code, a.name as account_name, l.debit, l.credit
           from journal_entries j join journal_lines l using (entry_id)
           join accounts_chart a on a.code = l.account_code
          where j.event_seq = %s order by j.entry_id, l.line_id""", (json.dumps(JOURNAL_KIND_NAMES), seq))
+    found = company_lines(conn, {r[0] for r in d.rows})
+    rows = []
+    for r in d.rows:
+        res = found.get((r[0], r[7], r[9] > 0))
+        rows.append(r + ((res.code, res.name) if res else (None, None)))
+    return Dataset(d.columns + ("company_account", "company_account_name"), tuple(rows))
 
 
 def event_journal(conn: psycopg.Connection, seq: int, account_id: str = DEFAULT_ACCOUNT) -> tuple[Dataset, bool]:
@@ -1311,18 +1320,32 @@ def journal_templates() -> Dataset:
                           t.note) for t in TEMPLATES))
 
 
-def journal_template_lines(code: str) -> tuple[Dataset, dict]:
-    """모형 하나의 줄(차변·대변, 계정, 금액 산식, 업무 규칙 번호)과 그 모형의 참고 한 줄.
-    KeyError when there is no such template."""
-    from .journal_templates import SIDE_NAMES, TEMPLATES
+def journal_template_lines(code: str, conn: psycopg.Connection | None = None, company_id: str | None = None,
+                           day: dt.date | None = None) -> tuple[Dataset, dict]:
+    """모형 하나의 줄(차변·대변, 계정, 금액 산식, 업무 규칙 번호)과 그 모형의 참고 한 줄. 법인을 주면 줄마다 그날의
+    법인 계정과 매핑 출처(모형 줄 / 계정 매핑)도 (R-109). KeyError when there is no such template."""
+    from .company_chart import SOURCES, Resolver
+    from .journal_templates import REVERSALS, SIDE_NAMES, TEMPLATES
     t = next((t for t in TEMPLATES if t.code == code), None)
     if t is None:
         raise KeyError(f"없는 분개 모형: {code}")
-    return (Dataset(("side_name", "account_code", "account_name", "amount", "rule"),
+    r = Resolver(conn, company_id) if conn is not None and company_id else None
+    company = r is not None and r.has_maps
+
+    def mapped(ln):
+        if not company:
+            return (None, None, None)
+        if t.code in REVERSALS:
+            return (None, None, "원 전표를 따름")
+        res = r.resolve(t.code, ln.side, ln.account.code, None, day or dt.date.today())
+        return (res.code, res.name, SOURCES[res.source]) if res else (None, None, "매핑 없음")
+    return (Dataset(("side_name", "account_code", "account_name", "amount", "rule", "company_account",
+                     "company_account_name", "map_source"),
                     tuple((SIDE_NAMES[ln.side], ln.account.code if ln.account else None,
                            ln.account.value[1] if ln.account else "직전 평가 전표의 계정", ln.amount, ln.rule or None)
-                          for ln in t.lines)),
-            {"case": t.case, "note": t.note or "없음"})
+                          + mapped(ln) for ln in t.lines)),
+            {"case": t.case, "note": t.note or "없음",
+             "company": (f"{company_id} 매핑 표 기준" if company else f"{company_id or '법인'}은 매핑 표가 없어 MiniSTP 계정 그대로")})
 
 
 # Transaction id -> service. Ids follow the screen numbers (화면번호 + R + 일련번호).

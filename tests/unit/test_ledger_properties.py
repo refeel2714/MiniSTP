@@ -21,7 +21,7 @@ from ministp.accounting import Account  # noqa: E402
 from ministp.calendar import BusinessCalendar  # noqa: E402
 from ministp.fees import FeeSchedule  # noqa: E402
 from ministp.instruments import AssetType, Instrument, Market  # noqa: E402
-from ministp.journal_templates import template_of  # noqa: E402
+from ministp.journal_templates import CO_FIT, REVERSALS, fitting, template_of  # noqa: E402
 from ministp.ledger import Ledger, Side  # noqa: E402
 
 # 연말 휴장일을 넣어 결제일이 휴장일을 건너뛰는 경우도 섞이게 해요.
@@ -197,6 +197,16 @@ class LedgerMachine(RuleBasedStateMachine):
     def every_entry_fits_a_journal_template(self):
         # 분개 모형 표(STP-4500)가 원장이 실제로 만드는 전표를 빠짐없이 설명하는지
         assert all(template_of(e) is not None for e in self.led.journal)
+
+    @invariant()
+    def an_entry_fits_two_templates_only_in_a_listed_pair(self):
+        # 법인 계정 매핑(R-109)은 전표마다 모형 하나를 고른다. 둘이 맞는 전표는 CO_FIT 쌍뿐이어야 공통 줄 검사로 충분해요.
+        for e in self.led.journal:
+            fits = [t.code for t in fitting(e.kind, [(ln.account.code, bool(ln.debit)) for ln in e.lines])]
+            if template_of(e).code in REVERSALS:
+                assert fits == []
+            else:
+                assert len(fits) == 1 or tuple(fits) in CO_FIT, fits
 
     @invariant()
     def replay_rebuilds_the_same_ledger(self):
