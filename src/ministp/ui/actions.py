@@ -115,13 +115,20 @@ def _inst_add(c: ActionContext, p) -> str:
             f"{institutions.ROLES[p['role'].strip().upper()]}, {day}부터).")
 
 
+def _inst_industry(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    institutions.set_industry(c.conn, p["inst_id"], p["ksic_code"], p["industry_name"], day, p["reason"],
+                              business_type=p.get("business_type"))
+    return f"기관 {p['inst_id']} 업종: {p['ksic_code'].strip().upper()} {p['industry_name']} ({day}부터)."
+
+
 def _inst_listing(c: ActionContext, p) -> str:
     day = p.get("effective_from") or c.today
     if (p.get("state") or "on") == "off":
         institutions.set_listing(c.conn, p["inst_id"], None, None, day, p["reason"])
         return f"기관 {p['inst_id']}을 상장 폐지로 기록했어요 ({day}부터)."
-    institutions.set_listing(c.conn, p["inst_id"], p.get("market"), p.get("stock_code"), day, p["reason"])
-    return (f"기관 {p['inst_id']} 상장 정보: {institutions.MARKETS[p['market'].strip().upper()]} "
+    event = institutions.set_listing(c.conn, p["inst_id"], p.get("market"), p.get("stock_code"), day, p["reason"])
+    return (f"기관 {p['inst_id']} {institutions.LISTING_EVENTS[event]}: {institutions.MARKETS[p['market'].strip().upper()]} "
             f"{p['stock_code'].strip().upper()} ({day}부터).")
 
 
@@ -371,6 +378,9 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                    "effective_from": "date", "reason": "text"}, _inst_listing,
            optional=("effective_from", "market", "stock_code"), audit="INST_LISTING", target=("inst_id",),
            writer=False),
+    Action("STP4700U07", "업종", {"inst_id": "text", "ksic_code": "text", "industry_name": "text",
+                              "business_type": "text", "effective_from": "date", "reason": "text"}, _inst_industry,
+           optional=("effective_from", "business_type"), audit="INST_INDUSTRY", target=("inst_id",), writer=False),
     Action("STP4701U01", "적용", {"load_id": "int"}, _inst_apply, audit="INST_LOAD_APPLY", target=("load_id",),
            writer=False),
     Action("STP4701U02", "버리기", {"load_id": "int", "reason": "text"}, _inst_discard,

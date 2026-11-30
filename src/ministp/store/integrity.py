@@ -37,7 +37,7 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "company_template_maps", "company_erp_settings", "account_openings",
                       "account_fee_rates",
                       "institutions", "institution_profiles", "institution_roles", "institution_loads",
-                      "institution_load_items", "institution_load_ends", "institution_ids", "institution_listings",
+                      "institution_load_items", "institution_load_ends", "institution_ids", "institution_listings", "institution_industries",
                       "instrument_issuers",
                       "company_institutions")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced")

@@ -256,7 +256,7 @@ SEED: tuple[CodeGroup, ...] = (
     CodeGroup("INST_TYPE", "기관 구분", "기관 ID의 앞 글자를 정하는 구분 (R-113). 등록 때 정하고 바꾸지 않아요.",
               "institutions.inst_type", (
         ("FIN", "금융회사", "은행·증권·자산운용·보험 등 금융위원회 인가 회사. ID 앞 글자 F"),
-        ("BIZ", "일반기업", "상장사 등 일반 법인과 우리 법인, 평가사·신용평가사. ID 앞 글자 B"),
+        ("BIZ", "일반기업", "상장사 등 일반 법인과 우리 법인, 평가사·신용평가사. ID 앞 글자 B, 둘째 글자는 업종 대분류"),
         ("PUB", "공공기관", "거래소·예탁결제원·금융결제원·한국은행 등. ID 앞 글자 P"),
         ("FOREIGN", "외국 기관", "국내 법인등록번호가 없는 외국 법인. ID 앞 글자 X"))),
     CodeGroup("INST_CLASS", "기관 상세 분류", "기관 구분 안의 분류. 코드가 기관 ID의 앞 두 글자예요 (R-113). 등록 때 정하고 바꾸지 않아요.",
@@ -267,10 +267,26 @@ SEED: tuple[CodeGroup, ...] = (
         ("FI", "보험사", "금융회사: 생명·손해보험"),
         ("FC", "여신금융회사", "금융회사: 카드·캐피탈"),
         ("FE", "기타 금융회사", "금융회사: 저축은행·신탁·금융지주 등"),
-        ("BL", "상장법인", "일반기업: 유가증권·코스닥 상장 (상장 구분·거래코드 이력)"),
-        ("BU", "비상장법인", "일반기업: 비상장 (우리 법인은 처음에 여기)"),
-        ("BV", "채권평가사", "일반기업: 채권·비상장 가격 평가"),
-        ("BR", "신용평가사", "일반기업: 신용등급 평가"),
+        ("BA", "농업, 임업 및 어업", "일반기업: KSIC 대분류 A"),
+        ("BB", "광업", "일반기업: KSIC 대분류 B"),
+        ("BC", "제조업", "일반기업: KSIC 대분류 C"),
+        ("BD", "전기, 가스, 증기 및 공기 조절 공급업", "일반기업: KSIC 대분류 D"),
+        ("BE", "수도, 하수 및 폐기물 처리, 원료 재생업", "일반기업: KSIC 대분류 E"),
+        ("BF", "건설업", "일반기업: KSIC 대분류 F"),
+        ("BG", "도매 및 소매업", "일반기업: KSIC 대분류 G"),
+        ("BH", "운수 및 창고업", "일반기업: KSIC 대분류 H"),
+        ("BI", "숙박 및 음식점업", "일반기업: KSIC 대분류 I"),
+        ("BJ", "정보통신업", "일반기업: KSIC 대분류 J"),
+        ("BK", "금융 및 보험업", "일반기업: KSIC 대분류 K"),
+        ("BL", "부동산업", "일반기업: KSIC 대분류 L"),
+        ("BM", "전문, 과학 및 기술 서비스업", "일반기업: KSIC 대분류 M"),
+        ("BN", "사업시설 관리, 사업 지원 및 임대 서비스업", "일반기업: KSIC 대분류 N"),
+        ("BO", "공공 행정, 국방 및 사회보장 행정", "일반기업: KSIC 대분류 O"),
+        ("BP", "교육 서비스업", "일반기업: KSIC 대분류 P"),
+        ("BQ", "보건업 및 사회복지 서비스업", "일반기업: KSIC 대분류 Q"),
+        ("BR", "예술, 스포츠 및 여가관련 서비스업", "일반기업: KSIC 대분류 R"),
+        ("BS", "협회 및 단체, 수리 및 기타 개인 서비스업", "일반기업: KSIC 대분류 S"),
+        ("BZ", "업종 미분류", "일반기업: 등록할 때 업종을 모름 (우리 법인은 처음에 여기). 업종은 뒤에 이력으로"),
         ("PX", "거래소", "공공기관: 한국거래소"),
         ("PD", "예탁·결제기관", "공공기관: 예탁결제원·금융결제원"),
         ("PB", "중앙은행", "공공기관: 한국은행"),
@@ -301,6 +317,15 @@ SEED: tuple[CodeGroup, ...] = (
         ("FSC", "금융위", "공공데이터포털 금융위원회_금융회사기본정보"),
         ("MANUAL", "수기", "사람이 명령이나 화면으로 넣음"),
         ("MIGRATION", "이전 값", "0023 적용 때 기존 법인·증권사 코드에서 옮김"))),
+    CodeGroup("INST_MARKET", "상장 시장", "기관이 상장된 시장 (R-113). 상장 이력의 시장 칸.", "institution_listings.market", (
+        ("KOSPI", "유가증권시장", "한국거래소 유가증권시장"),
+        ("KOSDAQ", "코스닥시장", "한국거래소 코스닥시장"),
+        ("KONEX", "코넥스시장", "한국거래소 코넥스시장"))),
+    CodeGroup("INST_LISTING_EVENT", "상장 이벤트", "상장 이력 한 줄이 무슨 일인지 (R-113). 입력하지 않고 지금 상장 상태로 정해져요.",
+              "institution_listings.event", (
+        ("LISTED", "상장", "상장돼 있지 않던 기관이 상장 (신규·재상장)"),
+        ("TRANSFER", "시장 이전·코드 변경", "상장된 채로 시장이나 거래코드가 바뀜"),
+        ("DELISTED", "상장 폐지", "상장 폐지"))),
     CodeGroup("INST_LOAD_ITEM", "기관 적재 차이", "받은 파일과 DB의 차이 한 줄의 종류 (R-114).", "institution_load_items.kind", (
         ("NEW", "신규", "없는 기관을 만들어요"),
         ("CHANGE", "변경", "있는 기관에 이름·식별자·종목 연결을 더해요"),
@@ -311,7 +336,7 @@ SEED: tuple[CodeGroup, ...] = (
         ("DISCARDED", "버림", "넣지 않고 끝냄"))),
     CodeGroup("INST_LOAD_SOURCE", "기관 적재 출처", "외부 적재가 받은 곳 (R-114). 기관 정보 출처 가운데 바깥 둘이에요.",
               "institution_loads.source", (
-        ("DART", "DART 고유번호", "전자공시 고유번호 파일 (corpCode.xml)"),
+        ("DART", "DART 고유번호", "전자공시 고유번호 파일 (corpCode.xml)과 등록 종목 회사의 기업개황 (company.json)"),
         ("FSC", "금융위 금융회사기본정보", "공공데이터포털 금융위원회_금융회사기본정보"))),
     CodeGroup("INST_LOAD_OUTCOME", "기관 적재 결과", "끝난 외부 적재가 어떻게 끝났는지 (R-114).",
               "institution_load_ends.outcome", (
@@ -369,7 +394,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("INST_ROLE", "기관 역할 지정", "기관의 역할을 켜거나 끔"),
         ("INST_ID", "기관 식별자 추가", "법인등록번호·DART 고유번호 등 식별자를 적용시작일과 함께 기록"),
         ("INST_LINK", "기관 연결", "종목의 발행사 또는 법인과 기관을 연결"),
-        ("INST_LISTING", "기관 상장 정보", "상장 구분·거래코드를 적용시작일과 함께 기록 (끔 = 상장 폐지)"),
+        ("INST_LISTING", "기관 상장 정보", "상장·시장 이전·상장 폐지를 시장·거래코드와 함께 적용시작일로 기록"),
+        ("INST_INDUSTRY", "기관 업종", "업종(KSIC 코드·업종명)과 업태를 적용시작일과 함께 기록"),
         ("INST_LOAD", "기관 외부 적재", "받은 파일과 DB의 차이를 저장 (아직 넣지 않음)"),
         ("INST_LOAD_APPLY", "기관 적재 적용", "저장한 차이를 한 트랜잭션으로 넣음"),
         ("INST_LOAD_DISCARD", "기관 적재 버림", "저장한 차이를 넣지 않고 끝냄"))),
@@ -608,7 +634,8 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
               "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
-              "institution_listings.market": "MARKET", "institution_listings.source": "INST_SOURCE"}
+              "institution_listings.source": "INST_SOURCE",
+              "institution_industries.source": "INST_SOURCE"}
 
 
 def check(conn: psycopg.Connection) -> list[str]:

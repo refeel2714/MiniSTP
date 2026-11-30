@@ -254,7 +254,6 @@ def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
 # 받은 DART 파일(삼성전자 한 줄)은 적용해 두고, 마지막 날 받은 금융위 목록은 차이 확인 중으로 남겨 STP-4701에서
 # 적용·버리기를 해 볼 수 있게 해요. 번호는 모두 지어낸 값이에요.
 def _sample_institutions(conn, first: dt.date, last: dt.date) -> None:
-    import hashlib
     import io
     import json
     import zipfile
@@ -266,8 +265,13 @@ def _sample_institutions(conn, first: dt.date, last: dt.date) -> None:
         for symbol, name in (("069500", "삼성자산운용㈜"), ("360750", "미래에셋자산운용㈜")):
             am = inst.add(conn, "FIN", "FA", name, "ASSET_MANAGER", first, "샘플: ETF 운용사")
             inst.link_issuer(conn, symbol, am, first, "샘플: ETF는 DART에 없어 손으로 연결")
-        inst.add(conn, "BIZ", "BV", "KIS자산평가㈜", "VALUATION", first, "샘플: 채권·비상장 평가")
-        inst.add(conn, "BIZ", "BR", "한국기업평가㈜", "RATING", first, "샘플: 신용평가")
+        for name, role, why, listing in (("KIS자산평가㈜", "VALUATION", "샘플: 채권·비상장 평가", None),
+                                         ("한국기업평가㈜", "RATING", "샘플: 신용평가", ("KOSDAQ", "034950"))):
+            i = inst.add(conn, "BIZ", "BK", name, role, first, why)     # 금융 및 보험업 (KSIC 대분류 K)
+            inst.set_industry(conn, i, "66199", "그 외 기타 금융 지원 서비스업", first, "샘플: 하는 일은 업종으로",
+                              business_type="서비스")
+            if listing:
+                inst.set_listing(conn, i, *listing, first, "샘플: 상장은 구분과 따로 이력으로")
 
         xml = ("<result><list><corp_code>00126380</corp_code><corp_name>삼성전자</corp_name>"
                "<stock_code>005930</stock_code><modify_date>20260101</modify_date></list></result>")
@@ -280,9 +284,10 @@ def _sample_institutions(conn, first: dt.date, last: dt.date) -> None:
         page = json.dumps({"response": {"header": {"resultCode": "00"}, "body": {"totalCount": len(cos), "items": {
             "item": [{"fncoNm": n, "crno": c, "bzno": b, "fssCorpUnqNo": f, "mntrFcnFncoCd": k}
                      for n, c, b, f, k in cos]}}}}, ensure_ascii=False).encode("utf-8")
-        for source, day, part in (("DART", first, buf.getvalue()), ("FSC", last, page)):
-            kept = inst.Kept(source, day, dt.datetime.combine(day, dt.time(8, 30)),
-                             hashlib.sha256(part).hexdigest(), [part])
+        company = json.dumps({"status": "000", "message": "정상", "corp_code": "00126380", "corp_name": "삼성전자(주)",
+                              "stock_code": "005930", "corp_cls": "Y", "induty_code": "264"}).encode("utf-8")
+        for source, day, parts in (("DART", first, [buf.getvalue(), company]), ("FSC", last, [page])):
+            kept = inst.Kept(source, day, dt.datetime.combine(day, dt.time(8, 30)), inst._sha_of(parts), parts)
             load_id, _ = inst.stage(conn, kept, day)
             if source == "DART" and load_id is not None:
                 inst.apply(conn, load_id, first)

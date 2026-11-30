@@ -59,7 +59,7 @@
 | [STP-4400](STP-4400.md) | 계좌 관리 | 2 | `STP4400R01`, `STP4400R02`, `STP4400U01`, `STP4400U02` |
 | [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
 | [STP-4600](STP-4600.md) | 코드 관리 | 2 | `STP4600R01`, `STP4600R02`, `STP4600U01`, `STP4600U02`, `STP4600U03`, `STP4600U04` |
-| [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U02`, `STP4700U03`, `STP4700U04`, `STP4700U06`, `STP4700U05` |
+| [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U02`, `STP4700U03`, `STP4700U04`, `STP4700U06`, `STP4700U07`, `STP4700U05` |
 | [STP-4701](STP-4701.md) | 기관 외부 적재 | 2 | `STP4701R01`, `STP4701R02`, `STP4701U01`, `STP4701U02` |
 | [STP-5100](STP-5100.md) | 주문 결재 | 3 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100U01`, `STP5100U02`, `STP5100U03` |
 | [STP-5101](STP-5101.md) | 요청의 줄 | 3 | `STP5101R01`, `STP5101R02` |
@@ -142,8 +142,13 @@
 | `institution_ids.scheme` | 식별자 종류 | STP-4700 institutions 버튼 ident, STP-4700 ids |
 | `institution_ids.source` | 출처 | STP-4700 ids |
 | `institution_ids.value` | 식별자 값 | STP-4700 institutions 버튼 ident, STP-4700 ids |
+| `institution_industries.business_type` | 업태 | STP-4700 institutions 버튼 industry |
+| `institution_industries.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 industry |
+| `institution_industries.industry_name` | 업종명 | STP-4700 institutions, STP-4700 institutions 버튼 industry |
+| `institution_industries.ksic_code` | 업종 코드 | STP-4700 institutions, STP-4700 institutions 버튼 industry |
+| `institution_industries.reason` | 사유 | STP-4700 institutions 버튼 industry |
 | `institution_listings.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 listing |
-| `institution_listings.market` | 상장 구분 | STP-4700 institutions, STP-4700 institutions 버튼 listing |
+| `institution_listings.market` | 상장 시장 | STP-4700 institutions, STP-4700 institutions 버튼 listing |
 | `institution_listings.reason` | 사유 | STP-4700 institutions 버튼 listing |
 | `institution_listings.stock_code` | 거래코드 | STP-4700 institutions, STP-4700 institutions 버튼 listing |
 | `institution_load_ends.reason` | 사유 | STP-4701 loads 버튼 discard |
@@ -172,7 +177,7 @@
 | `institution_roles.reason` | 사유 | STP-4700 institutions 버튼 role |
 | `institution_roles.role` | 역할 | STP-4700 institutions 버튼 add, STP-4700 institutions 버튼 role |
 | `institutions.inst_class` | 기관 상세 분류 | STP-4700 institutions, STP-4700 institutions 버튼 add |
-| `institutions.inst_id` | 기관 ID | STP-4700 institutions, STP-4700 institutions 버튼 rename, STP-4700 institutions 버튼 role, STP-4700 institutions 버튼 ident, STP-4700 institutions 버튼 listing, STP-4700 institutions 버튼 issuer |
+| `institutions.inst_id` | 기관 ID | STP-4700 institutions, STP-4700 institutions 버튼 rename, STP-4700 institutions 버튼 role, STP-4700 institutions 버튼 ident, STP-4700 institutions 버튼 listing, STP-4700 institutions 버튼 industry, STP-4700 institutions 버튼 issuer |
 | `institutions.inst_type` | 기관 구분 | STP-4700 institutions, STP-4700 institutions 버튼 add |
 | `instrument_issuers.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 issuer |
 | `instrument_issuers.reason` | 사유 | STP-4700 institutions 버튼 issuer |

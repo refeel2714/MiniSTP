@@ -104,7 +104,7 @@ CASH_ACTIONS = {"deposit": "CASH_DEPOSIT", "withdraw": "CASH_WITHDRAW", "transfe
 CODE_ACTIONS = {"rename": "CODE_RENAME", "group-add": "CODE_GROUP_ADD", "add": "CODE_ADD", "use": "CODE_USE"}
 REQUEST_ACTIONS = {"approve": "ORDER_APPROVE", "reject": "ORDER_REJECT", "cancel": "ORDER_REQUEST_CANCEL"}
 INST_ACTIONS = {"add": "INST_ADD", "rename": "INST_PROFILE", "role": "INST_ROLE", "id": "INST_ID", "issuer": "INST_LINK",
-                "listing": "INST_LISTING",
+                "listing": "INST_LISTING", "industry": "INST_INDUSTRY",
                 "stage": "INST_LOAD", "apply": "INST_LOAD_APPLY", "discard": "INST_LOAD_DISCARD"}
 
 
@@ -262,13 +262,19 @@ def _upload_report(out, up, errors_only: bool = False) -> None:
             if r.warning and not errors_only:
                 print(f"    경고: {r.warning}")
 
-def _inst_fetch(args, environ, started: dt.datetime, download=None) -> int:
-    """`inst fetch dart|fsc`: on the PC only (it needs the internet and the key). Writes no database row."""
+def _inst_fetch(args, environ, started: dt.datetime, download=None, connect=None) -> int:
+    """`inst fetch dart|fsc`: on the PC only (it needs the internet and the key). Writes no database row; for DART it
+    reads the registered stocks, whose 기업개황 (업종 코드, 상장 시장) it fetches too."""
     from . import institutions as inst
     source = args.source.upper()
     root = inst.default_dir(environ)
+    codes: tuple[str, ...] = ()
+    if source == "DART" and connect is not None:
+        with connect(database_url(environ)) as conn:
+            codes = tuple(c for (c,) in conn.execute("select symbol from instruments where asset_type = 'STOCK'"
+                                                      " order by symbol"))
     r = inst.fetch(source, root, started.date(), started, environ.get(inst.KEY_ENV[source], ""),
-                   **({"download": download} if download else {}))
+                   **({"download": download} if download else {}), stock_codes=codes)
     print(f"{inst.SOURCE_NAMES[source]}: {r.rows:,}건, {r.folder}"
           + ("" if r.changed else " (오늘 받아 둔 것과 같아요)"))
     print(f"다음: inst stage {args.source} 로 DB와의 차이를 만들어요.")
@@ -276,7 +282,7 @@ def _inst_fetch(args, environ, started: dt.datetime, download=None) -> int:
 
 
 def _institutions(conn, args, today: dt.date, environ) -> int:
-    """`inst list | show | add | rename | role | id | listing | logo | issuer | stage | loads | apply | discard` (R-113, R-114)."""
+    """`inst list | show | add | rename | role | id | listing | industry | logo | issuer | stage | loads | apply | discard` (R-113, R-114)."""
     from . import institutions as inst
     day = getattr(args, "effective_from", None) or today
     if args.what == "add":
@@ -296,9 +302,16 @@ def _institutions(conn, args, today: dt.date, environ) -> int:
             print(f"기관 {args.inst_id.upper()} 상장 폐지 ({day}부터). 이전 상장 정보는 이력에 남아 있어요.")
         else:
             if not (args.market and args.stock_code):
-                raise OpsError("상장 구분과 거래코드를 함께 적어 주세요 (예 KOSPI 005930). 상장 폐지는 --off")
-            inst.set_listing(conn, args.inst_id, args.market, args.stock_code, day, args.reason)
-            print(f"기관 {args.inst_id.upper()} 상장 정보: {inst.MARKETS[args.market.upper()]} {args.stock_code} ({day}부터)")
+                raise OpsError("상장 시장과 거래코드를 함께 적어 주세요 (예 KOSPI 005930). 상장 폐지는 --off")
+            event = inst.set_listing(conn, args.inst_id, args.market, args.stock_code, day, args.reason)
+            print(f"기관 {args.inst_id.upper()} {inst.LISTING_EVENTS[event]}: {inst.MARKETS[args.market.upper()]} "
+                  f"{args.stock_code} ({day}부터)")
+        return 0
+    if args.what == "industry":
+        inst.set_industry(conn, args.inst_id, args.ksic_code, args.industry_name, day, args.reason,
+                          business_type=args.business_type)
+        print(f"기관 {args.inst_id.upper()} 업종: {args.ksic_code.upper()} {args.industry_name}"
+              + (f", 업태 {args.business_type}" if args.business_type else "") + f" ({day}부터)")
         return 0
     if args.what == "logo":
         from pathlib import Path
@@ -357,10 +370,16 @@ def _institutions(conn, args, today: dt.date, environ) -> int:
         kind, cls = conn.execute("select inst_type, inst_class from institutions where inst_id = %s",
                                  (inst_id,)).fetchone()
         print(f"{inst_id} {inst.name_on(conn, inst_id, today) or ''} ({inst.TYPE_NAMES[kind]} · {inst.CLASSES[cls]})")
-        for market, code, on, since in conn.execute(
-                "select market, stock_code, active, effective_from from institution_listings where inst_id = %s"
+        for ksic, iname, btype, since in conn.execute(
+                "select ksic_code, industry_name, business_type, effective_from from institution_industries"
+                " where inst_id = %s order by effective_from, id", (inst_id,)):
+            sec = inst.section_of(ksic)
+            print(f"  업종  {since} {ksic} {iname or '(이름 없음)'}" + (f" [{sec} {inst.KSIC_SECTIONS[sec]}]" if sec else "")
+                  + (f" (업태 {btype})" if btype else ""))
+        for market, code, event, since in conn.execute(
+                "select market, stock_code, event, effective_from from institution_listings where inst_id = %s"
                 " order by effective_from, id", (inst_id,)):
-            print(f"  상장  {since} {inst.MARKETS[market]} {code}{'' if on else ' 폐지'}")
+            print(f"  상장  {since} {inst.LISTING_EVENTS[event]} {inst.MARKETS[market]} {code}")
         for name, since in conn.execute("select name, effective_from from institution_profiles where inst_id = %s"
                                         " order by effective_from, id", (inst_id,)):
             print(f"  이름  {since} {name}")
@@ -928,12 +947,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--role", help="이 역할이 켜진 기관만 (예 ISSUER, BROKER)")
     q = what.add_parser("show", help="기관 하나의 이름·역할·식별자 이력과 연결된 종목·법인")
     q.add_argument("inst_id", metavar="기관ID")
-    q = what.add_parser("add", help="기관을 등록해요. ID는 구분 글자 + 상세 분류 글자 + 순번 (예 FS00001 증권사, BL00001 상장법인)")
+    q = what.add_parser("add", help="기관을 등록해요. ID는 구분 글자 + 상세 분류 글자 + 순번 (예 FS00001 증권사, BC00001 제조업)")
     q.add_argument("inst_type", metavar="구분", help="FIN(F), BIZ(B), PUB(P), FOREIGN(X)")
     q.add_argument("inst_class", metavar="상세분류",
                    help="구분에 맞는 두 글자: FS 증권사, FB 은행, FA 자산운용사, FI 보험사, FC 여신금융, FE 기타 금융 / "
-                        "BL 상장법인, BU 비상장법인, BV 채권평가사, BR 신용평가사 / PX 거래소, PD 예탁·결제, PB 중앙은행, "
-                        "PG 정부·공공 / XF 외국 금융, XB 외국 일반기업")
+                        "B + KSIC 대분류 글자 (BC 제조업, BJ 정보통신업, BK 금융 및 보험업 ...), 모르면 BZ / "
+                        "PX 거래소, PD 예탁·결제, PB 중앙은행, PG 정부·공공 / XF 외국 금융, XB 외국 일반기업")
     q.add_argument("name", metavar="기관명")
     q.add_argument("--role", required=True, help="첫 역할: ISSUER, ASSET_MANAGER, BROKER, BANK, VALUATION, RATING, COUNTERPARTY")
     q.add_argument("--id", dest="ids", action="append", default=[], metavar="종류=값",
@@ -950,11 +969,18 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("inst_id", metavar="기관ID"), q.add_argument("scheme", metavar="종류"), q.add_argument("value", metavar="값")
     q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
-    q = what.add_parser("listing", help="상장 구분과 거래코드(종목코드, 예 005930)를 넣거나 바꿔요. 상장 폐지는 --off")
+    q = what.add_parser("listing", help="상장 시장과 거래코드(종목코드, 예 005930)를 넣어요: 처음이면 상장, 상장돼 있으면"
+                        " 시장 이전·코드 변경. 상장 폐지는 --off")
     q.add_argument("inst_id", metavar="기관ID")
-    q.add_argument("market", metavar="상장구분", nargs="?", help="KOSPI 또는 KOSDAQ")
+    q.add_argument("market", metavar="상장시장", nargs="?", help="KOSPI, KOSDAQ, KONEX")
     q.add_argument("stock_code", metavar="거래코드", nargs="?")
-    q.add_argument("--off", action="store_true", help="상장 폐지 (이력에 끔으로)")
+    q.add_argument("--off", action="store_true", help="상장 폐지 (이력에 폐지 행으로)")
+    q.add_argument("--reason", required=True, metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("industry", help="업종(한국표준산업분류 KSIC 코드·업종명)과 업태를 넣거나 바꿔요")
+    q.add_argument("inst_id", metavar="기관ID"), q.add_argument("ksic_code", metavar="업종코드", help="예 26410")
+    q.add_argument("industry_name", metavar="업종명", help="예 반도체 제조업")
+    q.add_argument("--type", dest="business_type", metavar="업태", help="사업자등록증의 업태 (예 제조업)")
     q.add_argument("--reason", required=True, metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
     q = what.add_parser("logo", help="로고 그림(png, svg, jpg, webp, 512KB 이하)을 이 PC의 로고 폴더에 넣어요 (DB·저장소에는 안 들어가요)")
@@ -1140,7 +1166,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     if args.cmd == "upload" and args.what == "template" and not args.current:
         return _upload(None, args, today)
     if args.cmd == "inst" and args.what == "fetch":
-        return _inst_fetch(args, environ, started, inst_download)
+        return _inst_fetch(args, environ, started, inst_download, connect)
     url = database_url(environ)
 
     try:

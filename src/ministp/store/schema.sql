@@ -244,7 +244,7 @@ create table if not exists master_volumes (
 create table if not exists institutions (
     inst_id    text primary key check (inst_id ~ '^[FBPX][A-Z][0-9]{5}$'),
     inst_type  text not null check (inst_type in ('FIN', 'BIZ', 'PUB', 'FOREIGN')),
-    inst_class text not null check (inst_class in ('FS', 'FB', 'FA', 'FI', 'FC', 'FE', 'BL', 'BU', 'BV', 'BR', 'PX', 'PD', 'PB', 'PG', 'XF', 'XB')),
+    inst_class text not null check (inst_class in ('FS', 'FB', 'FA', 'FI', 'FC', 'FE', 'BA', 'BB', 'BC', 'BD', 'BE', 'BF', 'BG', 'BH', 'BI', 'BJ', 'BK', 'BL', 'BM', 'BN', 'BO', 'BP', 'BQ', 'BR', 'BS', 'BZ', 'PX', 'PD', 'PB', 'PG', 'XF', 'XB')),
     created_at timestamptz not null default now(),
     constraint institutions_class_check check (left(inst_class, 1) = case inst_type when 'FIN' then 'F'
         when 'BIZ' then 'B' when 'PUB' then 'P' else 'X' end),
@@ -323,9 +323,9 @@ create index if not exists institution_ids_value_idx on institution_ids (scheme,
 create table if not exists institution_listings (
     id             bigserial primary key,
     inst_id        text not null references institutions (inst_id),
-    market         text not null check (market in ('KOSPI', 'KOSDAQ')),
+    market         text not null check (market in ('KOSPI', 'KOSDAQ', 'KONEX')),
     stock_code     text not null check (stock_code ~ '^[0-9A-Z]{6}$'),
-    active         boolean not null,
+    event          text not null check (event in ('LISTED', 'TRANSFER', 'DELISTED')),
     source         text not null check (source in ('DART', 'FSC', 'MANUAL', 'MIGRATION')),
     load_id        bigint references institution_loads (load_id),
     effective_from date not null,
@@ -335,6 +335,21 @@ create table if not exists institution_listings (
 );
 create index if not exists institution_listings_inst_idx on institution_listings (inst_id, effective_from);
 create index if not exists institution_listings_code_idx on institution_listings (stock_code);
+
+create table if not exists institution_industries (
+    id             bigserial primary key,
+    inst_id        text not null references institutions (inst_id),
+    ksic_code      text not null check (ksic_code ~ '^[A-Z]?[0-9]{2,5}$'),
+    industry_name  text check (length(btrim(industry_name)) between 1 and 100),
+    business_type  text check (length(btrim(business_type)) between 1 and 100),
+    source         text not null check (source in ('DART', 'FSC', 'MANUAL', 'MIGRATION')),
+    load_id        bigint references institution_loads (load_id),
+    effective_from date not null,
+    reason         text,
+    created_at     timestamptz not null default now(),
+    constraint institution_industries_load_check check ((source in ('DART', 'FSC')) = (load_id is not null))
+);
+create index if not exists institution_industries_inst_idx on institution_industries (inst_id, effective_from);
 
 create table if not exists instrument_issuers (
     id             bigserial primary key,
@@ -802,7 +817,8 @@ begin
                              'company_erp_settings', 'account_openings', 'account_fee_rates', 'institutions',
                              'institution_profiles',
                              'institution_roles', 'institution_loads', 'institution_load_items',
-                             'institution_load_ends', 'institution_ids', 'institution_listings', 'instrument_issuers',
+                             'institution_load_ends', 'institution_ids', 'institution_listings', 'institution_industries',
+                             'instrument_issuers',
                              'company_institutions'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
@@ -2038,12 +2054,23 @@ comment on column institutions.inst_id is '기관 ID';
 comment on column institutions.inst_type is '기관 구분';
 comment on column institutions.inst_class is '기관 상세 분류 (ID 앞 두 글자)';
 comment on column institutions.created_at is '등록 시각';
-comment on table institution_listings is '기관 상장 정보 이력 (상장 구분·거래코드, 수정·삭제 불가)';
+comment on table institution_industries is '기관 업종 이력 (한국표준산업분류, 수정·삭제 불가)';
+comment on column institution_industries.id is '행 번호';
+comment on column institution_industries.inst_id is '기관 ID';
+comment on column institution_industries.ksic_code is '업종 코드 (KSIC)';
+comment on column institution_industries.industry_name is '업종명 (DART 기업개황은 코드만)';
+comment on column institution_industries.business_type is '업태 (사업자등록증, 선택)';
+comment on column institution_industries.source is '출처';
+comment on column institution_industries.load_id is '외부 적재 번호';
+comment on column institution_industries.effective_from is '적용 시작일';
+comment on column institution_industries.reason is '사유';
+comment on column institution_industries.created_at is '기록 시각';
+comment on table institution_listings is '기관 상장 이력 (시장·거래코드·이벤트, 수정·삭제 불가)';
 comment on column institution_listings.id is '행 번호';
 comment on column institution_listings.inst_id is '기관 ID';
-comment on column institution_listings.market is '상장 구분';
+comment on column institution_listings.market is '상장 시장';
 comment on column institution_listings.stock_code is '거래코드 (종목코드)';
-comment on column institution_listings.active is '상장 여부 (끔 = 상장 폐지)';
+comment on column institution_listings.event is '상장 이벤트 (상장·시장 이전·상장 폐지)';
 comment on column institution_listings.source is '출처';
 comment on column institution_listings.load_id is '외부 적재 번호';
 comment on column institution_listings.effective_from is '적용 시작일';
