@@ -16,8 +16,9 @@
 계산 방식은 둘로 나뉘어요.
 - 내부(우리 돈을 얼마나 쓰나): 종목 비중(%), 투자 합계(원), 하루 매수(원), 주문 한 줄 금액(원).
 - 외부(이 주문이 시장에서 얼마나 큰가): 지분율(%, 법인 전체 보유 + 미체결·앞 줄 매수 + 이 줄 ÷ 상장주식수,
-  주식만), 가격 괴리(%, 지정가와 현재가의 차이), 주의 종목(거래정지·정리매매·관리종목·투자경고·투자위험 매수 막기).
-  상장주식수와 종목 상태는 종목 마스터(R-95)에서 읽어요.
+  주식만), 가격 괴리(%, 지정가와 현재가의 차이), 주의 종목(거래정지·정리매매·관리종목·투자경고·투자위험 매수 막기),
+  거래량 비율(%, 오늘 같은 방향 체결 + 미체결·앞 줄 + 이 줄 수량 ÷ 전일 거래량, 매수·매도 모두, v2.17).
+  상장주식수, 종목 상태, 전일 거래량은 종목 마스터(R-95)에서 읽어요.
 
 한도 종류·지침을 만들고 바꾸는 일은 모든 계좌의 권한 관리자가, 계좌에 매핑하는 일은 그 계좌의 권한 관리자가 해요
 (결재 사용자가 아직 없으면 누구나).
@@ -36,13 +37,13 @@ NONE_GUIDE = "G00"                   # 지침 없음: 한도를 걸지 않는 �
 # 프로그램이 계산하는 방식 (공통코드 LIMIT_MEASURE). 이름은 공통코드에서 고칠 수 있고, 여기 이름은 기본값이에요.
 MEASURES = {"SYMBOL_WEIGHT": "종목 비중", "TOTAL_STOCK": "투자 합계", "DAILY_BUY": "하루 매수",
             "ORDER_VALUE": "주문 한 줄 금액", "OWNERSHIP": "지분율", "PRICE_DEVIATION": "가격 괴리",
-            "FLAGGED_BUY": "주의 종목"}
-EXTERNAL = ("OWNERSHIP", "PRICE_DEVIATION", "FLAGGED_BUY")
+            "FLAGGED_BUY": "주의 종목", "VOLUME_SHARE": "거래량 비율"}
+EXTERNAL = ("OWNERSHIP", "PRICE_DEVIATION", "FLAGGED_BUY", "VOLUME_SHARE")
 FIELD = {"SYMBOL_WEIGHT": "weight_pct", "TOTAL_STOCK": "total_stock", "DAILY_BUY": "daily_buy",
          "ORDER_VALUE": "order_value", "OWNERSHIP": "ownership_pct", "PRICE_DEVIATION": "price_dev_pct",
-         "FLAGGED_BUY": "block_flagged"}
+         "FLAGGED_BUY": "block_flagged", "VOLUME_SHARE": "volume_pct"}
 UNIT = {"SYMBOL_WEIGHT": "%", "TOTAL_STOCK": "원", "DAILY_BUY": "원", "ORDER_VALUE": "원", "OWNERSHIP": "%",
-        "PRICE_DEVIATION": "%", "FLAGGED_BUY": ""}
+        "PRICE_DEVIATION": "%", "FLAGGED_BUY": "", "VOLUME_SHARE": "%"}
 GUIDE_ID_RE = re.compile(r"^G[0-9]{2}$")
 KIND_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,29}$")
 VALUE_MAX = Decimal("1e16")
@@ -65,6 +66,7 @@ class Guide:
     ownership_pct: Decimal | None = None
     price_dev_pct: Decimal | None = None
     block_flagged: bool = False
+    volume_pct: Decimal | None = None
     guide_id: str | None = None
     name: str = ""
 
@@ -505,6 +507,8 @@ class MarketFacts:
     """종목 마스터(R-95)에서 읽은 그날의 종목 사실."""
     listed_shares: int          # 상장주식수 (마스터는 천 주 단위)
     flags: tuple[str, ...]      # 거래정지, 정리매매, 관리종목, 투자경고, 투자위험 (투자주의는 막지 않아요)
+    prev_volume: int | None = None      # 전일 거래량 (그날까지 마지막 마스터 적재의 값, v2.17)
+    volume_of: dt.date | None = None    # 그 마스터 적재의 기준일
 
 
 WARNING_TEXT = {"02": "투자경고", "03": "투자위험"}
@@ -523,6 +527,13 @@ def market_facts(conn, symbols, day: dt.date) -> dict[str, MarketFacts]:
         flags = tuple(t for t, on in (("거래정지", halted), ("정리매매", liquidation), ("관리종목", managed))
                       if on) + ((WARNING_TEXT[warning],) if warning in WARNING_TEXT else ())
         out[sym] = MarketFacts(shares_k * 1000, flags)
+    load = conn.execute("select load_id, base_date from master_loads where base_date <= %s"
+                        " order by base_date desc limit 1", (day,)).fetchone()
+    if load:
+        for sym, vol in conn.execute("select symbol, prev_volume from master_volumes where load_id = %s"
+                                     " and symbol = any(%s)", (load[0], symbols)):
+            if sym in out:
+                out[sym] = MarketFacts(out[sym].listed_shares, out[sym].flags, vol, load[1])
     return out
 
 

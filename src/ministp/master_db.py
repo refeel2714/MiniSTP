@@ -112,6 +112,9 @@ def load(conn: psycopg.Connection, kept: KeptDay, rows: dict[str, MasterRow]) ->
                 f"insert into instrument_master (symbol, valid_from, load_id, {cols})"
                 f" values (%s, %s, %s, {', '.join(['%s'] * len(ATTRS))})",
                 [(sym, kept.day, load_id, *a) for sym, a in new + changed + delisted])
+            # v2.17: every code's 전일 거래량 of this file (it changes daily, so it is not part of the history above)
+            cur.executemany("insert into master_volumes (load_id, symbol, prev_volume) values (%s, %s, %s)",
+                            [(load_id, sym, rows[sym].prev_volume) for sym in sorted(rows)])
         done = Load(load_id, kept.day, len(rows), len(new), len(changed), len(delisted))
         audit.record(conn, "MASTER_LOAD", target=done.ref,
                      detail={"base_date": kept.day, "rows_total": done.rows_total, "rows_new": done.rows_new,
@@ -139,7 +142,8 @@ def problems(conn: psycopg.Connection) -> list[str]:
     * each load's counts are the rows it wrote (new = first row of a code, delisted = listed false);
     * each row starts on the base date of the load that wrote it;
     * no row repeats the one before it (the history holds changes only);
-    * the latest load's total is the number of codes listed after it."""
+    * the latest load's total is the number of codes listed after it;
+    * each load since v2.17 holds one 전일 거래량 per code of its file (a load from before has none)."""
     out = [f"ML-{i} {what}: 기록 {want:,}, 이력 행 {got:,}" for i, what, want, got in conn.execute(
         "with r as (select m.load_id, m.listed,"
         "   lag(m.master_id) over (partition by m.symbol order by m.valid_from) is null as first"
@@ -167,4 +171,7 @@ def problems(conn: psycopg.Connection) -> list[str]:
         listed = conn.execute("select count(*) from instrument_master_current_v where listed").fetchone()[0]
         if listed != last.rows_total:
             out.append(f"{last.ref} 종목 수: 기록 {last.rows_total:,}, 이력의 상장 종목 {listed:,}")
+    out += [f"ML-{i} 전일 거래량: 종목 {want:,}, 거래량 행 {got:,}" for i, want, got in conn.execute(
+        "select l.load_id, l.rows_total, count(v.symbol) from master_loads l left join master_volumes v using (load_id)"
+        " group by l.load_id having count(v.symbol) not in (0, l.rows_total) order by l.load_id")]
     return out

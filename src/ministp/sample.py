@@ -242,6 +242,7 @@ def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
                                  ("OWNERSHIP", "0.01", "샘플: 상장주식수의 0.01% (실제는 5% 보고선 아래로)"),
                                  ("PRICE_DEVIATION", 5, "샘플: 현재가 ±5%"),
                                  ("MAJOR_HOLDER", 8, "샘플: 주요주주 선 10%에서 2%p 아래"),
+                                 ("VOLUME_SHARE", 5, "샘플: 전일 거래량의 5%"),
                                  ("FLAGGED_BUY", "on", "샘플: 관리·경고 종목 매수 금지")):
             limits.set_limit(conn, "G02", kind, value, start, why, day)
         if "A0002" in opened:
@@ -254,7 +255,7 @@ def _master_row(symbol, name, market, group, **kw):
     from .master import MasterRow
     f = dict(isin=("KR7" + symbol + "000")[:12].ljust(12, "0"), base_price=0, lot=1, halted=False,
              liquidation=False, managed=False, warning="00", lock="00", spac=False, preferred="0", margin=40,
-             listed_on=dt.date(2010, 1, 4), par_value=100 if group == "ST" else 0, prev_volume=0,
+             listed_on=dt.date(2010, 1, 4), par_value=100 if group == "ST" else 0, prev_volume=40_000,
              listed_shares=1_000, market_cap=0)
     f.update(kw)
     return MasterRow(symbol, f.pop("isin"), name, market, group, **f)

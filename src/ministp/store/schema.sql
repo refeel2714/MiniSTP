@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.16  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.17  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -232,6 +232,14 @@ create table if not exists instrument_master (
 );
 create index if not exists instrument_master_load_idx on instrument_master (load_id);
 
+-- v2.17: 적재마다 종목별 전일 거래량 (속성 이력과 달리 매일 바뀌어서 따로 둔다, 투자 지침의 거래량 비율, R-107)
+create table if not exists master_volumes (
+    load_id     bigint not null references master_loads (load_id),
+    symbol      text not null,
+    prev_volume bigint not null check (prev_volume >= 0),
+    primary key (load_id, symbol)
+);
+
 -- R-40: the order intent is stored before it is sent, the broker's answer after.
 create table if not exists oms_orders (
     client_id   text primary key,
@@ -321,7 +329,7 @@ create table if not exists limit_kinds (
     kind_code    text primary key check (kind_code ~ '^[A-Z][A-Z0-9_]{1,29}$'),
     name         text not null check (length(btrim(name)) between 1 and 30),
     measure      text not null check (measure in ('SYMBOL_WEIGHT', 'TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE',
-                                                  'OWNERSHIP', 'PRICE_DEVIATION', 'FLAGGED_BUY')),
+                                                  'OWNERSHIP', 'PRICE_DEVIATION', 'FLAGGED_BUY', 'VOLUME_SHARE')),
     breach_value numeric(18, 2) check (breach_value > 0),       -- 위반 기준 (법규·거래소·내규), 비우면 없음
     breach_basis text,
     in_use       boolean not null default true,
@@ -330,7 +338,7 @@ create table if not exists limit_kinds (
     created_by   text not null check (created_by <> ''),
     created_at   timestamptz not null default now(),
     updated_at   timestamptz not null default now(),
-    check (measure not in ('SYMBOL_WEIGHT', 'OWNERSHIP', 'PRICE_DEVIATION') or breach_value <= 100),
+    check (measure not in ('SYMBOL_WEIGHT', 'OWNERSHIP', 'PRICE_DEVIATION', 'VOLUME_SHARE') or breach_value <= 100),
     check (measure not in ('TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE') or breach_value = trunc(breach_value)),
     check (measure <> 'FLAGGED_BUY' or breach_value is null)
 );
@@ -554,7 +562,7 @@ begin
                              'order_approvals', 'order_sends', 'erp_exports', 'erp_export_docs',
                              'erp_export_voids', 'close_checks', 'close_check_steps', 'company_erp_codes',
                              'company_profiles', 'investment_guides', 'guide_limits',
-                             'account_guides'] loop
+                             'account_guides', 'master_volumes'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -787,7 +795,7 @@ declare m text;
 begin
     select measure into m from limit_kinds where kind_code = new.limit_kind;
     if m is null or new.limit_value is null
-       or (m in ('SYMBOL_WEIGHT', 'OWNERSHIP', 'PRICE_DEVIATION') and new.limit_value <= 100)
+       or (m in ('SYMBOL_WEIGHT', 'OWNERSHIP', 'PRICE_DEVIATION', 'VOLUME_SHARE') and new.limit_value <= 100)
        or (m in ('TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE') and new.limit_value = trunc(new.limit_value))
        or (m = 'FLAGGED_BUY' and new.limit_value = 1) then
         return new;
@@ -821,7 +829,8 @@ insert into limit_kinds (kind_code, name, measure, breach_value, breach_basis, s
     ('PRICE_DEVIATION', '가격 괴리', 'PRICE_DEVIATION', 30, '거래소 가격제한폭 ±30% (전일 종가 기준)', 6,
      '지정가가 현재가에서 벗어난 정도', 'migration'),
     ('FLAGGED_BUY', '주의 종목 매수 막기', 'FLAGGED_BUY', null, null, 7,
-     '거래정지·정리매매·관리종목·투자경고·투자위험 종목은 사지 않음', 'migration')
+     '거래정지·정리매매·관리종목·투자경고·투자위험 종목은 사지 않음', 'migration'),
+    ('VOLUME_SHARE', '거래량 대비 비율', 'VOLUME_SHARE', null, null, 8, '전일 거래량의 몇 %까지 사고파나 (v2.17)', 'migration')
 on conflict (kind_code) do nothing;
 
 -- 계정과목표 v2 (ERD v2.13): 사용 중지한 계정으로는 새 분개 줄이 들어가지 않는다.
@@ -1409,6 +1418,10 @@ comment on column master_loads.rows_changed is '변경 (속성이 바뀐 종목 
 comment on column master_loads.rows_delisted is '빠짐 (파일에서 빠진 종목 수)';
 comment on column master_loads.loaded_at is '적재 시각';
 
+comment on table master_volumes is '적재별 종목 전일 거래량 (마스터 파일의 값, 수정·삭제 불가)';
+comment on column master_volumes.load_id is '적재 번호';
+comment on column master_volumes.symbol is '종목코드';
+comment on column master_volumes.prev_volume is '전일 거래량 (주)';
 comment on table instrument_master is '종목 마스터 이력 (시장 전 종목, 속성이 바뀐 날에만 한 행, 수정·삭제 불가)';
 comment on column instrument_master.master_id is '이력 번호';
 comment on column instrument_master.symbol is '단축코드';

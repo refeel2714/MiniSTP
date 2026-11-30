@@ -70,6 +70,8 @@ class Portfolio:
     market: dict[str, MarketFacts] = field(default_factory=dict)   # 상장주식수·종목 상태 (외부 한도용)
     open_buy_qty: dict[str, int] = field(default_factory=dict)     # 종목별 미체결 매수 수량 (지분율용)
     company_held: dict[str, int] = field(default_factory=dict)     # 같은 법인 다른 계좌의 보유 (지분율용)
+    bought_qty_today: dict[str, int] = field(default_factory=dict)  # 오늘 체결된 매수 수량 (거래량 비율용)
+    sold_qty_today: dict[str, int] = field(default_factory=dict)    # 오늘 체결된 매도 수량 (거래량 비율용)
 
     @property
     def pending_buy_value(self) -> int:
@@ -96,7 +98,8 @@ class Portfolio:
                             open_buy_value=self.open_buy_value,
                             open_sell_qty={s: q - self.sellable_qty.get(s, 0) for s, q in self.held_qty.items()},
                             business_day=self.business_day, guide=self.guide, bought_today=self.bought_today,
-                            market=self.market, open_buy_qty=self.open_buy_qty, company_held=self.company_held)
+                            market=self.market, open_buy_qty=self.open_buy_qty, company_held=self.company_held,
+                            bought_qty_today=self.bought_qty_today, sold_qty_today=self.sold_qty_today)
 
 
 @dataclass(frozen=True)
@@ -387,11 +390,15 @@ def load_portfolio(books, conn, today: dt.date, now: dt.datetime | None = None) 
         if (price := o.limit_price or prices.get(o.symbol)) is not None:
             buying[o.symbol] = buying.get(o.symbol, 0) + o.remaining_qty * price
     projected = books.ledger.projected_cash()
-    bought = sum(e.qty * e.price for e in books.ledger.events
-                 if isinstance(e, ExecutionEvent) and e.trade_date == today and e.side is Side.BUY)
+    today_fills = [e for e in books.ledger.events if isinstance(e, ExecutionEvent) and e.trade_date == today]
+    bought = sum(e.qty * e.price for e in today_fills if e.side is Side.BUY)
+    traded: dict[Side, dict[str, int]] = {Side.BUY: {}, Side.SELL: {}}
+    for e in today_fills:
+        traded[e.side][e.symbol] = traded[e.side].get(e.symbol, 0) + e.qty
     guide = guide_on(conn, books.account_id, today)
-    external = guide.ownership_pct is not None or guide.block_flagged
-    return Portfolio(guide=guide, bought_today=bought, business_day=books.ledger.calendar.is_business_day(today),
+    external = guide.ownership_pct is not None or guide.block_flagged or guide.volume_pct is not None
+    return Portfolio(guide=guide, bought_today=bought, bought_qty_today=traded[Side.BUY],
+                     sold_qty_today=traded[Side.SELL], business_day=books.ledger.calendar.is_business_day(today),
                      open_buy_value=buying, open_buy_qty=buying_qty,
                      market=market_facts(conn, books.instruments, today) if external else {},
                      company_held=company_held(conn, books.account_id) if guide.ownership_pct is not None else {},
