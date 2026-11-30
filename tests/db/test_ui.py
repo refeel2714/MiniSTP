@@ -318,20 +318,21 @@ def test_notices_after_a_cursor_are_only_what_was_recorded_since(sample, conn):
     with ui_app.connect_read_only(URL) as ro:
         cursor = notices.head_cursor(ro)
         assert notices.since(ro, cursor)[0] == []
-        conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty, limit_price)"
-                     " values ('NOTE-1', %s, '069500', 'BUY', 4, 10000)", (far,))
+        conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty, limit_price, account_id)"
+                     " values ('NOTE-1', %s, '069500', 'BUY', 4, 10000, 'A0001')", (far,))
         conn.execute("insert into oms_order_acks (client_id, outcome, detail) values ('NOTE-1', 'REJECTED', '주문가능금액 부족')")
         found, cursor = notices.since(ro, cursor)
         assert [(n["kind"], n["level"]) for n in found] == [("주문", "warn")]
         assert "접수 거부" in found[0]["title"] and "주문가능금액 부족" in found[0]["detail"]
         assert found[0]["params"] == {"day": far.isoformat(), "row": "NOTE-1"}
+        assert found[0]["account"] == "A0001"           # every record is one account's (ERD v2.0)
         assert notices.since(ro, cursor)[0] == []        # said once
 
         def intraday(breaks):
-            run = conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'INTRADAY_RECON', '{}')"
-                               " returning snapshot_id", (far,)).fetchone()[0]
-            conn.execute("insert into recon_results (run_id, date, item, key, internal_value, broker_value, diff, status)"
-                         " values (%s, %s, 'CASH_D0', '-', 100, %s, %s, %s)",
+            run = conn.execute("insert into broker_snapshots (date, kind, payload, account_id)"
+                               " values (%s, 'INTRADAY_RECON', '{}', 'A0001') returning snapshot_id", (far,)).fetchone()[0]
+            conn.execute("insert into recon_results (run_id, date, item, key, internal_value, broker_value, diff, status,"
+                         " account_id) values (%s, %s, 'CASH_D0', '-', 100, %s, %s, %s, 'A0001')",
                          (run, far, 100 - breaks, breaks, "BREAK" if breaks else "MATCH"))
         # 장중 대사 runs all day: only a turn to a break, and back, is news
         intraday(0)
