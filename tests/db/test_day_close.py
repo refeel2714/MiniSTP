@@ -118,6 +118,11 @@ def test_a_fill_reported_after_the_close_is_booked_as_a_correction(conn, broker)
     assert conn.execute("select event_type from unclosed_events_v").fetchall() == [("LateExecutionEvent",)]
     assert led.abor().positions()["069500"].qty == 1 and _closes(conn)[0][2] == first.nav.net_assets
     assert _check(conn, "closes").ok and "그 뒤 이벤트 1건" in _check(conn, "closes").detail
+    from ministp.ui import notices                                    # 알림: the close and the correction say so
+    said = {n["title"]: n for n in notices.recent(conn)}
+    assert said["2026-11-20 장부 마감"]["kind"] == "마감" and said["2026-11-20 장부 마감"]["screen"] == "STP-2400"
+    late_note = next(n for t, n in said.items() if t.endswith("(마감 후 정정)"))
+    assert late_note["level"] == "warn" and "2026-11-23 장부에 기록" in late_note["detail"]
 
     broker.set_day(NEXT)                                              # the next day values it and closes as usual
     rep = daily_close(books(conn), broker, NEXT)
