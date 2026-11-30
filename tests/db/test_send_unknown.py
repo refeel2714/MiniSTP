@@ -199,3 +199,17 @@ def test_an_unanswered_order_cannot_be_canceled_and_the_confirm_command_settles_
     assert status(team, second).status == "SENT"
     assert cli.run(["confirm", sent[0].client_id, "--not-placed"], **kw) == 1     # 이미 찾은 주문
     assert "결과를 기다리는 주문이 아니에요" in capsys.readouterr().out
+
+
+def test_an_order_with_no_answer_is_a_warning_notice(team, broker):
+    from ministp.ui import notices
+    basket(team, [1, 2])
+    cursor = notices.head_cursor(team)
+    flaky(broker, "ok", "lost")
+    _, sent = send(team, broker)
+    found, nxt = notices.since(team, cursor)
+    unknown = [n for n in found if "접수 결과 미확인" in n["title"]]
+    assert len(unknown) == 1 and unknown[0]["kind"] == "주문" and unknown[0]["level"] == "warn"
+    assert unknown[0]["params"]["row"] == sent[1].client_id and unknown[0]["screen"] == "STP-1200"
+    assert not [n for n in notices.since(team, nxt)[0] if "접수 결과 미확인" in n["title"]]
+    assert any("접수 결과 미확인" in n["title"] for n in notices.recent(team))
