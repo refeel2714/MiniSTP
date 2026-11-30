@@ -33,6 +33,7 @@ from ..ops import OpsError, acquire_writer, require_current_schema
 from ..accounts import ACCOUNT_ID_RE
 from ..store import DEFAULT_ACCOUNT, erd
 from .. import audit
+from . import notices
 from .actions import ACTIONS, ActionContext, ActionError, run_action
 from .definitions import (DefinitionError, jump_targets, load_lookups, load_menu, load_screens,
                           lookup_problems, menu_path, menu_problems, menu_tree, parent_id, resolve, validate)
@@ -78,12 +79,13 @@ def read_head(conn: psycopg.Connection) -> dict:
 
 
 async def live_events(read, *, interval: float = 1.0, keepalive: float = 15.0, disconnected=None,
-                      sleep=asyncio.sleep, limit: int | None = None):
+                      sleep=asyncio.sleep, limit: int | None = None, notices=None):
     """Server-sent events: one `change` when the DB head moves (and one at start), comments as keep-alive.
 
     No trigger or schema change is needed (the gate period forbids one): the
     stream polls a few max()/count() markers. `read` is a blocking call, run off
-    the event loop.
+    the event loop. 알림: `notices`, a blocking call too, is asked after every move
+    of the head (not the first) and what it gives goes out as one `notice` event.
     """
     last, quiet, sent = None, 0.0, 0
     while limit is None or sent < limit:
@@ -94,6 +96,10 @@ async def live_events(read, *, interval: float = 1.0, keepalive: float = 15.0, d
             last, quiet = head, 0.0
             sent += 1
             yield f"event: change\ndata: {json.dumps(head)}\n\n"
+            if notices and sent > 1:
+                found = await asyncio.to_thread(notices)
+                if found:
+                    yield f"event: notice\ndata: {json.dumps(found, ensure_ascii=False)}\n\n"
         elif quiet >= keepalive:
             quiet = 0.0
             yield ": keep-alive\n\n"
@@ -296,15 +302,28 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     @app.get("/api/live")
     async def live(request: Request):
         conn = connect_read_only(dsn, connect)
+        cursor = notices.head_cursor(conn)      # this page hears what happens from now on
+
+        def news():
+            nonlocal cursor
+            found, cursor = notices.since(conn, cursor)
+            return found
 
         async def stream():
             try:
-                async for chunk in live_events(lambda: read_head(conn), disconnected=request.is_disconnected):
+                async for chunk in live_events(lambda: read_head(conn), disconnected=request.is_disconnected,
+                                               notices=news):
                     yield chunk
             finally:
                 conn.close()
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
+
+    @app.get("/api/notices")
+    def notice_list(limit: int = 60):
+        """알림 내역: the latest notices, rebuilt from the records (nothing is stored for them)."""
+        with connect_read_only(dsn, connect) as conn:
+            return {"notices": notices.recent(conn, max(1, min(limit, 200)))}
 
     return app
 
