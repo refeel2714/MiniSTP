@@ -170,6 +170,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts) -> SampleSu
     _sample_master(conn, summary.first_day, calendar.add_business_days(summary.first_day, days // 2),
                    summary.last_day)
     _sample_approvals(conn, calendar, fees, summary.last_day)
+    _sample_institutions(conn, summary.first_day, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
     for x in others:
         x.summary.streak = clean_streak(conn, calendar, summary.last_day, x.spec.account_id)
@@ -247,6 +248,44 @@ def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
             limits.set_limit(conn, "G02", kind, value, start, why, day)
         if "A0002" in opened:
             limits.assign(conn, "A0002", "G02", max(start, opened["A0002"]), "샘플: 소형주 편입 계좌", day)
+
+
+# 기관 정보 (ERD v2.23, R-113·109): 증권사·운용사·평가사·신평사를 손으로 등록하고 ETF를 운용사에 연결해요. 첫날
+# 받은 DART 파일(삼성전자 한 줄)은 적용해 두고, 마지막 날 받은 금융위 목록은 차이 확인 중으로 남겨 STP-4701에서
+# 적용·버리기를 해 볼 수 있게 해요. 번호는 모두 지어낸 값이에요.
+def _sample_institutions(conn, first: dt.date, last: dt.date) -> None:
+    import hashlib
+    import io
+    import json
+    import zipfile
+
+    from . import institutions as inst
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        if inst.find_by_id(conn, "BROKER_CODE", "KIS") is None:
+            inst.add(conn, "FIN", "한국투자증권㈜", "BROKER", first, "샘플: 모의 계좌 증권사", ids={"BROKER_CODE": "KIS"})
+        for symbol, name in (("069500", "삼성자산운용㈜"), ("360750", "미래에셋자산운용㈜")):
+            am = inst.add(conn, "FIN", name, "ASSET_MANAGER", first, "샘플: ETF 운용사")
+            inst.link_issuer(conn, symbol, am, first, "샘플: ETF는 DART에 없어 손으로 연결")
+        inst.add(conn, "BIZ", "KIS자산평가㈜", "VALUATION", first, "샘플: 채권·비상장 평가")
+        inst.add(conn, "BIZ", "한국기업평가㈜", "RATING", first, "샘플: 신용평가")
+
+        xml = ("<result><list><corp_code>00126380</corp_code><corp_name>삼성전자</corp_name>"
+               "<stock_code>005930</stock_code><modify_date>20260101</modify_date></list></result>")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("CORPCODE.xml", xml.encode("utf-8"))
+        cos = [("한국투자증권", "1101110000001", "1168100001", "00100001", "243"),
+               ("삼성자산운용", "1101110000002", "1168100002", "00100002", None),
+               ("미래에셋자산운용", "1101110000003", "1168100003", "00100003", None)]
+        page = json.dumps({"response": {"header": {"resultCode": "00"}, "body": {"totalCount": len(cos), "items": {
+            "item": [{"fncoNm": n, "crno": c, "bzno": b, "fssCorpUnqNo": f, "mntrFcnFncoCd": k}
+                     for n, c, b, f, k in cos]}}}}, ensure_ascii=False).encode("utf-8")
+        for source, day, part in (("DART", first, buf.getvalue()), ("FSC", last, page)):
+            kept = inst.Kept(source, day, dt.datetime.combine(day, dt.time(8, 30)),
+                             hashlib.sha256(part).hexdigest(), [part])
+            load_id, _ = inst.stage(conn, kept, day)
+            if source == "DART" and load_id is not None:
+                inst.apply(conn, load_id, first)
 
 
 # 시장 종목 마스터 (ERD v2.7): the three instruments the books use and a few made-up codes around them,

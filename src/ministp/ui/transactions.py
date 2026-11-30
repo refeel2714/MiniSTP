@@ -550,6 +550,28 @@ def _company_erp_codes(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.company_erp_codes(c.conn, p["company_id"])})
 
 
+def _institutions(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.institution_list(c.conn)})
+
+
+def _institution_part(fn):
+    def run(c: TxContext, p) -> TxResult:
+        if not p.get("inst_id"):
+            raise TxError("기관을 골라 주세요")
+        return TxResult({"main": fn(c.conn, p["inst_id"])})
+    return run
+
+
+def _institution_loads(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.institution_loads(c.conn, p.get("load_id"))})
+
+
+def _institution_load_items(c: TxContext, p) -> TxResult:
+    if p.get("load_id") is None:
+        raise TxError("적재 번호가 필요해요")
+    return TxResult({"main": q.institution_load_items(c.conn, p["load_id"])})
+
+
 def _company_profiles(c: TxContext, p) -> TxResult:
     if not p.get("company_id"):
         raise TxError("법인 ID가 필요해요")
@@ -1389,6 +1411,12 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),
+    Tx("STP4700R01", "기관 목록", {}, _institutions),
+    Tx("STP4700R02", "기관 식별자 이력", {"inst_id": "text"}, _institution_part(q.institution_ids)),
+    Tx("STP4700R03", "기관명·역할 이력", {"inst_id": "text"}, _institution_part(q.institution_history)),
+    Tx("STP4700R04", "기관에 연결된 종목·법인·계좌", {"inst_id": "text"}, _institution_part(q.institution_links)),
+    Tx("STP4701R01", "기관 외부 적재", {"load_id": "int"}, _institution_loads),
+    Tx("STP4701R02", "기관 적재 차이", {"load_id": "int"}, _institution_load_items),
     Tx("STP5300R01", "투자 지침 목록", {}, _guides),
     Tx("STP5300R02", "지침의 오늘 한도", {"guide_id": "text"}, _guide_limits),
     Tx("STP5300R03", "지침의 한도 변경 이력", {"guide_id": "text"}, _guide_history),

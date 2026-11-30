@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import psycopg
 
-from . import audit
+from . import audit, institutions
 from .ops import OpsError
 
 STATUSES = ("OPEN", "SUSPENDED", "CLOSED")
@@ -91,6 +91,8 @@ def add_company(conn: psycopg.Connection, company_id: str, alias: str, *, erp_co
     with conn.transaction():
         conn.execute("insert into companies (company_id, alias) values (%s, %s)", (company_id, alias.strip()))
         audit.record(conn, "COMPANY_ADD", target=company_id, detail={"alias": alias.strip()})
+        # Every company of ours is an institution too (R-113): 일반기업, role 우리 법인, named like the company.
+        institutions.add_for_company(conn, company_id, legal_name or alias, effective_from or dt.date.today())
         if erp_code:
             set_erp_code(conn, company_id, erp_code, effective_from or dt.date.today(), "법인 등록")
         if legal_name:
@@ -199,6 +201,8 @@ def set_profile(conn: psycopg.Connection, company_id: str, effective_from: dt.da
                      " effective_from, reason) values (%s, %s, %s, %s, %s, %s)",
                      (company_id, new.legal_name, new.biz_reg_no, new.fiscal_end_month, effective_from,
                       reason.strip()))
+        if last is None or new.legal_name != last.legal_name:
+            institutions.follow_company_name(conn, company_id, new.legal_name, effective_from)
         changed = {k: getattr(new, k) for k in ("legal_name", "biz_reg_no", "fiscal_end_month")
                    if last is None or getattr(new, k) != getattr(last, k)}
         audit.record(conn, "COMPANY_PROFILE", target=company_id,

@@ -1,0 +1,59 @@
+id: STP-4701
+title: 기관 외부 적재
+layout: split
+left: 44
+purpose: 기관 정보(STP-4700)에 딸린 화면이에요. DART 고유번호 파일이나 금융위원회 금융회사기본정보를 받은 뒤(inst fetch) DB와의 차이를 만든 것(inst stage)이 적재 한 줄이에요. 받은 파일은 날짜별 폴더에 그대로 두고 해시를 남겨요. 왼쪽에서 적재를 고르면 오른쪽에 적용하면 들어갈 차이가 나와요. 신규는 기관을 만들고, 변경은 있는 기관에 이름·식별자·종목 연결을 더하고, 못 맞춤은 넣지 않아요(사람이 STP-4700에서 연결). 적용은 차이 전체를 한 트랜잭션으로 넣고, 그 사이 DB가 바뀌어 맞지 않는 줄이 하나라도 있으면 아무것도 넣지 않아요. 적재는 적용이든 버림이든 한 번만 끝나요. DART는 등록 종목의 발행사를, 금융위는 등록한 금융회사의 번호(법인등록번호, 사업자등록번호, 금감원 고유번호, 금융공동망 코드)를 채워요.
+conditions:
+  - {name: load_id, type: number, source: institution_loads.load_id}
+grids:
+  - id: loads
+    title: 외부 적재
+    live: true
+    tx: STP4701R01
+    load: open
+    key: load_id
+    columns:
+      - {name: load_id, source: institution_loads_v.load_id, format: number}
+      - {name: source, source: institution_loads_v.source, format: code}
+      - {name: as_of, source: institution_loads_v.as_of, format: date}
+      - {name: status, source: institution_loads_v.status, format: code, color: status, display: pill}
+      - {name: new_count, source: institution_loads_v.new_count, format: number}
+      - {name: change_count, source: institution_loads_v.change_count, format: number}
+      - {name: unmatched_count, source: institution_loads_v.unmatched_count, format: number}
+      - {name: file_rows, source: institution_loads_v.file_rows, format: number}
+      - {name: sha256, source: institution_loads_v.sha256, format: code}
+    actions:
+      - id: apply
+        label: 적용
+        tx: STP4701U01
+        needs_row: true
+        when: {status: [PREVIEW]}
+        shows: [load_id, source, as_of, new_count, change_count, unmatched_count]
+        note: 신규·변경 줄을 오늘 날짜로 한 번에 넣어요. 못 맞춤 줄은 넣지 않아요.
+        fields:
+          - {name: load_id, source: institution_loads_v.load_id, column: load_id, readonly: true}
+      - id: discard
+        label: 버리기
+        tx: STP4701U02
+        needs_row: true
+        when: {status: [PREVIEW]}
+        shows: [load_id, source, as_of]
+        note: 아무것도 넣지 않고 이 적재를 끝내요. 다시 하려면 inst stage로 차이를 새로 만들어요.
+        fields:
+          - {name: load_id, source: institution_loads_v.load_id, column: load_id, readonly: true}
+          - {name: reason, source: institution_load_ends.reason}
+  - id: items
+    title: 이 적재의 차이 (적용하면 이렇게 들어가요)
+    tx: STP4701R02
+    load: master
+    master: loads
+    link: {load_id: load_id}
+    columns:
+      - {name: item_no, source: institution_load_items.item_no, format: number}
+      - {name: kind, source: institution_load_items.kind, format: code, color: status, display: pill}
+      - {name: inst_id, source: institution_load_items.inst_id, format: code}
+      - {name: subject, source: institution_load_items.subject}
+      - {name: field, source: institution_load_items.field}
+      - {name: before, source: institution_load_items.before}
+      - {name: after, source: institution_load_items.after}
+      - {name: note, source: institution_load_items.note}

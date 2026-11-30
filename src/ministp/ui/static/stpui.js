@@ -40,6 +40,7 @@
     "작성 중": "info", APPROVED: "info", SENT: "ok", SEND_FAILED: "bad", EXPIRED: "miss",   // 주문 결재 (R-100)
     "여유": "ok", "한도 근접": "warn", "초과": "bad", "한도 없음": "info", "주문마다": "info",   // 투자 지침 (R-107)
     "지침 없음": "miss", "개설 전": "miss", "내부": "info", "외부": "warn",
+    PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
   };
   // 검사 칸(check): 통과는 초록, 걸린 사유는 빨강, 아직 볼 것이 없는 칸은 색 없이
   const CHECK_QUIET = new Set(["", "선택 안 함", "보낸 요청", "없음"]);

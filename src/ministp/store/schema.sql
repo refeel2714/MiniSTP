@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.22  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.23  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -239,6 +239,104 @@ create table if not exists master_volumes (
     prev_volume bigint not null check (prev_volume >= 0),
     primary key (load_id, symbol)
 );
+
+-- v2.23 기관 마스터 (R-113, R-114): 우리 법인·증권사·은행·발행사·운용사·평가사를 기관 하나의 표에 두고, 역할과 식별자는 이력으로.
+create table if not exists institutions (
+    inst_id    text primary key check (inst_id ~ '^[FBPX][0-9]{5}$'),
+    inst_type  text not null check (inst_type in ('FIN', 'BIZ', 'PUB', 'FOREIGN')),
+    created_at timestamptz not null default now(),
+    constraint institutions_prefix_check check (left(inst_id, 1) = case inst_type when 'FIN' then 'F'
+        when 'BIZ' then 'B' when 'PUB' then 'P' else 'X' end)
+);
+
+create table if not exists institution_profiles (
+    id             bigserial primary key,
+    inst_id        text not null references institutions (inst_id),
+    name           text not null check (length(btrim(name)) between 1 and 100),
+    effective_from date not null,
+    reason         text,
+    created_at     timestamptz not null default now()
+);
+create index if not exists institution_profiles_inst_idx on institution_profiles (inst_id, effective_from);
+
+create table if not exists institution_roles (
+    id             bigserial primary key,
+    inst_id        text not null references institutions (inst_id),
+    role           text not null check (role in ('OWN', 'ISSUER', 'ASSET_MANAGER', 'BROKER', 'BANK', 'VALUATION',
+                                                 'RATING', 'COUNTERPARTY')),
+    active         boolean not null,
+    effective_from date not null,
+    reason         text,
+    created_at     timestamptz not null default now()
+);
+create index if not exists institution_roles_inst_idx on institution_roles (inst_id, role, effective_from);
+
+create table if not exists institution_loads (
+    load_id    bigserial primary key,
+    source     text not null check (source in ('DART', 'FSC')),
+    as_of      date not null,
+    fetched_at timestamptz not null,
+    sha256     text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+    file_rows  integer not null check (file_rows >= 0),
+    created_at timestamptz not null default now()
+);
+
+create table if not exists institution_load_items (
+    load_id  bigint not null references institution_loads (load_id),
+    item_no  integer not null check (item_no > 0),
+    kind     text not null check (kind in ('NEW', 'CHANGE', 'UNMATCHED')),
+    inst_id  text references institutions (inst_id),
+    subject  text not null,
+    field    text not null,
+    before   text,
+    after    text,
+    note     text,
+    payload  jsonb not null,
+    primary key (load_id, item_no)
+);
+
+create table if not exists institution_load_ends (
+    load_id  bigint primary key references institution_loads (load_id),
+    outcome  text not null check (outcome in ('APPLIED', 'DISCARDED')),
+    reason   text,
+    ended_by text not null,
+    ended_at timestamptz not null default now()
+);
+
+create table if not exists institution_ids (
+    id             bigserial primary key,
+    inst_id        text not null references institutions (inst_id),
+    scheme         text not null check (scheme in ('CRNO', 'BZNO', 'DART', 'FSS', 'BANK_CODE', 'LEI', 'BROKER_CODE')),
+    value          text not null check (value ~ '^[A-Z0-9]{1,20}$'),
+    source         text not null check (source in ('DART', 'FSC', 'MANUAL', 'MIGRATION')),
+    load_id        bigint references institution_loads (load_id),
+    effective_from date not null,
+    reason         text,
+    created_at     timestamptz not null default now(),
+    check ((source in ('DART', 'FSC')) = (load_id is not null))
+);
+create index if not exists institution_ids_inst_idx on institution_ids (inst_id, scheme, effective_from);
+create index if not exists institution_ids_value_idx on institution_ids (scheme, value);
+
+create table if not exists instrument_issuers (
+    id             bigserial primary key,
+    symbol         text not null references instruments (symbol),
+    inst_id        text not null references institutions (inst_id),
+    effective_from date not null,
+    reason         text,
+    created_at     timestamptz not null default now()
+);
+create index if not exists instrument_issuers_symbol_idx on instrument_issuers (symbol, effective_from);
+
+create table if not exists company_institutions (
+    id             bigserial primary key,
+    company_id     text not null references companies (company_id),
+    inst_id        text not null references institutions (inst_id),
+    effective_from date not null,
+    reason         text,
+    created_at     timestamptz not null default now()
+);
+create index if not exists company_institutions_company_idx on company_institutions (company_id, effective_from);
 
 -- R-40: the order intent is stored before it is sent, the broker's answer after.
 create table if not exists oms_orders (
@@ -683,7 +781,11 @@ begin
                              'company_profiles', 'investment_guides', 'guide_limits',
                              'account_guides', 'master_volumes', 'upload_batches', 'upload_rows',
                              'company_accounts', 'company_account_maps', 'company_template_maps',
-                             'company_erp_settings', 'account_openings', 'account_fee_rates'] loop
+                             'company_erp_settings', 'account_openings', 'account_fee_rates', 'institutions',
+                             'institution_profiles',
+                             'institution_roles', 'institution_loads', 'institution_load_items',
+                             'institution_load_ends', 'institution_ids', 'instrument_issuers',
+                             'company_institutions'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1189,6 +1291,15 @@ select distinct on (c.account_id, c.check_date)
        c.account_id, c.check_date, c.check_id, c.day_state, c.done, c.steps, c.command, c.checked_by, c.checked_at
   from close_checks c
  order by c.account_id, c.check_date, c.check_id desc;
+
+create or replace view institution_loads_v as
+select l.load_id, l.source, l.as_of, l.fetched_at, l.sha256, l.file_rows, l.created_at,
+       coalesce(e.outcome, 'PREVIEW') as status,
+       (select count(*) from institution_load_items i where i.load_id = l.load_id and i.kind = 'NEW') as new_count,
+       (select count(*) from institution_load_items i where i.load_id = l.load_id and i.kind = 'CHANGE') as change_count,
+       (select count(*) from institution_load_items i where i.load_id = l.load_id and i.kind = 'UNMATCHED') as unmatched_count,
+       e.ended_at, e.ended_by, e.reason
+  from institution_loads l left join institution_load_ends e using (load_id);
 
 -- Korean names (한글 명칭). Shown in pgAdmin and in docs/erd. Every table, view and
 -- column must have one; tests/db/test_erd.py fails otherwise.
@@ -1903,3 +2014,87 @@ comment on column close_checks_last_v.steps is '필수 단계 수';
 comment on column close_checks_last_v.command is '점검한 명령';
 comment on column close_checks_last_v.checked_by is '점검한 사람';
 comment on column close_checks_last_v.checked_at is '점검 시각';
+
+comment on table institutions is '기관 (ID는 기관 구분 앞 글자 + 순번 5자리, 수정·삭제 불가)';
+comment on column institutions.inst_id is '기관 ID';
+comment on column institutions.inst_type is '기관 구분';
+comment on column institutions.created_at is '등록 시각';
+comment on table institution_profiles is '기관 정보 이력 (변경은 새 행으로 추가)';
+comment on column institution_profiles.id is '행 번호';
+comment on column institution_profiles.inst_id is '기관 ID';
+comment on column institution_profiles.name is '기관명';
+comment on column institution_profiles.effective_from is '적용 시작일';
+comment on column institution_profiles.reason is '사유';
+comment on column institution_profiles.created_at is '기록 시각';
+comment on table institution_roles is '기관 역할 이력 (역할마다 켬·끔을 새 행으로 추가)';
+comment on column institution_roles.id is '행 번호';
+comment on column institution_roles.inst_id is '기관 ID';
+comment on column institution_roles.role is '역할';
+comment on column institution_roles.active is '사용 여부';
+comment on column institution_roles.effective_from is '적용 시작일';
+comment on column institution_roles.reason is '사유';
+comment on column institution_roles.created_at is '기록 시각';
+comment on table institution_ids is '기관 식별자 이력 (종류마다 마지막 행이 그날의 값)';
+comment on column institution_ids.id is '행 번호';
+comment on column institution_ids.inst_id is '기관 ID';
+comment on column institution_ids.scheme is '식별자 종류';
+comment on column institution_ids.value is '식별자 값';
+comment on column institution_ids.source is '출처';
+comment on column institution_ids.load_id is '적재 번호 (외부 적재로 들어온 값)';
+comment on column institution_ids.effective_from is '적용 시작일';
+comment on column institution_ids.reason is '사유';
+comment on column institution_ids.created_at is '기록 시각';
+comment on table instrument_issuers is '종목 발행사 이력 (ETF는 운용사)';
+comment on column instrument_issuers.id is '행 번호';
+comment on column instrument_issuers.symbol is '종목코드';
+comment on column instrument_issuers.inst_id is '기관 ID';
+comment on column instrument_issuers.effective_from is '적용 시작일';
+comment on column instrument_issuers.reason is '사유';
+comment on column instrument_issuers.created_at is '기록 시각';
+comment on table company_institutions is '법인과 기관의 연결 이력 (우리 법인도 기관 하나)';
+comment on column company_institutions.id is '행 번호';
+comment on column company_institutions.company_id is '법인 ID';
+comment on column company_institutions.inst_id is '기관 ID';
+comment on column company_institutions.effective_from is '적용 시작일';
+comment on column company_institutions.reason is '사유';
+comment on column company_institutions.created_at is '기록 시각';
+comment on table institution_loads is '기관 외부 적재 (받은 파일 하나에 한 행)';
+comment on column institution_loads.load_id is '적재 번호';
+comment on column institution_loads.source is '출처';
+comment on column institution_loads.as_of is '기준일';
+comment on column institution_loads.fetched_at is '받은 시각';
+comment on column institution_loads.sha256 is '받은 파일 SHA-256';
+comment on column institution_loads.file_rows is '파일 행 수';
+comment on column institution_loads.created_at is '차이 저장 시각';
+comment on table institution_load_items is '기관 적재 차이 (적용하면 이렇게 들어가요)';
+comment on column institution_load_items.load_id is '적재 번호';
+comment on column institution_load_items.item_no is '줄 번호';
+comment on column institution_load_items.kind is '차이 구분';
+comment on column institution_load_items.inst_id is '기관 ID (신규는 적용 때 정해요)';
+comment on column institution_load_items.subject is '대상';
+comment on column institution_load_items.field is '항목';
+comment on column institution_load_items.before is '지금 값';
+comment on column institution_load_items.after is '받은 값';
+comment on column institution_load_items.note is '판단';
+comment on column institution_load_items.payload is '적용할 내용';
+comment on table institution_load_ends is '기관 적재 끝 (적용 또는 버림, 적재마다 한 번)';
+comment on column institution_load_ends.load_id is '적재 번호';
+comment on column institution_load_ends.outcome is '결과';
+comment on column institution_load_ends.reason is '사유';
+comment on column institution_load_ends.ended_by is '처리한 사람';
+comment on column institution_load_ends.ended_at is '처리 시각';
+comment on view institution_loads_v is '기관 외부 적재와 그 상태·차이 건수';
+comment on column institution_loads_v.load_id is '적재 번호';
+comment on column institution_loads_v.source is '출처';
+comment on column institution_loads_v.as_of is '기준일';
+comment on column institution_loads_v.fetched_at is '받은 시각';
+comment on column institution_loads_v.sha256 is '받은 파일 SHA-256';
+comment on column institution_loads_v.file_rows is '파일 행 수';
+comment on column institution_loads_v.created_at is '차이 저장 시각';
+comment on column institution_loads_v.status is '상태';
+comment on column institution_loads_v.new_count is '신규';
+comment on column institution_loads_v.change_count is '변경';
+comment on column institution_loads_v.unmatched_count is '못 맞춤';
+comment on column institution_loads_v.ended_at is '처리 시각';
+comment on column institution_loads_v.ended_by is '처리한 사람';
+comment on column institution_loads_v.reason is '사유';

@@ -103,6 +103,8 @@ def _print_recon(report) -> None:
 CASH_ACTIONS = {"deposit": "CASH_DEPOSIT", "withdraw": "CASH_WITHDRAW", "transfer": "CASH_TRANSFER"}
 CODE_ACTIONS = {"rename": "CODE_RENAME", "group-add": "CODE_GROUP_ADD", "add": "CODE_ADD", "use": "CODE_USE"}
 REQUEST_ACTIONS = {"approve": "ORDER_APPROVE", "reject": "ORDER_REJECT", "cancel": "ORDER_REQUEST_CANCEL"}
+INST_ACTIONS = {"add": "INST_ADD", "rename": "INST_PROFILE", "role": "INST_ROLE", "id": "INST_ID", "issuer": "INST_LINK",
+                "stage": "INST_LOAD", "apply": "INST_LOAD_APPLY", "discard": "INST_LOAD_DISCARD"}
 
 
 def audited(args, today: dt.date):
@@ -180,6 +182,12 @@ def audited(args, today: dt.date):
     if cmd == "guide" and what == "assign":
         return "GUIDE_ASSIGN", args.account, args.account, {
             "after": args.guide_id, "reason": args.reason, "effective_from": args.effective_from}
+    if cmd == "inst" and what in INST_ACTIONS:
+        target = {"add": None, "issuer": getattr(args, "inst_id", None)}.get(what, getattr(args, "inst_id", None))
+        if what in ("apply", "discard"):
+            target = str(args.load_id)
+        return INST_ACTIONS[what], None, target, {k: v for k, v in vars(args).items()
+                                                   if k not in ("cmd", "what") and v not in (None, [], False)}
     if cmd == "request" and what == "add":
         return "ORDER_REQUEST", args.account, None, {"lines": args.line, "basket": args.basket or None}
     if cmd == "request" and what in REQUEST_ACTIONS:
@@ -252,6 +260,108 @@ def _upload_report(out, up, errors_only: bool = False) -> None:
             print(f"  {where} {r.key or ''} {up.ACTIONS[r.action]}: {text}")
             if r.warning and not errors_only:
                 print(f"    경고: {r.warning}")
+
+def _inst_fetch(args, environ, started: dt.datetime, download=None) -> int:
+    """`inst fetch dart|fsc`: on the PC only (it needs the internet and the key). Writes no database row."""
+    from . import institutions as inst
+    source = args.source.upper()
+    root = inst.default_dir(environ)
+    r = inst.fetch(source, root, started.date(), started, environ.get(inst.KEY_ENV[source], ""),
+                   **({"download": download} if download else {}))
+    print(f"{inst.SOURCE_NAMES[source]}: {r.rows:,}건, {r.folder}"
+          + ("" if r.changed else " (오늘 받아 둔 것과 같아요)"))
+    print(f"다음: inst stage {args.source} 로 DB와의 차이를 만들어요.")
+    return 0
+
+
+def _institutions(conn, args, today: dt.date, environ) -> int:
+    """`inst list | show | add | rename | role | id | issuer | stage | loads | apply | discard` (R-113, R-114)."""
+    from . import institutions as inst
+    day = getattr(args, "effective_from", None) or today
+    if args.what == "add":
+        ids = {}
+        for item in args.ids:
+            scheme, sep, value = item.partition("=")
+            if not sep:
+                raise OpsError(f"식별자는 종류=값 모양이에요: {item}")
+            ids[scheme.strip().upper()] = value
+        new = inst.add(conn, args.inst_type, args.name, args.role, day, ids=ids)
+        print(f"기관 등록: {new} {args.name} ({inst.ROLES.get(args.role.upper(), args.role)}, {day}부터)")
+        return 0
+    if args.what == "rename":
+        inst.set_name(conn, args.inst_id, args.name, day, args.reason)
+        print(f"기관 {args.inst_id.upper()} 이름: {args.name} ({day}부터). 이전 이름은 이력에 남아 있어요.")
+        return 0
+    if args.what == "role":
+        inst.set_role(conn, args.inst_id, args.role, args.state == "on", day, args.reason)
+        print(f"기관 {args.inst_id.upper()} {inst.ROLES[args.role.upper()]} 역할: {'켬' if args.state == 'on' else '끔'} ({day}부터)")
+        return 0
+    if args.what == "id":
+        inst.add_id(conn, args.inst_id, args.scheme, args.value, day, args.reason)
+        print(f"기관 {args.inst_id.upper()} {inst.SCHEMES[args.scheme.upper()][0]}: "
+              f"{inst.clean_id(args.scheme, args.value)} ({day}부터)")
+        return 0
+    if args.what == "issuer":
+        inst.link_issuer(conn, args.symbol, args.inst_id, day, args.reason)
+        print(f"{args.symbol} → 기관 {args.inst_id.upper()} ({day}부터)")
+        return 0
+    if args.what == "stage":
+        kept = inst.read_kept(inst.default_dir(environ), args.source.upper(), args.date)
+        load_id, items = inst.stage(conn, kept, today)
+        if load_id is None:
+            print(f"{inst.SOURCE_NAMES[kept.source]} {kept.day}: DB와 다른 곳이 없어요. 적재를 만들지 않았어요.")
+            return 0
+        names = {"NEW": "신규", "CHANGE": "변경", "UNMATCHED": "못 맞춤"}
+        print(f"적재 {load_id}번 ({inst.SOURCE_NAMES[kept.source]} {kept.day}): "
+              + ", ".join(f"{names[k]} {sum(i.kind == k for i in items)}" for k in names))
+        for n, i in enumerate(items, 1):
+            change = f"{i.before or ''} → {i.after or ''}" if (i.before or i.after) else ""
+            print(f"  {n:>3} {names[i.kind]:5} {i.inst_id or '(새 기관)':8} {i.subject} · {i.field} {change} · {i.note}")
+        print(f"넣으려면 inst apply {load_id}, 넣지 않으려면 inst discard {load_id} \"사유\" (못 맞춤 줄은 넣지 않아요)")
+        return 0
+    if args.what == "loads":
+        for r in conn.execute("select load_id, source, as_of, status, new_count, change_count, unmatched_count,"
+                              " ended_at from institution_loads_v order by load_id desc"):
+            print(f"{r[0]:>4} {inst.SOURCE_NAMES[r[1]]} {r[2]} {r[3]:9} 신규 {r[4]} 변경 {r[5]} 못 맞춤 {r[6]}"
+                  + (f" ({r[7]:%Y-%m-%d %H:%M})" if r[7] else ""))
+        return 0
+    if args.what == "apply":
+        done = inst.apply(conn, args.load_id, today)
+        print(f"적재 {args.load_id}번을 넣었어요: 신규 기관 {done['new']}, 변경 {done['change']} ({today}부터).")
+        return 0
+    if args.what == "discard":
+        inst.discard(conn, args.load_id, args.reason)
+        print(f"적재 {args.load_id}번을 버렸어요. 바뀐 것은 없어요.")
+        return 0
+    if args.what == "show":
+        inst_id = args.inst_id.strip().upper()
+        if not inst.exists(conn, inst_id):
+            raise OpsError(f"등록되지 않은 기관이에요: {inst_id}")
+        kind = conn.execute("select inst_type from institutions where inst_id = %s", (inst_id,)).fetchone()[0]
+        print(f"{inst_id} {inst.name_on(conn, inst_id, today) or ''} ({inst.TYPE_NAMES[kind]})")
+        for name, since in conn.execute("select name, effective_from from institution_profiles where inst_id = %s"
+                                        " order by effective_from, id", (inst_id,)):
+            print(f"  이름  {since} {name}")
+        for role, on, since in conn.execute("select role, active, effective_from from institution_roles"
+                                            " where inst_id = %s order by effective_from, id", (inst_id,)):
+            print(f"  역할  {since} {inst.ROLES[role]} {'켬' if on else '끔'}")
+        for scheme, value, source, since in conn.execute(
+                "select scheme, value, source, effective_from from institution_ids where inst_id = %s"
+                " order by effective_from, id", (inst_id,)):
+            print(f"  번호  {since} {inst.SCHEMES[scheme][0]} {value} ({source})")
+        for symbol, since in conn.execute("select symbol, effective_from from instrument_issuers where inst_id = %s"
+                                          " order by effective_from, id", (inst_id,)):
+            print(f"  종목  {since} {symbol}")
+        for company, since in conn.execute("select company_id, effective_from from company_institutions"
+                                           " where inst_id = %s order by effective_from, id", (inst_id,)):
+            print(f"  법인  {since} {company}")
+        return 0
+    role = args.role.upper() if args.role else None
+    for r in inst.list_all(conn, today, role):
+        print(f"{r.inst_id} {r.name or '(이름 없음)'} · {inst.TYPE_NAMES[r.inst_type]} · "
+              + (", ".join(inst.ROLES[x] for x in r.roles) or "역할 없음"))
+    return 0
+
 
 def _guides(conn, args, today: dt.date) -> int:
     """`guide list | kinds | kind-add | kind-set | add | limit | assign`: 한도 종류, 투자 지침과 계좌 매핑 (R-107)."""
@@ -657,7 +767,8 @@ def run(argv, **kw) -> int:
 
 
 def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.connect,
-         now=dt.datetime.now, sleep=time.sleep, feed_factory=None, console=None, master_download=None) -> int:
+         now=dt.datetime.now, sleep=time.sleep, feed_factory=None, console=None, master_download=None,
+         inst_download=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m ministp")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("db-init")
@@ -789,6 +900,43 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("guide_id", metavar="지침ID", help="G01 같은 지침 ID, G00(또는 none)이면 지침 없음")
     q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    p = sub.add_parser("inst", help="기관 마스터: 증권사·은행·발행사·운용사·평가사와 우리 법인, 외부 적재 (R-113, R-114)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("list", help="기관 목록 (오늘의 이름과 역할)")
+    q.add_argument("--role", help="이 역할이 켜진 기관만 (예 ISSUER, BROKER)")
+    q = what.add_parser("show", help="기관 하나의 이름·역할·식별자 이력과 연결된 종목·법인")
+    q.add_argument("inst_id", metavar="기관ID")
+    q = what.add_parser("add", help="기관을 등록해요. ID는 구분 앞 글자 + 순번 (F 금융회사, B 일반기업, P 공공기관, X 외국)")
+    q.add_argument("inst_type", metavar="구분", help="FIN(F), BIZ(B), PUB(P), FOREIGN(X)")
+    q.add_argument("name", metavar="기관명")
+    q.add_argument("--role", required=True, help="첫 역할: ISSUER, ASSET_MANAGER, BROKER, BANK, VALUATION, RATING, COUNTERPARTY")
+    q.add_argument("--id", dest="ids", action="append", default=[], metavar="종류=값",
+                   help="식별자 (예 CRNO=1101110000000, DART=00126380). 여러 번 쓸 수 있어요")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("rename", help="기관명을 바꿔요. 고치지 않고 이력에 새 행으로")
+    q.add_argument("inst_id", metavar="기관ID"), q.add_argument("name", metavar="기관명"), q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("role", help="역할을 켜거나 꺼요")
+    q.add_argument("inst_id", metavar="기관ID"), q.add_argument("role", metavar="역할")
+    q.add_argument("state", choices=["on", "off"]), q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("id", help="식별자를 넣거나 새 값으로 바꿔요 (CRNO, BZNO, DART, FSS, BANK_CODE, LEI, BROKER_CODE)")
+    q.add_argument("inst_id", metavar="기관ID"), q.add_argument("scheme", metavar="종류"), q.add_argument("value", metavar="값")
+    q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("issuer", help="등록 종목을 발행사(ETF는 운용사) 기관에 연결해요")
+    q.add_argument("symbol", metavar="종목코드"), q.add_argument("inst_id", metavar="기관ID"), q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("fetch", help="DART 고유번호 파일 또는 금융위 금융회사기본정보를 받아 날짜별 폴더에 그대로 보관 (DB 안 씀)")
+    q.add_argument("source", choices=["dart", "fsc"])
+    q = what.add_parser("stage", help="받아 둔 파일과 DB의 차이를 적재로 저장 (아직 넣지 않음)")
+    q.add_argument("source", choices=["dart", "fsc"])
+    q.add_argument("--date", type=dt.date.fromisoformat, help="받아 둔 날 (기본 마지막 날)")
+    what.add_parser("loads", help="외부 적재 목록과 상태")
+    q = what.add_parser("apply", help="저장한 차이를 한 트랜잭션으로 넣어요 (못 맞춘 줄은 빼고)")
+    q.add_argument("load_id", type=int, metavar="적재번호")
+    q = what.add_parser("discard", help="저장한 차이를 넣지 않고 끝내요")
+    q.add_argument("load_id", type=int, metavar="적재번호"), q.add_argument("reason", metavar="사유")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("add", parents=[by_account])
@@ -956,6 +1104,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         return _master(args, environ, None, connect, calendar, fees, started, master_download)
     if args.cmd == "upload" and args.what == "template" and not args.current:
         return _upload(None, args, today)
+    if args.cmd == "inst" and args.what == "fetch":
+        return _inst_fetch(args, environ, started, inst_download)
     url = database_url(environ)
 
     try:
@@ -1031,6 +1181,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 if args.what == "apply":
                     acquire_writer(conn)        # 계좌·법인을 넣을 수 있어서 다른 쓰기와 함께 돌지 않아요
                 return _upload(conn, args, today)
+            if args.cmd == "inst":
+                require_current_schema(conn)    # 기관은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _institutions(conn, args, today, environ)
 
             if args.cmd == "guide":
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import psycopg
 
-from .. import accounts, approval, codes, limits
+from .. import accounts, approval, codes, institutions, limits
 from ..calendar import BusinessCalendar
 from ..fees import FeeSchedule
 from ..ops import OpsError, load_books, resolve_break
@@ -104,6 +104,50 @@ def _company_profile(c: ActionContext, p) -> str:
                                biz_reg_no=p.get("biz_reg_no") or None, fiscal_end_month=p.get("fiscal_end_month"))
     return (f"법인 {p['company_id']}의 정보를 바꿨어요: {new.legal_name}, 결산 {new.fiscal_end_month}월 ({day}부터)."
             " 이전 정보는 이력에 남아 있어요.")
+
+
+# ---------- 기관 정보 (STP-4700), 기관 외부 적재 (STP-4701): the `inst` command ----------
+
+def _inst_add(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    new = institutions.add(c.conn, p["inst_type"], p["name"], p["role"], day)
+    return f"기관을 등록했어요: {new} {p['name']} ({institutions.ROLES[p['role'].strip().upper()]}, {day}부터)."
+
+
+def _inst_rename(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    institutions.set_name(c.conn, p["inst_id"], p["name"], day, p["reason"])
+    return f"기관 {p['inst_id']}의 이름을 {p['name']}(으)로 바꿨어요 ({day}부터). 이전 이름은 이력에 남아 있어요."
+
+
+def _inst_role(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    on = str(p["state"]).strip().lower() in ("on", "켬", "true", "1")
+    institutions.set_role(c.conn, p["inst_id"], p["role"], on, day, p["reason"])
+    return f"기관 {p['inst_id']}의 {institutions.ROLES[p['role'].strip().upper()]} 역할을 {'켰어요' if on else '껐어요'} ({day}부터)."
+
+
+def _inst_id(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    institutions.add_id(c.conn, p["inst_id"], p["scheme"], p["value"], day, p["reason"])
+    return f"기관 {p['inst_id']}에 {institutions.SCHEMES[p['scheme'].strip().upper()][0]}을 넣었어요 ({day}부터)."
+
+
+def _inst_issuer(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    institutions.link_issuer(c.conn, p["symbol"], p["inst_id"], day, p["reason"])
+    return f"{p['symbol']}을 기관 {p['inst_id']}에 연결했어요 ({day}부터)."
+
+
+def _inst_apply(c: ActionContext, p) -> str:
+    done = institutions.apply(c.conn, p["load_id"], c.today)
+    return (f"적재 {p['load_id']}번을 넣었어요: 신규 기관 {done['new']}, 변경 {done['change']} ({c.today}부터)."
+            " 못 맞춘 줄은 기관 정보(STP-4700)에서 연결해요.")
+
+
+def _inst_discard(c: ActionContext, p) -> str:
+    institutions.discard(c.conn, p["load_id"], p["reason"])
+    return f"적재 {p['load_id']}번을 버렸어요. 바뀐 것은 없어요."
 
 
 # ---------- 투자 지침 (STP-5300): the `guide` command ----------
@@ -298,6 +342,23 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                        "fiscal_end_month": "int", "effective_from": "date", "reason": "text"},
            _company_profile, optional=("legal_name", "biz_reg_no", "fiscal_end_month", "effective_from"),
            audit="COMPANY_PROFILE", target=("company_id",)),
+    Action("STP4700U01", "기관 등록", {"inst_type": "text", "name": "text", "role": "text", "effective_from": "date"},
+           _inst_add, optional=("effective_from",), audit="INST_ADD", target=("name",), writer=False),
+    Action("STP4700U02", "기관 정보 변경", {"inst_id": "text", "name": "text", "effective_from": "date",
+                                       "reason": "text"}, _inst_rename, optional=("effective_from",),
+           audit="INST_PROFILE", target=("inst_id",), writer=False),
+    Action("STP4700U03", "역할 지정", {"inst_id": "text", "role": "text", "state": "text", "effective_from": "date",
+                                   "reason": "text"}, _inst_role, optional=("effective_from",),
+           audit="INST_ROLE", target=("inst_id",), writer=False),
+    Action("STP4700U04", "식별자 추가", {"inst_id": "text", "scheme": "text", "value": "text", "effective_from": "date",
+                                    "reason": "text"}, _inst_id, optional=("effective_from",),
+           audit="INST_ID", target=("inst_id",), writer=False),
+    Action("STP4700U05", "종목 연결", {"inst_id": "text", "symbol": "text", "effective_from": "date", "reason": "text"},
+           _inst_issuer, optional=("effective_from",), audit="INST_LINK", target=("inst_id",), writer=False),
+    Action("STP4701U01", "적용", {"load_id": "int"}, _inst_apply, audit="INST_LOAD_APPLY", target=("load_id",),
+           writer=False),
+    Action("STP4701U02", "버리기", {"load_id": "int", "reason": "text"}, _inst_discard,
+           audit="INST_LOAD_DISCARD", target=("load_id",), writer=False),
     Action("STP4600U01", "코드 그룹 추가", {"group_id": "text", "name": "text", "description": "text"}, _group_add,
            optional=("description",), audit="CODE_GROUP_ADD", target=("group_id",)),
     Action("STP4600U02", "코드 추가", {"group_id": "text", "code": "text", "name": "text", "description": "text"},
