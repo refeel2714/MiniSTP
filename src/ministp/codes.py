@@ -310,7 +310,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("COMPANY_ACCOUNT", "법인계정", "법인 ERP의 계정과목표"),
         ("ACCOUNT_MAP", "계정매핑", "MiniSTP 계정 → 법인 계정 (기본 매핑)"),
         ("TEMPLATE_MAP", "모형매핑", "분개 모형 줄 → 법인 계정 (계정 매핑을 줄 단위로 덮어씀)"),
-        ("ERP_SETTING", "ERP설정", "ERP 전표유형·통화"))),
+        ("ERP_SETTING", "ERP설정", "ERP 전표유형·통화"),
+        ("OPENING", "기초잔고", "법인 장부가로 계좌의 원장 첫날 (예수금·종목별 보유)"))),
     CodeGroup("UPLOAD_ACTION", "업로드 행 처리", "업로드 파일의 행을 지금 DB와 비교한 결과.", "upload_rows.action", (
         ("NEW", "새로", "DB에 없던 것을 넣음"),
         ("CHANGE", "바뀜", "있던 것의 값을 바꿈 (이력형은 새 행)"),

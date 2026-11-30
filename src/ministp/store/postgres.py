@@ -35,6 +35,9 @@ class SchemaError(RuntimeError):
     pass
 
 
+OMIT_IF_NONE = {"broker_cost"}   # v2.20: an opening from the broker keeps the payload it always had
+
+
 def to_payload(ev) -> dict:
     out = {}
     for f in dataclasses.fields(ev):
@@ -45,6 +48,8 @@ def to_payload(ev) -> dict:
             v = v.value
         elif f.name == "closes":
             v = [list(x) for x in v]
+        if v is None and f.name in OMIT_IF_NONE:
+            continue
         out[f.name] = v
     return out
 

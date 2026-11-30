@@ -293,6 +293,12 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | company_template_maps | id, company_id, template_code, side, ministp_account, asset_type, company_account, memo, effective_from, reason, created_by, created_at | 모형 줄 매핑: (모형, 차대, MiniSTP 계정, 자산유형 조건) → 법인 계정. 계정 매핑보다 먼저. 법인 계정이 비면 그날부터 예외를 끔. 적요는 비면 MiniSTP 적요. 평가 환입·조정 취소는 받지 않음 |
 | company_erp_settings | id, company_id, document_type, currency, effective_from, reason, created_by, created_at | ERP 전표유형·통화(기본 KRW). 회사코드는 company_erp_codes |
 
+## 기초 잔고 (v1.54, ERD v2.20, 초안)
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| account_openings | account_id, opening_date, cash, positions, first_seq, last_seq, created_by, created_at | R-110. 법인 장부가로 올린 계좌의 원장 첫날, 계좌마다 한 행. 원장에는 입금·기초 보유 이벤트(증권사 매입금액이 다르면 payload `broker_cost`)로 들어가고, 이 이벤트 범위의 전표는 ERP로 내보내지 않음. 수정·삭제 금지 |
+
 ## 원장 무결성 점검 (v1.11)
 
 `python -m ministp verify`는 저장된 원장이 이벤트를 처음부터 다시 계산한 결과와 같은지 읽기 전용으로 확인한다. 쓰기 잠금을 잡지 않으므로 `run`이 떠 있어도 실행할 수 있다. 하나라도 어긋나면 종료 코드 1을 돌려준다.

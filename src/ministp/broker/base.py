@@ -74,7 +74,7 @@ def recon_items(ledger: Ledger, broker: BrokerBalance) -> list[ReconItem]:
         theirs = broker.positions.get(sym)
         items.append(ReconItem("POSITION_QTY", sym, mine.qty if mine else 0,
                                theirs.qty if theirs else 0))
-        items.append(ReconItem("BOOK_COST", sym, mine.book_cost if mine else 0,
+        items.append(ReconItem("BOOK_COST", sym, ledger.broker_book_cost(sym) if mine else 0,
                                theirs.purchase_amount if theirs else 0))
     items.append(ReconItem("CASH_D0", "", ledger.cash_balance(), broker.cash_d0))
     items.append(ReconItem("CASH_PROJECTED", "", ledger.projected_cash(), broker.cash_projected))

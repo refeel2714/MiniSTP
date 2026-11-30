@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import contextvars
 import csv
 import datetime as dt
 import hashlib
@@ -686,6 +687,137 @@ def _mapping_conflicts(conn, sheets: list[Sheet], today: dt.date) -> list[tuple[
     return out
 
 
+# ---------- 기초 잔고 (R-110, v2.20) ----------
+
+OPENING_COLUMNS = (
+    Column("account_id", "계좌ID", True, "위탁계좌 시트나 이미 있는 계좌 (상태 OPEN, 원장이 아직 비어 있어야 해요)"),
+    Column("as_of", "기준일", True, "원장 첫날. 영업일, 개설일 이후, 오늘 이전. 계좌의 모든 행이 같은 날"),
+    Column("symbol", "종목코드", False, "비우면 예수금 행 (계좌마다 하나)"),
+    Column("qty", "수량", False, "종목 행은 1 이상"),
+    Column("amount", "장부금액", True, "예수금 행은 예수금, 종목 행은 법인 장부가(취득원가), 원"),
+    Column("broker_cost", "증권사매입금액", False, "종목 행만. 법인 장부가와 다르면 적어 두세요: 일 대사가 그 차이를 빼고 증권사와 맞춰 봐요"),
+)
+CASH_KEY = "예수금"
+# One run (check or apply): the calendar and fees to load books with, and the accounts opened in it so far.
+_RUN: contextvars.ContextVar[dict] = contextvars.ContextVar("upload_run")
+
+
+def _run_state() -> dict:
+    return _RUN.get()
+
+
+def _opening_key(r: Row) -> str:
+    return f"{r.get('account_id')}:{r.get('symbol') or CASH_KEY}"
+
+
+def _stored_opening(conn, aid: str, symbol: str | None):
+    """What an earlier upload put in for this row: (금액, 수량, 증권사 매입금액), or None."""
+    from .store.postgres import from_payload
+    row = conn.execute("select opening_date, first_seq, last_seq from account_openings where account_id = %s",
+                       (aid,)).fetchone()
+    if row is None:
+        return None
+    for t, p in conn.execute("select event_type, payload from ledger_events where account_id = %s"
+                             " and seq between %s and %s order by seq", (aid, row[1], row[2])):
+        ev = from_payload(t, p)
+        if symbol is None and t == "DepositEvent":
+            return row[0], (ev.amount, None, None)
+        if symbol is not None and t == "OpeningPositionEvent" and ev.symbol == symbol:
+            return row[0], (ev.book_cost, ev.qty, ev.broker_cost)
+    return row[0], None
+
+
+def _plan_opening(conn, row: Row, today: dt.date) -> Plan:
+    from . import ops
+    state = _run_state()
+    aid, symbol = row.get("account_id"), row.get("symbol").upper() or None
+    as_of = _date(row.get("as_of"), "기준일")
+    amount = _int(row.get("amount"), "장부금액")
+    qty = _int(row.get("qty"), "수량")
+    broker = _int(row.get("broker_cost"), "증권사매입금액")
+    if amount is None or amount <= 0:
+        raise RowError("장부금액은 1원 이상이에요. 예수금이 없으면 예수금 행을 빼 주세요.", "장부금액")
+    if symbol is None and (qty is not None or broker is not None):
+        raise RowError("예수금 행에는 수량·증권사매입금액을 넣지 않아요.", "수량")
+    if symbol is not None and (qty is None or qty <= 0):
+        raise RowError("종목 행의 수량은 1 이상이에요.", "수량")
+    if broker is not None and broker <= 0:
+        raise RowError("증권사 매입금액은 1원 이상이에요.", "증권사매입금액")
+    want = (amount, qty, None if broker == amount else broker)
+    stored = _stored_opening(conn, aid, symbol)
+    if stored is not None:
+        day, have = stored
+        if have == want and day == as_of:
+            return Plan("SAME")
+        raise RowError(f"계좌 {aid}는 {day} 기준 기초 잔고를 이미 올렸어요. 기초 잔고는 계좌마다 한 번이에요"
+                       "(바꾸려면 원장을 시작하기 전 DB로 되돌리거나 새 계좌로).", "계좌ID")
+    try:
+        acct = accounts.get_account(conn, aid)
+    except OpsError as e:
+        raise RowError(str(e), "계좌ID") from None
+    if acct.status != "OPEN":
+        raise RowError(f"계좌 {aid}가 정상(OPEN) 상태가 아니에요 ({acct.status}).", "계좌ID")
+    opened = state["opened"].get(aid)
+    if opened is not None and opened["date"] != as_of:
+        raise RowError(f"계좌 {aid}의 기준일은 모든 행이 같아야 해요 ({opened['date']}).", "기준일")
+    if as_of > today or as_of < acct.opened_on:
+        raise RowError(f"기준일은 계좌 개설일({acct.opened_on})부터 오늘까지예요: {as_of}", "기준일")
+    if not state["calendar"].is_business_day(as_of):
+        raise RowError(f"기준일 {as_of}는 영업일이 아니에요.", "기준일")
+    books = ops.load_books(conn, state["calendar"], state["fees"], aid)
+    if opened is None and ops.is_opened(books):
+        raise RowError(f"계좌 {aid}의 원장은 이미 시작됐어요(open이나 거래). 기초 잔고는 빈 원장에만 올려요.", "계좌ID")
+    if symbol is not None and symbol not in books.instruments:
+        raise RowError(f"등록되지 않은 종목이에요: {symbol}. 종목을 먼저 등록해 주세요(master load).", "종목코드")
+    changes = {"as_of": as_of.isoformat(), "amount": amount}
+    if symbol is not None:
+        changes["qty"] = qty
+        if want[2] is not None:
+            changes["broker_cost"] = broker
+
+    def apply():
+        try:
+            if symbol is None:
+                books.ledger.deposit(as_of, amount)
+            else:
+                books.ledger.open_position(as_of, symbol, qty, amount, broker)
+        except ValueError as e:
+            raise RowError(f"원장이 받지 않았어요: {e}") from None
+        o = state["opened"].setdefault(aid, {"date": as_of, "cash": 0, "positions": 0})
+        o["cash" if symbol is None else "positions"] += amount if symbol is None else 1
+    warning = None
+    if want[2] is not None:
+        warning = f"법인 장부가가 증권사 매입금액과 {amount - broker:+,}원 달라요. 일 대사는 이 차이를 빼고 맞춰 봐요."
+    return Plan("NEW", changes, apply, warning)
+
+
+def _current_openings(conn, today: dt.date) -> list[list]:
+    from .store.postgres import from_payload
+    out = []
+    for aid, day, first, last in conn.execute(
+            "select account_id, opening_date, first_seq, last_seq from account_openings order by account_id"):
+        for t, p in conn.execute("select event_type, payload from ledger_events where account_id = %s"
+                                 " and seq between %s and %s order by seq", (aid, first, last)):
+            ev = from_payload(t, p)
+            if t == "DepositEvent":
+                out.append([aid, day.isoformat(), "", "", ev.amount, ""])
+            elif t == "OpeningPositionEvent":
+                out.append([aid, day.isoformat(), ev.symbol, ev.qty, ev.book_cost, ev.broker_cost or ""])
+    return out
+
+
+def _record_openings(conn) -> None:
+    """After every row went in: one `account_openings` row per account opened in this run (its event range)."""
+    for aid, o in sorted(_run_state()["opened"].items()):
+        first, last = conn.execute("select min(seq), max(seq) from ledger_events where account_id = %s",
+                                   (aid,)).fetchone()
+        conn.execute("insert into account_openings (account_id, opening_date, cash, positions, first_seq, last_seq,"
+                     " created_by) values (%s, %s, %s, %s, %s, %s, %s)",
+                     (aid, o["date"], o["cash"], o["positions"], first, last, audit.origin()[1]))
+        audit.record(conn, "OPEN", account_id=aid, target=o["date"].isoformat(),
+                     detail={"cash": o["cash"], "positions": o["positions"], "source": "UPLOAD"})
+
+
 # ---------- 종류 목록 (적용 순서) ----------
 
 KINDS: dict[str, Kind] = {k.code: k for k in (
@@ -714,6 +846,8 @@ KINDS: dict[str, Kind] = {k.code: k for k in (
          lambda r: f"{r.get('guide_id').upper()}:{r.get('kind_code').upper()}", _current_guide_limits),
     Kind("ACCOUNT_GUIDE", "account-guide", "계좌지침", "계좌별 투자 지침 매핑", ACCOUNT_GUIDE_COLUMNS,
          _plan_account_guide, lambda r: r.get("account_id"), _current_account_guides),
+    Kind("OPENING", "opening", "기초잔고", "법인 장부가로 계좌의 원장 첫날 (예수금·종목별 보유)", OPENING_COLUMNS,
+         _plan_opening, _opening_key, _current_openings),
 )}
 GUIDE_SHEET = "안내"
 
@@ -909,10 +1043,20 @@ def _bootstrap(conn, sheets: list[Sheet]) -> list[tuple[Sheet, Row]]:
     return first if any(s.kind.code == "USER" for s, _ in first) else []
 
 
-def _run(conn: psycopg.Connection, sheets: list[Sheet], today: dt.date) -> list[Result]:
+def _run(conn: psycopg.Connection, sheets: list[Sheet], today: dt.date, calendar=None, fees=None) -> list[Result]:
     """Plan and apply every row in order, each in its own savepoint, so a later row sees the earlier ones
     (an account on a company added a sheet before). The caller decides whether the whole thing stays.
     Results come back in sheet order whatever order the rows went in."""
+    from .cli import krx_calendar
+    from .fees import FeeSchedule
+    token = _RUN.set({"calendar": calendar or krx_calendar(), "fees": fees or FeeSchedule.kis_paper(), "opened": {}})
+    try:
+        return _run_rows(conn, sheets, today)
+    finally:
+        _RUN.reset(token)
+
+
+def _run_rows(conn: psycopg.Connection, sheets: list[Sheet], today: dt.date) -> list[Result]:
     out: list[tuple[int, int, Result]] = []
     tasks: list[tuple[int, Sheet, Row]] = []
     for si, s in enumerate(sheets):
@@ -958,24 +1102,27 @@ def _run(conn: psycopg.Connection, sheets: list[Sheet], today: dt.date) -> list[
             put("ERROR", message=(str(e).splitlines()[0] if str(e) else type(e).__name__))
     for s, msg in _mapping_conflicts(conn, sheets, today):
         out.append((sheets.index(s), 10 ** 9, Result(s.kind.code, s.name, 0, "", "ERROR", {}, msg)))
+    _record_openings(conn)
     return [r for _, _, r in sorted(out, key=lambda t: (t[0], t[1]))]
 
 
-def check(conn: psycopg.Connection, path: str | pathlib.Path, today: dt.date, kind: str | None = None) -> Outcome:
+def check(conn: psycopg.Connection, path: str | pathlib.Path, today: dt.date, kind: str | None = None,
+          calendar=None, fees=None) -> Outcome:
     """미리보기: 적용해 본 뒤 되돌려요. DB에도 이력에도 남지 않아요."""
     sheets, data = read_file(path, kind)
     _require_admin(conn, today)
     results: list[Result] = []
     try:
         with conn.transaction():
-            results = _run(conn, sheets, today)
+            results = _run(conn, sheets, today, calendar, fees)
             raise _Preview
     except _Preview:
         pass
     return Outcome(pathlib.Path(path).name, hashlib.sha256(data).hexdigest(), results)
 
 
-def apply(conn: psycopg.Connection, path: str | pathlib.Path, today: dt.date, kind: str | None = None) -> Outcome:
+def apply(conn: psycopg.Connection, path: str | pathlib.Path, today: dt.date, kind: str | None = None,
+          calendar=None, fees=None) -> Outcome:
     """적용: 오류 행이 없을 때만 파일 전체를 넣고, 결과(거부도)를 이력에 남겨요. 거부되면 UploadError."""
     sheets, data = read_file(path, kind)
     _require_admin(conn, today)
@@ -983,7 +1130,7 @@ def apply(conn: psycopg.Connection, path: str | pathlib.Path, today: dt.date, ki
     try:
         with conn.transaction():
             conn.execute("select pg_advisory_xact_lock(hashtext('ministp.upload'))")
-            out.results = _run(conn, sheets, today)
+            out.results = _run(conn, sheets, today, calendar, fees)
             if out.errors:
                 raise _Preview
             out.applied = True

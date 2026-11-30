@@ -105,11 +105,16 @@ class OpeningPositionEvent:
     """A holding that existed before the ledger started (spec R-05).
 
     Booked at the broker's purchase amount, funded by contributed capital, so
-    NAV starts at 1,000 on cash + book cost."""
+    NAV starts at 1,000 on cash + book cost.
+
+    `broker_cost` (v2.20, R-110): the broker's 매입금액 when the company's book value (`book_cost`) differs from
+    it, as when a company moves its books here. The daily recon then compares the broker with the book cost less
+    that gap, in proportion to what is still held. None: the two are the same (`open` from the broker)."""
     date: dt.date
     symbol: str
     qty: int
     book_cost: int
+    broker_cost: int | None = None
 
 
 @dataclass(frozen=True)
@@ -393,6 +398,8 @@ class _State:
     # costs the entries since the last ask instead of the whole journal: NAV history asks per NAV.
     sums: dict = field(default_factory=dict)
     summed: int = 0
+    # R-110: symbol -> book cost − broker 매입금액 still held (an opening at a company book value)
+    opening_gaps: dict[str, int] = field(default_factory=dict)
 
 
 class Ledger:
@@ -475,17 +482,19 @@ class Ledger:
         self._record(AdjustmentCancelEvent(date, adjustment_id, memo.strip()))
         return self._s.adjustments[adjustment_id]
 
-    def open_position(self, date: dt.date, symbol: str, qty: int, book_cost: int) -> None:
-        """Only before any trade: the ledger's starting holdings (R-05)."""
+    def open_position(self, date: dt.date, symbol: str, qty: int, book_cost: int,
+                      broker_cost: int | None = None) -> None:
+        """Only before any trade: the ledger's starting holdings (R-05). `broker_cost`: see OpeningPositionEvent."""
         if any(isinstance(e, (ExecutionEvent, NavEvent)) for e in self._events):
             raise ValueError("opening positions must come before any execution or NAV")
         if symbol not in self.instruments:
             raise ValueError(f"unknown instrument {symbol}")
         if self.position(symbol).qty:
             raise ValueError(f"{symbol} already has an opening position")
-        if qty <= 0 or book_cost <= 0:
+        if qty <= 0 or book_cost <= 0 or (broker_cost is not None and broker_cost <= 0):
             raise ValueError("qty and book_cost must be positive")
-        self._record(OpeningPositionEvent(date, symbol, qty, book_cost))
+        self._record(OpeningPositionEvent(date, symbol, qty, book_cost,
+                                          None if broker_cost == book_cost else broker_cost))
 
     def execute(self, exec_id: str, trade_date: dt.date, symbol: str, side: Side,
                 qty: int, price: int) -> ExecutionResult:
@@ -643,6 +652,13 @@ class Ledger:
 
     def positions(self) -> dict[str, Position]:
         return {k: v for k, v in self._s.positions.items() if v.qty}
+
+    def broker_book_cost(self, symbol: str) -> int:
+        """The book cost as the broker counts it (R-110): the same as `position().book_cost`, unless the holding
+        was opened at a company book value that differs from the broker's 매입금액. Then the gap is taken off in
+        gap carried along: a buy adds the same to both sides, a sell takes the same share off both (moving average)."""
+        pos = self.position(symbol)
+        return pos.book_cost - (self._s.opening_gaps.get(symbol, 0) if pos.qty else 0)
 
     def settled_qty(self, symbol: str, as_of: dt.date) -> int:
         """Shares of `symbol` that had settled by `as_of`: the holding a record date counts (R-58).
@@ -879,6 +895,8 @@ class Ledger:
 
     def _apply_opening(self, ev: OpeningPositionEvent) -> None:
         self._s.positions[ev.symbol] = Position(ev.qty, ev.book_cost)
+        if ev.broker_cost is not None:
+            self._s.opening_gaps[ev.symbol] = ev.book_cost - ev.broker_cost
         self._s.units += truncate_won(Decimal(ev.book_cost) / INITIAL_NAV * 1000)   # before any NAV (R-05)
         self._s.journal.append(entry(ev.date, "OPENING", ev.symbol,
                                      Dr(Account.FVPL_STOCK, ev.book_cost),
@@ -906,6 +924,10 @@ class Ledger:
                 cost_of_sale = truncate_won(Decimal(pos.book_cost) * ev.qty / pos.qty)  # R-32
             pnl = gross - cost_of_sale  # R-34
             self._s.positions[ev.symbol] = Position(pos.qty - ev.qty, pos.book_cost - cost_of_sale)
+            if ev.symbol in self._s.opening_gaps:      # R-110: the sold share of the gap is realized
+                gap = self._s.opening_gaps.pop(ev.symbol)
+                if pos.qty > ev.qty:
+                    self._s.opening_gaps[ev.symbol] = gap - truncate_won(Decimal(gap) * ev.qty / pos.qty)
             lines = [Dr(Account.SELL_RECEIVABLE, net), Dr(Account.COMMISSION, c.commission),
                      Dr(Account.TAXES, c.taxes), Cr(Account.FVPL_STOCK, cost_of_sale),
                      Cr(Account.TRADING_GAIN, max(pnl, 0)), Dr(Account.TRADING_LOSS, max(-pnl, 0))]  # R-53
