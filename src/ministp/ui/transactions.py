@@ -1090,14 +1090,16 @@ def _assign_lock(c: TxContext) -> str:
     return ""
 
 
-def _scope(kind: str) -> str:
-    from ..limits import EXTERNAL
-    return "외부" if kind in EXTERNAL else "내부"
+def _measures(c: TxContext) -> dict[str, tuple[str, str]]:
+    """계산 방식 코드 → (이름, 계산 설명): 공통코드 LIMIT_MEASURE (STP-4600에서 이름·설명을 고칠 수 있어요)."""
+    from .. import codes
+    return {k: (n, d or "") for k, n, d, _ in codes.list_codes(c.conn, "LIMIT_MEASURE")}
 
 
 def _guide_summary(rows, scope: str) -> str:
     from .. import limits
-    parts = [f"{r.name} {limits.fmt(r.kind, r.value)}" for r in rows if r.value is not None and _scope(r.kind) == scope]
+    parts = [f"{r.name} {limits.fmt(r.measure, r.value)}" for r in rows
+             if r.value is not None and limits.scope(r.measure) == scope]
     return ", ".join(parts) or "없음"
 
 
@@ -1106,7 +1108,7 @@ def _guides(c: TxContext, p) -> TxResult:
     from .. import limits
     rows = []
     for gid, name, desc, by, at in limits.guides(c.conn):
-        today = limits.rows_on(c.conn, gid, c.today)
+        today = limits.rows_on(c.conn, gid, c.today) if gid != limits.NONE_GUIDE else []
         rows.append((gid, name, desc or "", len(limits.accounts_of(c.conn, gid, c.today)),
                      _guide_summary(today, "내부"), _guide_summary(today, "외부"), by, at))
     return TxResult({"main": Dataset(("guide_id", "name", "description", "accounts", "internal", "external",
@@ -1114,19 +1116,31 @@ def _guides(c: TxContext, p) -> TxResult:
                     {"guide_lock": _guide_lock(c), "day": str(c.today)})
 
 
+def _applied(r, binding) -> str:
+    """같은 계산 방식의 종류가 여럿이면 가장 엄한 값만 걸어요."""
+    if r.value is None:
+        return ""
+    top = binding.get(r.measure)
+    return "걸림" if top is None or top.kind == r.kind else f"더 엄한 {top.name}"
+
+
 def _guide_limits(c: TxContext, p) -> TxResult:
-    """STP-5300 오른쪽: 고른 지침의 종류마다 오늘 적용되는 한도. 종류 이름과 계산 설명은 공통코드(LIMIT_KIND)의
-    코드명·설명이에요(STP-4600에서 고치면 여기도 바뀌어요). 계산 자체는 프로그램(묶음 검증)이 해요."""
-    from .. import codes, limits
+    """STP-5300 오른쪽: 고른 지침의 사용 중인 한도 종류마다 오늘 적용되는 한도와 위반 기준, 그 차이(GAP). 계산 방식의
+    이름과 설명은 공통코드(LIMIT_MEASURE)에서 읽고, 계산 자체는 프로그램(묶음 검증)이 해요."""
+    from .. import limits
     gid = p.get("guide_id") or ""
-    code = {k: (n, d) for k, n, d, _ in codes.list_codes(c.conn, "LIMIT_KIND")}
-    rows = tuple((r.kind, code.get(r.kind, (r.name,))[0], _scope(r.kind), limits.fmt(r.kind, r.value),
-                  "" if r.value is None else ("on" if r.value is True else str(r.value)),
-                  r.effective_from, r.reason or "정하지 않음 (한도 없음)", r.set_by or "",
-                  code.get(r.kind, ("", ""))[1] or "")
-                 for r in (limits.rows_on(c.conn, gid, c.today) if gid and gid != limits.NONE_GUIDE else ()))
-    return TxResult({"main": Dataset(("kind", "kind_name", "scope", "limit_text", "limit_value", "effective_from",
-                                      "reason", "set_by", "basis"), rows)},
+    measure = _measures(c)
+    rows = limits.rows_on(c.conn, gid, c.today) if gid and gid != limits.NONE_GUIDE else []
+    binding = limits.strictest(rows)
+    out = tuple((r.kind, r.name, measure.get(r.measure, (r.measure,))[0], limits.scope(r.measure),
+                 limits.fmt(r.measure, r.value), "" if r.value is None else ("on" if r.value is True else str(r.value)),
+                 "" if r.breach is None else limits.fmt(r.measure, r.breach), limits.fmt_gap(r.measure, r.gap),
+                 _applied(r, binding), r.effective_from, r.reason or "정하지 않음 (한도 없음)", r.set_by or "",
+                 measure.get(r.measure, ("", ""))[1])
+                for r in rows)
+    return TxResult({"main": Dataset(("kind", "kind_name", "measure_name", "scope", "limit_text", "limit_value",
+                                      "breach_text", "gap_text", "applied", "effective_from", "reason", "set_by",
+                                      "basis"), out)},
                     {"guide_lock": _guide_lock(c)})
 
 
@@ -1135,7 +1149,7 @@ def _guide_history(c: TxContext, p) -> TxResult:
     from .. import limits
     gid = p.get("guide_id") or ""
     rows, seen = [], set()
-    for k, v, since, reason, by, at in (limits.history(c.conn, gid) if gid else ()):   # 시작일이 늦은 행부터
+    for k, name, m, v, since, reason, by, at in (limits.history(c.conn, gid) if gid else ()):   # 시작일이 늦은 행부터
         if since > c.today:
             state = "예정"
         elif k not in seen:
@@ -1143,9 +1157,26 @@ def _guide_history(c: TxContext, p) -> TxResult:
             seen.add(k)
         else:
             state = "지난 행"
-        rows.append((k, limits.KINDS[k], limits.fmt(k, v), since, state, reason, by, at))
+        rows.append((k, name, limits.fmt(m, v), since, state, reason, by, at))
     return TxResult({"main": Dataset(("kind", "kind_name", "limit_text", "effective_from", "state", "reason",
                                       "set_by", "created_at"), tuple(rows))}, {})
+
+
+def _limit_kinds(c: TxContext, p) -> TxResult:
+    """STP-5300 아래: 한도 종류. 사용자가 만들고 이름·위반 기준·근거·사용·순서·설명을 고쳐요. 종류마다 계산 방식은
+    하나이고 바꾸지 않아요. '쓰는 지침'은 오늘 이 종류에 값을 넣어 둔 지침이에요."""
+    from .. import limits
+    measure = _measures(c)
+    rows = tuple((k.code, k.name, k.measure, measure.get(k.measure, (k.measure,))[0], k.scope,
+                  "" if k.breach is None else limits.fmt(k.measure, k.breach),
+                  "" if k.breach is None else str(k.breach), k.breach_basis or "",
+                  "사용" if k.in_use else "사용 안 함", k.sort_order, ", ".join(limits.guides_using(c.conn, k.code, c.today)),
+                  k.description, measure.get(k.measure, ("", ""))[1])
+                 for k in limits.kinds(c.conn))
+    return TxResult({"main": Dataset(("kind_code", "name", "measure", "measure_name", "scope", "breach_text",
+                                      "breach_value", "breach_basis", "in_use", "sort_order", "guides",
+                                      "description", "basis"), rows)},
+                    {"guide_lock": _guide_lock(c)})
 
 
 def _guide_accounts(c: TxContext, p) -> TxResult:
@@ -1209,23 +1240,26 @@ def _limit_usage(state) -> dict:
 
 
 def _limit_status(c: TxContext, p) -> TxResult:
-    """STP-5300 아래: 보고 있는 계좌에 오늘 걸리는 지침의 한도와 지금 사용."""
+    """STP-5300 아래: 보고 있는 계좌에 오늘 걸리는 지침의 한도 종류마다 한도와 지금 사용, 위반 기준."""
     from decimal import Decimal
 
-    from .. import approval, codes, limits
+    from .. import approval, limits
     state = approval.account_state(c.books, c.today)
     g = state.guide
     usage = _limit_usage(state)
-    names = codes.names(c.conn, "LIMIT_KIND")
+    if g.active:
+        kinds = limits.rows_on(c.conn, g.guide_id, c.today)
+    else:
+        kinds = [limits.LimitRow(k.code, k.name, k.measure, None, None, None, None, k.breach)
+                 for k in limits.kinds(c.conn, in_use_only=True)]
+    binding = limits.strictest(kinds)
     rows = []
-    for kind, kind_name in limits.KINDS.items():
-        kind_name = names.get(kind, kind_name)
-        value = g.value(kind) if g.active else None
-        value = None if value is False else value
-        used, basis = usage[kind]
-        unit = limits.UNIT[kind]
+    for r in kinds:
+        value = r.value if g.active else None
+        used, basis = usage[r.measure]
+        unit = limits.UNIT[r.measure]
         fmt_v = (lambda v: f"{v}%") if unit == "%" else (lambda v: f"{int(v):,}원")
-        numeric = value is not None and used is not None and kind != "FLAGGED_BUY"
+        numeric = value is not None and used is not None and r.measure != "FLAGGED_BUY"
         rate = (Decimal(used) * 100 / Decimal(value)).quantize(Decimal("0.01")) if numeric else None
         if not g.active:
             state_text = "지침 없음"
@@ -1236,14 +1270,19 @@ def _limit_status(c: TxContext, p) -> TxResult:
         else:
             state_text = "여유" if rate < NEAR_LIMIT else "한도 근접" if rate <= 100 else "초과"
         room = value - used if numeric else None
-        rows.append((kind, kind_name, _scope(kind), limits.fmt(kind, value),
+        breach_room = r.breach - used if r.breach is not None and used is not None and unit else None
+        rows.append((r.kind, r.name, limits.scope(r.measure), limits.fmt(r.measure, value),
                      "" if used is None or unit == "" else fmt_v(used),
                      "" if room is None else (fmt_v(room) if room >= 0 else f"−{fmt_v(-room)} 넘음"),
-                     rate, state_text, basis))
+                     rate, state_text, _applied(r, binding) if g.active else "",
+                     "" if r.breach is None else limits.fmt(r.measure, r.breach),
+                     "" if breach_room is None else (fmt_v(breach_room) if breach_room >= 0
+                                                     else f"−{fmt_v(-breach_room)} 넘음"),
+                     basis))
     since = limits.assigned_on(c.conn, c.account_id, c.today)[1]
     head = f"{g.guide_id} {g.name}" + ("" if g.active else " (한도를 걸지 않아요)")
     return TxResult({"main": Dataset(("kind", "kind_name", "scope", "limit_text", "used_text", "room_text", "usage",
-                                      "state", "basis"), tuple(rows))},
+                                      "state", "applied", "breach_text", "breach_room", "basis"), tuple(rows))},
                     {"account": c.account_id, "guide": head + (f", {since}부터" if since else ""),
                      "day": str(c.today)})
 
@@ -1315,6 +1354,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5300R04", "지침이 매핑된 계좌", {"guide_id": "text"}, _guide_accounts),
     Tx("STP5300R05", "계좌별 지침 매핑", {}, _account_guides),
     Tx("STP5300R06", "이 계좌의 한도 사용", {}, _limit_status),
+    Tx("STP5300R07", "한도 종류", {}, _limit_kinds),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines),

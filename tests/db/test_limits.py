@@ -1,4 +1,5 @@
-"""투자 지침 (R-107): 지침(한도 묶음)을 만들고 계좌에 매핑해요. 주문 전 검증과 바스켓이 계좌의 그날 지침을 읽어요."""
+"""투자 지침 (R-107): 한도 종류와 지침(한도 묶음)을 만들고 계좌에 매핑해요. 주문 전 검증과 바스켓이 계좌의 그날
+지침을 읽어요."""
 import datetime as dt
 from decimal import Decimal
 
@@ -80,7 +81,7 @@ def test_limits_belong_to_the_guide_and_each_change_is_a_new_row(conn, broker): 
     assert limits.guide_on(conn, A, DAY).guide_id == "G01"                        # 매핑도 적용 시작일부터
     assert limits.guide_on(conn, A, later) == Guide(weight_pct=None, ownership_pct=Decimal("2.5"), block_flagged=True,
                                                     guide_id="G02", name="소형주 주의")
-    assert [h[:3] for h in limits.history(conn, "G02")] == [
+    assert [(h[0], h[3], h[4]) for h in limits.history(conn, "G02")] == [
         ("DAILY_BUY", None, later), ("OWNERSHIP", Decimal("2.5"), later), ("FLAGGED_BUY", True, DAY),
         ("OWNERSHIP", Decimal(3), DAY), ("DAILY_BUY", 50_000_000, DAY)]
     row = conn.execute("select action, target, detail from audit_log where action = 'LIMIT_SET'"
@@ -89,6 +90,66 @@ def test_limits_belong_to_the_guide_and_each_change_is_a_new_row(conn, broker): 
     for table in ("investment_guides", "guide_limits", "account_guides"):           # 고치지 않아요
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(f"delete from {table}")
+
+
+def test_users_make_limit_kinds_and_set_the_gap_below_the_breach_line(conn, broker):  # noqa: F811
+    broker.set_day(DAY)
+    open_books(books(conn), broker, DAY)
+    seeded = {k.code: k for k in limits.kinds(conn)}
+    assert list(seeded) == list(limits.MEASURES) and all(k.code == k.measure for k in seeded.values())
+    assert seeded["OWNERSHIP"].breach == 5 and seeded["PRICE_DEVIATION"].breach == 30
+    assert seeded["SYMBOL_WEIGHT"].breach is None and seeded["OWNERSHIP"].scope == "외부"
+    with as_("kim"):
+        k = limits.add_kind(conn, "major_holder", " 주요주주   지분율 ", "OWNERSHIP", DAY, "10", "주요주주 10%")
+        assert (k.code, k.name, k.breach, k.sort_order, k.in_use) == ("MAJOR_HOLDER", "주요주주 지분율", 10, 8, True)
+        for code, measure, breach, why in (("MAJOR_HOLDER", "OWNERSHIP", None, "이미 있는"),
+                                           ("1BAD", "OWNERSHIP", None, "코드"), ("NEW_KIND", "VOLUME", None, "계산 방식"),
+                                           ("NEW_KIND", "FLAGGED_BUY", "1", "위반 기준을 두지"),
+                                           ("NEW_KIND", "OWNERSHIP", "120", "100% 이하"),
+                                           ("NEW_KIND", "DAILY_BUY", "1.5", "원 단위")):
+            with pytest.raises(LimitError, match=why):
+                limits.add_kind(conn, code, "이름", measure, DAY, breach)
+        with pytest.raises(LimitError, match="위반 기준 5%보다 커요"):
+            limits.set_limit(conn, "G01", "OWNERSHIP", "6", DAY, "선 넘게", DAY)
+        row = limits.set_limit(conn, "G01", "OWNERSHIP", "3", DAY, "5% 보고선에서 2%p 아래", DAY)
+        assert row.gap == 2 and limits.fmt_gap(row.measure, row.gap) == "2%p"
+        limits.set_limit(conn, "G01", "MAJOR_HOLDER", "8", DAY, "주요주주 선에서 2%p 아래", DAY)
+        limits.set_limit(conn, "G01", "TOTAL_STOCK", "90,000,000", DAY, "총액", DAY)
+    rows = {r.kind: r for r in limits.rows_on(conn, "G01", DAY)}
+    assert list(rows) == [*limits.MEASURES, "MAJOR_HOLDER"] and rows["MAJOR_HOLDER"].gap == 2
+    assert rows["TOTAL_STOCK"].gap is None                                        # 위반 기준이 없으면 GAP도 없음
+    top = limits.strictest(list(rows.values()))
+    assert top["OWNERSHIP"].kind == "OWNERSHIP"                                     # 같은 계산 방식이면 더 엄한 쪽
+    assert limits.guide_on(conn, A, DAY).ownership_pct == 3
+    assert limits.guides_using(conn, "MAJOR_HOLDER", DAY) == ["G01"]
+    with as_("kim"):
+        with pytest.raises(LimitError, match=r"G01 3"):                             # 넣어 둔 한도보다 낮은 기준
+            limits.set_kind(conn, "OWNERSHIP", DAY, breach="2")
+        with pytest.raises(LimitError, match="바뀐 값이 없어요"):
+            limits.set_kind(conn, "OWNERSHIP", DAY, breach="5.00", name="지분율")
+        k = limits.set_kind(conn, "OWNERSHIP", DAY, name="지분율 (보고선)", breach="4", breach_basis="내규 4%")
+        assert (k.name, k.breach, k.breach_basis) == ("지분율 (보고선)", 4, "내규 4%")
+        limits.set_kind(conn, "OWNERSHIP", DAY, in_use=False)                      # 끄면 검증에서 빠져요
+        assert limits.guide_on(conn, A, DAY).ownership_pct == 8
+        with pytest.raises(LimitError, match="사용하지 않는 한도 종류"):
+            limits.set_limit(conn, "G01", "OWNERSHIP", "2", DAY, "끈 종류", DAY)
+        limits.set_kind(conn, "OWNERSHIP", DAY, in_use=True, breach=None)          # 위반 기준을 지워요
+        with pytest.raises(LimitError, match="없는 한도 종류"):
+            limits.set_limit(conn, "G01", "NOPE", "2", DAY, "없음", DAY)
+    assert limits.kind(conn, "OWNERSHIP").breach is None
+    detail = conn.execute("select detail from audit_log where action = 'LIMIT_KIND_SET' and outcome = 'DONE'"
+                          " order by id limit 1").fetchone()[0]
+    assert detail == {"name": ["지분율", "지분율 (보고선)"], "breach": ["5", "4"], "breach_basis":
+                      [seeded["OWNERSHIP"].breach_basis, "내규 4%"]}
+    conn.execute("update limit_kinds set name = '직접 고친 이름' where kind_code = 'DAILY_BUY'")   # 고치는 건 돼요
+    for sql in ("update limit_kinds set measure = 'ORDER_VALUE' where kind_code = 'DAILY_BUY'",
+                "update limit_kinds set kind_code = 'DAILY' where kind_code = 'DAILY_BUY'",
+                "delete from limit_kinds where kind_code = 'MAJOR_HOLDER'"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):                  # 코드·계산 방식은 그대로, 지우지 않아요
+            conn.execute(sql)
+    with pytest.raises(psycopg.errors.CheckViolation):                             # 단위는 DB도 봐요
+        conn.execute("insert into guide_limits (guide_id, limit_kind, limit_value, effective_from, reason, set_by)"
+                     " values ('G01', 'MAJOR_HOLDER', 120, %s, '직접', 'x')", (DAY,))
 
 
 def test_an_account_maps_to_one_guide_or_to_none(conn, broker):  # noqa: F811
@@ -122,6 +183,10 @@ def test_guides_need_an_all_account_admin_and_mapping_an_account_admin(team):  #
             limits.set_limit(team, "G01", "ORDER_VALUE", "1000000", DAY, "작성자는 못 바꿔요", DAY)
         with pytest.raises(ApprovalError, match="권한 관리 권한이 없어요"):
             limits.add_guide(team, "G02", "작성자", DAY)
+        with pytest.raises(ApprovalError, match="권한 관리 권한이 없어요"):
+            limits.add_kind(team, "MY_KIND", "작성자 종류", "ORDER_VALUE", DAY)
+        with pytest.raises(ApprovalError, match="권한 관리 권한이 없어요"):
+            limits.set_kind(team, "OWNERSHIP", DAY, breach="4")
         with pytest.raises(ApprovalError, match="권한 관리 권한이 없어요"):
             limits.assign(team, A, None, DAY, "작성자", DAY)
     with as_("kim"):
@@ -175,11 +240,24 @@ def test_guide_commands(conn, broker, capsys):  # noqa: F811
     assert "지분율 한도: 3%" in capsys.readouterr().out
     assert run("guide", "limit", "G02", "OWNERSHIP", "3", "같은 값") == 1
     assert "이미" in capsys.readouterr().out
+    assert run("guide", "limit", "G02", "OWNERSHIP", "6", "보고선 위") == 1
+    assert "위반 기준 5%보다 커요" in capsys.readouterr().out
+    assert run("guide", "kind-add", "MAJOR_HOLDER", "주요주주 지분율", "OWNERSHIP", "--breach", "10",
+               "--basis", "주요주주 10%") == 0
+    assert "위반 기준 10%" in capsys.readouterr().out
+    assert run("guide", "limit", "G02", "MAJOR_HOLDER", "8", "2%p 아래") == 0
+    assert "위반 기준까지 2%p" in capsys.readouterr().out
+    assert run("guide", "kind-set", "MAJOR_HOLDER", "--use", "off") == 0
+    assert "사용 안 함" in capsys.readouterr().out
+    assert run("guide", "kinds") == 0
+    out = capsys.readouterr().out
+    assert "OWNERSHIP" in out and "위반 기준 5%" in out and "MAJOR_HOLDER" in out and "사용 안 함" in out
     assert run("guide", "assign", "G02", "소형주 편입") == 0
     assert run("guide", "list") == 0 and f"{A}: G02" in capsys.readouterr().out
     assert run("guide", "assign", "none", "단일종목") == 0
     assert run("guide", "list") == 0 and f"{A}: G00 지침 없음" in capsys.readouterr().out
     got = conn.execute("select action, outcome from audit_log where action in ('GUIDE_ADD', 'LIMIT_SET',"
-                       " 'GUIDE_ASSIGN') order by id").fetchall()
-    assert got == [("GUIDE_ADD", "DONE"), ("LIMIT_SET", "DONE"), ("LIMIT_SET", "REFUSED"),
+                       " 'GUIDE_ASSIGN', 'LIMIT_KIND_ADD', 'LIMIT_KIND_SET') order by id").fetchall()
+    assert got == [("GUIDE_ADD", "DONE"), ("LIMIT_SET", "DONE"), ("LIMIT_SET", "REFUSED"), ("LIMIT_SET", "REFUSED"),
+                   ("LIMIT_KIND_ADD", "DONE"), ("LIMIT_SET", "DONE"), ("LIMIT_KIND_SET", "DONE"),
                    ("GUIDE_ASSIGN", "DONE"), ("GUIDE_ASSIGN", "DONE")]

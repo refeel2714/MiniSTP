@@ -220,8 +220,9 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
 
 def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
     """투자 지침 (R-107): 기본 지침 G01(db-init이 만들고 기본 계좌를 매핑)에 한 달 전부터의 한도를 넣고, 오늘 총
-    투자한도를 올려요. 외부 한도까지 건 G02를 만들어 두 번째 계좌에 매핑하고, 한 종목만 사는 연습 계좌는 등록 때의
-    지침 없음(G00) 그대로 둬요. 샘플 요청은 이미 만들어 둔 뒤라 그대로예요."""
+    투자한도를 올려요. 사용자가 만든 한도 종류(주요주주 지분율, 위반 기준 10%)를 하나 더하고, 외부 한도까지 건 G02를
+    만들어 두 번째 계좌에 매핑해요. G02는 지분율 종류가 둘이라 더 엄한 쪽이 걸려요. 한 종목만 사는 연습 계좌는 등록
+    때의 지침 없음(G00) 그대로 둬요. 샘플 요청은 이미 만들어 둔 뒤라 그대로예요."""
     from . import approval, limits
     state = approval.account_state(_books(conn, calendar, fees), day)
     since = day - dt.timedelta(days=28)
@@ -232,12 +233,15 @@ def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
                                  ("DAILY_BUY", 50_000_000, "투자 지침 제정: 하루 매수 5천만 원")):
             limits.set_limit(conn, "G01", kind, value, since, why, day)
         limits.set_limit(conn, "G01", "TOTAL_STOCK", room, day, "샘플: 자금 대체 반영해 한도 상향", day)
+        limits.add_kind(conn, "MAJOR_HOLDER", "주요주주 지분율", "OWNERSHIP", day, 10,
+                        "10% 이상이면 주요주주: 소유상황 보고, 단기매매차익 반환", "샘플: 사용자가 만든 한도 종류")
         limits.add_guide(conn, "G02", "소형주 주의 지침", day, "샘플: 시장 영향을 함께 보는 지침")
         start = min(since, opened.get("A0002", since))
         for kind, value, why in (("SYMBOL_WEIGHT", 20, "샘플: 종목당 20%"),
                                  ("ORDER_VALUE", 5_000_000, "샘플: 한 줄 5백만 원"),
                                  ("OWNERSHIP", "0.01", "샘플: 상장주식수의 0.01% (실제는 5% 보고선 아래로)"),
                                  ("PRICE_DEVIATION", 5, "샘플: 현재가 ±5%"),
+                                 ("MAJOR_HOLDER", 8, "샘플: 주요주주 선 10%에서 2%p 아래"),
                                  ("FLAGGED_BUY", "on", "샘플: 관리·경고 종목 매수 금지")):
             limits.set_limit(conn, "G02", kind, value, start, why, day)
         if "A0002" in opened:

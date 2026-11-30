@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.16 · 스키마 해시: `6251de1c9ab1`
+ERD 버전: v2.16 · 스키마 해시: `a0fc8831b242`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -233,6 +233,19 @@ erDiagram
         text reason "사유"
         timestamptz created_at "기록 시각"
     }
+    limit_kinds {
+        text kind_code PK "한도 종류 코드"
+        text name "한도 종류 이름"
+        text measure "계산 방식 (프로그램의 계산과 짝, 바꾸지 않음)"
+        numeric(18,2) breach_value "위반 기준 (법규·거래소·내규의 선, 한도와 같은 단위, 비우면 없음)"
+        text breach_basis "위반 기준 근거"
+        boolean in_use "사용 여부 (끄면 지침에 넣은 값도 검증에서 빠짐)"
+        integer sort_order "순서"
+        text description "설명"
+        text created_by "만든 사람"
+        timestamptz created_at "등록 시각"
+        timestamptz updated_at "마지막 변경 시각"
+    }
     investment_guides {
         text guide_id PK "지침 ID"
         text name "지침 이름"
@@ -243,8 +256,8 @@ erDiagram
     guide_limits {
         bigint id PK "행 번호"
         text guide_id FK "지침 ID"
-        text limit_kind "한도 종류"
-        numeric(18,2) limit_value "한도 (비중·지분율·괴리는 %, 금액은 원, 주의 종목은 1=켬, 비우면 한도 없음)"
+        text limit_kind FK "한도 종류 코드"
+        numeric(18,2) limit_value "한도 (종류의 계산 방식 단위: 비율은 %, 금액은 원, 주의 종목은 1=켬, 비우면 한도 없음)"
         date effective_from "적용 시작일"
         text reason "사유"
         text set_by "정한 사람"
@@ -408,6 +421,7 @@ erDiagram
     app_users ||--o{ user_rights : "user_id"
     trading_accounts ||--o{ user_rights : "account_id"
     investment_guides ||--o{ guide_limits : "guide_id"
+    limit_kinds ||--o{ guide_limits : "limit_kind"
     trading_accounts ||--o{ account_guides : "account_id"
     investment_guides ||--o{ account_guides : "guide_id"
     trading_accounts ||--o{ order_requests : "account_id"
@@ -724,6 +738,22 @@ erDiagram
 | `reason` | 사유 | text |  |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
 
+### limit_kinds — 투자 지침 한도 종류 (사용자가 만들고 이름·위반 기준·사용·순서를 고침, 삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `kind_code` | 한도 종류 코드 | text | Y | PK |
+| `name` | 한도 종류 이름 | text | Y |  |
+| `measure` | 계산 방식 (프로그램의 계산과 짝, 바꾸지 않음) | text | Y |  |
+| `breach_value` | 위반 기준 (법규·거래소·내규의 선, 한도와 같은 단위, 비우면 없음) | numeric(18,2) |  |  |
+| `breach_basis` | 위반 기준 근거 | text |  |  |
+| `in_use` | 사용 여부 (끄면 지침에 넣은 값도 검증에서 빠짐) | boolean | Y |  |
+| `sort_order` | 순서 | integer | Y |  |
+| `description` | 설명 | text | Y |  |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 등록 시각 | timestamp with time zone | Y |  |
+| `updated_at` | 마지막 변경 시각 | timestamp with time zone | Y |  |
+
 ### investment_guides — 투자 지침 (한도 묶음, 지우지 않음) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -740,8 +770,8 @@ erDiagram
 |---|---|---|---|---|
 | `id` | 행 번호 | bigint | Y | PK |
 | `guide_id` | 지침 ID | text | Y | FK → investment_guides.guide_id |
-| `limit_kind` | 한도 종류 | text | Y |  |
-| `limit_value` | 한도 (비중·지분율·괴리는 %, 금액은 원, 주의 종목은 1=켬, 비우면 한도 없음) | numeric(18,2) |  |  |
+| `limit_kind` | 한도 종류 코드 | text | Y | FK → limit_kinds.kind_code |
+| `limit_value` | 한도 (종류의 계산 방식 단위: 비율은 %, 금액은 원, 주의 종목은 1=켬, 비우면 한도 없음) | numeric(18,2) |  |  |
 | `effective_from` | 적용 시작일 | date | Y |  |
 | `reason` | 사유 | text | Y |  |
 | `set_by` | 정한 사람 | text | Y |  |
@@ -1235,4 +1265,4 @@ erDiagram
 | v2.13 | 2026-11-25 | 계정과목표 v2: 법인 장부 기준(스펙 D4 v2, `docs/spec/05-chart-of-accounts-v2.md`, 초안). 계정과목 `accounts_chart`에 사용 여부 `in_use` 추가. 이름 변경(코드는 그대로): 1010 예수금 → 증권예치금, 1100 FVPL 주식 → FVPL 금융자산, 1110 FVPL 주식 평가조정 → FVPL 금융자산 평가조정, 3010 투자원금 → 본사 자금 대체, 4030 배당수익 → 배당금수익. 계정 추가: 1040 선납세금(원천징수 법인세, 자산), 4050 분배금수익(ETF 분배금). 5050 법인세등(원천징수)은 사용 중지(지난 전표가 가리키므로 행은 남김), 사용 중지한 계정으로는 새 분개 줄이 들어가지 않는다(트리거 `ministp_account_in_use`). 마이그레이션 `0013_chart_v2`(`changes-data: accounts_chart`, 이름과 사용 여부만 바뀌고 전표는 그대로). |
 | v2.14 | 2026-11-26 | 고객을 법인으로(스펙 D7 v2, 11/26 사용자 결정, 초안). 계좌 위의 층은 리테일 위탁 고객이 아니라 장부를 가진 법인(회사)이다(D9). 이름 변경: `customers` → `companies`, `customer_id` → `company_id`(`companies`, `trading_accounts`, 뷰 `account_status_v`), 뷰 `customer_positions_v` → `company_positions_v`. 값과 규칙(C와 숫자 4자리)은 그대로이고 C는 Company로 읽는다. 법인 ERP 회사코드 이력 `company_erp_codes`(법인마다 코드와 적용시작일, 바꿀 때마다 한 행, 수정·삭제·비우기 금지, 테이블 30개) 신설. ERP 일반전표 파일의 회사코드는 줄마다 그 계좌 법인의 그날 코드, 없으면 매핑 파일의 값. 감사 행위 `COMPANY_ADD`, `COMPANY_ERP_CODE` 추가, `CUSTOMER_ADD`는 지난 기록용으로 이름만 바꿈. 마이그레이션 `0014_companies`(`renames` 머리말: 바뀐 이름으로 다시 지문을 떠서 기존 행이 그대로인지 확인, `changes-data: common_codes`). |
 | v2.15 | 2026-11-29 | 법인 정보 이력(스펙 D7 v2, 11/29 사용자 결정, 초안). 법인 테이블은 등록 때의 별칭만 두고 추가 전용이라, 법인명·사업자등록번호(숫자 10자리, 없으면 비움)·결산월(1~12, 기본 12)을 적용시작일과 함께 쌓는 `company_profiles` 신설(바꿀 때마다 전체 정보 한 행, 수정·삭제·비우기 금지, 테이블 31개). 화면·명령은 그날의 법인명, 없으면 별칭. 감사 행위 `COMPANY_PROFILE` 추가. 마이그레이션 `0015_company_profiles`(`changes-data: common_codes`, 기존 행은 그대로). |
-| v2.16 | 2026-11-30 | 투자 지침(스펙 R-107, D9 더할 것 2, 초안). `investment_guides`(지침: ID G+숫자 2자리, 이름, 설명), `guide_limits`(지침의 한도 이력: 종류 SYMBOL_WEIGHT·TOTAL_STOCK·DAILY_BUY·ORDER_VALUE·OWNERSHIP·PRICE_DEVIATION·FLAGGED_BUY, 값이 비면 한도 없음, %는 0.01 단위 100 이하, 금액은 원 단위, 주의 종목은 1), `account_guides`(계좌 매핑 이력, 지침 ID는 비지 않고 G00이 지침 없음) 신설. 셋 모두 사유·정한 사람, 수정·삭제·비우기 금지(트리거). 공통코드 그룹 LIMIT_KIND(코드 일곱)와 감사 행위 GUIDE_ADD·LIMIT_SET·GUIDE_ASSIGN. G00 지침 없음(한도를 넣을 수 없음, CHECK)과 기본 지침 G01(종목당 30%)을 만들고 있던 계좌를 개설일부터 매핑하므로 동작은 전과 같다. 기존 행은 그대로. |
+| v2.16 | 2026-11-30 | 투자 지침(스펙 R-107, D9 더할 것 2, 초안). `limit_kinds`(한도 종류: 사용자가 만들고 이름·위반 기준·근거·사용·순서·설명을 고침, 계산 방식 SYMBOL_WEIGHT·TOTAL_STOCK·DAILY_BUY·ORDER_VALUE·OWNERSHIP·PRICE_DEVIATION·FLAGGED_BUY 하나, 코드·계산 방식 변경과 삭제는 트리거가 막음, 처음 일곱은 계산 방식과 같은 코드), `investment_guides`(지침: ID G+숫자 2자리, 이름, 설명), `guide_limits`(지침의 한도 이력: 종류는 limit_kinds 참조, 값이 비면 한도 없음, 단위는 종류의 계산 방식을 따름(%는 100 이하, 금액은 원 단위, 주의 종목은 1, 트리거)), `account_guides`(계좌 매핑 이력, 지침 ID는 비지 않고 G00이 지침 없음) 신설. 뒤의 셋은 사유·정한 사람, 수정·삭제·비우기 금지(트리거). 공통코드 그룹 LIMIT_MEASURE(계산 방식, 코드 일곱)와 감사 행위 GUIDE_ADD·LIMIT_SET·GUIDE_ASSIGN·LIMIT_KIND_ADD·LIMIT_KIND_SET. G00 지침 없음(한도를 넣을 수 없음, CHECK)과 기본 지침 G01(종목당 30%)을 만들고 있던 계좌를 개설일부터 매핑하므로 동작은 전과 같다. 기존 행은 그대로. |

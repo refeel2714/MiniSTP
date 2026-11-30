@@ -61,7 +61,7 @@
 | [STP-5100](STP-5100.md) | 주문 결재 | 3 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100U01`, `STP5100U02`, `STP5100U03` |
 | [STP-5101](STP-5101.md) | 요청의 줄 | 3 | `STP5101R01`, `STP5101R02` |
 | [STP-5200](STP-5200.md) | 결재 권한 | 2 | `STP5200R01`, `STP5200R02`, `STP5200U01`, `STP5200U02`, `STP5200U03` |
-| [STP-5300](STP-5300.md) | 투자 지침 | 6 | `STP5300R01`, `STP5300R02`, `STP5300R03`, `STP5300R04`, `STP5300R05`, `STP5300R06`, `STP5300U01`, `STP5300U02`, `STP5300U03` |
+| [STP-5300](STP-5300.md) | 투자 지침 | 7 | `STP5300R01`, `STP5300R02`, `STP5300R03`, `STP5300R04`, `STP5300R07`, `STP5300R05`, `STP5300R06`, `STP5300U01`, `STP5300U02`, `STP5300U04`, `STP5300U05`, `STP5300U03` |
 | [STP-6100](STP-6100.md) | 수익률 | 2 | `STP6100R01`, `STP6100R02` |
 
 ## 바로 가기 창 (Ctrl+K)
@@ -126,7 +126,7 @@
 | `guide_limits.created_at` | 기록 시각 | STP-5300 history |
 | `guide_limits.effective_from` | 적용 시작일 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
 | `guide_limits.guide_id` | 지침 ID | STP-5300 limits 버튼 set |
-| `guide_limits.limit_kind` | 한도 종류 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 usage |
+| `guide_limits.limit_kind` | 한도 종류 코드 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 usage |
 | `guide_limits.limit_value` | 한도 | STP-5300 limits 버튼 set |
 | `guide_limits.reason` | 사유 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
 | `guide_limits.set_by` | 정한 사람 | STP-5300 limits, STP-5300 history |
@@ -157,6 +157,14 @@
 | `ledger_events.payload` | 이벤트 내용 | STP-3100 events |
 | `ledger_events.recorded_at` | 기록 시각 | STP-3100 events |
 | `ledger_events.seq` | 이벤트 순번 | STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건 |
+| `limit_kinds.breach_basis` | 위반 기준 근거 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
+| `limit_kinds.breach_value` | 위반 기준 | STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
+| `limit_kinds.description` | 설명 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
+| `limit_kinds.in_use` | 사용 여부 | STP-5300 kinds, STP-5300 kinds 버튼 edit |
+| `limit_kinds.kind_code` | 한도 종류 코드 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
+| `limit_kinds.measure` | 계산 방식 | STP-5300 kinds, STP-5300 kinds 버튼 add |
+| `limit_kinds.name` | 한도 종류 이름 | STP-5300 limits, STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit, STP-5300 usage |
+| `limit_kinds.sort_order` | 순서 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
 | `master_loads.base_date` | 기준일 | STP-4101 loads |
 | `master_loads.load_id` | 적재 번호 | STP-4101 loads, STP-4101 조회조건 |
 | `master_loads.rows_changed` | 변경 | STP-4101 loads |

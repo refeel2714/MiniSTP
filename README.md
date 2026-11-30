@@ -278,9 +278,12 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp company erp-code C0001 1000 "ERP 연결"   :: ERP 회사코드 (바꾸면 이력에 새 행)
 .venv\Scripts\python -m ministp company profile C0001 "법인 정보 입력" --name "주식회사 예시" --fiscal-end 12   :: 법인 정보 (바꾸면 이력에 새 행)
 .venv\Scripts\python -m ministp guide list                 :: 투자 지침마다 오늘 한도와 매핑된 계좌 (R-107)
+.venv\Scripts\python -m ministp guide kinds                :: 한도 종류: 계산 방식, 위반 기준, 값을 넣은 지침
+.venv\Scripts\python -m ministp guide kind-add MAJOR_HOLDER "주요주주 지분율" OWNERSHIP --breach 10 --basis "주요주주 10%"   :: 종류 추가 (계산 방식은 바꾸지 않음)
+.venv\Scripts\python -m ministp guide kind-set PRICE_DEVIATION --breach 15 --basis "내규 15%"   :: 이름·위반 기준·근거·사용·순서·설명 (--name --use on|off --order --desc)
 .venv\Scripts\python -m ministp guide add G02 "소형주 주의 지침"
 .venv\Scripts\python -m ministp guide limit G01 DAILY_BUY 50000000 "지침 제정"   :: 바꾸면 이력에 새 행, none이면 한도 없음 (--from)
-.venv\Scripts\python -m ministp guide limit G02 OWNERSHIP 3 "지분율 3% 아래"     :: 외부 한도: OWNERSHIP, PRICE_DEVIATION, FLAGGED_BUY on
+.venv\Scripts\python -m ministp guide limit G02 OWNERSHIP 3 "보고선 5%에서 2%p 아래"   :: 종류 코드로, 위반 기준보다 크게는 못 넣음 (FLAGGED_BUY는 on)
 .venv\Scripts\python -m ministp guide assign none "단일종목 투자 계좌" --account A0003   :: 계좌 매핑, G00(또는 none)이면 지침 없음
 .venv\Scripts\python -m ministp account add A0002 C0002 "연습 계좌" --credential KIS_2
 .venv\Scripts\python -m ministp open --account A0002          :: open, run, order, daily, status에 --account

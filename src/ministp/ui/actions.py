@@ -118,8 +118,28 @@ def _guide_limit(c: ActionContext, p) -> str:
     day = p.get("effective_from") or c.today
     row = limits.set_limit(c.conn, p["guide_id"], p["kind"], p.get("limit_value"), day, p["reason"], c.today)
     n = len(limits.accounts_of(c.conn, p["guide_id"], max(day, c.today)))
-    return (f"{p['guide_id']}의 {row.name} 한도를 {limits.fmt(row.kind, row.value)}로 정했어요 ({day}부터,"
-            f" 매핑된 계좌 {n}개에 걸려요). 이전 한도는 이력에 남아 있어요.")
+    gap = f" 위반 기준까지 {limits.fmt_gap(row.measure, row.gap)} 남아요." if row.gap is not None else ""
+    return (f"{p['guide_id']}의 {row.name} 한도를 {limits.fmt(row.measure, row.value)}로 정했어요 ({day}부터,"
+            f" 매핑된 계좌 {n}개에 걸려요).{gap} 이전 한도는 이력에 남아 있어요.")
+
+
+def _kind_add(c: ActionContext, p) -> str:
+    k = limits.add_kind(c.conn, p["kind_code"], p["name"], p["measure"], c.today, p.get("breach_value"),
+                        p.get("breach_basis"), p.get("description"), p.get("sort_order"))
+    breach = f", 위반 기준 {limits.fmt(k.measure, k.breach)}" if k.breach is not None else ""
+    return (f"한도 종류 {k.code} {k.name}을 만들었어요 (계산 방식 {k.measure}{breach})."
+            " 지침마다 '한도 변경'으로 값을 넣어요.")
+
+
+def _kind_set(c: ActionContext, p) -> str:
+    if p.get("in_use") not in (None, "", *IN_USE):
+        raise ActionError(f"사용 여부는 {' 또는 '.join(IN_USE)}예요.")
+    k = limits.set_kind(c.conn, p["kind_code"], c.today, name=p.get("name") or None,
+                        breach=p.get("breach_value"), breach_basis=p.get("breach_basis") or "",
+                        in_use=IN_USE[p["in_use"]] if p.get("in_use") else None, sort_order=p.get("sort_order"),
+                        description=p.get("description") or "")
+    off = "" if k.in_use else " 사용 안 함이라 지침에 넣은 값도 검증에서 빠져요."
+    return f"한도 종류 {k.code} {k.name}을 바꿨어요. 바꾸기 전 값은 감사 로그에 남아요.{off}"
 
 
 def _guide_assign(c: ActionContext, p) -> str:
@@ -311,6 +331,16 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP5300U02", "한도 변경", {"guide_id": "text", "kind": "text", "limit_value": "text",
                                     "effective_from": "date", "reason": "text"}, _guide_limit,
            optional=("limit_value", "effective_from"), audit="LIMIT_SET", target=("guide_id", "kind"), writer=False),
+    Action("STP5300U04", "한도 종류 추가", {"kind_code": "text", "name": "text", "measure": "text",
+                                       "breach_value": "text", "breach_basis": "text", "sort_order": "int",
+                                       "description": "text"}, _kind_add,
+           optional=("breach_value", "breach_basis", "sort_order", "description"), audit="LIMIT_KIND_ADD",
+           target=("kind_code",), writer=False),
+    Action("STP5300U05", "한도 종류 변경", {"kind_code": "text", "name": "text", "breach_value": "text",
+                                       "breach_basis": "text", "in_use": "text", "sort_order": "int",
+                                       "description": "text"}, _kind_set,
+           optional=("name", "breach_value", "breach_basis", "in_use", "sort_order", "description"),
+           audit="LIMIT_KIND_SET", target=("kind_code",), writer=False),
     Action("STP5300U03", "계좌 매핑", {"account_id": "text", "guide_id": "text", "effective_from": "date",
                                     "reason": "text"}, _guide_assign,
            optional=("guide_id", "effective_from"), audit="GUIDE_ASSIGN", target=("account_id",),
