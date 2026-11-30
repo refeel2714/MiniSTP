@@ -124,9 +124,9 @@ def _guide_limit(c: ActionContext, p) -> str:
 
 def _guide_assign(c: ActionContext, p) -> str:
     day = p.get("effective_from") or c.today
-    gid = p.get("guide_id")
-    limits.assign(c.conn, p["account_id"], gid, day, p["reason"], c.today)
-    what = f"지침 {gid}" if gid else "지침 없음"
+    limits.assign(c.conn, p["account_id"], p.get("guide_id"), day, p["reason"], c.today)
+    gid = limits.assigned_on(c.conn, p["account_id"], max(day, c.today))[0]
+    what = f"{gid} 지침 없음" if gid == limits.NONE_GUIDE else f"지침 {gid}"
     return f"{p['account_id']}를 {day}부터 {what}으로 매핑했어요. 이전 매핑은 이력에 남아 있어요."
 
 

@@ -23,15 +23,28 @@ BUY = Side.BUY
 def test_a_new_database_maps_the_default_account_to_the_default_guide(conn, broker):  # noqa: F811
     broker.set_day(DAY)
     open_books(books(conn), broker, DAY)
-    assert [g[:2] for g in limits.guides(conn)] == [("G01", "기본 지침")]
+    assert [g[:2] for g in limits.guides(conn)] == [("G00", "지침 없음"), ("G01", "기본 지침")]
     assert limits.guide_on(conn, A, DAY) == Guide(guide_id="G01", name="기본 지침")      # 종목당 30%, 나머지 없음
     assert [(r.kind, r.value) for r in limits.rows_on(conn, "G01", DAY)] == [
         ("SYMBOL_WEIGHT", Decimal(30)), ("TOTAL_STOCK", None), ("DAILY_BUY", None), ("ORDER_VALUE", None),
         ("OWNERSHIP", None), ("PRICE_DEVIATION", None), ("FLAGGED_BUY", None)]
     assert limits.accounts_of(conn, "G01", DAY)[0][:2] == (A, "기본 계좌")
-    with as_("kim"):                                                 # 새 계좌는 매핑하기 전까지 지침 없음
+    with as_("kim"):                                                 # 새 계좌는 G00(지침 없음)으로 시작
         add_account(conn, "A0002", DEFAULT_COMPANY, "단일종목 계좌", credential_ref="KIS_2", opened_on=DAY)
-    assert limits.guide_on(conn, "A0002", DAY) is NO_GUIDE and limits.assigned_on(conn, "A0002", DAY) == (None, None)
+    assert limits.guide_on(conn, "A0002", DAY) is NO_GUIDE and limits.assigned_on(conn, "A0002", DAY) == ("G00", DAY)
+    assert limits.assigned_on(conn, "A0002", DAY - dt.timedelta(days=1)) == ("G00", None)   # 개설 전
+    assert [a for a, *_ in limits.accounts_of(conn, "G00", DAY)] == ["A0002"]
+    with as_("kim"):
+        with pytest.raises(LimitError, match="'지침 없음' 자리"):
+            limits.add_guide(conn, "G00", "다른 지침", DAY)
+        with pytest.raises(LimitError, match="한도를 넣지 않아요"):
+            limits.set_limit(conn, "G00", "SYMBOL_WEIGHT", "10", DAY, "지침 없음에 한도", DAY)
+    with pytest.raises(psycopg.errors.CheckViolation):              # DB도 막아요
+        conn.execute("insert into guide_limits (guide_id, limit_kind, limit_value, effective_from, reason, set_by)"
+                     " values ('G00', 'SYMBOL_WEIGHT', 10, %s, '직접', 'x')", (DAY,))
+    with pytest.raises(psycopg.errors.NotNullViolation):            # 매핑의 지침 ID는 비지 않아요
+        conn.execute("insert into account_guides (account_id, effective_from, reason, set_by)"
+                     " values ('A0002', %s, '직접', 'x')", (DAY,))
 
 
 def test_limits_belong_to_the_guide_and_each_change_is_a_new_row(conn, broker):  # noqa: F811
@@ -63,7 +76,7 @@ def test_limits_belong_to_the_guide_and_each_change_is_a_new_row(conn, broker): 
             limits.set_limit(conn, "G02", "ORDER_VALUE", "1000000", DAY, " ", DAY)
         limits.set_limit(conn, "G02", "DAILY_BUY", "none", later, "한도 없앰", DAY)
         limits.assign(conn, A, "G02", later, "소형주 편입", DAY)
-    assert [g[:3] for g in limits.guides(conn)][1] == ("G02", "소형주 주의", "시장 영향")
+    assert [g[:3] for g in limits.guides(conn)][2] == ("G02", "소형주 주의", "시장 영향")
     assert limits.guide_on(conn, A, DAY).guide_id == "G01"                        # 매핑도 적용 시작일부터
     assert limits.guide_on(conn, A, later) == Guide(weight_pct=None, ownership_pct=Decimal("2.5"), block_flagged=True,
                                                     guide_id="G02", name="소형주 주의")
@@ -90,17 +103,17 @@ def test_an_account_maps_to_one_guide_or_to_none(conn, broker):  # noqa: F811
         with pytest.raises(LimitError, match="등록되지 않은 계좌"):
             limits.assign(conn, "A0999", "G01", DAY, "없는 계좌", DAY)
         limits.assign(conn, A, "none", later, "단일종목 투자로 바뀜", DAY)          # 'none'·'없음'은 지침 없음
-        with pytest.raises(LimitError, match="이미 지침 없음"):
-            limits.assign(conn, A, None, later, "또", DAY)
+        with pytest.raises(LimitError, match=r"이미 G00 \(지침 없음\)"):
+            limits.assign(conn, A, "G00", later, "또", DAY)
         with pytest.raises(LimitError, match="시작일"):
             limits.assign(conn, A, "G01", DAY, "거꾸로", DAY)
     assert limits.guide_on(conn, A, DAY).guide_id == "G01" and limits.guide_on(conn, A, later) is NO_GUIDE
-    assert limits.assigned_on(conn, A, later) == (None, later)
-    assert [(g, n) for g, n, *_ in limits.assignments(conn, A)] == [(None, "지침 없음"), ("G01", "기본 지침")]
+    assert limits.assigned_on(conn, A, later) == ("G00", later)
+    assert [(g, n) for g, n, *_ in limits.assignments(conn, A)] == [("G00", "지침 없음"), ("G01", "기본 지침")]
     assert limits.accounts_of(conn, "G01", later) == []
     row = conn.execute("select account_id, target, detail from audit_log where action = 'GUIDE_ASSIGN'"
                        " and outcome = 'DONE' order by id desc limit 1").fetchone()
-    assert row[0] == A and row[2]["before"] == "G01" and row[2].get("after") is None
+    assert row[0] == A and row[2]["before"] == "G01" and row[2]["after"] == "G00"
 
 
 def test_guides_need_an_all_account_admin_and_mapping_an_account_admin(team):  # noqa: F811
@@ -156,7 +169,7 @@ def test_guide_commands(conn, broker, capsys):  # noqa: F811
 
     assert run("guide", "list") == 0
     out = capsys.readouterr().out
-    assert "G01 기본 지침" in out and "종목당 비중" in out and "30%" in out and f"{A}: G01" in out
+    assert "G00 지침 없음" in out and "G01 기본 지침" in out and "30%" in out and f"{A}: G01" in out
     assert run("guide", "add", "G02", "소형주 주의", "--desc", "시장 영향") == 0
     assert run("guide", "limit", "G02", "OWNERSHIP", "3", "시총 3% 아래") == 0
     assert "지분율 한도: 3%" in capsys.readouterr().out
@@ -165,7 +178,7 @@ def test_guide_commands(conn, broker, capsys):  # noqa: F811
     assert run("guide", "assign", "G02", "소형주 편입") == 0
     assert run("guide", "list") == 0 and f"{A}: G02" in capsys.readouterr().out
     assert run("guide", "assign", "none", "단일종목") == 0
-    assert run("guide", "list") == 0 and "지침 없음" in capsys.readouterr().out
+    assert run("guide", "list") == 0 and f"{A}: G00 지침 없음" in capsys.readouterr().out
     got = conn.execute("select action, outcome from audit_log where action in ('GUIDE_ADD', 'LIMIT_SET',"
                        " 'GUIDE_ASSIGN') order by id").fetchall()
     assert got == [("GUIDE_ADD", "DONE"), ("LIMIT_SET", "DONE"), ("LIMIT_SET", "REFUSED"),

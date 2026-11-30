@@ -38,18 +38,25 @@ def test_the_screen_lists_guides_their_limits_and_the_accounts_mapped_to_them(co
     with audit.acting_as("UI", "choi.cfo"):
         res = run_tx("STP5300R01", ctx, {})
     got = {r["guide_id"]: r for r in rows(res)}
-    assert list(got) == ["G01", "G02"] and res.meta["guide_lock"] == ""            # 모든 계좌의 권한 관리자
+    assert list(got) == ["G00", "G01", "G02"] and res.meta["guide_lock"] == ""            # 모든 계좌의 권한 관리자
     assert got["G01"]["accounts"] == 1 and "종목당 비중 30%" in got["G01"]["internal"] and got["G01"]["external"] == "없음"
     assert "지분율 0.01%" in got["G02"]["external"] and "주의 종목 매수 막기 켬" in got["G02"]["external"]
     with audit.acting_as("UI", "kim.trader"):
         assert "권한 관리 권한이 없어요" in run_tx("STP5300R01", ctx, {}).meta["guide_lock"]
     lim = {r["kind"]: r for r in rows(run_tx("STP5300R02", ctx, {"guide_id": "G02"}))}
     assert list(lim) == list(limits.KINDS) and lim["OWNERSHIP"]["scope"] == "외부" and lim["TOTAL_STOCK"]["limit_text"] == "한도 없음"
+    assert lim["OWNERSHIP"]["basis"].startswith("법인 전체 보유")                   # 계산 설명은 공통코드 설명
+    from ministp import codes
+    codes.rename(conn, "LIMIT_KIND", "OWNERSHIP", "시총 대비 보유", "법인 보유 ÷ 상장주식수")
+    lim = {r["kind"]: r for r in rows(run_tx("STP5300R02", ctx, {"guide_id": "G02"}))}
+    assert (lim["OWNERSHIP"]["kind_name"], lim["OWNERSHIP"]["basis"]) == ("시총 대비 보유", "법인 보유 ÷ 상장주식수")
+    assert rows(run_tx("STP5300R02", ctx, {"guide_id": "G00"})) == []
     hist = rows(run_tx("STP5300R03", ctx, {"guide_id": "G01"}))
     assert [h["state"] for h in hist if h["kind"] == "TOTAL_STOCK"] == ["적용 중", "지난 행"]
     assert [r["account_id"] for r in rows(run_tx("STP5300R04", ctx, {"guide_id": "G02"}))] == ["A0002"]
     mapping = {r["account_id"]: r for r in rows(run_tx("STP5300R05", ctx, {}))}
-    assert (mapping["A0001"]["guide_id"], mapping["A0002"]["guide_id"], mapping["A0003"]["state"]) == ("G01", "G02", "지침 없음")
+    assert [mapping[a]["guide_id"] for a in ("A0001", "A0002", "A0003")] == ["G01", "G02", "G00"]
+    assert mapping["A0003"]["state"] == "지침 없음" and got["G00"]["accounts"] == 1
     assert mapping["A0003"]["guide_name"] == "지침 없음"
 
 
@@ -67,7 +74,7 @@ def test_the_account_usage_shows_what_is_used_today(conn, sample):
     assert got["FLAGGED_BUY"]["limit_text"] == "켬"
     single = TxContext(conn, CAL, FEES, sample.last_day, "A0003")
     res = run_tx("STP5300R06", single, {})
-    assert res.meta["guide"].startswith("지침 없음") and {r["state"] for r in rows(res)} == {"지침 없음"}
+    assert res.meta["guide"].startswith("G00 지침 없음") and {r["state"] for r in rows(res)} == {"지침 없음"}
 
 
 def test_the_buttons_add_rows_and_the_basket_reads_them(conn, sample):
@@ -86,7 +93,7 @@ def test_the_buttons_add_rows_and_the_basket_reads_them(conn, sample):
     assert res.meta["limit"] == "50% (시험값)"
     with audit.acting_as("UI", "choi.cfo"):
         said = run_action("STP5300U03", ctx, {"account_id": DEFAULT_ACCOUNT, "reason": "단일종목으로 바뀜"})
-    assert "지침 없음" in said
+    assert "G00 지침 없음" in said
     res = run_tx("STP1310R02", tx, {"amount": 10_000_000, "side": "BUY", "basis": "현재가 지정가",
                                     "start": "보유 전체"})
     assert res.meta["limit"] == "없음 (투자 지침)"

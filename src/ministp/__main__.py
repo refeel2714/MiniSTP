@@ -201,20 +201,24 @@ def _guides(conn, args, today: dt.date) -> int:
         return 0
     if args.what == "assign":
         day = args.effective_from or today
-        gid = None if args.guide_id.strip().lower() in limits.NONE_WORDS else args.guide_id
-        limits.assign(conn, args.account, gid, day, args.reason, today)
-        print(f"{args.account}: {day}부터 {gid or '지침 없음'}. 이전 매핑은 이력에 남아 있어요.")
+        limits.assign(conn, args.account, args.guide_id, day, args.reason, today)
+        gid = limits.assigned_on(conn, args.account, max(day, today))[0]
+        print(f"{args.account}: {day}부터 {gid}{' (지침 없음)' if gid == limits.NONE_GUIDE else ''}."
+              " 이전 매핑은 이력에 남아 있어요.")
         return 0
     print(f"투자 지침 ({today} 적용)")
     for gid, name, *_ in limits.guides(conn):
         accts = [a for a, *_ in limits.accounts_of(conn, gid, today)]
         print(f"  {gid} {name} · 매핑 계좌 {', '.join(accts) or '없음'}")
+        if gid == limits.NONE_GUIDE:
+            print("      한도를 걸지 않아요")
+            continue
         for r in limits.rows_on(conn, gid, today):
             since = f"{r.effective_from}부터, {r.reason} ({r.set_by})" if r.effective_from else "정하지 않음"
             print(f"      {r.name:10} {limits.fmt(r.kind, r.value):>16}  {since}")
     gid, since = limits.assigned_on(conn, args.account, today)
-    print(f"{args.account}: " + (f"{gid} ({since}부터)" if gid else
-                                 "지침 없음 (지침 한도를 걸지 않아요)" + (f", {since}부터" if since else "")))
+    print(f"{args.account}: {gid}" + (" 지침 없음 (지침 한도를 걸지 않아요)" if gid == limits.NONE_GUIDE else "")
+          + (f", {since}부터" if since else ""))
     return 0
 
 
@@ -609,7 +613,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list", parents=[by_account], help="지침마다 오늘 한도와 매핑된 계좌, 이 계좌의 지침")
     q = what.add_parser("add", help="지침을 만들어요 (한도는 guide limit으로)")
-    q.add_argument("guide_id", metavar="지침ID", help="G와 숫자 2자리 (예 G02)")
+    q.add_argument("guide_id", metavar="지침ID", help="G와 숫자 2자리 (예 G02, G00은 지침 없음 자리)")
     q.add_argument("name", metavar="이름")
     q.add_argument("--desc", help="설명")
     q = what.add_parser("limit", help="지침의 한도를 바꿔요. 고치지 않고 이력에 새 행으로")
@@ -620,7 +624,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
     q = what.add_parser("assign", parents=[by_account], help="계좌를 지침에 매핑해요 (none이면 지침 없음)")
-    q.add_argument("guide_id", metavar="지침ID", help="G01 같은 지침 ID, none이면 지침 없음")
+    q.add_argument("guide_id", metavar="지침ID", help="G01 같은 지침 ID, G00(또는 none)이면 지침 없음")
     q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")

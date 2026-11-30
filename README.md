@@ -281,7 +281,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp guide add G02 "소형주 주의 지침"
 .venv\Scripts\python -m ministp guide limit G01 DAILY_BUY 50000000 "지침 제정"   :: 바꾸면 이력에 새 행, none이면 한도 없음 (--from)
 .venv\Scripts\python -m ministp guide limit G02 OWNERSHIP 3 "지분율 3% 아래"     :: 외부 한도: OWNERSHIP, PRICE_DEVIATION, FLAGGED_BUY on
-.venv\Scripts\python -m ministp guide assign none "단일종목 투자 계좌" --account A0003   :: 계좌 매핑, none이면 지침 없음
+.venv\Scripts\python -m ministp guide assign none "단일종목 투자 계좌" --account A0003   :: 계좌 매핑, G00(또는 none)이면 지침 없음
 .venv\Scripts\python -m ministp account add A0002 C0002 "연습 계좌" --credential KIS_2
 .venv\Scripts\python -m ministp open --account A0002          :: open, run, order, daily, status에 --account
 .venv\Scripts\python -m ministp account status A0002 SUSPENDED "점검"

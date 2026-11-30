@@ -208,7 +208,7 @@ def set_profile(conn: psycopg.Connection, company_id: str, effective_from: dt.da
 
 def add_account(conn: psycopg.Connection, account_id: str, company_id: str, alias: str, *,
                 credential_ref: str, opened_on: dt.date, env: str = "PAPER") -> AccountInfo:
-    """Register an account and its first status row (OPEN) together."""
+    """Register an account with its first status row (OPEN) and its first guide row (G00, 지침 없음) together."""
     if not ACCOUNT_ID_RE.match(account_id):
         raise OpsError(f"계좌 ID는 A와 숫자 4자리예요 (예: A0002). 받은 값: {account_id}")
     if not alias.strip():
@@ -234,6 +234,9 @@ def add_account(conn: psycopg.Connection, account_id: str, company_id: str, alia
             (account_id, company_id, alias.strip(), env, credential_ref, opened_on))
         conn.execute("insert into account_status_history (account_id, status, effective_from, reason)"
                      " values (%s, 'OPEN', %s, '계좌 등록')", (account_id, opened_on))
+        # 투자 지침(R-107): 새 계좌는 지침 없음(G00)으로 시작해요. 지침은 STP-5300·guide assign으로 붙여요.
+        conn.execute("insert into account_guides (account_id, guide_id, effective_from, reason, set_by)"
+                     " values (%s, 'G00', %s, '계좌 등록', %s)", (account_id, opened_on, audit.origin()[1]))
         audit.record(conn, "ACCOUNT_ADD", account_id=account_id, target=account_id,
                      detail={"company_id": company_id, "alias": alias.strip(), "env": env,
                              "credential_ref": credential_ref, "opened_on": opened_on})

@@ -1068,17 +1068,6 @@ def _user_rights(c: TxContext, p) -> TxResult:
 # ---------- 투자 지침 (STP-5300, R-107) ----------
 NEAR_LIMIT = 80   # 사용률(%)이 이 이상이면 '한도 근접'
 
-LIMIT_BASIS = {   # 한도 종류마다 무엇을 재는지 (주문 전 검증과 같은 계산)
-    "SYMBOL_WEIGHT": "(보유 평가 + 미체결·앞 줄 매수 + 이 줄) ÷ 총자산, 매수에만",
-    "TOTAL_STOCK": "보유 평가 + 미체결·앞 줄 매수 + 이 줄, 매수에만",
-    "DAILY_BUY": "오늘 체결 매수 + 미체결·앞 줄 매수 + 이 줄, 매수에만",
-    "ORDER_VALUE": "주문 한 줄 금액, 매수·매도 모두",
-    "OWNERSHIP": "법인 전체 보유 + 미체결·앞 줄 매수 + 이 줄 ÷ 상장주식수, 주식 매수에만",
-    "PRICE_DEVIATION": "지정가와 현재가의 차이, 매수·매도 모두 (시장가는 안 봄)",
-    "FLAGGED_BUY": "거래정지·정리매매·관리종목·투자경고·투자위험 종목 매수를 막음",
-}
-
-
 def _guide_lock(c: TxContext) -> str:
     """지침 추가·한도 변경 버튼: 지침은 매핑된 모든 계좌에 걸려서 모든 계좌의 권한 관리 권한이 있어야 해요."""
     from .. import approval
@@ -1126,13 +1115,16 @@ def _guides(c: TxContext, p) -> TxResult:
 
 
 def _guide_limits(c: TxContext, p) -> TxResult:
-    """STP-5300 오른쪽: 고른 지침의 종류마다 오늘 적용되는 한도."""
-    from .. import limits
+    """STP-5300 오른쪽: 고른 지침의 종류마다 오늘 적용되는 한도. 종류 이름과 계산 설명은 공통코드(LIMIT_KIND)의
+    코드명·설명이에요(STP-4600에서 고치면 여기도 바뀌어요). 계산 자체는 프로그램(묶음 검증)이 해요."""
+    from .. import codes, limits
     gid = p.get("guide_id") or ""
-    rows = tuple((r.kind, r.name, _scope(r.kind), limits.fmt(r.kind, r.value),
+    code = {k: (n, d) for k, n, d, _ in codes.list_codes(c.conn, "LIMIT_KIND")}
+    rows = tuple((r.kind, code.get(r.kind, (r.name,))[0], _scope(r.kind), limits.fmt(r.kind, r.value),
                   "" if r.value is None else ("on" if r.value is True else str(r.value)),
-                  r.effective_from, r.reason or "정하지 않음 (한도 없음)", r.set_by or "", LIMIT_BASIS[r.kind])
-                 for r in (limits.rows_on(c.conn, gid, c.today) if gid else ()))
+                  r.effective_from, r.reason or "정하지 않음 (한도 없음)", r.set_by or "",
+                  code.get(r.kind, ("", ""))[1] or "")
+                 for r in (limits.rows_on(c.conn, gid, c.today) if gid and gid != limits.NONE_GUIDE else ()))
     return TxResult({"main": Dataset(("kind", "kind_name", "scope", "limit_text", "limit_value", "effective_from",
                                       "reason", "set_by", "basis"), rows)},
                     {"guide_lock": _guide_lock(c)})
@@ -1172,8 +1164,8 @@ def _account_guides(c: TxContext, p) -> TxResult:
     for acct, alias, company in c.conn.execute(
             "select account_id, alias, company_id from trading_accounts order by account_id"):
         gid, since = limits.assigned_on(c.conn, acct, c.today)
-        rows.append((acct, alias, company, gid or "", names.get(gid, "지침 없음"), since,
-                     "매핑 안 함" if since is None else ("지침 없음" if gid is None else "적용 중")))
+        rows.append((acct, alias, company, gid, names.get(gid, ""), since,
+                     "개설 전" if since is None else ("지침 없음" if gid == limits.NONE_GUIDE else "적용 중")))
     return TxResult({"main": Dataset(("account_id", "alias", "company_id", "guide_id", "guide_name",
                                       "effective_from", "state"), tuple(rows))},
                     {"assign_lock": _assign_lock(c)})
@@ -1220,20 +1212,22 @@ def _limit_status(c: TxContext, p) -> TxResult:
     """STP-5300 아래: 보고 있는 계좌에 오늘 걸리는 지침의 한도와 지금 사용."""
     from decimal import Decimal
 
-    from .. import approval, limits
+    from .. import approval, codes, limits
     state = approval.account_state(c.books, c.today)
     g = state.guide
     usage = _limit_usage(state)
+    names = codes.names(c.conn, "LIMIT_KIND")
     rows = []
     for kind, kind_name in limits.KINDS.items():
-        value = g.value(kind) if g.guide_id else None
+        kind_name = names.get(kind, kind_name)
+        value = g.value(kind) if g.active else None
         value = None if value is False else value
         used, basis = usage[kind]
         unit = limits.UNIT[kind]
         fmt_v = (lambda v: f"{v}%") if unit == "%" else (lambda v: f"{int(v):,}원")
         numeric = value is not None and used is not None and kind != "FLAGGED_BUY"
         rate = (Decimal(used) * 100 / Decimal(value)).quantize(Decimal("0.01")) if numeric else None
-        if not g.guide_id:
+        if not g.active:
             state_text = "지침 없음"
         elif value is None:
             state_text = "한도 없음"
@@ -1247,7 +1241,7 @@ def _limit_status(c: TxContext, p) -> TxResult:
                      "" if room is None else (fmt_v(room) if room >= 0 else f"−{fmt_v(-room)} 넘음"),
                      rate, state_text, basis))
     since = limits.assigned_on(c.conn, c.account_id, c.today)[1]
-    head = f"{g.guide_id} {g.name}" if g.guide_id else "지침 없음 (한도를 걸지 않아요)"
+    head = f"{g.guide_id} {g.name}" + ("" if g.active else " (한도를 걸지 않아요)")
     return TxResult({"main": Dataset(("kind", "kind_name", "scope", "limit_text", "used_text", "room_text", "usage",
                                       "state", "basis"), tuple(rows))},
                     {"account": c.account_id, "guide": head + (f", {since}부터" if since else ""),

@@ -220,8 +220,8 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
 
 def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
     """투자 지침 (R-107): 기본 지침 G01(db-init이 만들고 기본 계좌를 매핑)에 한 달 전부터의 한도를 넣고, 오늘 총
-    투자한도를 올려요. 외부 한도까지 건 G02를 만들어 두 번째 계좌에 매핑하고, 한 종목만 사는 연습 계좌는 지침
-    없음으로 둬요. 샘플 요청은 이미 만들어 둔 뒤라 그대로예요."""
+    투자한도를 올려요. 외부 한도까지 건 G02를 만들어 두 번째 계좌에 매핑하고, 한 종목만 사는 연습 계좌는 등록 때의
+    지침 없음(G00) 그대로 둬요. 샘플 요청은 이미 만들어 둔 뒤라 그대로예요."""
     from . import approval, limits
     state = approval.account_state(_books(conn, calendar, fees), day)
     since = day - dt.timedelta(days=28)
@@ -242,8 +242,6 @@ def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
             limits.set_limit(conn, "G02", kind, value, start, why, day)
         if "A0002" in opened:
             limits.assign(conn, "A0002", "G02", max(start, opened["A0002"]), "샘플: 소형주 편입 계좌", day)
-        if "A0003" in opened:
-            limits.assign(conn, "A0003", None, opened["A0003"], "샘플: 단일종목 투자 계좌라 지침 없음", day)
 
 
 # 시장 종목 마스터 (ERD v2.7): the three instruments the books use and a few made-up codes around them,

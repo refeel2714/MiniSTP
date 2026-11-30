@@ -2,8 +2,9 @@
 
 - 지침(`investment_guides`)은 이름 붙은 한도 묶음이에요(예: G01 기본 지침). 한도는 지침마다 종류별로 적용시작일과
   함께 쌓여요(`guide_limits`). 행이 없거나 값을 비운 종류는 한도 없음이에요.
-- 계좌는 지침 하나에 매핑돼요(`account_guides`, 적용시작일이 있는 이력). "지침 없음"으로 매핑하거나 매핑하지
-  않은 계좌는 지침 한도를 걸지 않아요(예: 단일종목 투자 계좌).
+- 계좌는 늘 지침 하나에 매핑돼요(`account_guides`, 적용시작일이 있는 이력). "지침 없음"도 지침 G00이라 매핑의 지침
+  ID가 비지 않아요. G00에 매핑된 계좌는 지침 한도를 걸지 않아요(예: 단일종목 투자 계좌). 새 계좌는 G00으로 시작해요.
+  G00에는 한도를 넣지 않아요.
 - 세 테이블 모두 고치지 않고 바꿀 때마다 한 행씩 더해요(수정·삭제 금지).
 
 한도는 둘로 나뉘어요.
@@ -25,6 +26,7 @@ from .ops import OpsError
 
 DEFAULT_WEIGHT_LIMIT = Decimal(30)   # 기본 지침(G01)의 종목당 비중(%): 지침 전의 예시값 그대로
 DEFAULT_GUIDE = ("G01", "기본 지침")
+NONE_GUIDE = "G00"                   # 지침 없음: 한도를 걸지 않는 지침
 KINDS = {"SYMBOL_WEIGHT": "종목당 비중", "TOTAL_STOCK": "총 투자한도", "DAILY_BUY": "일일 매수 한도",
          "ORDER_VALUE": "1회 주문 금액", "OWNERSHIP": "지분율", "PRICE_DEVIATION": "가격 괴리",
          "FLAGGED_BUY": "주의 종목 매수 막기"}
@@ -59,8 +61,13 @@ class Guide:
     def value(self, kind: str):
         return getattr(self, FIELD[kind])
 
+    @property
+    def active(self) -> bool:
+        """한도를 거는 지침인지 (지침 없음 G00이 아닌지)."""
+        return self.guide_id not in (None, NONE_GUIDE)
 
-NO_GUIDE = Guide(weight_pct=None, name="지침 없음")
+
+NO_GUIDE = Guide(weight_pct=None, guide_id=NONE_GUIDE, name="지침 없음")
 
 
 @dataclass(frozen=True)
@@ -156,18 +163,18 @@ def history(conn, guide_id: str) -> list[tuple]:
         " where guide_id = %s order by effective_from desc, id desc", (guide_id,))]
 
 
-def assigned_on(conn, account_id: str, day: dt.date) -> tuple[str | None, dt.date | None]:
-    """계좌에 `day`에 매핑된 지침 ID(지침 없음이면 None)와 그 매핑의 적용 시작일(매핑이 없으면 None)."""
+def assigned_on(conn, account_id: str, day: dt.date) -> tuple[str, dt.date | None]:
+    """계좌에 `day`에 매핑된 지침 ID와 그 매핑의 적용 시작일. 그날 매핑이 없으면(개설 전) (G00, None)."""
     row = conn.execute("select guide_id, effective_from from account_guides where account_id = %s"
                        " and effective_from <= %s order by effective_from desc, id desc limit 1",
                        (account_id, day)).fetchone()
-    return (row[0], row[1]) if row else (None, None)
+    return (row[0], row[1]) if row else (NONE_GUIDE, None)
 
 
 def guide_on(conn, account_id: str, day: dt.date) -> Guide:
-    """계좌에 `day`에 적용되는 지침의 한도. 지침이 없으면 NO_GUIDE."""
+    """계좌에 `day`에 적용되는 지침의 한도. 지침 없음(G00)이면 NO_GUIDE."""
     gid, _ = assigned_on(conn, account_id, day)
-    if gid is None:
+    if gid == NONE_GUIDE:
         return NO_GUIDE
     name = conn.execute("select name from investment_guides where guide_id = %s", (gid,)).fetchone()[0]
     vals = {FIELD[r.kind]: (bool(r.value) if r.kind == "FLAGGED_BUY" else r.value)
@@ -186,10 +193,10 @@ def accounts_of(conn, guide_id: str, day: dt.date) -> list[tuple]:
 
 
 def assignments(conn, account_id: str) -> list[tuple]:
-    """계좌의 매핑 이력, 늦은 것부터: (지침 ID 또는 None, 지침 이름, 적용 시작일, 사유, 정한 사람, 기록 시각)."""
+    """계좌의 매핑 이력, 늦은 것부터: (지침 ID, 지침 이름, 적용 시작일, 사유, 정한 사람, 기록 시각)."""
     return conn.execute(
-        "select g.guide_id, coalesce(i.name, '지침 없음'), g.effective_from, g.reason, g.set_by, g.created_at"
-        " from account_guides g left join investment_guides i using (guide_id) where g.account_id = %s"
+        "select g.guide_id, i.name, g.effective_from, g.reason, g.set_by, g.created_at"
+        " from account_guides g join investment_guides i using (guide_id) where g.account_id = %s"
         " order by g.effective_from desc, g.id desc", (account_id,)).fetchall()
 
 
@@ -215,6 +222,8 @@ def add_guide(conn, guide_id: str, name: str, today: dt.date, description: str |
     """지침을 만들어요. 한도는 `set_limit`으로 종류마다 넣어요."""
     if not GUIDE_ID_RE.match(guide_id or ""):
         raise LimitError(f"지침 ID는 G와 숫자 2자리예요 (예: G02). 받은 값: {guide_id}")
+    if guide_id == NONE_GUIDE:
+        raise LimitError(f"{NONE_GUIDE}는 '지침 없음' 자리예요. 다른 번호를 써 주세요.")
     name = " ".join((name or "").split())
     if not name or len(name) > 50:
         raise LimitError("지침 이름은 1~50자예요.")
@@ -232,6 +241,8 @@ def set_limit(conn, guide_id: str, kind: str, value, effective_from: dt.date, re
               today: dt.date) -> LimitRow:
     """지침의 한도 한 종류를 바꿔요(새 행). `value`가 None이면 그날부터 한도 없음. 지금과 같은 값이나 지금 행보다
     이른 적용 시작일은 받지 않아요. 이 지침이 매핑된 모든 계좌에 걸려서, 모든 계좌의 권한 관리자만 바꿔요."""
+    if guide_id == NONE_GUIDE:
+        raise LimitError(f"{NONE_GUIDE}는 지침 없음이라 한도를 넣지 않아요. 한도가 필요하면 지침을 만들어 매핑해 주세요.")
     value = parse_value(kind, None if value is None else str(value) if not isinstance(value, bool)
                         else ("on" if value else None))
     reason = _reason(reason, "한도를 바꾸는")
@@ -260,22 +271,21 @@ def set_limit(conn, guide_id: str, kind: str, value, effective_from: dt.date, re
 
 def assign(conn, account_id: str, guide_id: str | None, effective_from: dt.date, reason: str,
            today: dt.date) -> None:
-    """계좌를 지침에 매핑해요(새 행). `guide_id`가 None이면 그날부터 지침 없음."""
-    if guide_id is not None and guide_id.strip().lower() in NONE_WORDS:
-        guide_id = None
+    """계좌를 지침에 매핑해요(새 행). `guide_id`가 None·'none'·'없음'이면 G00(그날부터 지침 없음)."""
+    if guide_id is None or guide_id.strip().lower() in NONE_WORDS:
+        guide_id = NONE_GUIDE
     reason = _reason(reason, "지침을 바꾸는")
     if conn.execute("select 1 from trading_accounts where account_id = %s", (account_id,)).fetchone() is None:
         raise LimitError(f"등록되지 않은 계좌예요: {account_id}. account list로 확인해 주세요.")
     with conn.transaction():
         conn.execute("select pg_advisory_xact_lock(hashtext('ministp.guides'))")
         by = _admin(conn, account_id, today)
-        if guide_id is not None and conn.execute("select 1 from investment_guides where guide_id = %s",
-                                                 (guide_id,)).fetchone() is None:
+        if conn.execute("select 1 from investment_guides where guide_id = %s", (guide_id,)).fetchone() is None:
             raise LimitError(f"없는 지침이에요: {guide_id}. guide list로 확인해 주세요.")
         last = conn.execute("select guide_id, effective_from from account_guides where account_id = %s"
                             " order by effective_from desc, id desc limit 1", (account_id,)).fetchone()
         if last and last[0] == guide_id:
-            raise LimitError(f"{account_id}는 이미 {guide_id or '지침 없음'}이에요.")
+            raise LimitError(f"{account_id}는 이미 {guide_id}{' (지침 없음)' if guide_id == NONE_GUIDE else ''}이에요.")
         if last and effective_from < last[1]:
             raise LimitError(f"적용 시작일이 지금 매핑의 시작일({last[1]})보다 빨라요.")
         conn.execute("insert into account_guides (account_id, guide_id, effective_from, reason, set_by)"

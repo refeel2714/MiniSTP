@@ -315,7 +315,7 @@ create table if not exists user_rights (
 );
 create index if not exists user_rights_user_idx on user_rights (user_id, right_code);
 
--- v2.16: 투자 지침 (R-107). 지침(한도 묶음)과 종류별 한도 이력, 계좌 매핑 이력. 데이터(G01과 기본 계좌 매핑)는
+-- v2.16: 투자 지침 (R-107). 지침(한도 묶음)과 종류별 한도 이력, 계좌 매핑 이력(G00 = 지침 없음). 데이터(G00·G01과 기본 계좌 매핑)는
 -- init_schema가 0016 마이그레이션과 같게 넣는다.
 create table if not exists investment_guides (
     guide_id    text primary key check (guide_id ~ '^G[0-9]{2}$'),
@@ -337,14 +337,15 @@ create table if not exists guide_limits (
     created_at     timestamptz not null default now(),
     check (limit_kind not in ('SYMBOL_WEIGHT', 'OWNERSHIP', 'PRICE_DEVIATION') or limit_value <= 100),
     check (limit_kind not in ('TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE') or limit_value = trunc(limit_value)),
-    check (limit_kind <> 'FLAGGED_BUY' or limit_value = 1)
+    check (limit_kind <> 'FLAGGED_BUY' or limit_value = 1),
+    check (guide_id <> 'G00')                                   -- 지침 없음에는 한도를 넣지 않는다
 );
 create index if not exists guide_limits_guide_idx on guide_limits (guide_id, limit_kind, effective_from);
 
 create table if not exists account_guides (
     id             bigserial primary key,
     account_id     text not null references trading_accounts (account_id),
-    guide_id       text references investment_guides (guide_id),   -- 비우면 그날부터 지침 없음
+    guide_id       text not null references investment_guides (guide_id),   -- G00이면 그날부터 지침 없음
     effective_from date not null,
     reason         text not null check (length(btrim(reason)) > 0),
     set_by         text not null check (set_by <> ''),
@@ -1140,7 +1141,7 @@ comment on column guide_limits.created_at is '기록 시각';
 comment on table account_guides is '계좌 지침 매핑 이력 (변경은 새 행으로 추가)';
 comment on column account_guides.id is '행 번호';
 comment on column account_guides.account_id is '계좌 ID';
-comment on column account_guides.guide_id is '지침 ID (비우면 지침 없음)';
+comment on column account_guides.guide_id is '지침 ID (G00은 지침 없음)';
 comment on column account_guides.effective_from is '적용 시작일';
 comment on column account_guides.reason is '사유';
 comment on column account_guides.set_by is '정한 사람';

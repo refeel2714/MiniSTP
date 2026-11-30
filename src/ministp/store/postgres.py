@@ -141,7 +141,8 @@ class PostgresLedgerStore:
             # The default guide and its mapping, as the 0016 migration leaves them (R-107). Without an opening date
             # they start in 2000, so a day the books are opened on later still reads the guide (as before 0016).
             self.conn.execute("insert into investment_guides (guide_id, name, description, created_by) values"
-                              " ('G01', '기본 지침', '지침 전의 예시값 그대로 (종목당 30%%, 나머지 한도 없음)', 'migration')")
+                              " ('G00', '지침 없음', '한도를 걸지 않는 계좌 (예: 단일종목 투자 계좌). 한도를 넣을 수 없어요',"
+                              " 'migration'), ('G01', '기본 지침', '지침 전의 예시값 그대로 (종목당 30%, 나머지 한도 없음)', 'migration')")
             self.conn.execute(
                 "insert into guide_limits (guide_id, limit_kind, limit_value, effective_from, reason, set_by)"
                 " values ('G01', 'SYMBOL_WEIGHT', 30, coalesce(%s, date '2000-01-01'), '지침 전의 예시값', 'migration')",
