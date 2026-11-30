@@ -34,7 +34,8 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "close_checks", "close_check_steps", "company_erp_codes", "company_profiles",
                       "investment_guides", "guide_limits", "account_guides", "master_volumes",
                       "upload_batches", "upload_rows", "company_accounts", "company_account_maps",
-                      "company_template_maps", "company_erp_settings", "account_openings")
+                      "company_template_maps", "company_erp_settings", "account_openings",
+                      "account_fee_rates")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced")
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
 CLOSED_DAY_TRIGGERS = ("journal_entries_closed_day", "cash_ledger_closed_day", "day_closes_closed_day")
@@ -387,7 +388,8 @@ def integrity_report(conn: psycopg.Connection, calendar, fees, instruments) -> l
                 events = [from_payload(t, p) for t, p in conn.execute(
                     "select event_type, payload from ledger_events where account_id = %s order by seq",
                     (account_id,))]
-                ledger = Ledger.replay(events, calendar, fees, instruments)
+                from ..fee_rates import for_account
+                ledger = Ledger.replay(events, calendar, for_account(conn, fees, account_id), instruments)
             except Exception as e:   # a stored event the rules reject is itself the finding
                 checks.append(Check("replay", "이벤트 재생", False, f"{type(e).__name__}: {e}", account_id))
                 continue

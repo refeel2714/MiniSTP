@@ -95,7 +95,8 @@ def load_books(conn: psycopg.Connection, calendar: BusinessCalendar, fees: FeeSc
         raise OpsError(f"등록되지 않은 계좌예요: {account_id}. account list로 확인해 주세요.")
     store = PostgresLedgerStore(conn, account_id)
     instruments = load_instruments(conn)
-    ledger = store.load(calendar, fees, instruments)
+    from .fee_rates import for_account
+    ledger = store.load(calendar, for_account(conn, fees, account_id), instruments)   # R-111
     problems = store.verify(ledger)
     if problems:
         raise OpsError(f"DB 원장 검증 실패: {problems}")

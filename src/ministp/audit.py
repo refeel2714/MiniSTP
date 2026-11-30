@@ -76,6 +76,7 @@ ACTIONS = {
     "LIMIT_KIND_SET": "한도 종류 변경",
     "UPLOAD": "일괄 업로드",
     "COMPANY_MAPPING": "법인 계정 매핑 변경",
+    "FEE_RATE": "계좌 수수료율 변경",
 }
 MESSAGE_MAX = 500
 

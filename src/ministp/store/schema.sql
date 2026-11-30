@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.20  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.21  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -530,7 +530,7 @@ create table if not exists upload_rows (
     row_no    integer not null check (row_no > 0),
     kind      text not null check (kind in ('COMPANY', 'ACCOUNT', 'USER', 'RIGHT', 'LIMIT_KIND', 'GUIDE',
                                             'GUIDE_LIMIT', 'ACCOUNT_GUIDE', 'COMPANY_ACCOUNT', 'ACCOUNT_MAP',
-                                            'TEMPLATE_MAP', 'ERP_SETTING', 'OPENING')),
+                                            'TEMPLATE_MAP', 'ERP_SETTING', 'OPENING', 'FEE_RATE')),
     sheet_row integer not null check (sheet_row >= 0),
     row_key   text not null,
     action    text not null check (action in ('NEW', 'CHANGE', 'SAME', 'ERROR')),
@@ -612,6 +612,19 @@ create table if not exists account_openings (
     check (first_seq <= last_seq),
     check (cash > 0 or positions > 0)
 );
+
+-- v2.21 계좌별 수수료율 (R-111): 체결일에 적용 중인 행으로 위탁수수료를 계산. 행이 없는 계좌는 시스템 기본값.
+create table if not exists account_fee_rates (
+    id              bigint generated always as identity primary key,
+    account_id      text not null references trading_accounts (account_id),
+    effective_from  date not null,
+    commission_rate numeric(10, 8) not null check (commission_rate >= 0 and commission_rate < 0.01),
+    commission_unit integer not null check (commission_unit in (1, 10, 100)),
+    reason          text not null check (reason <> ''),
+    created_by      text not null check (created_by <> ''),
+    created_at      timestamptz not null default now()
+);
+create index if not exists account_fee_rates_key_idx on account_fee_rates (account_id, effective_from);
 -- 공통코드 (v2.1): 코드와 코드명. 원장이 직접 참조하는 코드(계정과목)는 전용 테이블에 둔다.
 create table if not exists code_groups (
     group_id    text primary key check (group_id ~ '^[A-Z][A-Z0-9_]{1,39}$'),
@@ -669,7 +682,7 @@ begin
                              'company_profiles', 'investment_guides', 'guide_limits',
                              'account_guides', 'master_volumes', 'upload_batches', 'upload_rows',
                              'company_accounts', 'company_account_maps', 'company_template_maps',
-                             'company_erp_settings', 'account_openings'] loop
+                             'company_erp_settings', 'account_openings', 'account_fee_rates'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1772,6 +1785,15 @@ comment on column account_openings.first_seq is '기초 잔고 첫 이벤트 번
 comment on column account_openings.last_seq is '기초 잔고 마지막 이벤트 번호 (이 범위의 전표는 ERP로 내보내지 않음)';
 comment on column account_openings.created_by is '올린 사람';
 comment on column account_openings.created_at is '기록 시각';
+comment on table account_fee_rates is '계좌별 수수료율 이력 (체결일에 적용 중인 행으로 위탁수수료 계산, 같은 날은 나중 행이 이김)';
+comment on column account_fee_rates.id is '행 번호';
+comment on column account_fee_rates.account_id is '계좌 ID';
+comment on column account_fee_rates.effective_from is '적용시작일 (체결일 기준, 이미 체결이 있는 날 이후만)';
+comment on column account_fee_rates.commission_rate is '위탁수수료율 (소수, 0.00015 = 0.015%)';
+comment on column account_fee_rates.commission_unit is '수수료 절사 단위 (원, 1·10·100)';
+comment on column account_fee_rates.reason is '사유';
+comment on column account_fee_rates.created_by is '올린 사람';
+comment on column account_fee_rates.created_at is '기록 시각';
 
 create table if not exists schema_migrations (
     version     integer primary key check (version > 0),

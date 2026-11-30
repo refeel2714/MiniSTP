@@ -298,6 +298,7 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | 테이블 | 컬럼 | 설명 |
 |---|---|---|
 | account_openings | account_id, opening_date, cash, positions, first_seq, last_seq, created_by, created_at | R-110. 법인 장부가로 올린 계좌의 원장 첫날, 계좌마다 한 행. 원장에는 입금·기초 보유 이벤트(증권사 매입금액이 다르면 payload `broker_cost`)로 들어가고, 이 이벤트 범위의 전표는 ERP로 내보내지 않음. 수정·삭제 금지 |
+| account_fee_rates | id, account_id, effective_from, commission_rate, commission_unit, reason, created_by, created_at | R-111. 계좌별 위탁수수료율·절사 단위 이력. 원장은 체결일에 적용 중인 행으로 수수료 계산, 같은 계좌·같은 날은 나중 행이 이김, 이미 체결이 있는 날에는 더하지 못함. 행이 없으면 시스템 기본값. 수정·삭제 금지 |
 
 ## 원장 무결성 점검 (v1.11)
 

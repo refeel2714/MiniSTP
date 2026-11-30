@@ -1185,7 +1185,7 @@ def instrument_rules(books, symbol: str, today: dt.date, inst=None) -> Dataset:
     inst = inst or books.instruments.get(symbol)
     if inst is None:
         raise KeyError(f"등록되지 않은 종목이에요: {symbol}")
-    fees, rules = books.ledger.fees, books.ledger.settlement_cycle.rules
+    fees, rules = books.ledger.fees.on(today), books.ledger.settlement_cycle.rules   # R-111: 계좌의 오늘 수수료율
     tx, rural = fees.sell_tax_rates[(inst.market, inst.asset_type)]
     cycle = max((r for r in rules if r[0] <= today), key=lambda r: r[0], default=None)
     rows = [("수수료", "위탁수수료율", _pct(fees.commission_rate), "매수·매도 모두, 체결금액 기준"),
@@ -1274,6 +1274,23 @@ def fee_rules(fees) -> Dataset:
                      _pct(rural), _pct(tx + rural)))
     return Dataset(("market", "asset_type", "commission_rate", "commission_unit", "tx_tax_rate", "rural_tax_rate",
                     "sell_tax"), tuple(rows))
+
+
+def account_fee_rates(conn, fees, account_id: str, today: dt.date) -> Dataset:
+    """계좌 수수료율 이력 (R-111): 적용시작일별 수수료율·절사 단위. 체결일에 적용 중인 행이 수수료를 정해요.
+    첫 줄은 시스템 기본값(행이 없거나 첫 행 전). 같은 날을 다시 올려 대신된 행은 '대신됨'."""
+    from .fee_rates import history
+    rows = history(conn, account_id, all_rows=True)
+    winners = {r.effective_from: r for r in rows}
+    in_force = max((d for d in winners if d <= today), default=None)
+    out = [(None, _pct(fees.commission_rate), fees.commission_unit, "시스템 기본값", None, None,
+            "적용 중" if in_force is None else "지난 규칙")]
+    for r in rows:
+        status = ("대신됨" if winners[r.effective_from] is not r else "적용 중" if r.effective_from == in_force
+                  else "예정" if r.effective_from > today else "지난 규칙")
+        out.append((r.effective_from, _pct(r.rate), r.unit, r.reason, r.created_by, r.created_at, status))
+    return Dataset(("effective_from", "commission_rate", "commission_unit", "reason", "created_by", "created_at",
+                    "status"), tuple(out))
 
 
 def settlement_rules(ledger: Ledger, today: dt.date) -> Dataset:
