@@ -24,7 +24,7 @@ from .calendar import BusinessCalendar
 from .capacity import Capacity, OpenOrder, capacity, pending_buy_value
 from .fees import FeeSchedule
 from .instruments import AssetType, Instrument, Market
-from .ledger import ExecutionEvent, Ledger, NavEvent, Side
+from .ledger import ExecutionEvent, Ledger, NavEvent, SettlementEvent, Side
 from .oms import InvalidTransition, OrderStatus
 from .quotes import KIND as QUOTE_KIND, Quote, latest_quotes, marks, valid_price
 from .recon import Cause, ReconResult, Status
@@ -289,7 +289,7 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyRepor
     return DailyReport(day, settled, booked, nav, results, session.anomalies, run_id, notes)
 
 
-GATE_DAYS = 20   # R-74: this many clean business days in a row open the next stage
+GATE_DAYS = 10   # R-74 (v1.40): this many clean business days in a row, with a sell traded and settled in them
 
 
 @dataclass(frozen=True)
@@ -339,6 +339,48 @@ def clean_streak(conn: psycopg.Connection, calendar: BusinessCalendar, up_to: dt
         streak += 1
         d = _prev(calendar, d)
     return streak
+
+
+@dataclass(frozen=True)
+class GateStatus:
+    """R-74 gate as of one day: the clean streak, and the sell that must trade and settle inside it."""
+    streak: int
+    since: dt.date | None        # first day of the streak (None when the streak is 0)
+    sell_traded: str | None      # a sell executed on a streak day
+    sell_settled: str | None     # a sell executed and settled on streak days
+
+    @property
+    def passed(self) -> bool:
+        return self.streak >= GATE_DAYS and self.sell_settled is not None
+
+    def sell_text(self) -> str:
+        """화면 상태 표시용: 매도 체결 O · 결제 X."""
+        mark = lambda v: "O" if v else "X"
+        return f"체결 {mark(self.sell_traded)} · 결제 {mark(self.sell_settled)}"
+
+    def line(self) -> str:
+        """The `daily`/`status` line, e.g. 무오류 연속 영업일 7 / 10 · 매도 체결 X · 매도 결제 X."""
+        mark = lambda v: "O" if v else "X"
+        tail = " · 게이트 통과" if self.passed else ""
+        return (f"무오류 연속 영업일 {self.streak} / {GATE_DAYS} · 매도 체결 {mark(self.sell_traded)}"
+                f" · 매도 결제 {mark(self.sell_settled)}{tail}")
+
+
+def gate_status(conn: psycopg.Connection, calendar: BusinessCalendar, ledger: Ledger, up_to: dt.date,
+                account_id: str = DEFAULT_ACCOUNT) -> GateStatus:
+    """R-74 gate (v1.40), per account: `GATE_DAYS` clean business days in a row, and inside that streak at least
+    one sell executed and its settlement (T+2, T+1 after the cutover) booked. `ledger` is that account's books."""
+    streak = clean_streak(conn, calendar, up_to, account_id)
+    if streak == 0:
+        return GateStatus(0, None, None, None)
+    since = up_to
+    for _ in range(streak - 1):
+        since = _prev(calendar, since)
+    sells = {ev.exec_id for ev in ledger.events
+             if isinstance(ev, ExecutionEvent) and ev.side is Side.SELL and since <= ev.trade_date <= up_to}
+    settled = sorted(ev.exec_id for ev in ledger.events
+                     if isinstance(ev, SettlementEvent) and ev.exec_id in sells and since <= ev.date <= up_to)
+    return GateStatus(streak, since, min(sells) if sells else None, settled[0] if settled else None)
 
 
 def _prev(calendar: BusinessCalendar, d: dt.date) -> dt.date:
