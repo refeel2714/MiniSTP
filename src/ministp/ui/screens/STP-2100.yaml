@@ -16,7 +16,7 @@ grids:
     load: open
     view: calendar
     calendar: {date: date, state: state}
-    meta: {clean_streak: 무오류 연속 영업일, gate_left: 게이트까지 남은 날}
+    meta: {clean_streak: 무오류 연속 영업일, gate_left: 게이트까지 남은 날, gate_sell: 기간 안 매도}
     columns:
       - {name: date, source: recon_results.date, format: date}
       - {name: state, label: 그날의 대사 결과, color: status}

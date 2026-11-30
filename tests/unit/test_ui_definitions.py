@@ -107,6 +107,30 @@ def test_live_stream_sends_a_change_only_when_the_head_moves():
     assert out == ['event: change\ndata: {"seq": 1}\n\n', ": keep-alive\n\n", 'event: change\ndata: {"seq": 2}\n\n']
 
 
+def test_live_stream_says_what_finished_after_a_move_of_the_head_not_at_start():
+    """알림: the opening head is not news; every later move asks for notices and sends them when there are some."""
+    import asyncio
+
+    from ministp.ui.app import live_events
+    heads = iter([{"seq": 1}, {"seq": 2}, {"seq": 3}])
+    found = iter([[{"id": "x2", "title": "KODEX 200 매수 체결 2/4주"}], []])
+    asked = []
+
+    async def no_sleep(_):
+        pass
+
+    def notices():
+        asked.append(1)
+        return next(found)
+
+    async def collect():
+        return [c async for c in live_events(lambda: next(heads), interval=1, sleep=no_sleep, limit=3, notices=notices)]
+    out = asyncio.run(collect())
+    assert len(asked) == 2                                  # not at start
+    assert out[2] == 'event: notice\ndata: [{"id": "x2", "title": "KODEX 200 매수 체결 2/4주"}]\n\n'
+    assert [c.split("\n")[0] for c in out] == ["event: change", "event: change", "event: notice", "event: change"]
+
+
 def test_split_layout_is_one_list_on_the_left_and_a_few_details_on_the_right():
     """좌우 구성: 목록 왼쪽, 상세 오른쪽. A screen does not get to hold everything."""
     from ministp.ui.definitions import MAX_DETAILS, split_sides
