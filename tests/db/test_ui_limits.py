@@ -85,6 +85,9 @@ def test_the_account_usage_shows_what_is_used_today(conn, sample):
     assert got["FLAGGED_BUY"]["limit_text"] == "켬" and got["OWNERSHIP"]["breach_text"] == "5%"
     assert got["MAJOR_HOLDER"]["applied"] == "더 엄한 지분율" and got["OWNERSHIP"]["applied"] == "걸림"
     assert got["OWNERSHIP"]["breach_room"].endswith("%")
+    picked = run_tx("STP5300R06", ctx, {"account_id": "A0002"})                 # 계좌별 지침 탭에서 고른 계좌
+    assert picked.meta["guide"].startswith("G02") and rows(picked) == rows(run_tx("STP5300R06", second, {}))
+    assert rows(run_tx("STP5300R06", ctx, {"account_id": "A0999"})) == []
     single = TxContext(conn, CAL, FEES, sample.last_day, "A0003")
     res = run_tx("STP5300R06", single, {})
     assert res.meta["guide"].startswith("G00 지침 없음") and {r["state"] for r in rows(res)} == {"지침 없음"}

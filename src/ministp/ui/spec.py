@@ -7,7 +7,7 @@ at once which screens it touches.
 """
 from .actions import ACTIONS
 from .definitions import (Screen, column_comment, jump_targets, load_lookups, load_menu, menu_path, menu_tree,
-                          parent_id, resolve, short, split_sides, usages)
+                          parent_id, resolve, short, split_sides, tab_groups, usages)
 from .transactions import TRANSACTIONS
 
 LOAD_TEXT = {"search": "조회 버튼", "open": "화면 열 때 + 조회 버튼", "master": "목록(마스터)에서 행 선택",
@@ -49,15 +49,24 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
         out += [f"딸린 화면: [{parent_id(screen.id)}]({parent_id(screen.id)}.md)에서 들어와요. 메뉴트리에는 따로 나오지 않고,"
                 " 화면 제목 위의 돌아가기로 들어온 화면으로 돌아가요.", ""]
     out += ["## 목적", "", screen.purpose, ""]
-    if screen.layout == "split":
-        left, right, below = split_sides(screen)
-        intro = ("좌우 구성이에요. 왼쪽에 입력하면 오른쪽이 그 값으로 다시 계산돼요." if any(g.edit for g in left)
-                 else "좌우 구성이에요. 왼쪽 목록에서 행을 고르면 오른쪽이 그 행의 상세로 바뀌어요.")
-        out += ["## 화면 구성", "", intro, "",
-                f"- 왼쪽 (너비 {screen.left}%): {_names(left)}", f"- 오른쪽: {_names(right)}"]
-        if below:
-            out.append(f"- 아래 (고른 행과 무관): {_names(below)}")
-        out.append("")
+    if screen.tabs or screen.layout == "split":
+        out += ["## 화면 구성", ""]
+        if screen.tabs:
+            out += [f"탭 {len(screen.tabs)}개로 나뉘어요. 탭을 바꿔도 고른 행과 조회한 값은 그대로예요.", ""]
+        for t, grids in tab_groups(screen):
+            if t:
+                out.append(f"### 탭: {t['title']}")
+                out.append("")
+            if screen.layout != "split":
+                out += [f"- {_names(grids)}", ""]
+                continue
+            left, right, below = split_sides(screen, grids)
+            intro = ("좌우 구성이에요. 왼쪽에 입력하면 오른쪽이 그 값으로 다시 계산돼요." if any(g.edit for g in left)
+                     else "좌우 구성이에요. 왼쪽 목록에서 행을 고르면 오른쪽이 그 행의 상세로 바뀌어요.")
+            out += [intro, "", f"- 왼쪽 (너비 {screen.left}%): {_names(left)}", f"- 오른쪽: {_names(right)}"]
+            if below:
+                out.append(f"- 아래 (고른 행과 무관): {_names(below)}")
+            out.append("")
     if screen.conditions:
         out += ["## 조회조건", "", "| 조건 | 한글명 | 형식 | DB 컬럼 | 필수 | 기본값 | 선택값 | 찾기 팝업 |",
                 "|---|---|---|---|---|---|---|---|"]

@@ -1239,11 +1239,21 @@ def _limit_usage(state) -> dict:
             "FLAGGED_BUY": (None, ("보유 중 " + ", ".join(flagged)) if flagged else "보유 중 주의 종목 없음")}
 
 
+USAGE_COLUMNS = ("kind", "kind_name", "scope", "limit_text", "used_text", "room_text", "usage", "state", "applied",
+                 "breach_text", "breach_room", "basis")
+
+
 def _limit_status(c: TxContext, p) -> TxResult:
-    """STP-5300 아래: 보고 있는 계좌에 오늘 걸리는 지침의 한도 종류마다 한도와 지금 사용, 위반 기준."""
+    """STP-5300 계좌별 지침 탭: 고른 계좌(없으면 보고 있는 계좌)에 오늘 걸리는 지침의 한도 종류마다 한도와 지금
+    사용, 위반 기준."""
     from decimal import Decimal
 
     from .. import approval, limits
+    acct = p.get("account_id")
+    if acct and acct != c.account_id:
+        if c.conn.execute("select 1 from trading_accounts where account_id = %s", (acct,)).fetchone() is None:
+            return TxResult({"main": Dataset(USAGE_COLUMNS, ())}, {"account": acct, "guide": "등록되지 않은 계좌"})
+        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct)
     state = approval.account_state(c.books, c.today)
     g = state.guide
     usage = _limit_usage(state)
@@ -1281,8 +1291,7 @@ def _limit_status(c: TxContext, p) -> TxResult:
                      basis))
     since = limits.assigned_on(c.conn, c.account_id, c.today)[1]
     head = f"{g.guide_id} {g.name}" + ("" if g.active else " (한도를 걸지 않아요)")
-    return TxResult({"main": Dataset(("kind", "kind_name", "scope", "limit_text", "used_text", "room_text", "usage",
-                                      "state", "applied", "breach_text", "breach_room", "basis"), tuple(rows))},
+    return TxResult({"main": Dataset(USAGE_COLUMNS, tuple(rows))},
                     {"account": c.account_id, "guide": head + (f", {since}부터" if since else ""),
                      "day": str(c.today)})
 
@@ -1353,7 +1362,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5300R03", "지침의 한도 변경 이력", {"guide_id": "text"}, _guide_history),
     Tx("STP5300R04", "지침이 매핑된 계좌", {"guide_id": "text"}, _guide_accounts),
     Tx("STP5300R05", "계좌별 지침 매핑", {}, _account_guides),
-    Tx("STP5300R06", "이 계좌의 한도 사용", {}, _limit_status),
+    Tx("STP5300R06", "계좌의 한도 사용", {"account_id": "text"}, _limit_status),
     Tx("STP5300R07", "한도 종류", {}, _limit_kinds),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),

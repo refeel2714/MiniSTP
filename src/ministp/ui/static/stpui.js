@@ -831,13 +831,13 @@
 
     // 좌우 구성: the list that has details on the left, its details on the right, each scrolling
     // inside its own panel. Grids that follow no row stay below, full width.
-    function splitView() {
+    function splitView(list = def.grids) {
       const editParams = def.grids.flatMap(g => [g.edit, g.pick, g.draft].filter(Boolean).map(x => x.param));
-      const leads = g => !!g.edit || !!g.draft || def.grids.some(d => d.load === "master" && d.master === g.id);
+      const leads = g => !!g.edit || !!g.draft || list.some(d => d.load === "master" && d.master === g.id);
       const follows = g => !leads(g) && g.load === "input" && g.tx_params.some(p => editParams.includes(p));   // worked out from what is typed or checked
       const detail = g => !leads(g) && (g.load === "master" || follows(g));
-      const pick = test => def.grids.filter(test).map(g => grids[g.id].el);
-      def.grids.filter(g => (leads(g) || detail(g)) && g.view !== "cards")
+      const pick = test => list.filter(test).map(g => grids[g.id].el);
+      list.filter(g => (leads(g) || detail(g)) && g.view !== "cards")
         .forEach(g => { grids[g.id].el.style.flexGrow = g.weight; });   // share of the height (cards take what they need)
       const split = h("div", { class: "split" },
         h("div", { class: "side" }, pick(leads)), h("div", { class: "side" }, pick(detail)));
@@ -845,16 +845,49 @@
       split.style.setProperty("--right", (100 - def.left) + "fr");
       return [split, ...pick(g => !leads(g) && !detail(g))];
     }
+    // 탭: each tab is laid out on its own (split: its list left, its details right). Every grid stays loaded
+    // while its tab is hidden, so switching shows the rows and the picked row as they were.
+    function tabbed() {
+      const key = "tab." + def.id, panes = {}, buttons = {};
+      const show = id => {
+        def.tabs.forEach(t => {
+          panes[t.id].hidden = t.id !== id;
+          buttons[t.id].setAttribute("aria-selected", String(t.id === id));
+          buttons[t.id].tabIndex = t.id === id ? 0 : -1;
+        });
+        prefs.set(key, id);
+        window.dispatchEvent(new Event("resize"));   // the shown tab fits itself to the room it has
+      };
+      const strip = h("div", { class: "tabs", role: "tablist", "aria-label": def.title },
+        def.tabs.map(t => buttons[t.id] = h("button", { type: "button", role: "tab", class: "tab", id: "tab-" + t.id,
+          onclick: () => show(t.id) }, t.title)));
+      strip.addEventListener("keydown", e => {   // ←/→ move between tabs
+        const i = def.tabs.findIndex(t => buttons[t.id] === document.activeElement);
+        if (i < 0 || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+        const next = def.tabs[(i + (e.key === "ArrowRight" ? 1 : def.tabs.length - 1)) % def.tabs.length];
+        show(next.id);
+        buttons[next.id].focus();
+      });
+      const list = t => def.grids.filter(g => g.tab === t.id);
+      const out = def.tabs.map(t => panes[t.id] = h("div", { class: "tabpane", role: "tabpanel", "aria-labelledby": "tab-" + t.id },
+        def.layout === "split" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
+      const saved = prefs.get(key);
+      const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
+      def.tabs.forEach(t => { panes[t.id].hidden = t.id !== first; buttons[t.id].setAttribute("aria-selected", String(t.id === first));
+        buttons[t.id].tabIndex = t.id === first ? 0 : -1; });
+      return [strip, ...out];
+    }
     // The two sides fill what is left of the window, so a long list scrolls in place.
     function fitSplit() {
-      const split = app.querySelector(".split");
-      if (!split) return;
-      const room = window.innerHeight - split.getBoundingClientRect().top - window.scrollY - 56;   // the status line and the page margin stay in view
-      split.style.setProperty("--fit", Math.max(380, Math.round(room)) + "px");
+      app.querySelectorAll(".split").forEach(split => {
+        if (!split.offsetParent) return;   // a hidden tab: fitted when it is shown
+        const room = window.innerHeight - split.getBoundingClientRect().top - window.scrollY - 56;   // the status line and the page margin stay in view
+        split.style.setProperty("--fit", Math.max(380, Math.round(room)) + "px");
+      });
     }
     // 위아래 구성: the last list reaches down to the bottom of the window, so a long list shows as many rows as fit
     // and scrolls in place (the others keep their 360px). It is worked out again when something above it grows.
-    const stacked = () => def.layout === "split" ? null
+    const stacked = () => def.layout === "split" || (def.tabs && def.tabs.length) ? null
       : [...app.querySelectorAll(".grids > .panel")].filter(p => !p.classList.contains("cards-panel")).pop();
     function fitLast() {
       const last = stacked(), body = last && last.querySelector(".gbody");
@@ -887,7 +920,7 @@
         h("a", { class: "spec", href: "/spec/" + def.id, title: "정의 파일과 DB 주석에서 생성한 화면정의서" }, "화면정의서")),
       h("p", { class: "purpose", text: def.purpose }),
       conds,
-      h("div", { class: "grids" }, def.layout === "split" ? splitView() : panels),
+      h("div", { class: "grids" }, def.tabs && def.tabs.length ? tabbed() : def.layout === "split" ? splitView() : panels),
       status));
     fitSplit();
     window.addEventListener("resize", fitSplit);

@@ -107,6 +107,39 @@ def test_live_stream_sends_a_change_only_when_the_head_moves():
     assert out == ['event: change\ndata: {"seq": 1}\n\n', ": keep-alive\n\n", 'event: change\ndata: {"seq": 2}\n\n']
 
 
+def test_tabs_split_a_long_screen_and_each_tab_is_laid_out_on_its_own():
+    """탭: 그리드가 길면 탭으로 나눠요. 그리드마다 탭 하나, 상세는 마스터와 같은 탭, 좌우 구성은 탭마다 따로."""
+    from ministp.ui.definitions import split_sides, tab_groups
+    cols = [Column("qty", "positions_v.qty")]
+
+    def tabbed(**moves):
+        grids = [Grid("m", "목록", "STP1100R01", cols, load="open", tab="a"),
+                 Grid("d", "상세", "STP1100R01", cols, load="master", master="m", tab="a"),
+                 Grid("n", "목록 둘", "STP1100R01", cols, load="open", tab="b"),
+                 Grid("e", "상세 둘", "STP1100R01", cols, load="master", master="n", tab="b")]
+        for gid, tab in moves.items():
+            next(g for g in grids if g.id == gid).tab = tab
+        return {"STP-1100": Screen("STP-1100", "잔고", "", [], grids, layout="split",
+                                   tabs=[{"id": "a", "title": "첫째"}, {"id": "b", "title": "둘째"}])}
+
+    assert validate(tabbed(), CATALOG) == []
+    s = tabbed()["STP-1100"]
+    assert [(t["id"], [g.id for g in gs]) for t, gs in tab_groups(s)] == [("a", ["m", "d"]), ("b", ["n", "e"])]
+    assert [[g.id for g in side] for side in split_sides(s, tab_groups(s)[1][1])] == [["n"], ["e"], []]
+    assert any("같은 탭" in e for e in validate(tabbed(e="a"), CATALOG))
+    assert any("tab은" in e for e in validate(tabbed(e=None), CATALOG))
+    assert any("그리드가 없어요" in e for e in validate(tabbed(n="a", e="a"), CATALOG))
+    one = tabbed()
+    one["STP-1100"].tabs = [{"id": "a", "title": "첫째"}]
+    assert any("둘 이상" in e for e in validate(one, CATALOG))
+    loose = tabbed()
+    loose["STP-1100"].tabs = []
+    assert any("탭이 없는 화면" in e for e in validate(loose, CATALOG))
+    shipped = load_screens()["STP-5300"]
+    assert [(t["id"], [g.id for g in gs]) for t, gs in tab_groups(shipped)] == [
+        ("guides", ["guides", "limits", "history", "accounts", "kinds"]), ("accounts", ["mapping", "usage"])]
+
+
 def test_split_layout_is_one_list_on_the_left_and_a_few_details_on_the_right():
     """좌우 구성: 목록 왼쪽, 상세 오른쪽. A screen does not get to hold everything."""
     from ministp.ui.definitions import MAX_DETAILS, split_sides
