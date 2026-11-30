@@ -242,11 +242,13 @@ create table if not exists master_volumes (
 
 -- v2.23 기관 마스터 (R-113, R-114): 우리 법인·증권사·은행·발행사·운용사·평가사를 기관 하나의 표에 두고, 역할과 식별자는 이력으로.
 create table if not exists institutions (
-    inst_id    text primary key check (inst_id ~ '^[FBPX][0-9]{5}$'),
+    inst_id    text primary key check (inst_id ~ '^[FBPX][A-Z][0-9]{5}$'),
     inst_type  text not null check (inst_type in ('FIN', 'BIZ', 'PUB', 'FOREIGN')),
+    inst_class text not null check (inst_class in ('FS', 'FB', 'FA', 'FI', 'FC', 'FE', 'BL', 'BU', 'BV', 'BR', 'PX', 'PD', 'PB', 'PG', 'XF', 'XB')),
     created_at timestamptz not null default now(),
-    constraint institutions_prefix_check check (left(inst_id, 1) = case inst_type when 'FIN' then 'F'
-        when 'BIZ' then 'B' when 'PUB' then 'P' else 'X' end)
+    constraint institutions_class_check check (left(inst_class, 1) = case inst_type when 'FIN' then 'F'
+        when 'BIZ' then 'B' when 'PUB' then 'P' else 'X' end),
+    constraint institutions_prefix_check check (left(inst_id, 2) = inst_class)
 );
 
 create table if not exists institution_profiles (
@@ -317,6 +319,22 @@ create table if not exists institution_ids (
 );
 create index if not exists institution_ids_inst_idx on institution_ids (inst_id, scheme, effective_from);
 create index if not exists institution_ids_value_idx on institution_ids (scheme, value);
+
+create table if not exists institution_listings (
+    id             bigserial primary key,
+    inst_id        text not null references institutions (inst_id),
+    market         text not null check (market in ('KOSPI', 'KOSDAQ')),
+    stock_code     text not null check (stock_code ~ '^[0-9A-Z]{6}$'),
+    active         boolean not null,
+    source         text not null check (source in ('DART', 'FSC', 'MANUAL', 'MIGRATION')),
+    load_id        bigint references institution_loads (load_id),
+    effective_from date not null,
+    reason         text,
+    created_at     timestamptz not null default now(),
+    constraint institution_listings_load_check check ((source in ('DART', 'FSC')) = (load_id is not null))
+);
+create index if not exists institution_listings_inst_idx on institution_listings (inst_id, effective_from);
+create index if not exists institution_listings_code_idx on institution_listings (stock_code);
 
 create table if not exists instrument_issuers (
     id             bigserial primary key,
@@ -784,7 +802,7 @@ begin
                              'company_erp_settings', 'account_openings', 'account_fee_rates', 'institutions',
                              'institution_profiles',
                              'institution_roles', 'institution_loads', 'institution_load_items',
-                             'institution_load_ends', 'institution_ids', 'instrument_issuers',
+                             'institution_load_ends', 'institution_ids', 'institution_listings', 'instrument_issuers',
                              'company_institutions'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
@@ -2015,10 +2033,22 @@ comment on column close_checks_last_v.command is '점검한 명령';
 comment on column close_checks_last_v.checked_by is '점검한 사람';
 comment on column close_checks_last_v.checked_at is '점검 시각';
 
-comment on table institutions is '기관 (ID는 기관 구분 앞 글자 + 순번 5자리, 수정·삭제 불가)';
+comment on table institutions is '기관 (ID는 기관 구분 앞 글자 + 상세 분류 글자 + 순번 5자리, 수정·삭제 불가)';
 comment on column institutions.inst_id is '기관 ID';
 comment on column institutions.inst_type is '기관 구분';
+comment on column institutions.inst_class is '기관 상세 분류 (ID 앞 두 글자)';
 comment on column institutions.created_at is '등록 시각';
+comment on table institution_listings is '기관 상장 정보 이력 (상장 구분·거래코드, 수정·삭제 불가)';
+comment on column institution_listings.id is '행 번호';
+comment on column institution_listings.inst_id is '기관 ID';
+comment on column institution_listings.market is '상장 구분';
+comment on column institution_listings.stock_code is '거래코드 (종목코드)';
+comment on column institution_listings.active is '상장 여부 (끔 = 상장 폐지)';
+comment on column institution_listings.source is '출처';
+comment on column institution_listings.load_id is '외부 적재 번호';
+comment on column institution_listings.effective_from is '적용 시작일';
+comment on column institution_listings.reason is '사유';
+comment on column institution_listings.created_at is '기록 시각';
 comment on table institution_profiles is '기관 정보 이력 (변경은 새 행으로 추가)';
 comment on column institution_profiles.id is '행 번호';
 comment on column institution_profiles.inst_id is '기관 ID';

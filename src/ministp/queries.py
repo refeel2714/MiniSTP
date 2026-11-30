@@ -1115,10 +1115,18 @@ def company_erp_codes(conn: psycopg.Connection, company_id: str) -> Dataset:
 # ---------- STP-4700 기관 정보, STP-4701 기관 외부 적재 (R-113, R-114) ----------
 
 def institution_list(conn: psycopg.Connection) -> Dataset:
-    """기관 목록: today's name and the roles switched on today, the company of ours it is, where its last number
-    came from and how many instruments point at it."""
+    """기관 목록: 구분·상세 분류, today's name and the roles switched on today, 상장 구분·거래코드 today, the company of
+    ours it is, where its last number came from and how many registered instruments are its (by issuer link, or the
+    share whose code is its 거래코드)."""
     return _q(conn, """
-        select i.inst_id, i.inst_type, pr.name,
+        with listed as (
+            select distinct on (inst_id) inst_id, market, stock_code, active from institution_listings
+             where effective_from <= current_date order by inst_id, effective_from desc, id desc),
+        issued as (
+            select distinct on (symbol) symbol, inst_id from instrument_issuers
+             where effective_from <= current_date order by symbol, effective_from desc, id desc)
+        select i.inst_id, i.inst_type, i.inst_class, pr.name,
+               case when l.active then l.market end as market, case when l.active then l.stock_code end as stock_code,
                (select string_agg(c.name, ', ' order by c.sort_order)
                   from (select distinct on (r.role) r.role, r.active from institution_roles r
                          where r.inst_id = i.inst_id and r.effective_from <= current_date
@@ -1129,10 +1137,11 @@ def institution_list(conn: psycopg.Connection) -> Dataset:
                  order by ci.effective_from desc, ci.id desc limit 1) as company_id,
                (select d.source from institution_ids d where d.inst_id = i.inst_id
                  order by d.effective_from desc, d.id desc limit 1) as last_source,
-               (select count(distinct ii.symbol) from instrument_issuers ii where ii.inst_id = i.inst_id
-                  and ii.id = (select x.id from instrument_issuers x where x.symbol = ii.symbol
-                                order by x.effective_from desc, x.id desc limit 1)) as symbols
+               (select count(*) from instruments s
+                 where s.symbol in (select symbol from issued where issued.inst_id = i.inst_id)
+                    or (l.active and s.symbol = l.stock_code)) as symbols
           from institutions i
+          left join listed l on l.inst_id = i.inst_id
           left join lateral (select p.name from institution_profiles p
                               where p.inst_id = i.inst_id and p.effective_from <= current_date
                               order by p.effective_from desc, p.id desc limit 1) pr on true
@@ -1146,7 +1155,7 @@ def institution_ids(conn: psycopg.Connection, inst_id: str) -> Dataset:
 
 
 def institution_history(conn: psycopg.Connection, inst_id: str) -> Dataset:
-    """One institution's names and roles in one list, newest first."""
+    """One institution's names, roles and listings in one list, newest first."""
     return _q(conn, """
         select * from (
             select 'NAME' as kind, '기관명' as item, p.name as value, null::boolean as active, p.effective_from,
@@ -1157,18 +1166,33 @@ def institution_history(conn: psycopg.Connection, inst_id: str) -> Dataset:
                    r.effective_from, r.reason, r.created_at
               from institution_roles r
               left join common_codes c on c.group_id = 'INST_ROLE' and c.code = r.role
-             where r.inst_id = %(i)s) t
+             where r.inst_id = %(i)s
+            union all
+            select 'LISTING', '상장 정보', case when l.active then coalesce(c.name, l.market) || ' ' || l.stock_code
+                                               else l.stock_code || ' 폐지' end, l.active,
+                   l.effective_from, l.reason, l.created_at
+              from institution_listings l
+              left join common_codes c on c.group_id = 'MARKET' and c.code = l.market
+             where l.inst_id = %(i)s) t
          order by effective_from desc, created_at desc""", {"i": inst_id})
 
 
 def institution_links(conn: psycopg.Connection, inst_id: str) -> Dataset:
     """What points at one institution: instruments (발행사·운용사), companies of ours, accounts (증권사)."""
     return _q(conn, """
-        select * from (
+        select x.*, case when x.link like '종목%%' then 'STP-4100' end as opens from (
             select '종목' as link, ii.symbol as target, s.name as target_name, s.asset_type, ii.effective_from,
                    ii.reason
               from instrument_issuers ii join instruments s using (symbol)
              where ii.inst_id = %(i)s
+            union all
+            select '종목 (거래코드)', s.symbol, s.name, s.asset_type, l.effective_from, l.reason
+              from (select distinct on (inst_id) inst_id, stock_code, active, effective_from, reason
+                      from institution_listings where inst_id = %(i)s
+                     order by inst_id, effective_from desc, id desc) l
+              join instruments s on s.symbol = l.stock_code
+             where l.active and not exists (select 1 from instrument_issuers ii
+                                             where ii.inst_id = %(i)s and ii.symbol = s.symbol)
             union all
             select '법인', ci.company_id, c.alias, null, ci.effective_from, ci.reason
               from company_institutions ci join companies c using (company_id)

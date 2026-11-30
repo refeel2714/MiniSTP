@@ -259,6 +259,24 @@ SEED: tuple[CodeGroup, ...] = (
         ("BIZ", "일반기업", "상장사 등 일반 법인과 우리 법인, 평가사·신용평가사. ID 앞 글자 B"),
         ("PUB", "공공기관", "거래소·예탁결제원·금융결제원·한국은행 등. ID 앞 글자 P"),
         ("FOREIGN", "외국 기관", "국내 법인등록번호가 없는 외국 법인. ID 앞 글자 X"))),
+    CodeGroup("INST_CLASS", "기관 상세 분류", "기관 구분 안의 분류. 코드가 기관 ID의 앞 두 글자예요 (R-113). 등록 때 정하고 바꾸지 않아요.",
+              "institutions.inst_class", (
+        ("FS", "증권사", "금융회사: 주문을 내는 증권사"),
+        ("FB", "은행", "금융회사: 은행"),
+        ("FA", "자산운용사", "금융회사: ETF·펀드 운용사"),
+        ("FI", "보험사", "금융회사: 생명·손해보험"),
+        ("FC", "여신금융회사", "금융회사: 카드·캐피탈"),
+        ("FE", "기타 금융회사", "금융회사: 저축은행·신탁·금융지주 등"),
+        ("BL", "상장법인", "일반기업: 유가증권·코스닥 상장 (상장 구분·거래코드 이력)"),
+        ("BU", "비상장법인", "일반기업: 비상장 (우리 법인은 처음에 여기)"),
+        ("BV", "채권평가사", "일반기업: 채권·비상장 가격 평가"),
+        ("BR", "신용평가사", "일반기업: 신용등급 평가"),
+        ("PX", "거래소", "공공기관: 한국거래소"),
+        ("PD", "예탁·결제기관", "공공기관: 예탁결제원·금융결제원"),
+        ("PB", "중앙은행", "공공기관: 한국은행"),
+        ("PG", "정부·공공기관", "공공기관: 정부 부처·공공기관"),
+        ("XF", "외국 금융회사", "외국 기관: 금융회사"),
+        ("XB", "외국 일반기업", "외국 기관: 일반 법인"))),
     CodeGroup("INST_ROLE", "기관 역할", "기관이 우리와 맺는 관계. 한 기관이 여러 역할을 가질 수 있고 적용시작일 이력으로 쌓여요 (R-113).",
               "institution_roles.role", (
         ("OWN", "우리 법인", "장부를 가진 법인 (법인 테이블과 연결)"),
@@ -351,6 +369,7 @@ SEED: tuple[CodeGroup, ...] = (
         ("INST_ROLE", "기관 역할 지정", "기관의 역할을 켜거나 끔"),
         ("INST_ID", "기관 식별자 추가", "법인등록번호·DART 고유번호 등 식별자를 적용시작일과 함께 기록"),
         ("INST_LINK", "기관 연결", "종목의 발행사 또는 법인과 기관을 연결"),
+        ("INST_LISTING", "기관 상장 정보", "상장 구분·거래코드를 적용시작일과 함께 기록 (끔 = 상장 폐지)"),
         ("INST_LOAD", "기관 외부 적재", "받은 파일과 DB의 차이를 저장 (아직 넣지 않음)"),
         ("INST_LOAD_APPLY", "기관 적재 적용", "저장한 차이를 한 트랜잭션으로 넣음"),
         ("INST_LOAD_DISCARD", "기관 적재 버림", "저장한 차이를 넣지 않고 끝냄"))),
@@ -588,7 +607,8 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
               "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
-              "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE"}
+              "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
+              "institution_listings.market": "MARKET", "institution_listings.source": "INST_SOURCE"}
 
 
 def check(conn: psycopg.Connection) -> list[str]:

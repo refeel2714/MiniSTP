@@ -2,7 +2,7 @@ id: STP-4700
 title: 기관 정보
 layout: split
 left: 54
-purpose: 우리와 거래하거나 우리가 가진 것을 만든 모든 상대방(우리 법인, 증권사, 은행, 발행사, 운용사, 평가사, 신용평가사)을 한 목록으로 봐요. 기관 ID는 기관 구분 앞 글자(F 금융회사, B 일반기업, P 공공기관, X 외국 기관)와 순번이에요. 왼쪽에서 기관을 고르면 오른쪽에 그 기관의 식별자, 이름·역할 이력, 연결된 종목·법인·계좌가 나와요. 한 기관이 증권사이면서 발행사일 수 있어서 역할은 적용 시작일이 있는 이력이고, 법인등록번호·DART 고유번호·금융공동망 코드처럼 기관마다 가진 번호가 달라서 식별자도 '종류 + 값' 이력이에요. 역할로 거를 때는 목록에서 찾기에 '발행사'처럼 적어요. DART·금융위에서 받은 식별자를 두 번 누르면 그 값을 넣은 외부 적재(STP-4701)가 열려요. 바깥 파일은 명령(inst fetch, inst stage)으로 받고 차이를 만든 뒤 STP-4701에서 적용해요. 평가사·신용평가사처럼 몇 곳뿐인 기관은 기관 등록 버튼으로 넣어요. 우리 법인은 법인 등록(STP-1400) 때 함께 만들어져요.
+purpose: 우리와 거래하거나 우리가 가진 것을 만든 모든 상대방(우리 법인, 증권사, 은행, 발행사, 운용사, 평가사, 신용평가사)을 한 목록으로 봐요. 기관 ID는 기관 구분 글자(F 금융회사, B 일반기업, P 공공기관, X 외국 기관)와 상세 분류 글자(FS 증권사, FA 자산운용사, BL 상장법인, BV 채권평가사 ...)와 그 분류 안의 순번이에요. 상세 분류는 그 기관이 무엇인지(등록 때 정하고 바꾸지 않음), 현재 역할은 우리에게 무엇인지(켜고 끄는 이력)예요. 상장 기관은 상장 구분과 거래코드(삼성전자 005930)를 이력으로 두고, 그 코드가 종목코드라서 종목정보(STP-4100)와 바로 이어져요. 로고 그림을 이 PC에 넣어 두면(inst logo) 기관명 왼쪽에 보이고, 없으면 글자 배지가 보여요. 왼쪽에서 기관을 고르면 오른쪽에 그 기관의 식별자, 이름·역할 이력, 연결된 종목·법인·계좌가 나와요. 한 기관이 증권사이면서 발행사일 수 있어서 역할은 적용 시작일이 있는 이력이고, 법인등록번호·DART 고유번호·금융공동망 코드처럼 기관마다 가진 번호가 달라서 식별자도 '종류 + 값' 이력이에요. 역할로 거를 때는 목록에서 찾기에 '발행사'처럼 적어요. DART·금융위에서 받은 식별자를 두 번 누르면 그 값을 넣은 외부 적재(STP-4701)가 열려요. 바깥 파일은 명령(inst fetch, inst stage)으로 받고 차이를 만든 뒤 STP-4701에서 적용해요. 평가사·신용평가사처럼 몇 곳뿐인 기관은 기관 등록 버튼으로 넣어요. 우리 법인은 법인 등록(STP-1400) 때 함께 만들어져요.
 grids:
   - id: institutions
     title: 기관
@@ -12,9 +12,12 @@ grids:
     key: inst_id
     columns:
       - {name: inst_id, source: institutions.inst_id, format: code}
-      - {name: name, source: institution_profiles.name}
+      - {name: name, source: institution_profiles.name, display: badge, code: inst_id, shape: inst_class}
       - {name: inst_type, source: institutions.inst_type, format: code}
-      - {name: roles, label: 오늘 역할}
+      - {name: inst_class, source: institutions.inst_class, format: code}
+      - {name: roles, label: 현재 역할 (역할 이력)}
+      - {name: market, source: institution_listings.market, format: code}
+      - {name: stock_code, source: institution_listings.stock_code, format: code}
       - {name: company_id, source: company_institutions.company_id, format: code}
       - {name: last_source, label: 마지막 식별자 출처, format: code, codes: INST_SOURCE}
       - {name: symbols, label: 연결 종목 수, format: number}
@@ -22,9 +25,10 @@ grids:
       - id: add
         label: 기관 등록
         tx: STP4700U01
-        note: ID는 기관 구분의 앞 글자와 그 구분의 다음 순번으로 정해져요. 등록한 뒤 구분은 바꾸지 않아요. 식별자는 등록한 뒤 '식별자 추가'로 넣어요.
+        note: ID는 기관 구분 글자 + 상세 분류 글자 + 그 분류의 다음 순번이에요(예 FS00002). 구분과 상세 분류는 둘 다 넣어야 하고, 상세 분류의 첫 글자가 구분과 맞지 않으면 등록하지 않아요. 등록한 뒤에는 둘 다 바꾸지 않아요. 식별자·상장 정보는 등록한 뒤 각 버튼으로 넣어요.
         fields:
           - {name: inst_type, source: institutions.inst_type, lookup: code, lookup_params: {group_id: INST_TYPE}}
+          - {name: inst_class, source: institutions.inst_class, lookup: code, lookup_params: {group_id: INST_CLASS}}
           - {name: name, source: institution_profiles.name}
           - {name: role, source: institution_roles.role, lookup: code, lookup_params: {group_id: INST_ROLE}}
           - {name: effective_from, source: institution_profiles.effective_from, type: date, default: today}
@@ -63,6 +67,19 @@ grids:
           - {name: value, source: institution_ids.value}
           - {name: effective_from, source: institution_ids.effective_from, type: date, default: today}
           - {name: reason, source: institution_ids.reason}
+      - id: listing
+        label: 상장 정보
+        tx: STP4700U06
+        needs_row: true
+        shows: [inst_id, name, market, stock_code]
+        note: 상장 구분과 거래코드(종목코드 6자리, 예 005930)를 이력에 새 행으로 덧붙여요. 같은 코드는 기관 하나에만 붙어요. 상장 폐지는 끔으로 넣어요(상장 구분·거래코드는 비워도 돼요).
+        fields:
+          - {name: inst_id, source: institutions.inst_id, column: inst_id, readonly: true}
+          - {name: state, label: 상장·폐지, type: select, options: ["on", "off"], default: "on"}
+          - {name: market, source: institution_listings.market, lookup: code, lookup_params: {group_id: MARKET}}
+          - {name: stock_code, source: institution_listings.stock_code}
+          - {name: effective_from, source: institution_listings.effective_from, type: date, default: today}
+          - {name: reason, source: institution_listings.reason}
       - id: issuer
         label: 종목 연결
         tx: STP4700U05
@@ -90,7 +107,7 @@ grids:
       - {name: load_id, source: institution_ids.load_id, format: number}
       - {name: reason, source: institution_ids.reason}
   - id: history
-    title: 이 기관의 이름·역할 이력
+    title: 이 기관의 이름·역할·상장 이력
     tx: STP4700R03
     load: master
     master: institutions
@@ -106,7 +123,9 @@ grids:
     load: master
     master: institutions
     link: {inst_id: inst_id}
+    drill: {by: opens, screens: [STP-4100], params: {keyword: target}}
     columns:
+      - {name: opens, label: 이동 화면, format: code, hidden: true}
       - {name: link, label: 연결}
       - {name: target, label: 대상, format: code}
       - {name: target_name, label: 이름}

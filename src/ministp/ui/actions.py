@@ -110,8 +110,19 @@ def _company_profile(c: ActionContext, p) -> str:
 
 def _inst_add(c: ActionContext, p) -> str:
     day = p.get("effective_from") or c.today
-    new = institutions.add(c.conn, p["inst_type"], p["name"], p["role"], day)
-    return f"기관을 등록했어요: {new} {p['name']} ({institutions.ROLES[p['role'].strip().upper()]}, {day}부터)."
+    new = institutions.add(c.conn, p["inst_type"], p["inst_class"], p["name"], p["role"], day)
+    return (f"기관을 등록했어요: {new} {p['name']} ({institutions.CLASSES[p['inst_class'].strip().upper()]}, "
+            f"{institutions.ROLES[p['role'].strip().upper()]}, {day}부터).")
+
+
+def _inst_listing(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    if (p.get("state") or "on") == "off":
+        institutions.set_listing(c.conn, p["inst_id"], None, None, day, p["reason"])
+        return f"기관 {p['inst_id']}을 상장 폐지로 기록했어요 ({day}부터)."
+    institutions.set_listing(c.conn, p["inst_id"], p.get("market"), p.get("stock_code"), day, p["reason"])
+    return (f"기관 {p['inst_id']} 상장 정보: {institutions.MARKETS[p['market'].strip().upper()]} "
+            f"{p['stock_code'].strip().upper()} ({day}부터).")
 
 
 def _inst_rename(c: ActionContext, p) -> str:
@@ -342,7 +353,8 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                        "fiscal_end_month": "int", "effective_from": "date", "reason": "text"},
            _company_profile, optional=("legal_name", "biz_reg_no", "fiscal_end_month", "effective_from"),
            audit="COMPANY_PROFILE", target=("company_id",)),
-    Action("STP4700U01", "기관 등록", {"inst_type": "text", "name": "text", "role": "text", "effective_from": "date"},
+    Action("STP4700U01", "기관 등록", {"inst_type": "text", "inst_class": "text", "name": "text", "role": "text",
+                                   "effective_from": "date"},
            _inst_add, optional=("effective_from",), audit="INST_ADD", target=("name",), writer=False),
     Action("STP4700U02", "기관 정보 변경", {"inst_id": "text", "name": "text", "effective_from": "date",
                                        "reason": "text"}, _inst_rename, optional=("effective_from",),
@@ -355,6 +367,10 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="INST_ID", target=("inst_id",), writer=False),
     Action("STP4700U05", "종목 연결", {"inst_id": "text", "symbol": "text", "effective_from": "date", "reason": "text"},
            _inst_issuer, optional=("effective_from",), audit="INST_LINK", target=("inst_id",), writer=False),
+    Action("STP4700U06", "상장 정보", {"inst_id": "text", "state": "text", "market": "text", "stock_code": "text",
+                                   "effective_from": "date", "reason": "text"}, _inst_listing,
+           optional=("effective_from", "market", "stock_code"), audit="INST_LISTING", target=("inst_id",),
+           writer=False),
     Action("STP4701U01", "적용", {"load_id": "int"}, _inst_apply, audit="INST_LOAD_APPLY", target=("load_id",),
            writer=False),
     Action("STP4701U02", "버리기", {"load_id": "int", "reason": "text"}, _inst_discard,

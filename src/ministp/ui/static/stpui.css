@@ -194,6 +194,8 @@ button.primary:hover { filter: brightness(1.08); }
 .ib { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; font-size: 11px; font-weight: 700;
   color: var(--ink); border: 1px solid var(--ib); background: color-mix(in srgb, var(--ib) 14%, transparent); }
 .ib.round { border-radius: 50%; }
+.ib.logo { position: relative; overflow: hidden; background: #fff; }
+.ib.logo img { position: absolute; inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); object-fit: contain; background: #fff; }
 .ib.h0 { --ib: #2f6fd6; } .ib.h1 { --ib: #d9662b; } .ib.h2 { --ib: #1a9a6c; } .ib.h3 { --ib: #8a56c9; }
 .ib.h4 { --ib: #c2488b; } .ib.h5 { --ib: #1b93a8; } .ib.h6 { --ib: #a8842a; } .ib.h7 { --ib: #6b7686; }
 .iname { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }

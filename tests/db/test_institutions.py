@@ -58,25 +58,39 @@ def fsc_page(*rows, total=None) -> bytes:
 
 def test_a_new_database_has_our_company_and_the_broker_as_institutions(conn):
     rows = {r.inst_id: r for r in inst.list_all(conn, DAY)}
-    assert rows["B00001"].name == "기본 법인" and rows["B00001"].roles == ("OWN",)
-    assert rows["F00001"].name == "한국투자증권" and rows["F00001"].roles == ("BROKER",)
-    assert inst.ids_on(conn, "F00001", DAY) == {"BROKER_CODE": "KIS"}
-    assert inst.company_institution(conn, "C0001") == "B00001"
+    assert rows["BU00001"].name == "기본 법인" and rows["BU00001"].roles == ("OWN",)
+    assert rows["FS00001"].name == "한국투자증권" and rows["FS00001"].roles == ("BROKER",)
+    assert (rows["FS00001"].inst_type, rows["FS00001"].inst_class) == ("FIN", "FS")
+    assert inst.ids_on(conn, "FS00001", DAY) == {"BROKER_CODE": "KIS"}
+    assert inst.company_institution(conn, "C0001") == "BU00001"
 
 
-# ---------- ids by 기관 구분 (11/30 사용자) ----------
+# ---------- ids by 기관 구분 + 상세 분류 (11/30 사용자) ----------
 
-def test_the_id_is_the_letter_of_its_kind_and_a_number_counted_within_it(conn):
-    assert inst.add(conn, "FIN", "신한은행", "BANK", DAY) == "F00002"
-    assert inst.add(conn, "B", "KIS자산평가", "VALUATION", DAY) == "B00002"
-    assert inst.add(conn, "PUB", "한국예탁결제원", "COUNTERPARTY", DAY) == "P00001"
-    assert inst.add(conn, "X", "Foreign Broker", "BROKER", DAY) == "X00001"
-    assert inst.add(conn, "FIN", "삼성자산운용", "ASSET_MANAGER", DAY) == "F00003"
+def test_the_id_is_the_two_letters_of_its_class_and_a_number_counted_within_them(conn):
+    assert inst.add(conn, "FIN", "FB", "신한은행", "BANK", DAY) == "FB00001"
+    assert inst.add(conn, "FIN", "FS", "다른 증권사", "BROKER", DAY) == "FS00002"     # FS00001 is the seed broker
+    assert inst.add(conn, "B", "BV", "KIS자산평가", "VALUATION", DAY) == "BV00001"
+    assert inst.add(conn, "PUB", "PD", "한국예탁결제원", "COUNTERPARTY", DAY) == "PD00001"
+    assert inst.add(conn, "X", "XF", "Foreign Broker", "BROKER", DAY) == "XF00001"
+    assert inst.add(conn, "FIN", "fa", "삼성자산운용", "ASSET_MANAGER", DAY) == "FA00001"
+    assert inst.add(conn, "FIN", "FB", "국민은행", "BANK", DAY) == "FB00002"
 
 
-def test_the_database_holds_the_letter_to_the_kind(conn):
-    with pytest.raises(psycopg.errors.CheckViolation):
-        conn.execute("insert into institutions (inst_id, inst_type) values ('B00009', 'FIN')")
+def test_a_registration_needs_both_and_they_must_agree(conn):
+    with pytest.raises(OpsError, match="상세 분류 BV 채권평가사는 금융회사에 속하지 않아요"):
+        inst.add(conn, "FIN", "BV", "x", "VALUATION", DAY)
+    with pytest.raises(OpsError, match="없는 상세 분류예요: \\(빈 값\\).*FS 증권사"):
+        inst.add(conn, "FIN", "", "x", "BROKER", DAY)
+    with pytest.raises(OpsError, match="없는 기관 구분"):
+        inst.add(conn, "", "FS", "x", "BROKER", DAY)
+
+
+def test_the_database_holds_the_id_to_the_class_and_the_class_to_the_kind(conn):
+    for row in (("FB00009", "FIN", "FS"), ("BV00009", "FIN", "BV"), ("F00009", "FIN", "FS")):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            with conn.transaction():
+                conn.execute("insert into institutions (inst_id, inst_type, inst_class) values (%s, %s, %s)", row)
 
 
 def test_nothing_is_changed_or_deleted(conn):
@@ -89,19 +103,19 @@ def test_nothing_is_changed_or_deleted(conn):
 def test_a_company_of_ours_is_registered_with_its_institution_and_its_name_follows(conn):
     add_company(conn, "C0002", "계열사 B", legal_name="계열사 비 주식회사", effective_from=DAY)
     new = inst.company_institution(conn, "C0002")
-    assert new == "B00002" and inst.name_on(conn, new, DAY) == "계열사 비 주식회사"
+    assert new == "BU00002" and inst.name_on(conn, new, DAY) == "계열사 비 주식회사"
     assert inst.roles_on(conn, new, DAY) == {"OWN"}
     set_profile(conn, "C0002", DAY + dt.timedelta(days=1), "상호 변경", legal_name="계열사 씨 주식회사")
     assert inst.name_on(conn, new, DAY) == "계열사 비 주식회사"
     assert inst.name_on(conn, new, DAY + dt.timedelta(days=1)) == "계열사 씨 주식회사"
     with pytest.raises(OpsError, match="법인 등록"):
-        inst.add(conn, "BIZ", "x", "OWN", DAY)
+        inst.add(conn, "BIZ", "BU", "x", "OWN", DAY)
 
 
 # ---------- roles, identifiers, issuers ----------
 
 def test_roles_switch_on_and_off_by_date(conn):
-    f = inst.add(conn, "FIN", "한국투자증권 계열 운용사", "ASSET_MANAGER", DAY)
+    f = inst.add(conn, "FIN", "FA", "한국투자증권 계열 운용사", "ASSET_MANAGER", DAY)
     inst.set_role(conn, f, "ISSUER", True, DAY, "채권 발행")
     assert inst.roles_on(conn, f, DAY) == {"ASSET_MANAGER", "ISSUER"}
     inst.set_role(conn, f, "ISSUER", False, DAY + dt.timedelta(days=3), "상환")
@@ -111,8 +125,8 @@ def test_roles_switch_on_and_off_by_date(conn):
 
 
 def test_an_identifier_belongs_to_one_institution_and_has_its_shape(conn):
-    a = inst.add(conn, "FIN", "신한은행", "BANK", DAY, ids={"BANK_CODE": "088"})
-    b = inst.add(conn, "FIN", "다른 은행", "BANK", DAY)
+    a = inst.add(conn, "FIN", "FB", "신한은행", "BANK", DAY, ids={"BANK_CODE": "088"})
+    b = inst.add(conn, "FIN", "FB", "다른 은행", "BANK", DAY)
     with pytest.raises(OpsError, match=f"기관 {a}의 것"):
         inst.add_id(conn, b, "BANK_CODE", "088", DAY, "잘못")
     with pytest.raises(OpsError, match="법인등록번호 모양"):
@@ -123,13 +137,60 @@ def test_an_identifier_belongs_to_one_institution_and_has_its_shape(conn):
 
 
 def test_a_stock_points_at_an_issuer_and_an_etf_at_an_asset_manager(conn):
-    mgr = inst.add(conn, "FIN", "삼성자산운용", "ASSET_MANAGER", DAY)
+    mgr = inst.add(conn, "FIN", "FA", "삼성자산운용", "ASSET_MANAGER", DAY)
     with pytest.raises(OpsError, match="주식이라 발행사"):
         inst.link_issuer(conn, "005930", mgr, DAY, "x")
     inst.link_issuer(conn, "069500", mgr, DAY, "운용사")
     assert inst.issuer_on(conn, "069500", DAY) == mgr
     with pytest.raises(OpsError, match="이미 기관"):
         inst.link_issuer(conn, "069500", mgr, DAY, "x")
+
+
+# ---------- 상장 구분·거래코드 ----------
+
+def test_a_listing_is_a_history_and_a_code_belongs_to_one_institution(conn):
+    a = inst.add(conn, "BIZ", "BL", "삼성전자㈜", "ISSUER", DAY)
+    b = inst.add(conn, "BIZ", "BL", "다른 회사", "ISSUER", DAY)
+    inst.set_listing(conn, a, "kospi", "005930", DAY, "상장")
+    with pytest.raises(OpsError, match=f"기관 {a}의 것"):
+        inst.set_listing(conn, b, "KOSPI", "005930", DAY, "잘못")
+    with pytest.raises(OpsError, match="6자리"):
+        inst.set_listing(conn, b, "KOSDAQ", "12345", DAY, "x")
+    with pytest.raises(OpsError, match="없는 상장 구분"):
+        inst.set_listing(conn, b, "NYSE", "123456", DAY, "x")
+    inst.set_listing(conn, a, None, None, DAY + dt.timedelta(days=5), "상장 폐지")
+    assert inst.listing_on(conn, a, DAY) == ("KOSPI", "005930")
+    assert inst.listing_on(conn, a, DAY + dt.timedelta(days=5)) is None
+    inst.set_listing(conn, b, "KOSPI", "005930", DAY + dt.timedelta(days=6), "코드 재사용")   # a delisted code is free
+    with pytest.raises(psycopg.Error):
+        conn.execute("update institution_listings set stock_code = '000000'")
+
+
+def test_the_list_joins_the_instrument_by_its_code(conn):
+    from ministp import queries
+    a = inst.add(conn, "BIZ", "BL", "삼성전자㈜", "ISSUER", DAY)
+    inst.set_listing(conn, a, "KOSPI", "005930", DAY, "상장")
+    row = next(r for r in queries.institution_list(conn).records() if r["inst_id"] == a)
+    assert (row["inst_class"], row["market"], row["stock_code"], row["symbols"]) == ("BL", "KOSPI", "005930", 1)
+    links = queries.institution_links(conn, a).records()
+    assert [(r["link"], r["target"], r["opens"]) for r in links] == [("종목 (거래코드)", "005930", "STP-4100")]
+
+
+# ---------- 로고 ----------
+
+def test_a_logo_is_a_file_on_the_pc_and_an_instrument_shows_its_issuers(conn, tmp_path):
+    a = inst.add(conn, "BIZ", "BL", "삼성전자㈜", "ISSUER", DAY)
+    inst.set_listing(conn, a, "KOSPI", "005930", DAY, "상장")
+    src = tmp_path / "s.svg"
+    src.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+    root = tmp_path / "logos"
+    assert inst.logo_map(conn, root, DAY) == {"inst": [], "symbol": {}}
+    assert inst.set_logo(conn, root, a, src) == root / f"{a}.svg"
+    assert inst.logo_map(conn, root, DAY) == {"inst": [a], "symbol": {"005930": a}}
+    (tmp_path / "x.gif").write_bytes(b"GIF")
+    with pytest.raises(OpsError, match="로고는"):
+        inst.set_logo(conn, root, a, tmp_path / "x.gif")
+    assert inst.logo_file(root, "../etc") is None
 
 
 # ---------- DART ----------
@@ -152,7 +213,9 @@ def test_dart_creates_the_issuers_of_registered_stocks_and_leaves_etfs_to_a_pers
 
     assert inst.apply(conn, load_id, DAY) == {"new": 2, "change": 0}
     samsung = inst.issuer_on(conn, "005930", DAY)
-    assert samsung.startswith("B") and inst.ids_on(conn, samsung, DAY) == {"DART": "00126380"}
+    assert samsung == "BL00002" and inst.ids_on(conn, samsung, DAY) == {"DART": "00126380"}   # 000660 came first
+    assert inst.listing_on(conn, samsung, DAY) == ("KOSPI", "005930")
+    assert inst.find_by_stock_code(conn, "005930") == samsung
     assert inst.roles_on(conn, samsung, DAY) == {"ISSUER"}
     src = conn.execute("select source, load_id from institution_ids where inst_id = %s", (samsung,)).fetchone()
     assert src == ("DART", load_id)
@@ -166,13 +229,15 @@ def test_dart_creates_the_issuers_of_registered_stocks_and_leaves_etfs_to_a_pers
 
 
 def test_dart_adds_its_number_to_an_issuer_linked_by_hand(conn):
-    b = inst.add(conn, "BIZ", "삼성전자㈜", "ISSUER", DAY)
+    b = inst.add(conn, "BIZ", "BL", "삼성전자㈜", "ISSUER", DAY)
     inst.link_issuer(conn, "005930", b, DAY, "수기")
     load_id, items = inst.stage(conn, kept("DART", [dart_zip(("00126380", "삼성전자", "005930"))]), DAY)
     mine = [i for i in items if i.inst_id == b]
-    assert [(i.kind, i.field, i.after) for i in mine] == [("CHANGE", "DART 고유번호", "00126380")]
+    assert [(i.kind, i.field, i.after) for i in mine] == [("CHANGE", "DART 고유번호", "00126380"),
+                                                          ("CHANGE", "상장 정보", "유가증권시장 005930")]
     inst.apply(conn, load_id, DAY)
     assert inst.ids_on(conn, b, DAY)["DART"] == "00126380"
+    assert inst.listing_on(conn, b, DAY) == ("KOSPI", "005930")
 
 
 def test_a_discarded_load_writes_nothing(conn):
@@ -186,19 +251,19 @@ def test_a_discarded_load_writes_nothing(conn):
 # ---------- FSC ----------
 
 def test_fsc_fills_the_numbers_of_the_financial_companies_we_registered(conn):
-    bank = inst.add(conn, "FIN", "신한은행", "BANK", DAY)
+    bank = inst.add(conn, "FIN", "FB", "신한은행", "BANK", DAY)
     page = fsc_page(("한국투자증권 주식회사", "1101111234567", "1168112345", "00123456", "243"),
                     ("주식회사 신한은행", "1101110012809", "2028100150", "00000001", "088"),
                     ("어떤 저축은행", "1101119999999", None, None, None))
     load_id, items = inst.stage(conn, kept("FSC", [page]), DAY)
     got = {(i.inst_id, i.field, i.after) for i in items}
-    assert ("F00001", "법인등록번호", "1101111234567") in got and ("F00001", "금융공동망 기관코드", "243") in got
+    assert ("FS00001", "법인등록번호", "1101111234567") in got and ("FS00001", "금융공동망 기관코드", "243") in got
     assert (bank, "금융공동망 기관코드", "088") in got
     assert not any(i.kind == "NEW" for i in items)           # FSC never registers anyone by itself
     inst.apply(conn, load_id, DAY)
-    assert inst.ids_on(conn, "F00001", DAY) == {"BROKER_CODE": "KIS", "CRNO": "1101111234567", "BZNO": "1168112345",
+    assert inst.ids_on(conn, "FS00001", DAY) == {"BROKER_CODE": "KIS", "CRNO": "1101111234567", "BZNO": "1168112345",
                                                 "FSS": "00123456", "BANK_CODE": "243"}
-    assert inst.name_on(conn, "F00001", DAY) == "한국투자증권"   # 주식회사 is not a new name
+    assert inst.name_on(conn, "FS00001", DAY) == "한국투자증권"   # 주식회사 is not a new name
 
 
 # ---------- fetch keeps the files as received; the key never shows ----------
@@ -237,9 +302,14 @@ def test_the_commands_end_to_end(conn, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "적재 1번" in out and "신규 1" in out
     assert cli._run(["inst", "apply", "1"], environ=env, now=now) == 0
-    assert cli._run(["inst", "add", "B", "한국기업평가", "--role", "RATING"], environ=env, now=now) == 0
+    assert cli._run(["inst", "add", "B", "BR", "한국기업평가", "--role", "RATING"], environ=env, now=now) == 0
+    assert "BR00001" in capsys.readouterr().out
+    assert cli._run(["inst", "add", "B", "FS", "틀린 분류", "--role", "BROKER"], environ=env, now=now) == 1
+    assert cli._run(["inst", "listing", "BR00001", "KOSPI", "034950", "--reason", "상장"], environ=env, now=now) == 0
+    assert cli._run(["inst", "show", "BR00001"], environ=env, now=now) == 0
+    assert "상장  2026-11-30 유가증권시장 034950" in capsys.readouterr().out
     assert cli._run(["inst", "list", "--role", "RATING"], environ=env, now=now) == 0
     assert "한국기업평가" in capsys.readouterr().out
-    assert cli._run(["inst", "role", "B00003", "NOPE", "on", "x"], environ=env, now=now) == 1
+    assert cli._run(["inst", "role", "BR00001", "NOPE", "on", "x"], environ=env, now=now) == 1
     refused = conn.execute("select action, outcome from audit_log order by id desc limit 1").fetchone()
     assert refused == ("INST_ROLE", "REFUSED")

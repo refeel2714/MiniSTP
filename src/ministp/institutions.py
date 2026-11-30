@@ -7,8 +7,15 @@ column of it: one company can be a broker and a listed issuer at once, so roles 
 DART number, every Korean company a 법인등록번호), so identifiers are rows of (scheme, value) by date too. Names change,
 so the name is a history (`institution_profiles`) and the institution row keeps only its id and its 기관 구분.
 
-The id starts with the letter of the 기관 구분 and then counts within it (11/30 사용자): F 금융회사, B 일반기업,
-P 공공기관, X 외국 기관 — F00001, B00001, ... The 구분 is fixed when the institution is registered, as the id is.
+The id is two letters and a number (11/30 사용자): the letter of the 기관 구분 (F 금융회사, B 일반기업, P 공공기관,
+X 외국 기관), the letter of its 상세 분류 within that 구분 (FS 증권사, FB 은행, BL 상장법인, ...), then a count within
+those two letters — FS00001, BL00001, ... The 상세 분류 code *is* the two letters, so the database checks that the id,
+the 분류 and the 구분 agree. Both are set when the institution is registered and never change, as the id does not.
+상세 분류 says what the institution is; 역할 says what it is to us, and that can change (a listed company becomes our
+broker's parent, a bank stops being our bank), so roles stay a history apart from the id.
+
+A listed institution has its 상장 구분 and 거래코드 (the share code, 005930 for 삼성전자) as a history of their own
+(`institution_listings`): the code is the same as `instruments.symbol`, so the instrument screens find their issuer by it.
 
 A stock points at its issuer and an ETF at its asset manager (`instrument_issuers`); a company of ours points at its
 own institution (`company_institutions`). Nothing in the ledger reads these yet: they are reference data.
@@ -47,42 +54,50 @@ SCHEMES = {"CRNO": ("법인등록번호", re.compile(r"^[0-9]{13}$")),
            "LEI": ("LEI", re.compile(r"^[A-Z0-9]{20}$")),
            "BROKER_CODE": ("증권사 코드", re.compile(r"^[A-Z][A-Z0-9_]{0,19}$"))}
 SOURCES = ("DART", "FSC", "MANUAL", "MIGRATION")
-INST_ID_RE = re.compile(r"^[FBPX][0-9]{5}$")
+# 상세 분류: the two letters of the id. The first letter is the 구분's.
+CLASSES = {"FS": "증권사", "FB": "은행", "FA": "자산운용사", "FI": "보험사", "FC": "여신금융회사", "FE": "기타 금융회사",
+           "BL": "상장법인", "BU": "비상장법인", "BV": "채권평가사", "BR": "신용평가사",
+           "PX": "거래소", "PD": "예탁·결제기관", "PB": "중앙은행", "PG": "정부·공공기관",
+           "XF": "외국 금융회사", "XB": "외국 일반기업"}
+MARKETS = {"KOSPI": "유가증권시장", "KOSDAQ": "코스닥시장"}     # the MARKET codes of instruments
+STOCK_CODE_RE = re.compile(r"^[0-9A-Z]{6}$")
+INST_ID_RE = re.compile(r"^[FBPX][A-Z][0-9]{5}$")
 NAME_MAX = 100
 
 # The rows 0023 adds for what already existed, and a new database gets the same (store.postgres.init_schema):
-# one 금융회사 per broker code on the accounts, one 일반기업 per company of ours. Keep it equal to the migration.
+# one 증권사 (FS) per broker code on the accounts, one 비상장법인 (BU) per company of ours (a listed one is
+# registered again by hand or by DART; the id of what exists is not guessed). Keep it equal to the migration.
 SEED_EXISTING_SQL = """
-insert into institutions (inst_id, inst_type)
-    select 'F' || lpad(row_number() over (order by broker)::text, 5, '0'), 'FIN'
+insert into institutions (inst_id, inst_type, inst_class)
+    select 'FS' || lpad(row_number() over (order by broker)::text, 5, '0'), 'FIN', 'FS'
       from (select distinct broker from trading_accounts) b;
 insert into institution_profiles (inst_id, name, effective_from, reason)
-    select 'F' || lpad(row_number() over (order by b.broker)::text, 5, '0'), coalesce(c.name, b.broker), b.since,
+    select 'FS' || lpad(row_number() over (order by b.broker)::text, 5, '0'), coalesce(c.name, b.broker), b.since,
            '0023 적용: 계좌의 증권사 코드'
       from (select broker, min(opened_on) as since from trading_accounts group by broker) b
       left join common_codes c on c.group_id = 'BROKER' and c.code = b.broker;
 insert into institution_roles (inst_id, role, active, effective_from, reason)
-    select 'F' || lpad(row_number() over (order by broker)::text, 5, '0'), 'BROKER', true, since, '0023 적용: 계좌의 증권사 코드'
+    select 'FS' || lpad(row_number() over (order by broker)::text, 5, '0'), 'BROKER', true, since, '0023 적용: 계좌의 증권사 코드'
       from (select broker, min(opened_on) as since from trading_accounts group by broker) b;
 insert into institution_ids (inst_id, scheme, value, source, effective_from, reason)
-    select 'F' || lpad(row_number() over (order by broker)::text, 5, '0'), 'BROKER_CODE', broker, 'MIGRATION', since,
+    select 'FS' || lpad(row_number() over (order by broker)::text, 5, '0'), 'BROKER_CODE', broker, 'MIGRATION', since,
            '0023 적용: 계좌의 증권사 코드'
       from (select broker, min(opened_on) as since from trading_accounts group by broker) b;
 
-insert into institutions (inst_id, inst_type)
-    select 'B' || lpad(row_number() over (order by company_id)::text, 5, '0'), 'BIZ' from companies;
+insert into institutions (inst_id, inst_type, inst_class)
+    select 'BU' || lpad(row_number() over (order by company_id)::text, 5, '0'), 'BIZ', 'BU' from companies;
 insert into institution_profiles (inst_id, name, effective_from, reason)
-    select 'B' || lpad(row_number() over (order by c.company_id)::text, 5, '0'),
+    select 'BU' || lpad(row_number() over (order by c.company_id)::text, 5, '0'),
            coalesce((select p.legal_name from company_profiles p where p.company_id = c.company_id
                       order by p.effective_from desc, p.id desc limit 1), c.alias),
            c.created_at::date, '0023 적용: 법인'
       from companies c;
 insert into institution_roles (inst_id, role, active, effective_from, reason)
-    select 'B' || lpad(row_number() over (order by company_id)::text, 5, '0'), 'OWN', true, created_at::date,
+    select 'BU' || lpad(row_number() over (order by company_id)::text, 5, '0'), 'OWN', true, created_at::date,
            '0023 적용: 법인'
       from companies;
 insert into company_institutions (company_id, inst_id, effective_from, reason)
-    select company_id, 'B' || lpad(row_number() over (order by company_id)::text, 5, '0'), created_at::date,
+    select company_id, 'BU' || lpad(row_number() over (order by company_id)::text, 5, '0'), created_at::date,
            '0023 적용: 법인'
       from companies;
 """
@@ -143,21 +158,39 @@ def company_institution(conn: psycopg.Connection, company_id: str, day: dt.date 
     return row[0] if row else None
 
 
+def listing_on(conn: psycopg.Connection, inst_id: str, day: dt.date) -> tuple[str, str] | None:
+    """(상장 구분, 거래코드) on `day`, or None when it is not listed then."""
+    row = conn.execute("select market, stock_code, active from institution_listings where inst_id = %s"
+                       " and effective_from <= %s order by effective_from desc, id desc limit 1", (inst_id, day)).fetchone()
+    return (row[0], row[1]) if row and row[2] else None
+
+
+def find_by_stock_code(conn: psycopg.Connection, stock_code: str, day: dt.date | None = None) -> str | None:
+    """The institution listed under `stock_code` (one at most: set_listing keeps it so)."""
+    row = conn.execute(
+        "select inst_id from (select distinct on (inst_id) inst_id, stock_code, active from institution_listings"
+        "  where effective_from <= %s order by inst_id, effective_from desc, id desc) t"
+        " where stock_code = %s and active order by inst_id limit 1", (day or dt.date.max, stock_code)).fetchone()
+    return row[0] if row else None
+
+
 @dataclass(frozen=True)
 class InstitutionRow:
     inst_id: str
     inst_type: str
+    inst_class: str
     name: str | None
     roles: tuple[str, ...]
 
 
 def list_all(conn: psycopg.Connection, day: dt.date, role: str | None = None) -> list[InstitutionRow]:
     out = []
-    for inst_id, inst_type in conn.execute("select inst_id, inst_type from institutions order by inst_id"):
+    for inst_id, inst_type, inst_class in conn.execute(
+            "select inst_id, inst_type, inst_class from institutions order by inst_id"):
         roles = roles_on(conn, inst_id, day)
         if role and role not in roles:
             continue
-        out.append(InstitutionRow(inst_id, inst_type, name_on(conn, inst_id, day),
+        out.append(InstitutionRow(inst_id, inst_type, inst_class, name_on(conn, inst_id, day),
                                   tuple(r for r in ROLES if r in roles)))
     return out
 
@@ -199,6 +232,20 @@ def _check_type(inst_type: str) -> str:
     return inst_type
 
 
+def check_class(inst_type: str, inst_class: str) -> tuple[str, str]:
+    """구분 and 상세 분류 together: both must be given and the 분류 must belong to the 구분 (its first letter)."""
+    inst_type = _check_type(inst_type)
+    inst_class = (inst_class or "").strip().upper()
+    if inst_class not in CLASSES:
+        raise OpsError(f"없는 상세 분류예요: {inst_class or '(빈 값)'}. {TYPE_NAMES[inst_type]}의 상세 분류는 "
+                       + ", ".join(f"{c} {n}" for c, n in CLASSES.items() if c[0] == TYPES[inst_type]) + "예요.")
+    if inst_class[0] != TYPES[inst_type]:
+        raise OpsError(f"상세 분류 {inst_class} {CLASSES[inst_class]}는 {TYPE_NAMES[inst_type]}에 속하지 않아요. "
+                       f"{TYPE_NAMES[inst_type]}의 상세 분류는 "
+                       + ", ".join(f"{c} {n}" for c, n in CLASSES.items() if c[0] == TYPES[inst_type]) + "예요.")
+    return inst_type, inst_class
+
+
 def _check_role(role: str) -> str:
     role = role.strip().upper()
     if role not in ROLES:
@@ -206,14 +253,14 @@ def _check_role(role: str) -> str:
     return role
 
 
-def next_id(conn: psycopg.Connection, inst_type: str) -> str:
-    """The next id of the 구분: its letter and one more than the last number used with it. Callers hold the lock."""
-    letter = TYPES[inst_type]
-    last = conn.execute("select max(inst_id) from institutions where left(inst_id, 1) = %s", (letter,)).fetchone()[0]
-    n = int(last[1:]) + 1 if last else 1
+def next_id(conn: psycopg.Connection, inst_class: str) -> str:
+    """The next id of the 상세 분류: its two letters and one more than the last number used with them.
+    Callers hold the lock."""
+    last = conn.execute("select max(inst_id) from institutions where left(inst_id, 2) = %s", (inst_class,)).fetchone()[0]
+    n = int(last[2:]) + 1 if last else 1
     if n > 99999:
-        raise OpsError(f"{TYPE_NAMES[inst_type]} 기관 ID({letter}00001~{letter}99999)를 다 썼어요.")
-    return f"{letter}{n:05d}"
+        raise OpsError(f"{CLASSES[inst_class]} 기관 ID({inst_class}00001~{inst_class}99999)를 다 썼어요.")
+    return f"{inst_class}{n:05d}"
 
 
 def _lock(conn: psycopg.Connection) -> None:
@@ -241,15 +288,26 @@ def _insert_id(conn, inst_id, scheme, value, day, reason, source, load_id):
                  " values (%s, %s, %s, %s, %s, %s, %s)", (inst_id, scheme, value, source, load_id, day, reason))
 
 
+def _insert_listing(conn, inst_id, market, stock_code, active, day, reason, source, load_id):
+    if active:
+        owner = find_by_stock_code(conn, stock_code)
+        if owner and owner != inst_id:
+            raise OpsError(f"거래코드 {stock_code}는 기관 {owner}의 것이에요. 한 코드는 기관 하나에만 붙어요.")
+    conn.execute("insert into institution_listings (inst_id, market, stock_code, active, source, load_id,"
+                 " effective_from, reason) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+                 (inst_id, market, stock_code, active, source, load_id, day, reason))
+
+
 def _insert_issuer(conn, symbol, inst_id, day, reason):
     conn.execute("insert into instrument_issuers (symbol, inst_id, effective_from, reason) values (%s, %s, %s, %s)",
                  (symbol, inst_id, day, reason))
 
 
-def _register(conn, inst_type, name, roles, day, reason, ids, source, load_id) -> str:
+def _register(conn, inst_type, inst_class, name, roles, day, reason, ids, source, load_id) -> str:
     _lock(conn)
-    inst_id = next_id(conn, inst_type)
-    conn.execute("insert into institutions (inst_id, inst_type) values (%s, %s)", (inst_id, inst_type))
+    inst_id = next_id(conn, inst_class)
+    conn.execute("insert into institutions (inst_id, inst_type, inst_class) values (%s, %s, %s)",
+                 (inst_id, inst_type, inst_class))
     _insert_name(conn, inst_id, name, day, reason)
     for role in roles:
         _insert_role(conn, inst_id, role, True, day, reason)
@@ -260,26 +318,28 @@ def _register(conn, inst_type, name, roles, day, reason, ids, source, load_id) -
 
 # ---------- the commands (`inst ...`, STP-4700) ----------
 
-def add(conn: psycopg.Connection, inst_type: str, name: str, role: str, effective_from: dt.date,
+def add(conn: psycopg.Connection, inst_type: str, inst_class: str, name: str, role: str, effective_from: dt.date,
         reason: str = "기관 등록", *, ids: dict[str, str] | None = None) -> str:
-    """Register an institution with its 구분, name and first role (and any identifiers). Returns its new id."""
-    inst_type, name, role = _check_type(inst_type), _clean_name(name), _check_role(role)
+    """Register an institution with its 구분 and 상세 분류 (both, and they must agree: the id is made of them), name and
+    first role (and any identifiers). Returns its new id."""
+    (inst_type, inst_class), name, role = check_class(inst_type, inst_class), _clean_name(name), _check_role(role)
     if role == "OWN":
         raise OpsError("우리 법인은 법인 등록(company add)이 기관을 함께 만들어요.")
     ids = {s.strip().upper(): clean_id(s, v) for s, v in (ids or {}).items()}
     with conn.transaction():
-        inst_id = _register(conn, inst_type, name, [role], effective_from, _reason(reason, "기관 등록"), ids,
-                            "MANUAL", None)
+        inst_id = _register(conn, inst_type, inst_class, name, [role], effective_from, _reason(reason, "기관 등록"),
+                            ids, "MANUAL", None)
         audit.record(conn, "INST_ADD", target=inst_id,
-                     detail={"inst_type": inst_type, "name": name, "role": role, "ids": ids,
+                     detail={"inst_type": inst_type, "inst_class": inst_class, "name": name, "role": role, "ids": ids,
                              "effective_from": effective_from})
     return inst_id
 
 
 def add_for_company(conn: psycopg.Connection, company_id: str, name: str, effective_from: dt.date) -> str:
-    """The institution of a company of ours (일반기업, role 우리 법인), linked to it. Called inside company add."""
+    """The institution of a company of ours (일반기업 비상장법인, role 우리 법인), linked to it. Called inside company add.
+    A listed company of ours gets its 상장 구분·거래코드 afterwards (`set_listing`); its id stays BU."""
     name = _clean_name(name)
-    inst_id = _register(conn, "BIZ", name, ["OWN"], effective_from, "법인 등록", {}, "MANUAL", None)
+    inst_id = _register(conn, "BIZ", "BU", name, ["OWN"], effective_from, "법인 등록", {}, "MANUAL", None)
     conn.execute("insert into company_institutions (company_id, inst_id, effective_from, reason)"
                  " values (%s, %s, %s, '법인 등록')", (company_id, inst_id, effective_from))
     return inst_id      # no audit row of its own: the COMPANY_ADD row of the same request covers it
@@ -335,6 +395,36 @@ def add_id(conn: psycopg.Connection, inst_id: str, scheme: str, value: str, effe
         audit.record(conn, "INST_ID", target=inst_id,
                      detail={"scheme": scheme, "value": value, "from": last[0] if last else None,
                              "source": source, "effective_from": effective_from, "reason": reason})
+
+
+def set_listing(conn: psycopg.Connection, inst_id: str, market: str | None, stock_code: str | None,
+                effective_from: dt.date, reason: str, *, source: str = "MANUAL", load_id: int | None = None) -> None:
+    """상장 구분과 거래코드 from `effective_from`, or delisted (market and code None). The code is the share's
+    `instruments.symbol` (005930), so a registered instrument with that code is this institution's."""
+    inst_id, reason = _known(conn, inst_id), _reason(reason, "상장 정보를 바꾸는")
+    last = conn.execute("select market, stock_code, active, effective_from from institution_listings"
+                        " where inst_id = %s order by effective_from desc, id desc limit 1", (inst_id,)).fetchone()
+    if market is None and stock_code is None:
+        if not (last and last[2]):
+            raise OpsError(f"기관 {inst_id}는 상장돼 있지 않아요.")
+        market, stock_code, active = last[0], last[1], False
+    else:
+        market = (market or "").strip().upper()
+        if market not in MARKETS:
+            raise OpsError(f"없는 상장 구분이에요: {market or '(빈 값)'}. {', '.join(f'{k} {v}' for k, v in MARKETS.items())}")
+        stock_code = (stock_code or "").strip().upper()
+        if not STOCK_CODE_RE.match(stock_code):
+            raise OpsError(f"거래코드는 영문·숫자 6자리예요 (예 005930): {stock_code or '(빈 값)'}")
+        active = True
+        if last and last[2] and (last[0], last[1]) == (market, stock_code):
+            raise OpsError(f"기관 {inst_id}는 이미 {MARKETS[market]} {stock_code}예요.")
+    if last and effective_from < last[3]:
+        raise OpsError(f"적용 시작일이 지금 상장 정보의 시작일({last[3]})보다 빨라요.")
+    with conn.transaction():
+        _insert_listing(conn, inst_id, market, stock_code, active, effective_from, reason, source, load_id)
+        audit.record(conn, "INST_LISTING", target=inst_id,
+                     detail={"market": market, "stock_code": stock_code, "active": active, "source": source,
+                             "effective_from": effective_from, "reason": reason})
 
 
 def link_issuer(conn: psycopg.Connection, symbol: str, inst_id: str, effective_from: dt.date, reason: str) -> None:
@@ -619,7 +709,8 @@ def diff_dart(conn: psycopg.Connection, corps: list[DartCorp], day: dt.date) -> 
     by_stock = {c.stock_code: c for c in corps if c.stock_code}
     items: list[Item] = []
     planned: dict[str, str] = {}        # corp_code -> the symbol of the NEW item that will create it
-    for symbol, sname, asset in conn.execute("select symbol, name, asset_type from instruments order by symbol").fetchall():
+    for symbol, sname, asset, market in conn.execute(
+            "select symbol, name, asset_type, market from instruments order by symbol").fetchall():
         linked = issuer_on(conn, symbol, dt.date.max)
         if asset == "ETF":
             if linked is None:
@@ -643,10 +734,11 @@ def diff_dart(conn: psycopg.Connection, corps: list[DartCorp], day: dt.date) -> 
                                   {"op": "link_new", "dart": corp.corp_code, "symbol": symbol}))
             else:
                 planned[corp.corp_code] = symbol
-                items.append(Item("NEW", None, corp.name, "기관 + 발행사 역할 + DART 고유번호 + 종목 연결", None,
-                                  corp.corp_code, f"등록 종목 {symbol}의 발행사",
-                                  {"op": "new", "inst_type": "BIZ", "name": corp.name, "role": "ISSUER",
-                                   "ids": {"DART": corp.corp_code}, "symbol": symbol}))
+                items.append(Item("NEW", None, corp.name, "기관(BL 상장법인) + 발행사 역할 + DART 고유번호 + 상장 정보"
+                                  " + 종목 연결", None, corp.corp_code, f"등록 종목 {symbol}의 발행사, {MARKETS[market]} {symbol}",
+                                  {"op": "new", "inst_type": "BIZ", "inst_class": "BL", "name": corp.name,
+                                   "role": "ISSUER", "ids": {"DART": corp.corp_code}, "symbol": symbol,
+                                   "listing": {"market": market, "stock_code": symbol}}))
             continue
         ids, name = ids_on(conn, linked, dt.date.max), name_on(conn, linked, dt.date.max)
         have = ids.get("DART")
@@ -668,6 +760,17 @@ def diff_dart(conn: psycopg.Connection, corps: list[DartCorp], day: dt.date) -> 
         if "ISSUER" not in roles_on(conn, linked, dt.date.max):
             items.append(Item("CHANGE", linked, name or linked, "역할", None, ROLES["ISSUER"], "발행사 역할 켬",
                               {"op": "role", "role": "ISSUER"}))
+        listed = listing_on(conn, linked, dt.date.max)
+        if listed != (market, symbol):
+            owner = find_by_stock_code(conn, symbol)
+            if owner and owner != linked:
+                items.append(Item("UNMATCHED", linked, name or linked, "상장 정보", None, f"{MARKETS[market]} {symbol}",
+                                  f"이 거래코드는 기관 {owner}의 것이에요. 종목 연결을 확인해 주세요", {}))
+            else:
+                items.append(Item("CHANGE", linked, name or linked, "상장 정보",
+                                  f"{MARKETS.get(listed[0], listed[0])} {listed[1]}" if listed else None,
+                                  f"{MARKETS[market]} {symbol}", "상장 구분·거래코드 이력 추가",
+                                  {"op": "listing", "market": market, "stock_code": symbol}))
     return items
 
 
@@ -768,8 +871,11 @@ def apply(conn: psycopg.Connection, load_id: int, today: dt.date) -> dict[str, i
             try:
                 op = p["op"]
                 if op == "new":
-                    new_id = _register(conn, p["inst_type"], p["name"], [p["role"]], today, reason,
+                    new_id = _register(conn, p["inst_type"], p["inst_class"], p["name"], [p["role"]], today, reason,
                                        p.get("ids", {}), source, load_id)
+                    if p.get("listing"):
+                        _insert_listing(conn, new_id, p["listing"]["market"], p["listing"]["stock_code"], True,
+                                        today, reason, source, load_id)
                     if p.get("ids", {}).get("DART"):
                         created[p["ids"]["DART"]] = new_id
                     if p.get("symbol"):
@@ -788,6 +894,8 @@ def apply(conn: psycopg.Connection, load_id: int, today: dt.date) -> dict[str, i
                     _insert_name(conn, inst_id, _clean_name(p["name"]), today, reason)
                 elif op == "role":
                     _insert_role(conn, inst_id, p["role"], True, today, reason)
+                elif op == "listing":
+                    _insert_listing(conn, inst_id, p["market"], p["stock_code"], True, today, reason, source, load_id)
                 else:
                     raise LoadError(f"모르는 적용 내용: {op}")
                 done["change"] += 1
@@ -807,3 +915,74 @@ def discard(conn: psycopg.Connection, load_id: int, reason: str) -> None:
         conn.execute("insert into institution_load_ends (load_id, outcome, reason, ended_by)"
                      " values (%s, 'DISCARDED', %s, %s)", (load_id, reason, audit.origin()[1]))
         audit.record(conn, "INST_LOAD_DISCARD", target=str(load_id), detail={"source": source, "reason": reason})
+
+
+# ======================================================================================================
+# 로고 (11/30 사용자: 기관과 종목 이름 왼쪽에 법인 로고)
+#
+# A logo is a picture file the person puts on the PC, never a database column and never in the repository (its
+# owner's trademark; the public repository and its screenshots keep the letter badges). `inst logo` copies a file
+# into the logo folder as <기관 ID>.<ext>; the screens show it left of the institution's name, and left of an
+# instrument's name through the instrument's issuer (or the institution listed under that code). Without a file the
+# screens keep the coloured letter badge, so nothing depends on a logo being there.
+# ======================================================================================================
+
+LOGO_TYPES = {".png": "image/png", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+              ".webp": "image/webp"}
+LOGO_MAX_BYTES = 512_000
+
+
+def logo_dir(environ) -> Path:
+    return Path(environ.get("MINISTP_LOGO_DIR") or Path("data") / "logos")
+
+
+def logo_file(root: Path, inst_id: str) -> Path | None:
+    """The logo file of an institution in the folder, or None. Only well-formed ids are looked up."""
+    inst_id = (inst_id or "").strip().upper()
+    if not INST_ID_RE.match(inst_id):
+        return None
+    for ext in LOGO_TYPES:
+        f = root / f"{inst_id}{ext}"
+        if f.is_file():
+            return f
+    return None
+
+
+def set_logo(conn: psycopg.Connection, root: Path, inst_id: str, source: Path) -> Path:
+    """Copy `source` into the logo folder as the institution's logo, replacing any earlier one."""
+    inst_id = _known(conn, inst_id)
+    source = Path(source)
+    ext = source.suffix.lower()
+    if ext not in LOGO_TYPES:
+        raise OpsError(f"로고는 {', '.join(LOGO_TYPES)} 파일이에요: {source.name}")
+    if not source.is_file():
+        raise OpsError(f"파일이 없어요: {source}")
+    data = source.read_bytes()
+    if not data or len(data) > LOGO_MAX_BYTES:
+        raise OpsError(f"로고 파일은 {LOGO_MAX_BYTES // 1000}KB 이하예요: {source.name} ({len(data):,}바이트)")
+    root.mkdir(parents=True, exist_ok=True)
+    for old in LOGO_TYPES:
+        (root / f"{inst_id}{old}").unlink(missing_ok=True)
+    target = root / f"{inst_id}{ext}"
+    target.write_bytes(data)
+    return target
+
+
+def logo_map(conn: psycopg.Connection, root: Path | None, day: dt.date) -> dict:
+    """For the screens: the institutions that have a logo file, and the instrument codes that show one
+    (through the instrument's issuer on `day`, else the institution listed under that code)."""
+    if root is None or not root.is_dir():
+        return {"inst": [], "symbol": {}}
+    have = sorted(i for (i,) in conn.execute("select inst_id from institutions") if logo_file(root, i))
+    if not have:
+        return {"inst": [], "symbol": {}}
+    symbol = dict(conn.execute("""
+        select s.symbol, coalesce(
+                 (select ii.inst_id from instrument_issuers ii where ii.symbol = s.symbol and ii.effective_from <= %(d)s
+                   order by ii.effective_from desc, ii.id desc limit 1),
+                 (select l.inst_id from (select distinct on (inst_id) inst_id, stock_code, active
+                                           from institution_listings where effective_from <= %(d)s
+                                          order by inst_id, effective_from desc, id desc) l
+                   where l.stock_code = s.symbol and l.active limit 1)) as inst_id
+          from instruments s""", {"d": day}).fetchall())
+    return {"inst": have, "symbol": {k: v for k, v in symbol.items() if v in set(have)}}

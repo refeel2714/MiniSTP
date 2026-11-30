@@ -262,12 +262,12 @@ def _sample_institutions(conn, first: dt.date, last: dt.date) -> None:
     from . import institutions as inst
     with audit.acting_as("SYSTEM", "choi.cfo"):
         if inst.find_by_id(conn, "BROKER_CODE", "KIS") is None:
-            inst.add(conn, "FIN", "한국투자증권㈜", "BROKER", first, "샘플: 모의 계좌 증권사", ids={"BROKER_CODE": "KIS"})
+            inst.add(conn, "FIN", "FS", "한국투자증권㈜", "BROKER", first, "샘플: 모의 계좌 증권사", ids={"BROKER_CODE": "KIS"})
         for symbol, name in (("069500", "삼성자산운용㈜"), ("360750", "미래에셋자산운용㈜")):
-            am = inst.add(conn, "FIN", name, "ASSET_MANAGER", first, "샘플: ETF 운용사")
+            am = inst.add(conn, "FIN", "FA", name, "ASSET_MANAGER", first, "샘플: ETF 운용사")
             inst.link_issuer(conn, symbol, am, first, "샘플: ETF는 DART에 없어 손으로 연결")
-        inst.add(conn, "BIZ", "KIS자산평가㈜", "VALUATION", first, "샘플: 채권·비상장 평가")
-        inst.add(conn, "BIZ", "한국기업평가㈜", "RATING", first, "샘플: 신용평가")
+        inst.add(conn, "BIZ", "BV", "KIS자산평가㈜", "VALUATION", first, "샘플: 채권·비상장 평가")
+        inst.add(conn, "BIZ", "BR", "한국기업평가㈜", "RATING", first, "샘플: 신용평가")
 
         xml = ("<result><list><corp_code>00126380</corp_code><corp_name>삼성전자</corp_name>"
                "<stock_code>005930</stock_code><modify_date>20260101</modify_date></list></result>")

@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.23 · 스키마 해시: `8f5137deafa8`
+ERD 버전: v2.23 · 스키마 해시: `176958930611`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -180,6 +180,7 @@ erDiagram
     institutions {
         text inst_id PK "기관 ID"
         text inst_type "기관 구분"
+        text inst_class "기관 상세 분류 (ID 앞 두 글자)"
         timestamptz created_at "등록 시각"
     }
     institution_profiles {
@@ -234,6 +235,18 @@ erDiagram
         text value "식별자 값"
         text source "출처"
         bigint load_id FK "적재 번호 (외부 적재로 들어온 값)"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    institution_listings {
+        bigint id PK "행 번호"
+        text inst_id FK "기관 ID"
+        text market "상장 구분"
+        text stock_code "거래코드 (종목코드)"
+        boolean active "상장 여부 (끔 = 상장 폐지)"
+        text source "출처"
+        bigint load_id FK "외부 적재 번호"
         date effective_from "적용 시작일"
         text reason "사유"
         timestamptz created_at "기록 시각"
@@ -593,6 +606,8 @@ erDiagram
     institution_loads ||--o{ institution_load_ends : "load_id"
     institutions ||--o{ institution_ids : "inst_id"
     institution_loads ||--o{ institution_ids : "load_id"
+    institutions ||--o{ institution_listings : "inst_id"
+    institution_loads ||--o{ institution_listings : "load_id"
     instruments ||--o{ instrument_issuers : "symbol"
     institutions ||--o{ instrument_issuers : "inst_id"
     companies ||--o{ company_institutions : "company_id"
@@ -861,12 +876,13 @@ erDiagram
 | `symbol` | 종목코드 | text | Y | PK |
 | `prev_volume` | 전일 거래량 (주) | bigint | Y |  |
 
-### institutions — 기관 (ID는 기관 구분 앞 글자 + 순번 5자리, 수정·삭제 불가) (테이블)
+### institutions — 기관 (ID는 기관 구분 앞 글자 + 상세 분류 글자 + 순번 5자리, 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `inst_id` | 기관 ID | text | Y | PK |
 | `inst_type` | 기관 구분 | text | Y |  |
+| `inst_class` | 기관 상세 분류 (ID 앞 두 글자) | text | Y |  |
 | `created_at` | 등록 시각 | timestamp with time zone | Y |  |
 
 ### institution_profiles — 기관 정보 이력 (변경은 새 행으로 추가) (테이블)
@@ -939,6 +955,21 @@ erDiagram
 | `value` | 식별자 값 | text | Y |  |
 | `source` | 출처 | text | Y |  |
 | `load_id` | 적재 번호 (외부 적재로 들어온 값) | bigint |  | FK → institution_loads.load_id |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### institution_listings — 기관 상장 정보 이력 (상장 구분·거래코드, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `inst_id` | 기관 ID | text | Y | FK → institutions.inst_id |
+| `market` | 상장 구분 | text | Y |  |
+| `stock_code` | 거래코드 (종목코드) | text | Y |  |
+| `active` | 상장 여부 (끔 = 상장 폐지) | boolean | Y |  |
+| `source` | 출처 | text | Y |  |
+| `load_id` | 외부 적재 번호 | bigint |  | FK → institution_loads.load_id |
 | `effective_from` | 적용 시작일 | date | Y |  |
 | `reason` | 사유 | text |  |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
@@ -1712,4 +1743,4 @@ erDiagram
 | v2.20 | 2026-11-30 | 기초 잔고(R-110, 법인 도입 마이그레이션 PR 3, 초안). 법인 장부가로 올린 계좌의 원장 첫날 기록 `account_openings`(계좌마다 한 행: 기준일, 예수금, 종목 수, 첫·마지막 이벤트 번호, 올린 사람, 수정·삭제 금지) 신설. 원장에는 기존 이벤트(입금, 기초 보유)로 들어가고 기초 보유 이벤트 payload에 증권사 매입금액(`broker_cost`, 다를 때만)이 붙는다. ERP 내보내기는 이 범위의 전표를 뺀다. 업로드 종류 CHECK에 OPENING, 공통코드 하나. 기존 행은 그대로. 마이그레이션 `0020_openings`. |
 | v2.21 | 2026-11-30 | 계좌별 수수료율(R-111, 법인 도입 마이그레이션 PR 4, 초안). 계좌 수수료율 이력 `account_fee_rates`(계좌, 적용시작일, 수수료율(소수, 1% 미만), 절사 단위(1·10·100원), 사유, 올린 사람, 수정·삭제 금지) 신설. 원장은 체결일에 적용 중인 행으로 위탁수수료를 계산하고, 행이 없는 계좌나 첫 행 전에는 시스템 기본값. 같은 계좌·같은 날은 나중 행이 이기고, 이미 체결이 있는 날에는 더하지 못함(프로그램 검사). 세율은 그대로 시스템 공통. 업로드 종류 CHECK에 FEE_RATE, 공통코드 둘(업로드 종류, 감사 행위). 기존 행은 그대로. 마이그레이션 `0021_fee_rates`. |
 | v2.22 | 2026-11-30 | 공통코드명 일괄 변경(R-112, 법인 도입 마이그레이션 PR 5, 초안). 테이블은 그대로다. 업로드 종류 CHECK에 COMMON_CODE, 공통코드 하나(업로드 종류). 코드명 변경은 기존 `common_codes` 행을 고치고 이전 이름은 감사 로그(CODE_RENAME)에 남는다. 기존 행은 그대로. 마이그레이션 `0022_common_code_upload`. |
-| v2.23 | 2026-11-30 | 기관 마스터(스펙 R-113·R-114, 11/30 사용자: 범위는 금융기관뿐 아니라 평가사·일반기업까지, 기관 ID는 기관 구분 앞 글자 + 순번, 초안). `institutions`(기관 ID F/B/P/X + 순번 5자리, 기관 구분: 앞 글자와 구분은 DB 제약), `institution_profiles`(기관명 이력), `institution_roles`(역할마다 켬·끔 이력: 우리 법인·발행사·운용사·증권사·은행·평가사·신용평가사·거래상대방), `institution_ids`(식별자 종류·값·출처·적재 번호 이력: 법인등록번호, 사업자등록번호, DART 고유번호, 금감원 고유번호, 금융공동망 기관코드, LEI, 증권사 코드), `instrument_issuers`(종목의 발행사, ETF는 운용사), `company_institutions`(우리 법인과 그 기관), 외부 적재 `institution_loads`·`institution_load_items`·`institution_load_ends`와 뷰 `institution_loads_v`. 모두 수정·삭제·비우기 금지. 공통코드 그룹 여덟(기관 구분, 기관 역할, 기관 식별자 종류, 기관 정보 출처, 기관 적재 차이, 기관 적재 상태, 기관 적재 출처, 기관 적재 결과)과 감사 행위 여덟. 기존 테이블은 그대로이고, 0023이 계좌의 증권사 코드마다 금융회사(F00001부터), 법인마다 일반기업(B00001부터) 기관을 만든다(마이그레이션 `0023_institutions`). |
+| v2.23 | 2026-11-30 | 기관 마스터(스펙 R-113·R-114, 11/30 사용자: 범위는 금융기관뿐 아니라 평가사·일반기업까지, 기관 ID는 기관 구분 글자 + 상세 분류 글자 + 순번, 상장 기관은 상장 구분·거래코드, 초안). `institutions`(기관 ID 두 글자 + 순번 5자리, 기관 구분, 상세 분류: ID 앞 두 글자 = 상세 분류, 상세 분류 첫 글자 = 구분은 DB 제약), `institution_listings`(상장 구분·거래코드 이력, 거래코드 = 종목코드), `institution_profiles`(기관명 이력), `institution_roles`(역할마다 켬·끔 이력: 우리 법인·발행사·운용사·증권사·은행·평가사·신용평가사·거래상대방), `institution_ids`(식별자 종류·값·출처·적재 번호 이력: 법인등록번호, 사업자등록번호, DART 고유번호, 금감원 고유번호, 금융공동망 기관코드, LEI, 증권사 코드), `instrument_issuers`(종목의 발행사, ETF는 운용사), `company_institutions`(우리 법인과 그 기관), 외부 적재 `institution_loads`·`institution_load_items`·`institution_load_ends`와 뷰 `institution_loads_v`. 모두 수정·삭제·비우기 금지. 공통코드 그룹 아홉(기관 구분, 기관 상세 분류, 기관 역할, 기관 식별자 종류, 기관 정보 출처, 기관 적재 차이, 기관 적재 상태, 기관 적재 출처, 기관 적재 결과)과 감사 행위 아홉. 기존 테이블은 그대로이고, 0023이 계좌의 증권사 코드마다 증권사(FS00001부터), 법인마다 비상장법인(BU00001부터) 기관을 만든다(마이그레이션 `0023_institutions`). |

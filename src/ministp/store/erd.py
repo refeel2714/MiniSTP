@@ -196,9 +196,10 @@ GROUPS = [
     ("계좌 수수료율", "계좌마다 적용시작일이 있는 위탁수수료율·절사 단위. 원장은 체결일에 적용 중인 행으로 수수료를 계산하고, "
      "행이 없는 계좌는 시스템 기본값을 써요. 세율은 법정이라 시스템 공통이에요.", ["account_fee_rates"]),
     ("기관", "우리 법인·증권사·은행·발행사·운용사·평가사·신용평가사를 한 표에 둬요. ID는 기관 구분 앞 글자(F 금융회사, "
-     "B 일반기업, P 공공기관, X 외국) + 순번이에요. 이름·역할·식별자(법인등록번호·DART 고유번호 등)는 적용시작일 이력이고, "
+     "B 일반기업, P 공공기관, X 외국) + 상세 분류 글자(FS 증권사, BL 상장법인 ...) + 순번이에요. 상장 기관은 상장 구분·거래코드 이력이 있고 그 코드로 종목과 이어져요. 이름·역할·식별자(법인등록번호·DART 고유번호 등)는 적용시작일 이력이고, "
      "종목은 발행사(ETF는 운용사), 법인은 자기 기관을 가리켜요. DART·금융위에서 받은 값은 차이를 먼저 저장하고 적용해야 들어와요.",
-     ["institutions", "institution_profiles", "institution_roles", "institution_ids", "instrument_issuers",
+     ["institutions", "institution_profiles", "institution_roles", "institution_ids", "institution_listings",
+       "instrument_issuers",
       "company_institutions", "institution_loads", "institution_load_items", "institution_load_ends"]),
 ]
 
@@ -226,7 +227,7 @@ LAYOUT = [
     ("법인 계정 매핑", [["company_accounts"], ["company_account_maps"], ["company_template_maps"], ["company_erp_settings"]]),
     ("기초 잔고 · 계좌 수수료율", [["account_openings"], ["account_fee_rates"], [], []]),
     ("기관", [["instrument_issuers", "company_institutions"], ["institutions"],
-             ["institution_profiles", "institution_roles", "institution_ids"],
+             ["institution_profiles", "institution_roles", "institution_ids", "institution_listings"],
              ["institution_loads", "institution_load_items", "institution_load_ends"]]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28

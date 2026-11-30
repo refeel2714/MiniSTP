@@ -3,19 +3,21 @@
 -- changes-data: code_groups, common_codes
 --
 -- ERD v2.22 -> v2.23 (스펙 R-113·R-114, 11/30 사용자: 기관 범위는 금융기관뿐 아니라 평가사·일반기업까지, 기관 ID는
--- 기관 구분 앞 글자 + 순번). 증권사·은행·발행사·운용사·평가사·신용평가사·거래상대방과 우리 법인을 기관 하나의 표에 두고,
+-- 기관 구분 글자 + 상세 분류 글자 + 순번, 상장 기관은 상장 구분·거래코드 이력). 증권사·은행·발행사·운용사·평가사·신용평가사·거래상대방과 우리 법인을 기관 하나의 표에 두고,
 -- 역할과 식별자(법인등록번호·DART 고유번호·금융공동망 코드 등)는 적용시작일 이력으로 쌓는다. 종목은 발행사(ETF는 운용사),
 -- 법인은 자기 기관을 가리킨다. 바깥(DART 고유번호 파일, 금융위원회 금융회사기본정보)에서 받은 값은 차이를 먼저 저장하고
 -- 사람이 적용해야 들어온다. 모든 새 테이블은 수정·삭제 금지다.
 -- 기존 테이블과 기존 행은 바뀌지 않는다. 계좌의 증권사 칸(trading_accounts.broker)은 그대로 두고, 그 코드를 증권사 기관의
--- 식별자(BROKER_CODE)로 옮긴다. code_groups는 기관 그룹 여덟, common_codes는 그 코드와 감사 행위 여덟이 는다.
+-- 식별자(BROKER_CODE)로 옮긴다. code_groups는 기관 그룹 아홉, common_codes는 그 코드와 감사 행위 아홉이 는다.
 
 create table institutions (
-    inst_id    text primary key check (inst_id ~ '^[FBPX][0-9]{5}$'),
+    inst_id    text primary key check (inst_id ~ '^[FBPX][A-Z][0-9]{5}$'),
     inst_type  text not null check (inst_type in ('FIN', 'BIZ', 'PUB', 'FOREIGN')),
+    inst_class text not null check (inst_class in ('FS', 'FB', 'FA', 'FI', 'FC', 'FE', 'BL', 'BU', 'BV', 'BR', 'PX', 'PD', 'PB', 'PG', 'XF', 'XB')),
     created_at timestamptz not null default now(),
-    constraint institutions_prefix_check check (left(inst_id, 1) = case inst_type when 'FIN' then 'F'
-        when 'BIZ' then 'B' when 'PUB' then 'P' else 'X' end)
+    constraint institutions_class_check check (left(inst_class, 1) = case inst_type when 'FIN' then 'F'
+        when 'BIZ' then 'B' when 'PUB' then 'P' else 'X' end),
+    constraint institutions_prefix_check check (left(inst_id, 2) = inst_class)
 );
 
 create table institution_profiles (
@@ -87,6 +89,22 @@ create table institution_ids (
 create index institution_ids_inst_idx on institution_ids (inst_id, scheme, effective_from);
 create index institution_ids_value_idx on institution_ids (scheme, value);
 
+create table institution_listings (
+    id             bigserial primary key,
+    inst_id        text not null references institutions (inst_id),
+    market         text not null check (market in ('KOSPI', 'KOSDAQ')),
+    stock_code     text not null check (stock_code ~ '^[0-9A-Z]{6}$'),
+    active         boolean not null,
+    source         text not null check (source in ('DART', 'FSC', 'MANUAL', 'MIGRATION')),
+    load_id        bigint references institution_loads (load_id),
+    effective_from date not null,
+    reason         text,
+    created_at     timestamptz not null default now(),
+    constraint institution_listings_load_check check ((source in ('DART', 'FSC')) = (load_id is not null))
+);
+create index institution_listings_inst_idx on institution_listings (inst_id, effective_from);
+create index institution_listings_code_idx on institution_listings (stock_code);
+
 create table instrument_issuers (
     id             bigserial primary key,
     symbol         text not null references instruments (symbol),
@@ -144,6 +162,10 @@ create trigger institution_ids_append_only before update or delete on institutio
     for each row execute function ministp_forbid_change();
 create trigger institution_ids_no_truncate before truncate on institution_ids
     for each statement execute function ministp_forbid_change();
+create trigger institution_listings_append_only before update or delete on institution_listings
+    for each row execute function ministp_forbid_change();
+create trigger institution_listings_no_truncate before truncate on institution_listings
+    for each statement execute function ministp_forbid_change();
 create trigger instrument_issuers_append_only before update or delete on instrument_issuers
     for each row execute function ministp_forbid_change();
 create trigger instrument_issuers_no_truncate before truncate on instrument_issuers
@@ -155,6 +177,7 @@ create trigger company_institutions_no_truncate before truncate on company_insti
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
     ('INST_TYPE', '기관 구분', '기관 ID의 앞 글자를 정하는 구분 (R-113). 등록 때 정하고 바꾸지 않아요.', 'institutions.inst_type', true),
+    ('INST_CLASS', '기관 상세 분류', '기관 구분 안의 분류. 코드가 기관 ID의 앞 두 글자예요 (R-113). 등록 때 정하고 바꾸지 않아요.', 'institutions.inst_class', true),
     ('INST_ROLE', '기관 역할', '기관이 우리와 맺는 관계. 한 기관이 여러 역할을 가질 수 있고 적용시작일 이력으로 쌓여요 (R-113).', 'institution_roles.role', true),
     ('INST_ID_SCHEME', '기관 식별자 종류', '기관마다 가진 번호가 달라서 종류와 값으로 쌓아요 (R-113).', 'institution_ids.scheme', true),
     ('INST_SOURCE', '기관 정보 출처', '기관 식별자를 어디서 받았는지 (R-113).', 'institution_ids.source', true),
@@ -167,6 +190,22 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('INST_TYPE', 'BIZ', '일반기업', '상장사 등 일반 법인과 우리 법인, 평가사·신용평가사. ID 앞 글자 B', 2),
     ('INST_TYPE', 'PUB', '공공기관', '거래소·예탁결제원·금융결제원·한국은행 등. ID 앞 글자 P', 3),
     ('INST_TYPE', 'FOREIGN', '외국 기관', '국내 법인등록번호가 없는 외국 법인. ID 앞 글자 X', 4),
+    ('INST_CLASS', 'FS', '증권사', '금융회사: 주문을 내는 증권사', 1),
+    ('INST_CLASS', 'FB', '은행', '금융회사: 은행', 2),
+    ('INST_CLASS', 'FA', '자산운용사', '금융회사: ETF·펀드 운용사', 3),
+    ('INST_CLASS', 'FI', '보험사', '금융회사: 생명·손해보험', 4),
+    ('INST_CLASS', 'FC', '여신금융회사', '금융회사: 카드·캐피탈', 5),
+    ('INST_CLASS', 'FE', '기타 금융회사', '금융회사: 저축은행·신탁·금융지주 등', 6),
+    ('INST_CLASS', 'BL', '상장법인', '일반기업: 유가증권·코스닥 상장 (상장 구분·거래코드 이력)', 7),
+    ('INST_CLASS', 'BU', '비상장법인', '일반기업: 비상장 (우리 법인은 처음에 여기)', 8),
+    ('INST_CLASS', 'BV', '채권평가사', '일반기업: 채권·비상장 가격 평가', 9),
+    ('INST_CLASS', 'BR', '신용평가사', '일반기업: 신용등급 평가', 10),
+    ('INST_CLASS', 'PX', '거래소', '공공기관: 한국거래소', 11),
+    ('INST_CLASS', 'PD', '예탁·결제기관', '공공기관: 예탁결제원·금융결제원', 12),
+    ('INST_CLASS', 'PB', '중앙은행', '공공기관: 한국은행', 13),
+    ('INST_CLASS', 'PG', '정부·공공기관', '공공기관: 정부 부처·공공기관', 14),
+    ('INST_CLASS', 'XF', '외국 금융회사', '외국 기관: 금융회사', 15),
+    ('INST_CLASS', 'XB', '외국 일반기업', '외국 기관: 일반 법인', 16),
     ('INST_ROLE', 'OWN', '우리 법인', '장부를 가진 법인 (법인 테이블과 연결)', 1),
     ('INST_ROLE', 'ISSUER', '발행사', '우리가 가진 종목을 발행한 회사', 2),
     ('INST_ROLE', 'ASSET_MANAGER', '운용사', 'ETF·펀드를 운용하는 회사 (ETF의 발행사 칸에 연결)', 3),
@@ -201,49 +240,62 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('AUDIT_ACTION', 'INST_ROLE', '기관 역할 지정', '기관의 역할을 켜거나 끔', 49),
     ('AUDIT_ACTION', 'INST_ID', '기관 식별자 추가', '법인등록번호·DART 고유번호 등 식별자를 적용시작일과 함께 기록', 50),
     ('AUDIT_ACTION', 'INST_LINK', '기관 연결', '종목의 발행사 또는 법인과 기관을 연결', 51),
-    ('AUDIT_ACTION', 'INST_LOAD', '기관 외부 적재', '받은 파일과 DB의 차이를 저장 (아직 넣지 않음)', 52),
-    ('AUDIT_ACTION', 'INST_LOAD_APPLY', '기관 적재 적용', '저장한 차이를 한 트랜잭션으로 넣음', 53),
-    ('AUDIT_ACTION', 'INST_LOAD_DISCARD', '기관 적재 버림', '저장한 차이를 넣지 않고 끝냄', 54);
+    ('AUDIT_ACTION', 'INST_LISTING', '기관 상장 정보', '상장 구분·거래코드를 적용시작일과 함께 기록 (끔 = 상장 폐지)', 52),
+    ('AUDIT_ACTION', 'INST_LOAD', '기관 외부 적재', '받은 파일과 DB의 차이를 저장 (아직 넣지 않음)', 53),
+    ('AUDIT_ACTION', 'INST_LOAD_APPLY', '기관 적재 적용', '저장한 차이를 한 트랜잭션으로 넣음', 54),
+    ('AUDIT_ACTION', 'INST_LOAD_DISCARD', '기관 적재 버림', '저장한 차이를 넣지 않고 끝냄', 55);
 
--- 이미 있는 것을 기관으로 옮긴다 (R-113). 계좌의 증권사 코드마다 금융회사 하나(F00001부터, 코드 순),
--- 법인마다 일반기업 하나(B00001부터, 법인 ID 순). 이름은 공통코드의 증권사 이름과 그날의 법인명(없으면 별칭).
-insert into institutions (inst_id, inst_type)
-    select 'F' || lpad(row_number() over (order by broker)::text, 5, '0'), 'FIN'
+-- 이미 있는 것을 기관으로 옮긴다 (R-113). 계좌의 증권사 코드마다 증권사 하나(FS00001부터, 코드 순),
+-- 법인마다 비상장법인 하나(BU00001부터, 법인 ID 순). 이름은 공통코드의 증권사 이름과 그날의 법인명(없으면 별칭).
+insert into institutions (inst_id, inst_type, inst_class)
+    select 'FS' || lpad(row_number() over (order by broker)::text, 5, '0'), 'FIN', 'FS'
       from (select distinct broker from trading_accounts) b;
 insert into institution_profiles (inst_id, name, effective_from, reason)
-    select 'F' || lpad(row_number() over (order by b.broker)::text, 5, '0'), coalesce(c.name, b.broker), b.since,
+    select 'FS' || lpad(row_number() over (order by b.broker)::text, 5, '0'), coalesce(c.name, b.broker), b.since,
            '0023 적용: 계좌의 증권사 코드'
       from (select broker, min(opened_on) as since from trading_accounts group by broker) b
       left join common_codes c on c.group_id = 'BROKER' and c.code = b.broker;
 insert into institution_roles (inst_id, role, active, effective_from, reason)
-    select 'F' || lpad(row_number() over (order by broker)::text, 5, '0'), 'BROKER', true, since, '0023 적용: 계좌의 증권사 코드'
+    select 'FS' || lpad(row_number() over (order by broker)::text, 5, '0'), 'BROKER', true, since, '0023 적용: 계좌의 증권사 코드'
       from (select broker, min(opened_on) as since from trading_accounts group by broker) b;
 insert into institution_ids (inst_id, scheme, value, source, effective_from, reason)
-    select 'F' || lpad(row_number() over (order by broker)::text, 5, '0'), 'BROKER_CODE', broker, 'MIGRATION', since,
+    select 'FS' || lpad(row_number() over (order by broker)::text, 5, '0'), 'BROKER_CODE', broker, 'MIGRATION', since,
            '0023 적용: 계좌의 증권사 코드'
       from (select broker, min(opened_on) as since from trading_accounts group by broker) b;
 
-insert into institutions (inst_id, inst_type)
-    select 'B' || lpad(row_number() over (order by company_id)::text, 5, '0'), 'BIZ' from companies;
+insert into institutions (inst_id, inst_type, inst_class)
+    select 'BU' || lpad(row_number() over (order by company_id)::text, 5, '0'), 'BIZ', 'BU' from companies;
 insert into institution_profiles (inst_id, name, effective_from, reason)
-    select 'B' || lpad(row_number() over (order by c.company_id)::text, 5, '0'),
+    select 'BU' || lpad(row_number() over (order by c.company_id)::text, 5, '0'),
            coalesce((select p.legal_name from company_profiles p where p.company_id = c.company_id
                       order by p.effective_from desc, p.id desc limit 1), c.alias),
            c.created_at::date, '0023 적용: 법인'
       from companies c;
 insert into institution_roles (inst_id, role, active, effective_from, reason)
-    select 'B' || lpad(row_number() over (order by company_id)::text, 5, '0'), 'OWN', true, created_at::date,
+    select 'BU' || lpad(row_number() over (order by company_id)::text, 5, '0'), 'OWN', true, created_at::date,
            '0023 적용: 법인'
       from companies;
 insert into company_institutions (company_id, inst_id, effective_from, reason)
-    select company_id, 'B' || lpad(row_number() over (order by company_id)::text, 5, '0'), created_at::date,
+    select company_id, 'BU' || lpad(row_number() over (order by company_id)::text, 5, '0'), created_at::date,
            '0023 적용: 법인'
       from companies;
 
-comment on table institutions is '기관 (ID는 기관 구분 앞 글자 + 순번 5자리, 수정·삭제 불가)';
+comment on table institutions is '기관 (ID는 기관 구분 앞 글자 + 상세 분류 글자 + 순번 5자리, 수정·삭제 불가)';
 comment on column institutions.inst_id is '기관 ID';
 comment on column institutions.inst_type is '기관 구분';
+comment on column institutions.inst_class is '기관 상세 분류 (ID 앞 두 글자)';
 comment on column institutions.created_at is '등록 시각';
+comment on table institution_listings is '기관 상장 정보 이력 (상장 구분·거래코드, 수정·삭제 불가)';
+comment on column institution_listings.id is '행 번호';
+comment on column institution_listings.inst_id is '기관 ID';
+comment on column institution_listings.market is '상장 구분';
+comment on column institution_listings.stock_code is '거래코드 (종목코드)';
+comment on column institution_listings.active is '상장 여부 (끔 = 상장 폐지)';
+comment on column institution_listings.source is '출처';
+comment on column institution_listings.load_id is '외부 적재 번호';
+comment on column institution_listings.effective_from is '적용 시작일';
+comment on column institution_listings.reason is '사유';
+comment on column institution_listings.created_at is '기록 시각';
 comment on table institution_profiles is '기관 정보 이력 (변경은 새 행으로 추가)';
 comment on column institution_profiles.id is '행 번호';
 comment on column institution_profiles.inst_id is '기관 ID';
