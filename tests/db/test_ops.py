@@ -278,7 +278,7 @@ def test_cli_end_to_end(conn, broker, capsys):
     assert cli.run(["status"], now=at(16, 5), **kw) == 0
     out = capsys.readouterr().out
     assert "원장 시작: 예수금 99,919,450" in out
-    assert "무오류. 무오류 연속 영업일 1 / 20" in out
+    assert "무오류. 무오류 연속 영업일 1 / 10 · 매도 체결 X · 매도 결제 X" in out
     assert "069500 KODEX 200: 2주" in out
 
 
@@ -331,3 +331,33 @@ def test_db_init_on_a_current_database_changes_nothing(conn):
     before = mg.fingerprint(conn)
     PostgresLedgerStore(conn).init_schema()          # what `db-init` runs
     assert mg.fingerprint(conn) == before
+
+
+def test_gate_needs_a_sell_traded_and_settled_inside_the_streak(conn, broker):
+    """R-74 (v1.54): 10 clean days are not enough without a sell and its T+2 settlement in them."""
+    from ministp.ops import GATE_DAYS, gate_status
+    assert GATE_DAYS == 10
+    day = D("2026-11-20")
+    broker.set_day(day)
+    open_books(books(conn), broker, day)
+    daily_close(books(conn), broker, day)
+    g = gate_status(conn, CAL, books(conn).ledger, day)
+    assert (g.streak, g.since, g.sell_traded, g.sell_settled, g.passed) == (1, day, None, None, False)
+    assert g.line() == "무오류 연속 영업일 1 / 10 · 매도 체결 X · 매도 결제 X"
+
+    sell_day = D("2026-11-23")
+    broker.set_day(sell_day)
+    broker.orders[sell_day] = {}
+    _, cid = place_order(books(conn), broker, sell_day, "069500", Side.SELL, 1, limit_price=80_000)
+    (order_no,) = broker.orders[sell_day]
+    broker.fill(order_no, 80_000)
+    assert daily_close(books(conn), broker, sell_day).clean
+    g = gate_status(conn, CAL, books(conn).ledger, sell_day)
+    assert g.sell_traded and not g.sell_settled and g.sell_text() == "체결 O · 결제 X"
+
+    for d in (D("2026-11-24"), D("2026-11-25")):      # T+2 = 11-25
+        broker.set_day(d)
+        assert daily_close(books(conn), broker, d).clean
+    g = gate_status(conn, CAL, books(conn).ledger, D("2026-11-25"))
+    assert g.streak == 4 and g.sell_settled == g.sell_traded and not g.passed   # still 4 / 10
+    assert g.line() == "무오류 연속 영업일 4 / 10 · 매도 체결 O · 매도 결제 O"
