@@ -187,7 +187,9 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("db-init")
     sub.add_parser("open")
-    sub.add_parser("run")
+    p = sub.add_parser("run")
+    p.add_argument("--move-alert", type=float, default=None, metavar="PCT",
+                   help="전일 대비 몇 %%마다 급등락을 알릴지 (기본 5, 0이면 끔, R-121)")
     p = sub.add_parser("order")
     p.add_argument("symbol"), p.add_argument("side", choices=["buy", "sell"])
     p.add_argument("qty", type=int), p.add_argument("--limit", type=int)
@@ -363,7 +365,8 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
                 if not (MARKET_OPEN <= started.time() <= MARKET_CLOSE) or not calendar.is_business_day(today):
                     print("장중(영업일 09:00~15:20)에 실행해 주세요.")
                     return 2
-                return _run_intraday(books, broker, today, environ, feed_factory, console, now)
+                return _run_intraday(books, broker, today, environ, feed_factory, console, now,
+                                     getattr(args, "move_alert", None))
 
             if args.cmd == "order":
                 if not (MARKET_OPEN <= started.time() <= MARKET_CLOSE) or not calendar.is_business_day(today):
@@ -456,7 +459,7 @@ def db_error_hint(message: str) -> str:
 RUN_UNTIL = dt.time(15, 30)
 
 
-def _run_intraday(books, broker, today, environ, feed_factory, console, now) -> int:
+def _run_intraday(books, broker, today, environ, feed_factory, console, now, move_alert=None) -> int:
     """Fill notices and console commands share one queue; the runner is the only writer."""
     events = queue.Queue()
     hts_id = environ.get("MINISTP_KIS_HTS_ID") or input("HTS ID (체결통보 구독용, 저장하지 않아요): ").strip()
@@ -479,7 +482,9 @@ def _run_intraday(books, broker, today, environ, feed_factory, console, now) -> 
                     q.put(("command", line, dt.datetime.now()))
             threading.Thread(target=read, daemon=True, name="console").start()
     console(events)
-    runner = IntradayRunner(books, broker, today, events, now=now)
+    from .quotes import DEFAULT_MOVE_ALERT
+    runner = IntradayRunner(books, broker, today, events, now=now,
+                            move_alert=DEFAULT_MOVE_ALERT if move_alert is None else move_alert)
     try:
         runner.run(until=RUN_UNTIL)
     finally:

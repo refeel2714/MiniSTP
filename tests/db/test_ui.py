@@ -385,6 +385,17 @@ def test_notices_after_a_cursor_are_only_what_was_recorded_since(sample, conn):
         assert [n["title"] for n in turned] == ["장중 대사 불일치 1건"] and turned[0]["level"] == "warn"
         assert again == []
         assert [n["title"] for n in back] == ["장중 대사 다시 일치"]
+        # 시세 (R-121): `run`이 남긴 급등락 기록이 알림이 되고, 누르면 실시간 잔고의 그 종목 줄로 가요
+        conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'PRICE_MOVE', %s)",
+                     (far, psycopg.types.json.Jsonb({"at": f"{far}T10:05:00", "symbol": "069500", "price": 76_000,
+                                                     "ref": 80_540, "ref_source": "전일 종가", "change_pct": -5.64,
+                                                     "threshold": 5.0, "band": -1})))
+        moved, cursor = notices.since(ro, cursor)
+        assert [(n["kind"], n["level"], n["screen"], n["params"]) for n in moved] == \
+            [("시세", "warn", "STP-1100", {"row": "069500"})]
+        assert moved[0]["title"].endswith("급락 -5.64%") and "전일 종가 80,540원 대비" in moved[0]["detail"]
+        assert notices.since(ro, cursor)[0] == []
+        assert moved[0] in notices.recent(ro, 10_000)
 
 
 # ---------- STP-7100 종목정보·STP-4300 거래 기준, STP-3400 예수금·결제 현황 ----------
@@ -599,7 +610,7 @@ def test_holdings_screen_draws_the_badge_meter_and_the_lines_under_prices(client
     # 평가 열 셋을 보이게 한 대신 최근 종가 추세 열을 뺐어요 (UI-02, UI-12)
     assert "trend" not in cols
     shown = [c["name"] for c in grid["columns"] if not c["inside"] and not c["hidden"]]
-    assert shown == ["instrument_name", "qty", "price", "market_value", "unrealized_pnl", "book_cost", "weight", "today_qty"]
+    assert shown == ["instrument_name", "qty", "price", "day_change", "market_value", "unrealized_pnl", "book_cost", "weight", "today_qty"]
     assert grid["meta"] == {"basis": "평가 기준"} and grid["totals"] == ["market_value", "unrealized_pnl", "book_cost"]
     assert grid["map"] is None      # 구성 지도는 뺐어요(11/26): 자산 유형별 줄과 비중 막대로 봐요
     mix = next(g for g in screen["grids"] if g["id"] == "mix")
