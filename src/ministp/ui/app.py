@@ -125,10 +125,11 @@ def same_origin(request: Request) -> bool:
 
 def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today=None,
                connect=psycopg.connect, allowed_hosts=LOCAL_HOSTS, label: str = "",
-               write_dsn: str | None = None, env: str = "paper") -> FastAPI:
+               write_dsn: str | None = None, env: str = "paper", master_dir=None) -> FastAPI:
     """`today`: a date, or a callable giving one (the sample DB passes its last business day).
     `write_dsn`: where 처리 buttons write. Without it the server is read only and the buttons are off.
-    `env`: sample, paper or live (ENVS). Every page of a live server wears the 실전 frame."""
+    `env`: sample, paper or live (ENVS). Every page of a live server wears the 실전 frame.
+    `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet)."""
     if env not in ENVS:
         raise ValueError(f"env는 {sorted(ENVS)} 중 하나")
     screens = load_screens()
@@ -231,7 +232,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             with connect_read_only(dsn, connect) as conn:
                 if conn.execute("select 1 from trading_accounts where account_id = %s", (account,)).fetchone() is None:
                     raise TxError(f"등록되지 않은 계좌예요: {account}")
-                result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), account), params)
+                result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), account, master_dir), params)
         except (TxError, OpsError, CalendarNotLoadedError) as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except psycopg.Error as e:
