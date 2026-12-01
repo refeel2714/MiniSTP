@@ -25,7 +25,7 @@ from psycopg.types.json import Jsonb
 
 from . import audit
 from .ledger import Side
-from .ops import Books, OpsError
+from .ops import Books, OpsError, refuse_halted, register_from_master
 from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
 from .risk import RiskLimits
 
@@ -345,9 +345,9 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
         _lock(conn, books.account_id)
         require(conn, user, "ORDER_WRITE", books.account_id, today)
         expire(conn, books.account_id, today)
+        register_from_master(books, [ln.symbol for ln in lines])   # R-115: 원장에 없는 종목은 마스터에서
         for ln in lines:
-            if ln.symbol not in books.instruments:
-                raise ApprovalError(f"종목 등록이 필요해요: {ln.symbol}")
+            refuse_halted(books, ln.symbol)
         live = requests(conn, account_id=books.account_id, from_date=today, statuses=LIVE)
         state = account_state(books, today, now, prices)
         selected = [_proposed(state, ln.symbol, ln.side, ln.qty, ln.limit_price, f"#{i}", "new" if basket else "")
