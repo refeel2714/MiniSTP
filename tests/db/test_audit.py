@@ -166,7 +166,7 @@ def test_an_order_refused_before_the_broker_is_in_no_order_table_but_in_the_log(
         with audit.refusals(conn, lambda: ("ORDER", "A0001", None, {"symbol": "999999"}), refused=(OpsError,)):
             place_order(books(conn), broker, DAY, "999999", Side.BUY, 1)
     assert (last(conn).outcome, last(conn).detail, last(conn).message) == (
-        "REFUSED", {"symbol": "999999"}, "종목 등록이 필요해요: 999999")
+        "REFUSED", {"symbol": "999999"}, "받아 둔 종목 마스터가 없어요. 먼저 python -m ministp master fetch")
 
     def down(*a):
         raise RuntimeError("APBK0919 주문가능금액 초과")
