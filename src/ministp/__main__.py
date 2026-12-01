@@ -7,6 +7,7 @@
     python -m ministp daily                       # 매 영업일 장 마감 후(15:40~): 결제, NAV, 대사, 일 마감
     python -m ministp status                      # 보유, 예수금, NAV, 무오류 연속일
     python -m ministp resolve 12 FEE_DIFF "메모"   # 불일치 판단 기록 (새 행으로 추가)
+    python -m ministp cost-fix                    # 장부금액 정정 대상 보기 (R-32 v2), --apply --note "메모"로 기록
     python -m ministp close                       # 불일치를 판단한 날의 장부 마감 (깨끗한 날은 daily가 마감)
     python -m ministp sample-db                   # 데모용 샘플 DB(ministp_sample) 만들기, 운영 DB와 별개
     python -m ministp account list                # 계좌 목록. open/run/order/daily/status는 --account 계좌ID
@@ -21,6 +22,7 @@
     python -m ministp erp export --from 2026-11-18  # 분개를 ERP 일반전표 업로드 CSV와 통제 파일로 (전송 이력)
     python -m ministp close-check                 # 마감 점검: 오늘 단계별 결과를 보고 이력에 남기기 (단계 기준은 close-step list)
     python -m ministp basket simulate --amount 10000000  # 바스켓 주문 시뮬레이션 (계산만, 주문 안 함)
+    python -m ministp dart watch                  # 보유 종목 최근 공시(DART)를 권리 사건으로 (읽기 전용, 인증키 필요)
     python -m ministp mcp                         # AI 에이전트용 읽기 전용 MCP 서버 (stdio, 주문·결재 도구 없음)
 
 Paper (모의투자) only until Phase 4. Keys are asked for and never saved.
@@ -57,6 +59,30 @@ from .store import migrate as mg
 
 DB_NAME = "ministp"
 MARKET_OPEN, MARKET_CLOSE, DAILY_FROM = dt.time(9, 0), dt.time(15, 20), dt.time(15, 40)
+
+
+def _cost_fix(books, today: dt.date, args) -> int:
+    """R-32 v2: show (and with --apply, book) the book-cost corrections the new sell-cost rule gives."""
+    led = books.ledger
+    gaps = led.cost_gaps()
+    if not gaps:
+        print("정정할 장부금액이 없어요 (보유 종목 모두 새 규칙 R-32 v2 결과와 같아요).")
+        return 0
+    for sym, amount in gaps.items():
+        pos = led.position(sym)
+        print(f"  {sym}: 장부금액 {pos.book_cost:,} → {pos.book_cost + amount:,} ({amount:+,}원)")
+    if not args.apply:
+        print('기록하려면: python -m ministp cost-fix --apply --note "사유"')
+        return 0
+    if not args.note.strip():
+        print("--note로 정정 사유를 적어 주세요.")
+        return 2
+    led.correct_costs(today, args.note)
+    problems = books.store.verify(led)
+    if problems:
+        raise OpsError(f"DB 원장 검증 실패: {problems}")
+    print(f"정정 기록 완료: {len(gaps)}종목, 날짜 {today}.")
+    return 0
 
 
 def since_start(nav) -> float:
@@ -721,7 +747,7 @@ def _erp_mapping(url: str, connect, args, today: dt.date) -> int:
             if res else "(빈 줄)"
         asset = f" {ln.asset}" if ln.asset else ""
         print(f"  {ln.template}{asset} {ln.case[:16]:16} {cc.SIDES[ln.side]} {ln.ministp} → {where}")
-    print("평가 환입(JT-08)·조정 취소(JT-26)는 원 전표의 법인 계정을 차대만 바꿔 써요.")
+    print("평가 환입(JT-08)·조정 취소(JT-28)는 원 전표의 법인 계정을 차대만 바꿔 써요.")
     for msg in r.conflicts:
         print(f"  충돌: {msg}")
     if r.ok:
@@ -845,7 +871,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     by_account.add_argument("--account", default=DEFAULT_ACCOUNT, metavar="계좌ID",
                             help=f"다룰 계좌 (기본 {DEFAULT_ACCOUNT}). account list로 확인")
     sub.add_parser("open", parents=[by_account])
-    sub.add_parser("run", parents=[by_account])
+    p = sub.add_parser("run", parents=[by_account])
+    p.add_argument("--move-alert", type=float, default=None, metavar="PCT",
+                   help="전일 대비 몇 %%마다 급등락을 알릴지 (기본 5, 0이면 끔, R-121)")
     p = sub.add_parser("order", parents=[by_account])
     p.add_argument("symbol"), p.add_argument("side", choices=["buy", "sell"])
     p.add_argument("qty", type=int), p.add_argument("--limit", type=int)
@@ -1129,6 +1157,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p = sub.add_parser("resolve")
     p.add_argument("result_id", type=int), p.add_argument("cause", choices=[c.value for c in Cause])
     p.add_argument("note")
+    p = sub.add_parser("cost-fix", parents=[by_account], help="장부금액 정정(R-32 v2): 옛 매도원가 규칙으로 남은 끝전 차이를 보기, --apply면 정정 전표로 기록")
+    p.add_argument("--apply", action="store_true", help="보기만 하지 않고 정정 이벤트를 원장에 추가")
+    p.add_argument("--note", default="", help="정정 사유 (--apply에 필수)")
     p = sub.add_parser("sample-db")
     p.add_argument("--days", type=int, default=40, help="시뮬레이션할 영업일 수")
     p.add_argument("--accounts", type=int, default=3, choices=[1, 2, 3], help="계좌 수 (기본 3: 고객 2명, 계좌 3개)")
@@ -1208,6 +1239,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로 열기. 연습용이라 처리 버튼도 켜져요")
     p.add_argument("--write", action="store_true", help="운영 DB에서 화면의 처리 버튼을 켜기 (없으면 조회 전용)")
     p.add_argument("--port", type=int, default=8765)
+    p = sub.add_parser("dart", help="보유 종목 발행회사 공시(DART)를 권리 사건으로 나눠 보기 (읽기 전용, DB에 안 씀)")
+    p.add_argument("action", choices=["watch"])
+    p.add_argument("--days", type=int, default=14, help="오늘부터 거슬러 볼 날 수 (최대 90)")
+    p.add_argument("--symbol", help="이 종목만 (보유하지 않은 종목도 됨)")
+    p.add_argument("--all", action="store_true", help="임원·주요주주·대량보유자의 지분 보고도 보이기 (기본은 건수만)")
+    p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)의 보유 종목으로")
     p = sub.add_parser("mcp", help="AI 에이전트(Claude 등)용 읽기 전용 MCP 서버 (stdio). 주문·결재·마감 도구 없음")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
     p.add_argument("--mapping", help="ERP 계정 매핑 파일 (erp_preview에 씀, 없으면 MiniSTP 계정 그대로)")
@@ -1262,6 +1299,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                           or psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB))
             return _erp_export(target, connect, args, today)
 
+        if args.cmd == "dart":
+            target = url
+            if args.sample:
+                target = (environ.get("MINISTP_SAMPLE_DATABASE_URL")
+                          or psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB))
+            return _dart(target, environ, connect, calendar, fees, args, today)
+
         if args.cmd == "basket":
             target = url
             if args.sample:
@@ -1311,7 +1355,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 결재는 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _approval(conn, args, today, order_day(calendar, started))
 
-            if args.cmd in ("open", "order", "cancel", "confirm", "daily", "close", "run", "resolve") or (
+            if args.cmd in ("open", "order", "cancel", "confirm", "daily", "close", "run", "resolve", "cost-fix") or (
                     args.cmd in ("dividend", "cash", "adjust") and args.what != "list") or (
                     args.cmd in ("account", "company") and args.what != "list") or (
                     args.cmd == "code" and args.what not in ("list", "check")) or (
@@ -1392,6 +1436,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 _close_check(conn, calendar, fees, today, day, args.account, "close", quiet=True)
                 return 0
 
+            if args.cmd == "cost-fix":
+                return _cost_fix(books, today, args)
+
             broker = _broker(environ, client_factory, acct, accounts)
 
             if args.cmd == "open":
@@ -1406,7 +1453,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 if not (MARKET_OPEN <= started.time() <= MARKET_CLOSE) or not calendar.is_business_day(today):
                     print("장중(영업일 09:00~15:20)에 실행해 주세요.")
                     return 2
-                return _run_intraday(books, broker, today, environ, feed_factory, console, now, acct.env_prefix)
+                return _run_intraday(books, broker, today, environ, feed_factory, console, now, acct.env_prefix,
+                                     getattr(args, "move_alert", None))
 
             if args.cmd == "order":
                 if not (MARKET_OPEN <= started.time() <= MARKET_CLOSE) or not calendar.is_business_day(today):
@@ -1518,7 +1566,8 @@ def db_error_hint(message: str) -> str:
 RUN_UNTIL = dt.time(15, 30)
 
 
-def _run_intraday(books, broker, today, environ, feed_factory, console, now, prefix="MINISTP_KIS") -> int:
+def _run_intraday(books, broker, today, environ, feed_factory, console, now, prefix="MINISTP_KIS",
+                  move_alert=None) -> int:
     """Fill notices and console commands share one queue; the runner is the only writer."""
     events = queue.Queue()
     hts_id = environ.get(f"{prefix}_HTS_ID") or input("HTS ID (체결통보 구독용, 저장하지 않아요): ").strip()
@@ -1541,7 +1590,9 @@ def _run_intraday(books, broker, today, environ, feed_factory, console, now, pre
                     q.put(("command", line, dt.datetime.now()))
             threading.Thread(target=read, daemon=True, name="console").start()
     console(events)
-    runner = IntradayRunner(books, broker, today, events, now=now)
+    from .quotes import DEFAULT_MOVE_ALERT
+    runner = IntradayRunner(books, broker, today, events, now=now,
+                            move_alert=DEFAULT_MOVE_ALERT if move_alert is None else move_alert)
     try:
         runner.run(until=RUN_UNTIL)
     finally:
@@ -2148,7 +2199,8 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
         app = create_app(dsn, calendar=calendar, fees=fees, today=sample_today(dsn) if sample else None,
                          label="샘플" if sample else "", write_dsn=write_dsn, env=env,
                          logo_dir=logo_dir(environ),
-                         master_dir=None if sample else _master_dir(environ))
+                         master_dir=None if sample else _master_dir(environ),
+                         dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ))
     except KisError:
         print("오류: MINISTP_KIS_ENV는 paper(모의)나 live(실전)여야 해요.")
         return 1
@@ -2164,6 +2216,46 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
         serve = lambda a: uvicorn.run(a, host="127.0.0.1", port=port, log_level="warning",  # noqa: E731
                                      timeout_graceful_shutdown=1)  # live screens keep a stream open
     serve(app)
+    return 0
+
+
+def _dart_dir(environ):
+    from . import dart
+    return dart.default_dir(environ)
+
+
+def _dart(url: str, environ, connect, calendar, fees, args, today: dt.date, download=None) -> int:
+    """R-117: holdings from the DB (read-only session), filings from DART. Asks for the key if it is not set."""
+    from . import dart
+    from .agent_tools import ReadTools, ToolFailure
+    key = environ.get(dart.KEY_ENV) or getpass.getpass(
+        "DART 인증키 (opendart.fss.or.kr 무료 발급, 화면에 표시되지 않고 저장하지 않아요): ").strip()
+    tools = ReadTools(url, calendar, fees, today=lambda: today, connect=connect, dart_key=key,
+                      dart_dir=dart.default_dir(environ), dart_download=download or dart.urllib_download)
+    try:
+        got = tools.disclosures(args.days, args.symbol, getattr(args, "all", False))
+    except ToolFailure as e:
+        print(f"오류: {e}")
+        return 1
+    if not got["ok"]:
+        print(f"공시를 받지 못했어요: {got['reason']}")
+        return 1
+    what = f"{args.symbol} 공시" if args.symbol else "보유 종목 공시"
+    print(f"{what} {got['date_from']}~{got['date_to']} (DART, 고유번호 목록 {got['corp_codes_day'] or '-'}): "
+          + ", ".join(f"{p} {n}건" for p, n in got["by_priority"].items()))
+    for f in got["filings"]:
+        tag = f" [{f['correction']}]" if f["correction"] else ""
+        print(f"  {f['priority']:2} {f['rcept_dt']} {f['symbol']} {f['name']:12} {f['category_name']:14} "
+              f"{f['report_nm']}{tag}{' (철회)' if f['withdrawn'] else ''}")
+        if f["priority"] != "낮음":
+            print(f"       할 일: {f['action']}")
+            print(f"       원문: {f['url']}")
+    for s in got["skipped"]:
+        print(f"  건너뜀 {s['symbol']} {s['name']}: {s['reason']}")
+    if got["ownership_reports"] and not got["ownership_shown"]:
+        print(f"  임원·주요주주·대량보유자의 지분 보고 {got['ownership_reports']}건은 숨겼어요 (--all로 보기).")
+    if not got["filings"]:
+        print("  기간 안 권리 관련 공시가 없어요.")
     return 0
 
 
@@ -2192,9 +2284,11 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
               "(또는 MINISTP_DATABASE_URL) 환경변수에 DB 주소를 넣어 주세요.", file=sys.stderr)
         return 1
     from .ui.app import sample_today
+    from . import dart
     tools = ReadTools(dsn, calendar, fees, today=sample_today(dsn) if args.sample else dt.date.today,
                       master_dir=None if args.sample else _master_dir(environ),
-                      mapping_path=Path(args.mapping) if args.mapping else None)
+                      mapping_path=Path(args.mapping) if args.mapping else None,
+                      dart_key=environ.get(dart.KEY_ENV, ""), dart_dir=dart.default_dir(environ))
     if serve is None:
         try:
             import mcp  # noqa: F401  (optional: uv sync --extra mcp)
