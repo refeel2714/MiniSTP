@@ -65,10 +65,10 @@ def _holdings(c: TxContext, p) -> TxResult:
     from ..quotes import latest_quotes
     quotes, now = latest_quotes(c.conn, c.today), dt.datetime.now()
     base = q.holdings(c.conn, p.get("day") or c.today)
-    view = q.holdings_view(base, c.books.ledger, quotes, now)
+    view = q.holdings_view(base, c.books.ledger, quotes, now, c.books.listing)
     symbols = [r[view.columns.index("symbol")] for r in view.rows]
     return TxResult({"main": view, "mix": q.holdings_mix(view)},
-                    {"basis": q.valuation_basis(c.books.ledger, symbols, quotes, now)})
+                    {"basis": q.valuation_basis(c.books.ledger, symbols, quotes, now, c.books.listing)})
 
 
 def _cash(c: TxContext, p) -> TxResult:
