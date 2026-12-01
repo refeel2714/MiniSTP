@@ -275,6 +275,24 @@ def targets_on(conn, guide_id: str, day: dt.date) -> TargetSet | None:
     return TargetSet(*row, _set_rows(conn, row[0])) if row else None
 
 
+def class_caps(conn, guide, instruments: dict, day: dt.date):
+    """주문 검증(R-98)이 보는 자산군 상한 (R-122). 지침에 목표가 없거나, 상한 검사를 켠 자산군이 없으면 None.
+    현금성은 예수금이 섞여 있어 보지 않아요."""
+    from .precheck import ClassCaps
+    if not guide.active:
+        return None
+    ts = targets_on(conn, guide.guide_id, day)
+    if ts is None:
+        return None
+    caps = {t.class_code: (t.upper, t.over_buy) for t in ts.targets if t.over_buy != "NONE" and t.class_code != CASH}
+    if not caps:
+        return None
+    label = names(conn)
+    kinds = classify(conn, ((s, i.asset_type.value) for s, i in instruments.items()), day)
+    return ClassCaps({s: k.class_code for s, k in kinds.items() if k.class_code},
+                     {c: (up, ob, label.get(c, c)) for c, (up, ob) in caps.items()})
+
+
 def target_history(conn, guide_id: str) -> list[TargetSet]:
     """지침의 목표 변경, 늦은 것부터."""
     return [TargetSet(*r, _set_rows(conn, r[0])) for r in conn.execute(

@@ -618,6 +618,7 @@ CHECK_SHORT = {   # 칸에 들어가는 짧은 말. 긴 설명은 묶음 검증 
     "TOTAL_STOCK_LIMIT": "총 투자한도", "DAILY_BUY_LIMIT": "일일 매수 한도",
     "OWNERSHIP_LIMIT": "지분율 한도", "NO_LISTED_SHARES": "상장주식수 없음", "PRICE_DEVIATION": "가격 괴리",
     "FLAGGED_ISSUE": "주의 종목", "VOLUME_LIMIT": "거래량 한도", "NO_VOLUME": "거래량 없음",
+    "CLASS_UPPER": "자산군 상한", "CLASS_UPPER_WARN": "자산군 상한 경고", "CLASS_UNKNOWN": "자산군 미분류",
 }
 NOT_PICKED = "선택 안 함"
 DRAFT = "작성 중"
@@ -625,6 +626,13 @@ DRAFT = "작성 중"
 
 def check_short(issues) -> str:
     return ", ".join(CHECK_SHORT.get(i, i) for i in issues) or "통과"
+
+
+def check_line(ln) -> str:
+    """묶음 검증 한 줄의 짧은 말: 막힌 사유, 통과면 경고(R-122 자산군 상한)를 덧붙여요."""
+    if ln.together or not ln.warnings:
+        return check_short(ln.together)
+    return "통과 (" + check_short(ln.warnings) + ")"
 
 
 @dataclass(frozen=True)
@@ -757,6 +765,17 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
         bad = "FLAGGED_ISSUE" in together
         rows.append(("주의 종목", "거래정지·정리매매·관리종목·투자경고·투자위험", "매수를 막아요 (종목 마스터)",
                      "걸림" if bad else ("통과" if any_buy else "없음"), False if bad else (True if any_buy else None)))
+    if state.classes is not None and state.classes.caps:      # 목표 자산배분의 자산군 상한 (R-122)
+        caps = state.classes.caps
+        sized = [ln for ln in lines if ln.post_class is not None]
+        big = max(sized, key=lambda ln: ln.post_class - caps[state.classes.class_of[ln.item.symbol]][0], default=None)
+        bad = "CLASS_UPPER" in together
+        warned = [w for ln in lines for w in ln.warnings]
+        rule = ", ".join(f"{name} {format(up.normalize(), 'f')}% {'막음' if how == 'BLOCK' else '경고'}" for up, how, name in caps.values())
+        rows.append(("자산군 상한", f"주문 후 {caps[state.classes.class_of[big.item.symbol]][2]} {big.post_class}%"
+                     if big else "상한 건 자산군 매수 없음", f"상한 {rule} (목표 자산배분)",
+                     "초과" if bad else (check_short(dict.fromkeys(warned)) if warned else ("통과" if big else "없음")),
+                     False if bad else (True if big else None)))
     sells = [ln for ln in lines if ln.item.side is Side.SELL]
     sell_bad = "SHORT_SELL" in together
     rows.append(("매도가능수량", f"매도 {len(sells)}줄" if sells else "매도 없음", "보유 − 미체결 매도 − 앞 줄 매도",
@@ -769,7 +788,7 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
     form = [i for i in dict.fromkeys([*result.issues, *together])
             if i not in ("INSUFFICIENT_CASH", "WEIGHT_LIMIT", "SHORT_SELL", "MAX_ORDER_VALUE", "GROUP_BLOCKED",
                          "TOTAL_STOCK_LIMIT", "DAILY_BUY_LIMIT", "OWNERSHIP_LIMIT", "NO_LISTED_SHARES",
-                         "PRICE_DEVIATION", "FLAGGED_ISSUE", "VOLUME_LIMIT", "NO_VOLUME")]
+                         "PRICE_DEVIATION", "FLAGGED_ISSUE", "VOLUME_LIMIT", "NO_VOLUME", "CLASS_UPPER")]
     rows.append(("주문 형식·계좌", "호가단위, 수량, 가격, 영업일, 계좌 상태, 킬 스위치",
                  check_short(form) if form else "모두 맞아요", check_short(form), not form))
     if not picked_n:
@@ -877,7 +896,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
         rows.append((d.key, True, d.line.symbol, inst.name if inst else "", inst.asset_type.value if inst else "",
                      d.line.side.value, "지정가" if d.line.limit_price else "시장가", d.line.qty, d.line.limit_price,
                      a.item.amount if a.item.ref_price else None, check_short(a.alone),
-                     check_short(t.together) if t else NOT_PICKED, DRAFT, None,
+                     check_line(t) if t else NOT_PICKED, DRAFT, None,
                      "BASKET" if d.group else "SINGLE", None, None, d.group or None, *cells))
     from ..allocation import line_books
     all_ratios = {r.ratio_id: r for r in list_ratios(c.conn, c.account_id)}

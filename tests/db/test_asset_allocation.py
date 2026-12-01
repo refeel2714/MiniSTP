@@ -170,3 +170,33 @@ def test_alloc_commands_and_rebalance_request(conn, broker, capsys):  # noqa: F8
     assert len(reqs) == 1 and reqs[0].order_type == "BASKET" and reqs[0].lines[0].symbol == "069500"
     assert cli.run(["alloc", "classes"], **kw) == 0 and "CASH 현금성" in capsys.readouterr().out
     assert cli.run(["alloc", "targets", "G01"], **kw) == 0 and "오늘 적용" in capsys.readouterr().out
+
+
+def test_buys_over_a_class_upper_bound_warn_or_block(conn, broker):  # noqa: F811
+    from dataclasses import replace
+
+    from ministp.ledger import Side
+    from ministp.precheck import ClassCaps, Proposed, check_set
+    _a_day(conn, broker)
+    b = books(conn)
+    pf = load_portfolio(b, conn, DAY, NOW)
+    assert pf.classes is None                                       # 목표가 없으면 보지 않아요
+    with as_("kim"):
+        aa.set_targets(conn, "G01", aa.parse_targets("KR_EQ=20:15:25:WARN,CASH=80:75:85:BLOCK"), DAY, "제정", DAY)
+    pf = load_portfolio(b, conn, DAY, NOW)
+    assert pf.classes.caps == {"KR_EQ": (Decimal(25), "WARN", "국내주식")}   # 현금성은 예수금이 섞여 보지 않아요
+    state, price = pf.state(), pf.prices["069500"]
+    over = Proposed("069500", Side.BUY, pf.total_assets * 27 // 100 // price, price)
+    small = Proposed("069500", Side.BUY, 1, price)
+    unknown = check_set(state, [small])                            # ETF는 아직 미분류: 경고만
+    assert unknown.ok and unknown.lines[0].warnings == ("CLASS_UNKNOWN",)
+    with as_("kim"):
+        aa.set_class(conn, "069500", "KR_EQ", "KR_EQ_INDEX", DAY, "시장대표", DAY)
+    state = load_portfolio(b, conn, DAY, NOW).state()
+    warned = check_set(state, [small, over])                       # 앞 줄까지 쌓아서 봐요
+    assert warned.lines[0].warnings == () and warned.lines[1].warnings == ("CLASS_UPPER_WARN",)
+    assert warned.lines[1].post_class > 25 and not any(ln.together for ln in warned.lines)
+    blocking = replace(state, classes=ClassCaps(state.classes.class_of, {"KR_EQ": (Decimal(25), "BLOCK", "국내주식")}))
+    blocked = check_set(blocking, [over])
+    assert blocked.lines[0].together == ("CLASS_UPPER",) and not blocked.ok
+    assert check_set(blocking, [Proposed("069500", Side.SELL, 1, price)]).ok    # 줄이는 매도는 막지 않아요

@@ -582,7 +582,8 @@ def _request_add(books, args, calendar, started: dt.datetime) -> int:
           + (" · 셀프 승인까지 했어요" if args.approve else ""))
     for ln in result.lines:
         w = f", 주문 후 비중 {ln.post_weight}%" if ln.post_weight is not None else ""
-        print(f"  {ln.item.symbol} {'매수' if ln.item.side is Side.BUY else '매도'} {ln.item.qty:,}주: 통과{w}")
+        warn = f" · 경고: {approval.issue_text(ln.warnings)}" if ln.warnings else ""
+        print(f"  {ln.item.symbol} {'매수' if ln.item.side is Side.BUY else '매도'} {ln.item.qty:,}주: 통과{w}{warn}")
     return 0
 
 

@@ -313,15 +313,17 @@ def _request(c: ActionContext, p, self_approve: bool) -> str:
     lines, basket, allocs = _picked_lines(p)
     now = dt.datetime.combine(c.today, dt.datetime.now().time())
     day = approval.order_day(c.calendar, now)
-    keys, _ = approval.submit(_books(c), c.today, day, lines, basket=basket, self_approve=self_approve, now=now,
-                              allocations=allocs if any(allocs) else None, ratio=p.get("ratio"))
+    keys, result = approval.submit(_books(c), c.today, day, lines, basket=basket, self_approve=self_approve,
+                                   now=now, allocations=allocs if any(allocs) else None, ratio=p.get("ratio"))
+    warned = list(dict.fromkeys(w for ln in result.lines for w in ln.warnings))
+    tail = f" 경고: {approval.issue_text(warned)}." if warned else ""
     if basket:
         head = f"바스켓 1건({len(lines)}종목)을 결재 요청했어요 ({day} 주문): 요청 {_numbers(keys)}"
     else:
         head = f"단건 {len(keys)}건을 결재 요청했어요 ({day} 주문): 요청 {_numbers(keys)}"
     if self_approve:
-        return head + ". 셀프 승인까지 했어요. 장중이면 run이 다시 검증하고 바로 보내요."
-    return head + ". 승인자가 STP-5100에서 승인하면 run이 보내요."
+        return head + ". 셀프 승인까지 했어요. 장중이면 run이 다시 검증하고 바로 보내요." + tail
+    return head + ". 승인자가 STP-5100에서 승인하면 run이 보내요." + tail
 
 
 def _request_send(c: ActionContext, p) -> str:

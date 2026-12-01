@@ -310,6 +310,7 @@ def snapshot(result: SetCheck) -> dict:
     return {"ok": result.ok, "issues": list(result.issues), "available_cash": result.available_cash,
             "required_cash": result.required_cash,
             "lines": [{"key": ln.item.key, "alone": list(ln.alone), "together": list(ln.together),
+                       **({"warnings": list(ln.warnings)} if ln.warnings else {}),
                        "post_weight": None if ln.post_weight is None else str(ln.post_weight)} for ln in result.lines]}
 
 
