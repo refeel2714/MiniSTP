@@ -1,6 +1,18 @@
 id: STP-2200
 title: 순자산·무오류 현황
 purpose: 일별 순자산과 설정 이후 수익률, Phase 2 게이트(10영업일 연속 무오류, 그 안에 매도 체결·결제 1건) 진행을 봐요. 순자산은 원장을 그날 상태로 재현해 예수금 + 미수금 - 미지급금 + 평가금액으로 세요. 설정 이후 수익률은 입출금을 뺀 투자 성과(시간가중수익률)라서 입금이 들어와 순자산이 늘어도 움직이지 않아요. 기간별 수익률은 수익률(STP-6100)에서 봐요.
+summary: 일별 순자산과 설정 이후 수익률, 게이트 진행을 봐요.
+guide:
+  - target: grid.nav.meta.clean_streak
+    title: 게이트 진행
+    text: 10영업일 연속 무오류와 그 안의 매도 체결·결제 1건이 게이트 조건이에요.
+    rule: R-74
+  - target: grid.nav.col.net_assets
+    title: 순자산
+    text: 원장을 그날 상태로 재현해 예수금 + 미수금 − 미지급금 + 평가금액으로 세요.
+  - target: grid.nav.col.since_start
+    title: 설정 이후 수익률
+    text: 입출금을 뺀 시간가중수익률이라 입금으로 순자산이 늘어도 움직이지 않아요. 기간별 수익률은 STP-6100에서 봐요.
 conditions:
   - {name: date_from, type: date, label: 시작일}
   - {name: date_to, type: date, label: 종료일}
