@@ -895,16 +895,27 @@ def close_trends(ledger: Ledger, days: int = 20) -> dict[str, list[int]]:
     return out
 
 
-def holdings_view(base: Dataset, ledger: Ledger, quotes=None, now: dt.datetime | None = None) -> Dataset:
+def holdings_view(base: Dataset, ledger: Ledger, quotes=None, now: dt.datetime | None = None,
+                  listing=None) -> Dataset:
     """보유에 평가 가격, 평가금액, 평가손익, 비중을 붙여요 (IBOR, R-68).
 
     평가 가격은 원장이 아는 가장 최근 종가와 오늘 `run`이 받은 현재가(`quotes`) 가운데 더 늦은 것이에요.
-    가격이 아직 없는 종목은 추측하지 않고 비워 둬요. 비중은 평가금액 ÷ 평가금액 합계예요."""
-    from .quotes import marks
+    오늘 처음 산 종목처럼 둘 다 없으면 종목 마스터의 기준가(전일 종가)로 평가하고 `마스터 기준가`로 적어요(`listing`).
+    마스터에도 없으면 추측하지 않고 비워 둬요. 비중은 평가금액 ÷ 평가금액 합계예요."""
+    from .quotes import change_pct, marks, prev_close, with_master
     cost = base.columns.index("book_cost")
     symbol = base.columns.index("symbol")
     qty = base.columns.index("qty")
-    prices = marks(*last_closes(ledger), quotes or {}, now or dt.datetime.now())
+    now = now or dt.datetime.now()
+    close_day, closes = last_closes(ledger)
+    prices = with_master(marks(close_day, closes, quotes or {}, now), [r[symbol] for r in base.rows], listing)
+
+    def moved(sym, m):
+        """전일 대비 (R-121): 현재가로 평가할 때만. 종가·마스터 기준가로 평가하면 오늘 움직임을 몰라요."""
+        if m is None or m.source != "현재가":
+            return None
+        ref, _ = prev_close(closes, close_day, listing, now.date(), sym)
+        return change_pct(m.price, ref) if ref else None
 
     def valued(r) -> tuple:
         m = prices.get(r[symbol])
@@ -916,10 +927,11 @@ def holdings_view(base: Dataset, ledger: Ledger, quotes=None, now: dt.datetime |
 
     extra = [valued(r) for r in base.rows]
     total = sum(x[2] for x in extra if x[2] is not None)
-    rows = tuple((*r, *x, round(x[2] / total, 4) if total and x[2] is not None else None)
+    rows = tuple((*r, *x, round(x[2] / total, 4) if total and x[2] is not None else None,
+                  moved(r[symbol], prices.get(r[symbol])))
                  for r, x in zip(base.rows, extra))
-    return Dataset((*base.columns, "price", "price_at", "market_value", "unrealized_pnl", "pnl_rate", "weight"),
-                   rows)
+    return Dataset((*base.columns, "price", "price_at", "market_value", "unrealized_pnl", "pnl_rate", "weight",
+                    "day_change"), rows)
 
 
 ASSET_TYPE_NAMES = {"STOCK": "주식", "ETF": "ETF"}
@@ -942,21 +954,26 @@ def _mark_time(m) -> str:
     """가격 칸 아래에 적는 말: 현재가는 받은 시각, 종가는 그 날짜."""
     if m.source == "현재가":
         return f"{m.as_of:%H:%M}" + (" 갱신 멈춤" if m.stale else "")
+    if m.source != "종가":
+        return f"{m.source} {m.as_of:%m-%d}"
     return f"종가 {m.as_of:%m-%d}"
 
 
-def valuation_basis(ledger: Ledger, symbols, quotes=None, now: dt.datetime | None = None) -> str:
-    """그리드 머리의 "평가 기준": 보유 종목에 쓴 가격 가운데 가장 오래된 쪽 (섞이면 칸 아래 시각으로 구분)."""
-    from .quotes import marks
-    prices = marks(*last_closes(ledger), quotes or {}, now or dt.datetime.now())
-    used = [prices[s] for s in symbols if s in prices]
+def valuation_basis(ledger: Ledger, symbols, quotes=None, now: dt.datetime | None = None, listing=None) -> str:
+    """그리드 머리의 "평가 기준": 보유 종목에 쓴 가격 가운데 가장 오래된 쪽 (섞이면 칸 아래 시각으로 구분).
+    마스터 기준가로 평가한 종목이 있으면 그 수를 덧붙여요."""
+    from .quotes import MASTER, marks, with_master
+    prices = with_master(marks(*last_closes(ledger), quotes or {}, now or dt.datetime.now()), symbols, listing)
+    master = sum(1 for s in symbols if s in prices and prices[s].source == MASTER)
+    tail = f" · {master}종목은 마스터 기준가" if master else ""
+    used = [prices[s] for s in symbols if s in prices and prices[s].source != MASTER]
     if not used:
-        return "가격 없음"
+        return f"마스터 기준가 {next(prices[s] for s in symbols if s in prices).as_of:%m-%d}" if master else "가격 없음"
     closes = [m for m in used if m.source == "종가"]
     if closes:
-        return f"종가 {min(m.as_of for m in closes):%m-%d}"
+        return f"종가 {min(m.as_of for m in closes):%m-%d}" + tail
     oldest = min(m.as_of for m in used)
-    return f"현재가 {oldest:%H:%M}" + (" · 갱신 멈춤" if any(m.stale for m in used) else "")
+    return f"현재가 {oldest:%H:%M}" + (" · 갱신 멈춤" if any(m.stale for m in used) else "") + tail
 
 
 def cash_summary(ledger: Ledger, open_orders) -> Dataset:
@@ -1185,7 +1202,7 @@ def code_list(conn: psycopg.Connection, group_id: str) -> Dataset:
          order by sort_order, code""", (group_id,))
 
 
-# ---------- STP-4100 종목정보 · STP-4300 거래 기준 (기준정보, 조회 전용) ----------
+# ---------- STP-7100 종목정보(시장 데이터) · STP-4300 거래 기준(기준정보), 조회 전용 ----------
 # Reference data as the system really uses it: instruments from the DB, fee rates,
 # settlement rules, tick sizes and the holiday calendar from the objects the
 # ledger is built with. Nothing here is a second copy that could drift.
@@ -1429,8 +1446,8 @@ TRANSACTIONS = {
     "STP2400R02": close_steps,
     "STP6100R01": return_months,
     "STP6100R02": return_month_days,
-    "STP4100R04": instrument_rules,
-    "STP4100R05": instrument_master,
+    "STP7100R02": instrument_rules,
+    "STP7100R01": instrument_master,
     "STP4300R01": fee_rules,
     "STP4300R02": settlement_rules,
     "STP4300R03": tick_rules,
@@ -1439,7 +1456,7 @@ TRANSACTIONS = {
 }
 
 
-# ---------- STP-4100 종목정보(시장 전 종목) · STP-4101 마스터 적재 이력 (ERD v2.7, 조회 전용) ----------
+# ---------- STP-7100 종목정보(시장 전 종목) · STP-7101 마스터 적재 이력 (ERD v2.7, 조회 전용) ----------
 # One list for every code: the market master as of a day, and the registered codes the books trade.
 # The tables stay apart (instruments is the books' fixed reference, the master moves with every load);
 # the screen shows them side by side and says where they differ (R-95).
@@ -1491,7 +1508,7 @@ _MATCH_SQL = """case when n.symbol is null then 'MISSING'
 def market_instruments(conn: psycopg.Connection, day: dt.date | None = None, market: str | None = None,
                        sec_group: str | None = None, state: str | None = None, keyword: str | None = None,
                        registered_only: bool = False) -> tuple[Dataset, dict]:
-    """STP-4100: every code of the market as the history says it was on `day` (default: the latest load), and
+    """STP-7100: every code of the market as the history says it was on `day` (default: the latest load), and
     every registered code, with its 대조 결과 against that day (R-95). A registered code the master does not
     hold is listed from instruments (MISSING). Codes that had left the file are shown when registered, or when
     `state` asks for 상장폐지."""
@@ -1563,7 +1580,7 @@ def _item_text(group_names: dict, col: str, show, v) -> str:
 
 
 def market_instrument(conn: psycopg.Connection, symbol: str, day: dt.date | None = None) -> Dataset:
-    """STP-4100: one code's attributes on `day`, each with the day it took that value. KeyError if unknown."""
+    """STP-7100: one code's attributes on `day`, each with the day it took that value. KeyError if unknown."""
     from .codes import names
     rows = _master_rows(conn, symbol, _as_of(conn, day))
     if not rows:
@@ -1581,16 +1598,16 @@ def market_instrument(conn: psycopg.Connection, symbol: str, day: dt.date | None
     return Dataset(("item", "value", "since"), tuple(out))
 
 
-# 종목정보 양식(STP-4100): 주요 항목을 먼저, 상태 표시 다섯 개(상장 여부·거래정지·정리매매·관리종목·시장경고)는 한 줄로
+# 종목정보 양식(STP-7100): 주요 항목을 먼저, 상태 표시 다섯 개(상장 여부·거래정지·정리매매·관리종목·시장경고)는 한 줄로
 FORM_FIRST = ("종목명", "시장", "증권그룹 구분", "거래 상태", "상장일", "표준코드", "매매수량단위", "액면가", "상장주수",
               "우선주 구분", "스팩")
 _STATE_ITEMS = ("상장 여부", "거래정지", "정리매매", "관리종목", "시장경고")
 
 
 def market_instrument_form(conn: psycopg.Connection, symbol: str, day: dt.date | None = None) -> Dataset:
-    """STP-4100: the attributes of `market_instrument` as a two-column form, two attributes a row, the main ones
+    """STP-7100: the attributes of `market_instrument` as a two-column form, two attributes a row, the main ones
     first. Each value has the day it took that value under it; `load_id` is the load that last changed the code
-    (the row opens that load in STP-4101). KeyError if unknown."""
+    (the row opens that load in STP-7101). KeyError if unknown."""
     attrs = {r[0]: (r[1], r[2]) for r in market_instrument(conn, symbol, day).rows}
     rows = _master_rows(conn, symbol, _as_of(conn, day))
     if not attrs:
@@ -1608,7 +1625,7 @@ def market_instrument_form(conn: psycopg.Connection, symbol: str, day: dt.date |
 
 
 def market_instrument_history(conn: psycopg.Connection, symbol: str, day: dt.date | None = None) -> Dataset:
-    """STP-4100: what changed in one code and when, newest first. The first row of a code is its first load."""
+    """STP-7100: what changed in one code and when, newest first. The first row of a code is its first load."""
     from .codes import names
     rows = _master_rows(conn, symbol, _as_of(conn, day))
     groups = names(conn, "SECURITY_GROUP")
@@ -1624,7 +1641,7 @@ def market_instrument_history(conn: psycopg.Connection, symbol: str, day: dt.dat
 
 def master_loads(conn: psycopg.Connection, date_from: dt.date | None = None, date_to: dt.date | None = None,
                  load_id: int | None = None) -> Dataset:
-    """STP-4101: one row per `master load`, newest first."""
+    """STP-7101: one row per `master load`, newest first."""
     return _q(conn, """
         select load_id, base_date, rows_total, rows_new, rows_changed, rows_delisted,
                left(kospi_sha256, 6) || '…/' || left(kosdaq_sha256, 6) || '…' as files, fetched_at
@@ -1635,7 +1652,7 @@ def master_loads(conn: psycopg.Connection, date_from: dt.date | None = None, dat
 
 
 def master_load_changes(conn: psycopg.Connection, load_id: int, kind: str | None = None) -> Dataset:
-    """STP-4101: the codes one load wrote, item by item: 신규 (first row), 변경, 빠짐 (listed false)."""
+    """STP-7101: the codes one load wrote, item by item: 신규 (first row), 변경, 빠짐 (listed false)."""
     from .codes import names
     if conn.execute("select 1 from master_loads where load_id = %s", (load_id,)).fetchone() is None:
         raise KeyError(f"없는 적재 번호예요: ML-{load_id}")
