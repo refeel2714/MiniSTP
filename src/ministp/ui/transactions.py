@@ -2,6 +2,7 @@
 import datetime as dt
 from dataclasses import dataclass, field
 from functools import cached_property
+from pathlib import Path
 
 import psycopg
 
@@ -23,10 +24,16 @@ class TxContext:
     calendar: BusinessCalendar
     fees: FeeSchedule
     today: dt.date
+    master_dir: Path | None = None      # R-115: 종목 마스터 폴더 (샘플 DB는 없음)
 
     @cached_property
     def books(self) -> Books:
-        return load_books(self.conn, self.calendar, self.fees)
+        from ..master import Listing, MasterError, latest_listing
+        try:
+            listing = latest_listing(self.master_dir, self.today) if self.master_dir else Listing()
+        except (MasterError, OSError, ValueError):   # 화면은 계속 열리고, 원장에 없는 종목만 찾지 못해요
+            listing = Listing()
+        return load_books(self.conn, self.calendar, self.fees, listing)
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,10 @@ def _cash(c: TxContext, p) -> TxResult:
 
 def _capacities(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.capacity_by_symbol(c.books, c.today)})
+
+
+def _listed_symbols(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.listed_symbols(c.books)})
 
 
 def _order_check(c: TxContext, p) -> TxResult:
@@ -442,6 +453,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1300R01", "종목별 주문가능", {}, _capacities),
     Tx("STP1300R02", "주문가능 판단", {"symbol": "text", "side": "text", "qty": "int", "limit_price": "int"},
        _order_check),
+    Tx("STP1300R03", "종목 찾기 (원장 + 종목 마스터)", {}, _listed_symbols),
     Tx("STP1310R01", "바스켓 (처음 구성)", {"start": "text"}, _basket_current),
     Tx("STP1310R02", "종목별 주문안", {"amount": "int", "side": "text", "basis": "text", "limit": "int",
                                    "basket": "text", "start": "text"}, _basket_plan),

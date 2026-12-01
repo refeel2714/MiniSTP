@@ -95,7 +95,7 @@ def test_intraday_recon_does_not_count_for_the_gate(opened):
 def test_console_commands(opened):
     conn, broker = opened
     r = runner(conn, broker, Clock(), out := [])
-    assert r.on_command("buy 999999 1") is True and "종목 등록" in out[-1]
+    assert r.on_command("buy 999999 1") is True and "종목 마스터가 없어요" in out[-1]
     assert r.on_command("hello") is True and "명령:" in out[-1]
     assert r.on_command("buy 069500 x") is True and "오류" in out[-1]
     assert r.on_command("quit") is False

@@ -28,6 +28,7 @@ REASON_TEXT = {
     "SHORT_SELL": "매도가능수량보다 많아요 (공매도 금지, R-36)",
     "INSUFFICIENT_CASH": "주문가능금액이 모자라요",
     "NO_PRICE": "기준 단가가 없어요: 지정가를 넣어 주세요",
+    "SYMBOL_HALTED": "종목 마스터에 거래정지로 나와 있어요 (R-115)",
 }
 
 
