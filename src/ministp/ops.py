@@ -283,8 +283,8 @@ def place_order(books: Books, broker: BrokerGateway, day: dt.date, symbol: str, 
 
     결재를 거치지 않는 낮은 단계 경로라 샘플 DB(모의 증권사)만 써요. 실제 주문(`order`, `run` 창,
     결재 요청)은 `approval`을 거쳐 승인된 요청만 나가요 (R-100~101)."""
+    refuse_halted(books, symbol)          # before registering: a refused symbol leaves no row behind
     register_from_master(books, [symbol])
-    refuse_halted(books, symbol)
     session = session_for(books, broker, day)
     cid = session.submit(day, symbol, side, qty, limit_price)
     if cid is not None and wait is not None:
@@ -723,8 +723,8 @@ class IntradayRunner:
                 symbol, qty = parts[1], int(parts[2])
                 limit = int(parts[3]) if len(parts) == 4 else None
                 try:
-                    register_from_master(self.books, [symbol])
                     refuse_halted(self.books, symbol)
+                    register_from_master(self.books, [symbol])
                 except OpsError as exc:   # R-85: a refused order leaves an audit row
                     self.out(f"오류: {exc}")
                     audit.record_refusal(self.books.conn, "ORDER", exc, account_id=self.books.account_id,
