@@ -12,6 +12,7 @@
     python -m ministp master check                # 받은 종목정보 점검: 전일 대비, 등록 종목, 기준가 대조 (읽기 전용)
     python -m ministp erp export --from 2026-11-18  # 분개를 ERP 일반전표 업로드 CSV로 (읽기 전용)
     python -m ministp basket simulate --amount 10000000  # 바스켓 주문 시뮬레이션 (계산만, 주문 안 함)
+    python -m ministp dart watch                  # 보유 종목 최근 공시(DART)를 권리 사건으로 (읽기 전용, 인증키 필요)
     python -m ministp mcp                         # AI 에이전트용 읽기 전용 MCP 서버 (stdio, 주문·결재 도구 없음)
 
 Paper (모의투자) only until Phase 4. Keys are asked for and never saved.
@@ -215,6 +216,11 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로 열기. 연습용이라 처리 버튼도 켜져요")
     p.add_argument("--write", action="store_true", help="운영 DB에서 화면의 처리 버튼을 켜기 (없으면 조회 전용)")
     p.add_argument("--port", type=int, default=8765)
+    p = sub.add_parser("dart", help="보유 종목 발행회사 공시(DART)를 권리 사건으로 나눠 보기 (읽기 전용, DB에 안 씀)")
+    p.add_argument("action", choices=["watch"])
+    p.add_argument("--days", type=int, default=14, help="오늘부터 거슬러 볼 날 수 (최대 90)")
+    p.add_argument("--symbol", help="이 종목만 (보유하지 않은 종목도 됨)")
+    p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)의 보유 종목으로")
     p = sub.add_parser("mcp", help="AI 에이전트(Claude 등)용 읽기 전용 MCP 서버 (stdio). 주문·결재·마감 도구 없음")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
     p.add_argument("--mapping", help="ERP 계정 매핑 파일 (erp_preview에 씀, 없으면 MiniSTP 계정 그대로)")
@@ -264,6 +270,13 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
                 target = (environ.get("MINISTP_SAMPLE_DATABASE_URL")
                           or psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB))
             return _erp_export(target, connect, args, today)
+
+        if args.cmd == "dart":
+            target = url
+            if args.sample:
+                target = (environ.get("MINISTP_SAMPLE_DATABASE_URL")
+                          or psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB))
+            return _dart(target, environ, connect, calendar, fees, args, today)
 
         if args.cmd == "basket":
             target = url
@@ -644,6 +657,38 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
     return 0
 
 
+def _dart(url: str, environ, connect, calendar, fees, args, today: dt.date, download=None) -> int:
+    """R-117: holdings from the DB (read-only session), filings from DART. Asks for the key if it is not set."""
+    from . import dart
+    from .agent_tools import ReadTools, ToolFailure
+    key = environ.get(dart.KEY_ENV) or getpass.getpass(
+        "DART 인증키 (opendart.fss.or.kr 무료 발급, 화면에 표시되지 않고 저장하지 않아요): ").strip()
+    tools = ReadTools(url, calendar, fees, today=lambda: today, connect=connect, dart_key=key,
+                      dart_dir=dart.default_dir(environ), dart_download=download or dart.urllib_download)
+    try:
+        got = tools.disclosures(args.days, args.symbol)
+    except ToolFailure as e:
+        print(f"오류: {e}")
+        return 1
+    if not got["ok"]:
+        print(f"공시를 받지 못했어요: {got['reason']}")
+        return 1
+    print(f"보유 종목 공시 {got['date_from']}~{got['date_to']} (DART, 고유번호 목록 {got['corp_codes_day'] or '-'}): "
+          + ", ".join(f"{p} {n}건" for p, n in got["by_priority"].items()))
+    for f in got["filings"]:
+        tag = f" [{f['correction']}]" if f["correction"] else ""
+        print(f"  {f['priority']:2} {f['rcept_dt']} {f['symbol']} {f['name']:12} {f['category_name']:14} "
+              f"{f['report_nm']}{tag}{' (철회)' if f['withdrawn'] else ''}")
+        if f["priority"] != "낮음":
+            print(f"       할 일: {f['action']}")
+            print(f"       원문: {f['url']}")
+    for s in got["skipped"]:
+        print(f"  건너뜀 {s['symbol']} {s['name']}: {s['reason']}")
+    if not got["filings"]:
+        print("  기간 안 공시가 없어요.")
+    return 0
+
+
 def mcp_database_url(environ, sample: bool) -> str | None:
     """R-116: the MCP server talks over stdin/stdout, so it cannot ask for a password; the URL comes from the
     environment. MINISTP_MCP_DATABASE_URL first (a read-only DB role is recommended), then the screens' URL."""
@@ -669,9 +714,11 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
               "(또는 MINISTP_DATABASE_URL) 환경변수에 DB 주소를 넣어 주세요.", file=sys.stderr)
         return 1
     from .ui.app import sample_today
+    from . import dart
     tools = ReadTools(dsn, calendar, fees, today=sample_today(dsn) if args.sample else dt.date.today,
                       master_dir=None if args.sample else _master_dir(environ),
-                      mapping_path=Path(args.mapping) if args.mapping else None)
+                      mapping_path=Path(args.mapping) if args.mapping else None,
+                      dart_key=environ.get(dart.KEY_ENV, ""), dart_dir=dart.default_dir(environ))
     if serve is None:
         try:
             import mcp  # noqa: F401  (optional: uv sync --extra mcp)

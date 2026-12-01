@@ -12,6 +12,8 @@ from ministp.sample import build_sample
 
 psycopg = pytest.importorskip("psycopg")
 
+from fake_dart import FakeDart, filings_near
+
 from db.test_ops import CAL, FEES
 
 URL = os.environ.get("MINISTP_TEST_DATABASE_URL")
@@ -25,8 +27,9 @@ def sample():
 
 
 @pytest.fixture
-def tools(sample):
-    return ReadTools(URL, CAL, FEES, today=lambda: sample.last_day)
+def tools(sample, tmp_path):
+    return ReadTools(URL, CAL, FEES, today=lambda: sample.last_day, dart_key="KEY", dart_dir=tmp_path,
+                     dart_download=FakeDart(filings_near(sample.last_day)))
 
 
 def _first_seq(tools, event_type):
@@ -40,7 +43,7 @@ def test_every_tool_answers_read_only_and_names_its_screen(tools, sample):
     calls = {"holdings": {}, "account_overview": {}, "ledger_events": {}, "explain_event": {"seq": seq},
              "trial_balance": {"day": day}, "order_blotter": {"day": day}, "recon_status": {},
              "close_check": {"date": day}, "integrity_check": {}, "nav_change": {"date": day},
-             "price_alerts": {}, "erp_preview": {"date_from": day}}
+             "price_alerts": {}, "erp_preview": {"date_from": day}, "disclosures": {}}
     assert set(calls) == set(TOOL_NAMES)
     for name, args in calls.items():
         out = getattr(tools, name)(**args)
@@ -110,6 +113,7 @@ def test_mcp_server_lists_only_read_only_tools_and_answers(tools, sample):
     listed, prompts, result = asyncio.run(go())
     assert [t.name for t in listed] == list(TOOL_NAMES)
     assert all(t.annotations.read_only_hint and not t.annotations.destructive_hint for t in listed)
+    assert {t.name for t in listed if t.annotations.open_world_hint} == {"disclosures"}   # only DART leaves the PC
     banned = ("order_send", "place", "cancel", "approve", "resolve", "close_day", "write", "delete")
     assert not [t.name for t in listed if any(b in t.name for b in banned)]
     assert {p.name for p in prompts} == set(agent_tools.PROMPTS)
@@ -131,3 +135,34 @@ def test_mcp_command_serves_the_read_tools_on_the_given_url(monkeypatch):
     got = []
     assert cli._mcp({"MINISTP_MCP_DATABASE_URL": URL}, CAL, FEES, A(), serve=got.append) == 0
     assert isinstance(got[0], ReadTools) and got[0].dsn == URL
+
+
+def test_disclosures_reads_the_holdings_and_sorts_their_filings(tools, sample):
+    out = tools.disclosures(days=30)
+    assert out["ok"] and out["read_only"] and out["holdings"] >= 1
+    held = {r["symbol"] for r in tools.holdings()["results"][0]["data"]["main"]["rows"]}
+    assert {f["symbol"] for f in out["filings"]} <= held
+    if "005930" in held:
+        assert any(f["category"] == "DIVIDEND" for f in out["filings"])
+    only = tools.disclosures(days=30, symbol="000660")        # not necessarily held: still answered
+    assert {f["category"] for f in only["filings"]} == {"SPLIT"}
+
+
+def test_disclosures_without_a_key_says_why_and_calls_nothing(tools):
+    tools.dart_key = ""
+    fake = tools.dart_download
+    out = tools.disclosures()
+    assert out["ok"] is False and "MINISTP_DART_KEY" in out["reason"] and fake.calls == []
+    with pytest.raises(ToolFailure):
+        tools.disclosures(days=0)
+
+
+def test_dart_watch_command_prints_actions_and_links(sample, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("MINISTP_DART_DIR", str(tmp_path))
+
+    class A:
+        days, symbol = 30, "000660"
+    rc = cli._dart(URL, {"MINISTP_DART_KEY": "KEY", "MINISTP_DART_DIR": str(tmp_path)}, psycopg.connect, CAL, FEES,
+                   A(), sample.last_day, download=FakeDart(filings_near(sample.last_day)))
+    out = capsys.readouterr().out
+    assert rc == 0 and "주식분할결정" in out and "할 일:" in out and "dart.fss.or.kr" in out and "KEY" not in out
