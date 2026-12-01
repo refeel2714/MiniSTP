@@ -1,6 +1,25 @@
 id: STP-1100
 title: 실시간 잔고
 purpose: 장중 보유·예수금·주문가능금액(IBOR)을 한 화면에서 확인해요. 보유는 `run`이 1분마다 받은 현재가로 평가하고, `run`이 꺼져 있으면 원장이 아는 가장 최근 종가로 평가해요(R-68). 어떤 가격인지는 목록 위 "평가 기준"과 가격 칸 아래 시각에 적혀요. 가운데 줄은 주식·ETF 같은 자산 유형별 평가금액과 비중이에요. 종목별 비중은 목록의 비중 막대로 봐요. 주문가능금액은 주문 검증과 같은 계산(R-37)이에요.
+summary: 장중 보유·예수금·주문가능금액을 한 화면에서 봐요(IBOR).
+guide:
+  - target: grid.cash
+    title: 예수금과 주문가능금액
+    text: 예수금 D+0, 결제 후 예수금, 미체결 매수 예약을 빼고 남은 **주문가능금액**이에요. 주문 검증과 같은 계산이에요.
+    rule: R-37
+  - target: grid.mix
+    title: 자산 유형별
+    text: 주식·ETF 같은 자산 유형마다 평가금액과 비중, 평가손익을 더한 줄이에요.
+  - target: grid.holdings.meta.basis
+    title: 평가 기준
+    text: '`run`이 켜져 있으면 1분마다 받은 현재가로, 꺼져 있으면 원장이 아는 가장 최근 종가로 평가해요. 어떤 가격인지 여기에 적혀요.'
+    rule: R-68
+  - target: grid.holdings.col.price
+    title: 현재가와 시각
+    text: 가격 아래 작은 글씨는 그 가격을 받은 시각이에요. 종가로 평가하면 종가 날짜가 보여요.
+  - target: grid.holdings.col.weight
+    title: 종목별 비중
+    text: 평가금액 기준 비중을 막대로 보여 줘요. 예수금은 빼고 계산해요.
 grids:
   - id: cash
     title: 예수금과 주문가능금액
