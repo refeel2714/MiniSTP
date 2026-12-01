@@ -140,7 +140,7 @@ TEMPLATES += (
     JournalTemplate("JT-18", "DividendCancelEvent", "DIVIDEND_CANCEL", "지급 전 권리 취소", (
         D(A.DIVIDEND_INCOME, "기준일에 잡은 미수배당금"),
         C(A.DIVIDEND_RECEIVABLE, "기준일에 잡은 미수배당금")),
-        "JT-16를 그대로 되돌려요"),
+        "JT-16을 그대로 되돌려요"),
 )
 
 
