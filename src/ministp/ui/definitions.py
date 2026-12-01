@@ -69,7 +69,7 @@ class DefinitionError(ValueError):
 
 # 계좌가 쓰는 기능: 화면의 조건·그리드·열·입력 항목에 `feature`를 적으면 그 기능을 쓰는 계좌에서만 보여요.
 #   allocation  배분 장부 (R-120): 계좌에 기본 장부 말고 장부가 있거나 배분 비율표가 있을 때
-FEATURES = {"allocation": "배분 장부 (기본 장부 말고 장부가 있는 계좌)"}
+FEATURES = {"allocation": "배분 장부 (계좌 마스터의 배분 여부가 Y인 계좌)"}
 
 
 @dataclass
@@ -216,6 +216,10 @@ class Condition:
     lookup: str | None = None   # 찾기 팝업: a name in lookups.yaml
     lookup_params: dict[str, str] = field(default_factory=dict)
     feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
+    # 계좌 조건(type account)만: 콤보에 둘 계좌. 기능 이름이면 그 기능을 쓰는 계좌만, '!기능'이면 쓰지 않는 계좌만.
+    # 지금 계좌가 맞지 않으면 other 화면으로 같은 조회조건을 들고 옮겨 가요 (주식 주문 ↔ 장부 배분 주문).
+    accounts: str | None = None
+    other: str | None = None
 
 
 @dataclass
@@ -994,7 +998,13 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             if c.type == "account":
                 if i != 0 or c.name != "account" or c.lookup or c.feature:
                     errs.append(f"{where} 조회조건 {c.name}: 계좌 조건은 이름 account로 맨 앞에 하나, 찾기·기능 없이")
+                if c.accounts and c.accounts.lstrip("!") not in FEATURES:
+                    errs.append(f"{where} 조회조건 {c.name}: accounts는 기능 이름이나 '!기능' ({', '.join(FEATURES)})")
+                if bool(c.accounts) != bool(c.other) or (c.other and (c.other not in screens or c.other == s.id)):
+                    errs.append(f"{where} 조회조건 {c.name}: accounts를 쓰면 맞지 않는 계좌가 갈 다른 화면 other가 있어야 해요")
                 continue
+            if c.accounts or c.other:
+                errs.append(f"{where} 조회조건 {c.name}: accounts·other는 계좌 조건에만")
             if c.name not in search_params:
                 errs.append(f"{where} 조회조건 {c.name}: 이 화면 트랜잭션 어디에도 없는 조건")
             if c.source and column_comment(catalog, c.source) is None:

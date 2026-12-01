@@ -13,6 +13,11 @@ psycopg = pytest.importorskip("psycopg")
 BUY = Side.BUY
 
 
+def books_on(conn, account="A0001"):
+    """계좌 관리에서 배분 여부를 Y로 (장부를 더하기 전에)."""
+    allocation.set_uses_books(conn, account, True, "장부 배분 시작")
+
+
 def test_every_account_starts_with_one_default_book(conn):
     (b,) = allocation.books(conn)
     assert (b.book_id, b.account_id, b.company_id, b.purpose, b.is_default) == ("B0001", "A0001", "C0001", "FVPL", True)
@@ -24,6 +29,12 @@ def test_every_account_starts_with_one_default_book(conn):
 
 
 def test_a_book_belongs_to_the_company_of_its_account_and_keeps_its_purpose(conn):
+    with pytest.raises(AllocationError, match="배분 여부가 N"):             # 계좌 마스터에서 Y로 정한 계좌만
+        allocation.add_book(conn, "A0001", "FVPL", "x", opened_on=DAY)
+    with pytest.raises(psycopg.errors.CheckViolation, match="does not use books"):
+        conn.execute("insert into ledger_books (book_id, company_id, account_id, purpose, name, opened_on, created_by)"
+                     " values ('B0050', 'C0001', 'A0001', 'FVPL', 'x', %s, 't')", (DAY,))
+    books_on(conn)
     with pytest.raises(AllocationError, match="STRATEGIC가 공통코드에 없어요"):   # 자금 출처·사업부는 공통코드
         allocation.add_book(conn, "A0001", "FVOCI", "전략적 지분", opened_on=DAY, fund_source="STRATEGIC")
     codes.add_code(conn, "FUND_SOURCE", "STRATEGIC", "전략 투자")
@@ -44,6 +55,7 @@ def test_a_book_belongs_to_the_company_of_its_account_and_keeps_its_purpose(conn
 
 def test_a_request_carries_its_allocation_and_it_is_fixed_once_requested(team):
     b = books(team)
+    books_on(team)
     codes.add_code(team, "FUND_SOURCE", "DIV_NEW", "신사업부")
     allocation.add_book(team, "A0001", "FVPL", "신사업부", opened_on=DAY, fund_source="DIV_NEW")    # B0002
     with as_("lee"):
@@ -91,6 +103,8 @@ def test_book_and_allocation_commands(conn, broker, capsys):
     broker.set_day(DAY)
     assert cli.run(["open"], now=at(8, 0), **kw) == 0
     assert cli.run(["code", "add", "FUND_SOURCE", "STRATEGIC", "전략 투자"], now=at(8, 1), **kw) == 0
+    assert cli.run(["account", "allocation", "A0001", "Y", "--reason", "장부 배분 시작"], now=at(8, 1), **kw) == 0
+    assert "배분 여부: Y" in capsys.readouterr().out
     assert cli.run(["book", "add", "FVOCI", "전략적 지분", "--source", "STRATEGIC"], now=at(8, 1), **kw) == 0
     assert "장부 등록: B0002 전략적 지분" in capsys.readouterr().out
     assert cli.run(["book", "list"], **kw) == 0
@@ -126,6 +140,7 @@ def test_an_order_without_allocation_stays_in_the_default_book(team):
 
 
 def _three_books(conn):
+    books_on(conn)
     codes.add_code(conn, "FUND_SOURCE", "STRATEGIC", "전략 투자")
     allocation.add_book(conn, "A0001", "FVOCI", "전략적 지분", opened_on=DAY, fund_source="STRATEGIC")    # B0002
     allocation.add_book(conn, "A0001", "FVPL", "단기 운용", opened_on=DAY)                              # B0003
@@ -217,6 +232,7 @@ def _partial(broker, order_no, filled, price):
 
 def test_fills_are_split_by_the_cumulative_target_and_each_book_keeps_its_own_cost(team, broker):
     from ministp.ops import session_for
+    books_on(team)
     allocation.add_book(team, "A0001", "FVOCI", "전략적 지분", opened_on=DAY)            # B0002
     with as_("kim"):
         (k,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 10, 80_000)], self_approve=True,
@@ -252,6 +268,7 @@ def test_fills_are_split_by_the_cumulative_target_and_each_book_keeps_its_own_co
 
 def test_a_sell_names_its_book_when_more_than_one_book_holds_the_symbol(team, broker):
     from ministp.ops import session_for
+    books_on(team)
     allocation.add_book(team, "A0001", "FVPL", "신사업부", opened_on=DAY)                  # B0002
     with as_("kim"):
         approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], self_approve=True, now=NOW,
@@ -293,6 +310,8 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     from ministp.ui.transactions import TxContext, parse_lines, run_tx
     from db.test_ops import CAL, FEES
     with as_("kim"):
+        assert "Y로 바꿨어요" in run_action("STP4400U03", ActionContext(team, CAL, FEES, DAY),
+                                         {"account_id": "A0001", "uses_books": "Y", "reason": "장부 배분 시작"})
         msg = run_action("STP1410U01", ActionContext(team, CAL, FEES, DAY), {"purpose": "FVOCI", "name": "전략적 지분"})
     assert "B0002 전략적 지분" in msg
     (d,) = parse_lines("N1:069500:BUY:10:80000:B0001=6/B0002=4")
@@ -385,3 +404,39 @@ def test_ratio_screens_manage_the_table_and_the_order_screen_splits_by_it(team):
     with as_("kim"):
         run_action("STP1410U03", act, {"ratio_id": "P0002"})
     assert run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000"}).meta["ratio"] == "전략"
+
+
+def test_turning_books_off_needs_empty_books_and_no_pending_split(team, broker):
+    from ministp.ops import session_for
+    books_on(team)
+    with pytest.raises(AllocationError, match="이미 Y"):
+        books_on(team)
+    allocation.add_book(team, "A0001", "FVPL", "신사업부", opened_on=DAY)                  # B0002
+    allocation.add_ratio(team, "A0001", "반반", allocation.parse_ratio("B0001=50/B0002=50"), make_default=True)
+    with as_("lee"):
+        (k,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW)
+    assert allocation.line_books(team, k.trade_date, k.request_no) == {1: {"B0001": 1, "B0002": 1}}
+    off = lambda: allocation.set_uses_books(team, "A0001", False, "그만", ledger=books(team).ledger)  # noqa: E731
+    with pytest.raises(AllocationError, match="결재 중이거나"):
+        off()
+    with as_("lee"):
+        approval.cancel(team, "A0001", [k], "다시", today=DAY)
+    off()
+    assert not allocation.uses_allocation(team, "A0001") and allocation.chosen_ratio(team, "A0001", None) is None
+    with as_("lee"):                                   # N 계좌: 비율표·다른 장부 없이 기본 장부
+        (k2,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW)
+        with pytest.raises(AllocationError, match="배분 여부가 N"):
+            approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW, allocations=[{"B0002": 2}])
+    assert allocation.line_books(team, k2.trade_date, k2.request_no) == {1: {"B0001": 2}}
+    books_on(team)
+    with as_("kim"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], self_approve=True, now=NOW,
+                        allocations=[{"B0002": 2}])
+    session = session_for(books(team), broker, DAY)
+    (sent,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sent.client_id,)).fetchone()[0]
+    broker.fill(no, 80_000)
+    session.sync(DAY)
+    with pytest.raises(AllocationError, match="보유가 있어 N으로 바꿀 수 없어요: B0002"):
+        off()
+    assert [u for (u,) in team.execute("select uses_books from account_allocation_history order by id")] == [True, False, True]

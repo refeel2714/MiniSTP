@@ -155,10 +155,11 @@ def test_the_account_list_shows_little_and_its_detail_is_on_the_right(client, co
     master, *details = screen.grids
     assert screen.layout == "split" and master.id == "accounts" and master.load == "open"
     assert [c.name for c in master.columns] == ["account_id", "alias", "company_alias", "masked_no", "status", "broker",
-                                                "env", "account_type", "opened_on"]
+                                                "env", "account_type", "opened_on", "uses_books"]   # 배분 여부 (R-120)
     assert not master.totals                                      # 기준정보: no balances to add up
     assert [(g.id, g.load, g.master, g.link) for g in details] == [
-        ("status_history", "master", "accounts", {"account_id": "account_id"})]
+        ("status_history", "master", "accounts", {"account_id": "account_id"}),
+        ("allocation_history", "master", "accounts", {"account_id": "account_id"})]
 
     accounts, body = rows(client, "STP4400R01", "A0002")
     assert body["meta"]["selected"] == "A0002"                    # the row the screen opens on
@@ -166,7 +167,7 @@ def test_the_account_list_shows_little_and_its_detail_is_on_the_right(client, co
         history, _ = rows(client, "STP4400R02", params={"account_id": a["account_id"]})
         assert history and history[0]["status"] == a["status"]
     from ministp.ui.transactions import TRANSACTIONS
-    assert "STP4400R03" not in TRANSACTIONS                       # 계좌 보유는 이 화면에 없어요
+    assert TRANSACTIONS["STP4400R03"].title == "계좌 배분 여부 이력"   # 계좌 보유는 이 화면에 없어요 (기준정보만)
 
 
 def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):

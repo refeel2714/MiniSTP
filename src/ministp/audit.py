@@ -91,6 +91,7 @@ ACTIONS = {
     "RATIO_ADD": "배분 비율표 등록",
     "RATIO_DEFAULT": "기본 비율표 지정",
     "RATIO_STOP": "배분 비율표 사용 중지",
+    "ACCOUNT_ALLOCATION": "계좌 배분 여부 변경",
 }
 MESSAGE_MAX = 500
 

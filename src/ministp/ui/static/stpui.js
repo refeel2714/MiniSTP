@@ -1025,7 +1025,8 @@
     function condField(c) {
       const id = "c-" + c.name;
       if (c.type === "account") {    // 계좌 조건: 맨 위 계좌 선택과 같은 값, 바꾸면 그 계좌로 화면을 다시 열어요
-        const el = h("select", { id, disabled: ACCOUNTS.length < 2 }, ACCOUNTS.map(a => h("option", {
+        const mine = ACCOUNTS.filter(a => fits(c.accounts, a));     // 이 화면에서 주문하는 계좌만
+        const el = h("select", { id, disabled: mine.length < 2 }, mine.map(a => h("option", {
           value: a.account_id, selected: a.account_id === ACCOUNT, text: accountLabel(a) })));
         el.addEventListener("change", () => { rememberAccount(el.value); location.reload(); });
         condEls[c.name] = el;
@@ -2561,7 +2562,14 @@
   // The tree starts shut where the viewer shut it, and on a narrow window (it would push the screen down).
   const narrow = window.matchMedia && window.matchMedia("(max-width: 900px)").matches;
   if ((prefs.get("nav") || (narrow ? "off" : "on")) === "off") document.body.dataset.nav = "off";
-  if (DATA.screen) Screen(DATA.screen); else home();
+  // 계좌 조건이 콤보의 계좌를 가르는 화면(주식 주문 ↔ 장부 배분 주문): 지금 계좌가 맞지 않으면 짝 화면으로
+  // 같은 조회조건(쓴 줄 포함)을 들고 옮겨 가요.
+  const fits = (want, a) => !want || (want.startsWith("!") ? !hasFeature(a, want.slice(1)) : hasFeature(a, want));
+  function hasFeature(a, f) { return !!((a || {}).features || {})[f]; }
+  const acctCond = DATA.screen && (DATA.screen.conditions || []).find(c => c.type === "account" && c.accounts);
+  if (acctCond && !fits(acctCond.accounts, ACCOUNTS.find(a => a.account_id === ACCOUNT)) && acctCond.other) {
+    location.replace("/screen/" + acctCond.other + location.search);
+  } else if (DATA.screen) Screen(DATA.screen); else home();
   try {
     const said = sessionStorage.getItem(TOAST_KEY);
     if (said) { sessionStorage.removeItem(TOAST_KEY); toast(said); }

@@ -146,6 +146,9 @@ def audited(args, today: dt.date):
     if cmd == "account" and what == "add":
         return "ACCOUNT_ADD", args.account_id, args.account_id, {"company_id": args.company_id, "alias": args.alias,
                                                                 "credential_ref": args.credential}
+    if cmd == "account" and what == "allocation":
+        return "ACCOUNT_ALLOCATION", args.account_id, args.account_id, {"uses_books": args.uses.upper(),
+                                                                       "reason": args.reason}
     if cmd == "account" and what == "status":
         return "ACCOUNT_STATUS", args.account_id, args.account_id, {"to": args.status, "reason": args.reason,
                                                                    "effective_from": args.effective_from}
@@ -907,6 +910,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("account_id", metavar="계좌ID"), q.add_argument("status", choices=list(STATUSES))
     q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("allocation", help="계좌 배분 여부 Y/N: Y인 계좌만 장부를 더하고 비율표를 둬요 (R-120)")
+    q.add_argument("account_id", metavar="계좌ID"), q.add_argument("uses", choices=["Y", "N", "y", "n"], metavar="Y|N")
+    q.add_argument("--reason", required=True, metavar="사유")
     p = sub.add_parser("user", help="사용자 목록·등록 (주문을 쓰고 승인하는 사람, 지금은 PC 로그인 이름이 ID)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -1581,6 +1587,15 @@ def _accounts(conn, args, today: dt.date) -> int:
         print(f"이 계좌의 키는 환경변수 {a.env_prefix}_APP_KEY, {a.env_prefix}_APP_SECRET, {a.env_prefix}_ACCOUNT에서 읽어요. "
               "없으면 실행할 때 물어보고 저장하지 않아요.")
         print(f"다음: 종목이 등록돼 있으면 open --account {a.account_id} 로 증권사 잔고를 원장 시작값으로 기록해요.")
+        return 0
+    if args.what == "allocation":
+        from . import allocation
+        on = args.uses.upper() == "Y"
+        books = load_books(conn, krx_calendar(), FeeSchedule.kis_paper(), args.account_id)
+        allocation.set_uses_books(conn, args.account_id, on, args.reason, ledger=books.ledger)
+        print(f"계좌 {args.account_id} 배분 여부: {'Y' if on else 'N'}. "
+              + ("장부 배분 주문(STP-1230)으로 주문하고, book add로 장부를 더해요." if on else
+                 "주식 주문(STP-1210)으로 주문하고, 매수는 모두 기본 장부 몫이에요."))
         return 0
     if args.what == "status":
         a = set_status(conn, args.account_id, args.status, args.effective_from or today, args.reason)

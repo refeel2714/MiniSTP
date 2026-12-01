@@ -111,6 +111,9 @@ def add_book(conn: psycopg.Connection, account_id: str, purpose: str, name: str,
     acct = conn.execute("select company_id from trading_accounts where account_id = %s", (account_id,)).fetchone()
     if acct is None:
         raise AllocationError(f"등록되지 않은 계좌예요: {account_id}")
+    if not uses_allocation(conn, account_id):
+        raise AllocationError(f"계좌 {account_id}의 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾼 뒤 장부를 더해요"
+                              f" (명령: account allocation {account_id} Y --reason 사유).")
     with conn.transaction():
         if book_id is None:
             book_id = _next_id(conn)
@@ -155,6 +158,9 @@ def check_allocations(conn: psycopg.Connection, account_id: str, lines, allocati
         raise AllocationError(f"장부 배분은 주문 줄마다 하나예요 (줄 {len(lines)}개, 배분 {len(allocations)}개). "
                               "기본 장부로 둘 줄은 '-'로 적어요.")
     mine = {b.book_id: b for b in books(conn, account_id=account_id)}
+    if not uses_allocation(conn, account_id) and any(b in mine and not mine[b].is_default
+                                                     for alloc in allocations if alloc for b in alloc):
+        raise AllocationError(f"계좌 {account_id}의 배분 여부가 N이라 기본 장부 말고 장부를 고를 수 없어요.")
     for i, (ln, alloc) in enumerate(zip(lines, allocations), 1):
         if not alloc:
             continue
@@ -299,6 +305,8 @@ def add_ratio(conn: psycopg.Connection, account_id: str, name: str, shares: dict
     mine = {b.book_id for b in books(conn, account_id=account_id)}
     if not mine:
         raise AllocationError(f"등록되지 않은 계좌이거나 장부가 없어요: {account_id}")
+    if not uses_allocation(conn, account_id):
+        raise AllocationError(f"계좌 {account_id}의 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾼 뒤 비율표를 만들어요.")
     other = [b for b in shares if b not in mine]
     if other:
         raise AllocationError(f"계좌 {account_id}의 장부가 아니에요: {', '.join(other)}")
@@ -355,14 +363,50 @@ def stop_ratio(conn: psycopg.Connection, account_id: str, ratio_id: str) -> Rati
 
 
 def uses_allocation(conn: psycopg.Connection, account_id: str) -> bool:
-    """계좌가 배분 장부를 쓰나: 기본 장부 말고 장부가 있으면. 아니면 화면의 장부 칸·배분 표를 숨겨요."""
-    return conn.execute("select exists (select 1 from ledger_books where account_id = %s and not is_default)",
-                        (account_id,)).fetchone()[0]
+    """계좌 배분 여부 (계좌 마스터 STP-4400에서 정함, 행이 없으면 N). Y인 계좌만 장부를 더하고 비율표를 둬요."""
+    return conn.execute("select ministp_account_uses_books(%s)", (account_id,)).fetchone()[0]
+
+
+def set_uses_books(conn: psycopg.Connection, account_id: str, on: bool, reason: str, *, ledger=None) -> None:
+    """계좌 배분 여부를 바꿔요. N으로는 기본 장부 말고 다른 장부에 보유가 없고, 결재 중인 요청 줄이 다른 장부 몫이
+    없을 때만 돼요(남은 장부와 비율표는 기록으로 남고, 다시 Y로 하면 이어서 써요)."""
+    if not reason.strip():
+        raise AllocationError("배분 여부를 바꾸는 사유를 적어 주세요.")
+    if conn.execute("select 1 from trading_accounts where account_id = %s", (account_id,)).fetchone() is None:
+        raise AllocationError(f"등록되지 않은 계좌예요: {account_id}")
+    if uses_allocation(conn, account_id) == on:
+        raise AllocationError(f"계좌 {account_id}의 배분 여부는 이미 {'Y' if on else 'N'}예요.")
+    if not on:
+        if ledger is None:
+            raise ValueError("turning books off needs the account's ledger")
+        default = default_book(conn, account_id)
+        bl = book_ledger(conn, ledger, account_id)
+        held = sorted(b for b, ps in bl.positions.items() if b != (default and default.book_id)
+                      and any(p.qty for p in ps.values()))
+        if held:
+            raise AllocationError(f"기본 장부가 아닌 장부에 보유가 있어 N으로 바꿀 수 없어요: {', '.join(held)}. "
+                                  "그 보유를 다 판 뒤에 바꿔요.")
+        pending = conn.execute(
+            "select count(*) from order_request_allocations a join order_requests_v q using (trade_date, request_no)"
+            " join ledger_books b using (book_id) where q.account_id = %s and not b.is_default"
+            " and q.status in ('PENDING', 'APPROVED')", (account_id,)).fetchone()[0]
+        if pending:
+            raise AllocationError(f"결재 중이거나 승인 후 아직 나가지 않은 요청에 기본 장부가 아닌 장부 몫이 {pending}줄 있어요. "
+                                  "그 요청을 끝내거나 취소한 뒤에 바꿔요.")
+    with conn.transaction():
+        conn.execute("insert into account_allocation_history (account_id, uses_books, reason, actor)"
+                     " values (%s, %s, %s, %s)", (account_id, on, reason.strip(), audit.origin()[1]))
+        audit.record(conn, "ACCOUNT_ALLOCATION", account_id=account_id, target=account_id,
+                     detail={"uses_books": on, "reason": reason.strip()})
 
 
 def chosen_ratio(conn: psycopg.Connection, account_id: str, ratio: str | None) -> Ratio | None:
     """이번 요청의 비율표: 비우면 계좌 기본, NONE이면 안 씀, 아니면 그 비율표(사용 중이어야)."""
     ratio = (ratio or "").strip().upper()
+    if not uses_allocation(conn, account_id):     # 배분 여부 N: 비율표를 쓰지 않아요
+        if ratio not in ("", "-", NO_RATIO):
+            raise AllocationError(f"계좌 {account_id}의 배분 여부가 N이라 비율표를 쓰지 않아요.")
+        return None
     if ratio in ("", "-"):
         return default_ratio(conn, account_id)
     if ratio == NO_RATIO:

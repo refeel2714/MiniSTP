@@ -60,7 +60,7 @@
 | [STP-4100](STP-4100.md) | 종목정보 | 2 | `STP4100R01`, `STP4100R06` |
 | [STP-4101](STP-4101.md) | 마스터 적재 이력 | 2 | `STP4101R01`, `STP4101R02` |
 | [STP-4300](STP-4300.md) | 거래 기준 | 6 | `STP4300R01`, `STP4300R06`, `STP4300R02`, `STP4300R03`, `STP4300R04`, `STP4300R05` |
-| [STP-4400](STP-4400.md) | 계좌 관리 | 2 | `STP4400R01`, `STP4400R02`, `STP4400U01`, `STP4400U02` |
+| [STP-4400](STP-4400.md) | 계좌 관리 | 3 | `STP4400R01`, `STP4400R02`, `STP4400R03`, `STP4400U01`, `STP4400U02`, `STP4400U03` |
 | [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
 | [STP-4600](STP-4600.md) | 코드 관리 | 2 | `STP4600R01`, `STP4600R02`, `STP4600U01`, `STP4600U02`, `STP4600U03`, `STP4600U04` |
 | [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U02`, `STP4700U03`, `STP4700U04`, `STP4700U06`, `STP4700U07`, `STP4700U05` |
@@ -86,6 +86,11 @@
 
 | DB 컬럼 | 한글명 | 쓰는 화면·그리드 |
 |---|---|---|
+| `account_allocation_history.actor` | 바꾼 사람 | STP-4400 allocation_history |
+| `account_allocation_history.at` | 기록 시각 | STP-4400 allocation_history |
+| `account_allocation_history.reason` | 사유 | STP-4400 accounts 버튼 allocation, STP-4400 allocation_history |
+| `account_allocation_history.uses_books` | 장부 배분 여부 | STP-4400 allocation_history |
+| `account_allocation_v.uses_books` | 장부 배분 여부 | STP-4400 accounts |
 | `account_guides.account_id` | 계좌 ID | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign |
 | `account_guides.effective_from` | 적용 시작일 | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign |
 | `account_guides.guide_id` | 지침 ID | STP-5300 mapping, STP-5300 mapping 버튼 assign |
@@ -294,7 +299,7 @@
 | `recon_results.key` | 항목 키 | STP-2100 results |
 | `recon_results.note` | 판단 메모 | STP-2100 results 버튼 resolve |
 | `recon_results.status` | 상태 | STP-2100 results |
-| `trading_accounts.account_id` | 계좌 ID | STP-1400 accounts, STP-1410 books, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status |
+| `trading_accounts.account_id` | 계좌 ID | STP-1400 accounts, STP-1410 books, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 allocation |
 | `trading_accounts.account_type` | 계좌 유형 | STP-4400 accounts |
 | `trading_accounts.alias` | 계좌 별칭 | STP-1400 accounts, STP-1410 books, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-5300 accounts, STP-5300 mapping |
 | `trading_accounts.broker` | 증권사 | STP-4400 accounts |

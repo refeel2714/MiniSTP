@@ -532,8 +532,22 @@ def _accounts(c: TxContext, p) -> TxResult:
     from ..accounts import masked_account_no
     ds = q.account_list(c.conn)
     ref = ds.columns.index("credential_ref")
-    rows = tuple(r + (masked_account_no(r[ref]) or "이 PC에 없음",) for r in ds.rows)
-    return TxResult({"main": Dataset(ds.columns + ("masked_no",), rows)}, {"selected": c.account_id})
+    uses = dict(c.conn.execute("select account_id, uses_books from account_allocation_v").fetchall())
+    acct = ds.columns.index("account_id")
+    rows = tuple(r + (masked_account_no(r[ref]) or "이 PC에 없음", uses.get(r[acct], False)) for r in ds.rows)
+    return TxResult({"main": Dataset(ds.columns + ("masked_no", "uses_books"), rows)}, {"selected": c.account_id})
+
+
+ALLOCATION_HISTORY_COLUMNS = ("uses_books", "reason", "actor", "at")
+
+
+def _account_allocation_history(c: TxContext, p) -> TxResult:
+    """STP-4400 계좌 배분 여부 이력 (최근 것 먼저)."""
+    if not p.get("account_id"):
+        raise TxError("계좌 ID가 필요해요")
+    rows = c.conn.execute("select uses_books, reason, actor, at from account_allocation_history where account_id = %s"
+                          " order by id desc", (p["account_id"],)).fetchall()
+    return TxResult({"main": Dataset(ALLOCATION_HISTORY_COLUMNS, tuple(map(tuple, rows)))})
 
 
 def _account_status(c: TxContext, p) -> TxResult:
@@ -1593,8 +1607,11 @@ def _book_list(c: TxContext, p) -> TxResult:
         value = sum(x.qty * bl.closes[s] for s, x in held.items()) if priced else None
         rows.append((*who, b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on, len(held), cost,
                      value, value - cost if value is not None else None, bl.realized.get(b.book_id, 0)))
+    from ..allocation import uses_allocation
+    lock = "" if uses_allocation(c.conn, c.account_id) else \
+        "이 계좌는 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾸면 장부를 더할 수 있어요"
     return TxResult({"main": Dataset(BOOK_COLUMNS, tuple(rows))},
-                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}"})
+                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}", "book_lock": lock})
 
 
 BOOK_POSITION_COLUMNS = ("symbol", "instrument_name", "asset_type", "qty", "cost", "avg_price", "close", "value",
@@ -1743,6 +1760,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP4300R06", "계좌 수수료율 이력", {}, _fee_rates),
     Tx("STP4400R01", "계좌 목록", {}, _accounts),
     Tx("STP4400R02", "계좌 상태 이력", {"account_id": "text"}, _account_status),
+    Tx("STP4400R03", "계좌 배분 여부 이력", {"account_id": "text"}, _account_allocation_history),
     Tx("STP1400R01", "법인 목록", {}, _companies),
     Tx("STP1400R02", "법인 보유 합산", {"company_id": "text"}, _company_positions),
     Tx("STP1220R01", "체결의 장부별 몫", {"date": "date"}, _fill_allocations),
