@@ -149,11 +149,14 @@ def test_sample_db_command_builds_three_accounts_by_default(conn, capsys):
     assert "계좌 A0002" not in capsys.readouterr().out
 
 
-def test_every_screen_still_answers_on_the_three_account_sample(conn):
+def test_every_screen_still_answers_on_the_three_account_sample(conn, tmp_path):
+    from fake_dart import FakeDart, filings_near
     from ministp.ui.definitions import load_screens
     from ministp.ui.transactions import TxContext, output_problems
     s = build_sample(conn, CAL, FEES, days=8, seed=5, accounts=3)
-    assert output_problems(load_screens(), TxContext(conn, CAL, FEES, s.last_day)) == []
+    ctx = TxContext(conn, CAL, FEES, s.last_day, dart_key="K", dart_dir=tmp_path,   # 공시 화면(R-117)은 가짜 DART로
+                    dart_download=FakeDart(filings_near(s.last_day)))
+    assert output_problems(load_screens(), ctx) == []
 
 
 def test_the_sample_has_money_coming_in_and_going_out(conn):
