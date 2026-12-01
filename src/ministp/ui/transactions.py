@@ -2,6 +2,7 @@
 import datetime as dt
 from dataclasses import dataclass, field
 from functools import cached_property
+from pathlib import Path
 
 import psycopg
 
@@ -25,10 +26,16 @@ class TxContext:
     fees: FeeSchedule
     today: dt.date
     account_id: str = DEFAULT_ACCOUNT   # the account the screens are looking at (계좌 선택, 화면 공통)
+    master_dir: Path | None = None      # R-115: 종목 마스터 폴더 (샘플 DB는 없음)
 
     @cached_property
     def books(self) -> Books:
-        return load_books(self.conn, self.calendar, self.fees, self.account_id)
+        from ..master import Listing, MasterError, latest_listing
+        try:
+            listing = latest_listing(self.master_dir, self.today) if self.master_dir else Listing()
+        except (MasterError, OSError, ValueError):   # 화면은 계속 열리고, 원장에 없는 종목만 찾지 못해요
+            listing = Listing()
+        return load_books(self.conn, self.calendar, self.fees, self.account_id, listing=listing)
 
 
 @dataclass(frozen=True)
@@ -1307,7 +1314,7 @@ def _limit_status(c: TxContext, p) -> TxResult:
     if acct and acct != c.account_id:
         if c.conn.execute("select 1 from trading_accounts where account_id = %s", (acct,)).fetchone() is None:
             return TxResult({"main": Dataset(USAGE_COLUMNS, ())}, {"account": acct, "guide": "등록되지 않은 계좌"})
-        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct)
+        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct, c.master_dir)
     state = approval.account_state(c.books, c.today)
     g = state.guide
     usage = _limit_usage(state)

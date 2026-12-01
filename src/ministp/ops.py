@@ -25,6 +25,7 @@ from .capacity import Capacity, OpenOrder, capacity, pending_buy_value
 from .fees import FeeSchedule
 from .instruments import AssetType, Instrument, Market
 from .ledger import ExecutionEvent, LateExecutionEvent, Ledger, NavEvent, NavRow, SettlementEvent, Side, book_date
+from .master import Listing, NotTradable
 from .oms import InvalidTransition, OrderStatus
 from .quotes import KIND as QUOTE_KIND, Quote, latest_quotes, marks, valid_price
 from .recon import Cause, ReconResult, Status
@@ -54,6 +55,27 @@ def load_instruments(conn: psycopg.Connection) -> dict[str, Instrument]:
             conn.execute("select symbol, name, market, asset_type from instruments")}
 
 
+def register_from_master(books: "Books", symbols) -> list[Instrument]:
+    """R-115: a symbol the books do not know yet is taken from the latest market master and added to
+    `instruments` (append-only, so the row stays as it was first seen). Nobody registers instruments by hand."""
+    added = []
+    for sym in sorted(set(symbols) - set(books.instruments)):
+        try:
+            inst = books.listing.instrument(sym)
+        except NotTradable as e:
+            raise OpsError(str(e)) from e
+        add_instrument(books.conn, inst)
+        books.instruments[sym] = inst      # the ledger shares this dict
+        added.append(inst)
+    return added
+
+
+def refuse_halted(books: "Books", symbol: str) -> None:
+    """R-115: the master's 거래정지 flag stops the order before it reaches the broker."""
+    if books.listing.halted(symbol):
+        raise OpsError(f"{symbol}: {books.listing.day} 종목 마스터에 거래정지로 나와 있어요")
+
+
 # ---------- single writer ----------
 
 WRITER_LOCK = 0x4D53_5450  # "MSTP"
@@ -76,6 +98,7 @@ class Books:
     instruments: dict[str, Instrument]
     account_id: str = DEFAULT_ACCOUNT   # the one account these books are (ERD v2.0)
     status: str = "OPEN"                # its current status (account_status_v) when the books were loaded
+    listing: Listing = field(default_factory=Listing)   # 최근 받은 종목 마스터 (R-115)
 
 
 def require_current_schema(conn: psycopg.Connection) -> None:
@@ -87,7 +110,7 @@ def require_current_schema(conn: psycopg.Connection) -> None:
 
 
 def load_books(conn: psycopg.Connection, calendar: BusinessCalendar, fees: FeeSchedule,
-               account_id: str = DEFAULT_ACCOUNT) -> Books:
+               account_id: str = DEFAULT_ACCOUNT, listing: Listing | None = None) -> Books:
     """The books of one account, replayed from its events and checked against the stored rows."""
     require_current_schema(conn)
     row = conn.execute("select status from account_status_v where account_id = %s", (account_id,)).fetchone()
@@ -100,7 +123,7 @@ def load_books(conn: psycopg.Connection, calendar: BusinessCalendar, fees: FeeSc
     problems = store.verify(ledger)
     if problems:
         raise OpsError(f"DB 원장 검증 실패: {problems}")
-    return Books(conn, store, ledger, instruments, account_id, row[0])
+    return Books(conn, store, ledger, instruments, account_id, row[0], listing or Listing())
 
 
 def _snapshot(conn, day: dt.date, kind: str, payload, account_id: str = DEFAULT_ACCOUNT) -> int:
@@ -129,9 +152,7 @@ def open_books(books: Books, broker: BrokerGateway, day: dt.date) -> None:
     if bal.cash_d0 != bal.cash_projected:
         raise OpsError(f"미결제 거래가 있어요 (D+0 {bal.cash_d0:,} / D+2 {bal.cash_projected:,}). "
                        "결제가 끝난 뒤(다음 영업일 이후) 다시 실행해 주세요.")
-    missing = sorted(set(bal.positions) - set(books.instruments))
-    if missing:
-        raise OpsError(f"종목 등록이 필요해요: {', '.join(missing)}")
+    register_from_master(books, bal.positions)
     _snapshot(books.conn, day, "OPENING_BALANCE", list(bal.raw), books.account_id)
     if bal.cash_d0:   # an account that is still empty starts with no event: its first deposit opens the books
         books.ledger.deposit(day, bal.cash_d0)
@@ -299,8 +320,8 @@ def place_order(books: Books, broker: BrokerGateway, day: dt.date, symbol: str, 
 
     결재를 거치지 않는 낮은 단계 경로라 샘플 DB(모의 증권사)만 써요. 실제 주문(`order`, `run` 창,
     결재 요청)은 `approval`을 거쳐 승인된 요청만 나가요 (R-100~101)."""
-    if symbol not in books.instruments:
-        raise OpsError(f"종목 등록이 필요해요: {symbol}")
+    register_from_master(books, [symbol])
+    refuse_halted(books, symbol)
     session = session_for(books, broker, day)
     cid = session.submit(day, symbol, side, qty, limit_price)
     if cid is not None and wait is not None:
@@ -742,6 +763,14 @@ class IntradayRunner:
             if cmd in ("buy", "sell") and len(parts) in (3, 4):
                 symbol, qty = parts[1], int(parts[2])
                 limit = int(parts[3]) if len(parts) == 4 else None
+                try:
+                    register_from_master(self.books, [symbol])
+                    refuse_halted(self.books, symbol)
+                except OpsError as exc:   # R-85: a refused order leaves an audit row
+                    self.out(f"오류: {exc}")
+                    audit.record_refusal(self.books.conn, "ORDER", exc, account_id=self.books.account_id,
+                                         detail=_order_detail(symbol, cmd.upper(), qty, limit) | {"date": self.day})
+                    return True
                 self.order(symbol, Side(cmd.upper()), qty, limit)
                 return True
             if cmd == "cancel" and len(parts) == 2:
