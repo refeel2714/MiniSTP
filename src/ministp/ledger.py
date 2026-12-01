@@ -17,7 +17,7 @@ from .instruments import Instrument
 from .money import round2, truncate_won
 
 INITIAL_NAV = Decimal("1000.00")
-# R-32 v2 (spec v1.62): sells from this trade date keep the average unit cost exact and truncate the
+# R-32 v2 (spec v1.63): sells from this trade date keep the average unit cost exact and truncate the
 # remaining book cost (증권사 잔고의 매입금액 = 매입평균가 × 잔고수량, 원 미만 절사). Sells before it keep
 # the v1 rule (매도원가 절사, 잔여가 끝전을 흡수) so the journals already stored replay unchanged.
 SELL_COST_V2_FROM = dt.date(2026, 12, 2)

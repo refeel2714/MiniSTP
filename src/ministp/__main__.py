@@ -248,6 +248,7 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
     p.add_argument("action", choices=["watch"])
     p.add_argument("--days", type=int, default=14, help="오늘부터 거슬러 볼 날 수 (최대 90)")
     p.add_argument("--symbol", help="이 종목만 (보유하지 않은 종목도 됨)")
+    p.add_argument("--all", action="store_true", help="임원·주요주주·대량보유자의 지분 보고도 보이기 (기본은 건수만)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)의 보유 종목으로")
     p = sub.add_parser("mcp", help="AI 에이전트(Claude 등)용 읽기 전용 MCP 서버 (stdio). 주문·결재·마감 도구 없음")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
@@ -697,14 +698,15 @@ def _dart(url: str, environ, connect, calendar, fees, args, today: dt.date, down
     tools = ReadTools(url, calendar, fees, today=lambda: today, connect=connect, dart_key=key,
                       dart_dir=dart.default_dir(environ), dart_download=download or dart.urllib_download)
     try:
-        got = tools.disclosures(args.days, args.symbol)
+        got = tools.disclosures(args.days, args.symbol, getattr(args, "all", False))
     except ToolFailure as e:
         print(f"오류: {e}")
         return 1
     if not got["ok"]:
         print(f"공시를 받지 못했어요: {got['reason']}")
         return 1
-    print(f"보유 종목 공시 {got['date_from']}~{got['date_to']} (DART, 고유번호 목록 {got['corp_codes_day'] or '-'}): "
+    what = f"{args.symbol} 공시" if args.symbol else "보유 종목 공시"
+    print(f"{what} {got['date_from']}~{got['date_to']} (DART, 고유번호 목록 {got['corp_codes_day'] or '-'}): "
           + ", ".join(f"{p} {n}건" for p, n in got["by_priority"].items()))
     for f in got["filings"]:
         tag = f" [{f['correction']}]" if f["correction"] else ""
@@ -715,8 +717,10 @@ def _dart(url: str, environ, connect, calendar, fees, args, today: dt.date, down
             print(f"       원문: {f['url']}")
     for s in got["skipped"]:
         print(f"  건너뜀 {s['symbol']} {s['name']}: {s['reason']}")
+    if got["ownership_reports"] and not got["ownership_shown"]:
+        print(f"  임원·주요주주·대량보유자의 지분 보고 {got['ownership_reports']}건은 숨겼어요 (--all로 보기).")
     if not got["filings"]:
-        print("  기간 안 공시가 없어요.")
+        print("  기간 안 권리 관련 공시가 없어요.")
     return 0
 
 

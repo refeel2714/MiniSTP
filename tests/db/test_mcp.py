@@ -161,8 +161,9 @@ def test_dart_watch_command_prints_actions_and_links(sample, tmp_path, capsys, m
     monkeypatch.setenv("MINISTP_DART_DIR", str(tmp_path))
 
     class A:
-        days, symbol = 30, "000660"
+        days, symbol, all = 30, "005930", False
     rc = cli._dart(URL, {"MINISTP_DART_KEY": "KEY", "MINISTP_DART_DIR": str(tmp_path)}, psycopg.connect, CAL, FEES,
                    A(), sample.last_day, download=FakeDart(filings_near(sample.last_day)))
     out = capsys.readouterr().out
-    assert rc == 0 and "주식분할결정" in out and "할 일:" in out and "dart.fss.or.kr" in out and "KEY" not in out
+    assert rc == 0 and "005930 공시" in out and "배당결정" in out and "할 일:" in out and "dart.fss.or.kr" in out
+    assert "KEY" not in out and "대량보유상황보고서" not in out and "지분 보고 1건은 숨겼어요" in out
