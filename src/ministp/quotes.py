@@ -27,7 +27,7 @@ class Quote:
 class Mark:
     """평가에 쓴 가격 하나와 그 가격이 언제 것인지."""
     price: int
-    source: str                         # "현재가" | "종가"
+    source: str                         # "현재가" | "종가" | "마스터 기준가"
     as_of: dt.date | dt.datetime        # 현재가는 받은 시각, 종가는 그 종가의 날짜
     stale: bool = False                 # 현재가가 STALE_AFTER 넘게 갱신되지 않음
 
@@ -35,7 +35,24 @@ class Mark:
     def label(self) -> str:
         if self.source == "현재가":
             return f"현재가 {self.as_of:%H:%M}" + (" (갱신 멈춤)" if self.stale else "")
+        if self.source == MASTER:
+            return f"마스터 기준가 {self.as_of:%m-%d}"
         return f"종가 {self.as_of:%m-%d}"
+
+
+MASTER = "마스터 기준가"
+
+
+def with_master(prices: dict[str, Mark], symbols, listing) -> dict[str, Mark]:
+    """원장에 종가도 오늘 현재가도 없는 종목(오늘 처음 산 종목)은 종목 마스터의 기준가로 (R-68 ④, R-115).
+    평가 화면에만 쓰고, 기준가·분개·대사·주문 검증에는 쓰지 않아요."""
+    out = dict(prices)
+    if listing is None or not listing.day:
+        return out
+    for s in symbols:
+        if s not in out and (base := listing.base_price(s)) is not None:
+            out[s] = Mark(base, MASTER, listing.day)
+    return out
 
 
 def marks(close_day: dt.date | None, closes: dict[str, int], quotes: dict[str, Quote], now: dt.datetime,

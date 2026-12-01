@@ -112,3 +112,27 @@ def test_a_basket_can_hold_symbols_the_account_does_not(opened, listing):  # noq
 def test_the_hand_typed_instrument_command_is_gone(capsys):
     with pytest.raises(SystemExit):
         cli.run(["instrument", "069500", "KODEX 200", "--etf"], environ={"MINISTP_DATABASE_URL": URL})
+
+
+def test_a_holding_bought_today_is_valued_at_the_master_price_until_a_price_comes(opened, listing):  # noqa: F811
+    """R-68 ④: 오늘 처음 산 종목은 현재가나 종가가 들어오기 전까지 마스터 기준가로 평가하고 그렇게 적어요."""
+    conn, broker = opened
+    broker.prices["000660"] = 181_000
+    session, _ = place_order(with_master(conn, listing), broker, DAY, "000660", Side.BUY, 2)
+    broker.fill(max(broker.orders[DAY]), 181_000)
+    session.sync(DAY)                                          # booked, but no close or quote for it yet
+    b = with_master(conn, listing)
+    base = queries.holdings(conn, DAY)
+    rows = {r["symbol"]: r for r in queries.holdings_view(base, b.ledger, {}, dt.datetime(2026, 11, 23, 10), b.listing)
+            .records()}
+    hynix = rows["000660"]
+    assert (hynix["price"], hynix["price_at"], hynix["market_value"]) == (180_000, "마스터 기준가 11-23", 360_000)
+    from ministp.quotes import Quote
+    quote = {"000660": Quote("000660", 182_500, dt.datetime(2026, 11, 23, 9, 58))}
+    live = {r["symbol"]: r for r in queries.holdings_view(base, b.ledger, quote, dt.datetime(2026, 11, 23, 10),
+                                                         b.listing).records()}
+    assert (live["000660"]["price"], live["000660"]["price_at"]) == (182_500, "09:58")   # a quote comes first
+    basis = queries.valuation_basis(b.ledger, ["000660", "069500"], quote, dt.datetime(2026, 11, 23, 10), b.listing)
+    assert basis == "현재가 09:58 · 1종목은 마스터 기준가"
+    bare = {r["symbol"]: r for r in queries.holdings_view(base, b.ledger, {}).records()}
+    assert bare["000660"]["price"] is None                     # without a master nothing is guessed
