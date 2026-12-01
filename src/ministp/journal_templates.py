@@ -138,18 +138,18 @@ TEMPLATES += (
 
 # 출금과 계좌 간 대체(R-56, R-65): 투자원금이 들고 나요. 대체는 보낸 계좌의 출금과 받은 계좌의 입금이 한 쌍이에요.
 TEMPLATES += (
-    JournalTemplate("JT-17", "WithdrawalEvent", "WITHDRAWAL", "투자원금 출금", (
+    JournalTemplate("JT-19", "WithdrawalEvent", "WITHDRAWAL", "투자원금 출금", (
         D(A.CONTRIBUTED_CAPITAL, "출금액", "R-56"),
         C(A.CASH, "출금액", "R-56")),
         "좌수는 직전 기준가로 줄어요 (R-61)"),
-    JournalTemplate("JT-18", "TransferInEvent", "TRANSFER_IN", "다른 계좌에서 받음", (
+    JournalTemplate("JT-20", "TransferInEvent", "TRANSFER_IN", "다른 계좌에서 받음", (
         D(A.CASH, "대체 금액", "R-65"),
         C(A.CONTRIBUTED_CAPITAL, "대체 금액", "R-65")),
-        "보낸 계좌의 JT-19와 같은 대체 번호로 짝을 이뤄요"),
-    JournalTemplate("JT-19", "TransferOutEvent", "TRANSFER_OUT", "다른 계좌로 보냄", (
+        "보낸 계좌의 JT-21과 같은 대체 번호로 짝을 이뤄요"),
+    JournalTemplate("JT-21", "TransferOutEvent", "TRANSFER_OUT", "다른 계좌로 보냄", (
         D(A.CONTRIBUTED_CAPITAL, "대체 금액", "R-65"),
         C(A.CASH, "대체 금액", "R-65")),
-        "받은 계좌의 JT-18과 같은 대체 번호로 짝을 이뤄요"),
+        "받은 계좌의 JT-20과 같은 대체 번호로 짝을 이뤄요"),
 )
 
 
