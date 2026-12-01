@@ -1869,7 +1869,7 @@
     }
 
     function renderMeta(meta) {
-      metaBox.replaceChildren(...Object.entries(g.meta || {}).filter(([k]) => k in meta).map(([k, label]) => {
+      metaBox.replaceChildren(...Object.entries(g.meta || {}).filter(([k]) => k in meta && meta[k] != null).map(([k, label]) => {
         const v = meta[k];
         const cls = typeof v === "boolean" ? (v ? "badge ok" : "badge bad") : "badge";
         const text = typeof v === "boolean" ? (v ? "예" : "아니오") : typeof v === "string" ? v : fmt(v, "number");

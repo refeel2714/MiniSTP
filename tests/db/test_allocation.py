@@ -347,7 +347,7 @@ def test_ratio_screens_manage_the_table_and_the_order_screen_splits_by_it(team):
     from db.test_ops import CAL, FEES
     ctx = TxContext(team, CAL, FEES, DAY)
     lines = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000"})
-    assert "ratio" not in lines.meta                         # 장부가 기본 장부 하나뿐: 배분을 쓰지 않는 계좌
+    assert lines.meta["ratio"] is None                       # 장부가 기본 장부 하나뿐: 배분을 쓰지 않는 계좌
     assert lines.datasets["main"].records()[0]["alloc"] is None
     _three_books(team)
     act = ActionContext(team, CAL, FEES, DAY)

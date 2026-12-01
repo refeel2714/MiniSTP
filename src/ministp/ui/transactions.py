@@ -920,7 +920,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
     acct = c.conn.execute("select a.account_id || ' ' || a.alias || coalesce(' · ' || co.alias, '') from trading_accounts a"
                           " left join companies co using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
     meta = {"account": acct[0] if acct else c.account_id, "order_date": day.isoformat(), "user": user,
-            "request_lock": lock, "send_lock": send}
+            "request_lock": lock, "send_lock": send, "ratio": None}     # 배분을 쓰지 않는 계좌는 비율표 표시도 없어요
     if uses_allocation(c.conn, c.account_id):
         meta["ratio"] = (f"{ratio.name} ({ratio.text(book_names)})" if ratio else "안 씀 (장부를 정하지 않은 매수 줄은 기본 장부)")
     return TxResult({"main": Dataset(ORDER_LINE_COLUMNS, tuple(rows))}, meta)
