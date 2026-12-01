@@ -1,22 +1,14 @@
 id: STP-1210
 title: 주식 주문
-purpose: 주문을 한 줄씩 쓰고, 체크한 줄을 한 번에 결재 요청해요(R-99~102). 오른쪽 "선택 묶음 검증"은 체크한 줄을 보낼 순서대로 쌓고 이미 잡힌 요청(결재 대기, 승인 후 미전송)과 미체결 주문까지 더해서 다시 본 결과예요(R-98). 한 줄씩은 통과해도 묶음으로 보면 예수금이나 비중이 모자랄 수 있어서, 줄마다 단건과 묶음 결과를 함께 보여 줘요. 묶음이 불합격이거나 작성 권한이 없으면 결재 요청이 잠기고, 셀프 승인 허용이 있는 승인 권한이 없으면 "승인하고 전송"이 잠겨요. 쓴 줄은 저장하지 않아요. 요청한 줄은 아래 목록에 남고, 승인되면 장중 `run`이 다시 검증한 뒤 보내요. 요청 번호는 주문일마다 1부터 매기는 순번이고, 단건은 줄마다 요청 1건, 바스켓(STP-1310)에서 가져온 줄(BK)은 함께 체크해서 요청 1건(주문 유형 바스켓)이 되고 그 안에 줄 번호가 붙어요. 바스켓은 전부 아니면 전무로 결재돼요.
+purpose: 주문을 한 줄씩 쓰고, 체크한 줄을 한 번에 결재 요청해요(R-99~102). 오른쪽 "선택 묶음 검증"은 체크한 줄을 보낼 순서대로 쌓고 이미 잡힌 요청(결재 대기, 승인 후 미전송)과 미체결 주문까지 더해서 다시 본 결과예요(R-98). 한 줄씩은 통과해도 묶음으로 보면 예수금이나 비중이 모자랄 수 있어서, 줄마다 단건과 묶음 결과를 함께 보여 줘요. 묶음이 불합격이거나 작성 권한이 없으면 결재 요청이 잠기고, 셀프 승인 허용이 있는 승인 권한이 없으면 "승인하고 전송"이 잠겨요. 쓴 줄은 저장하지 않아요. 요청한 줄은 아래 목록에 남고, 승인되면 장중 `run`이 다시 검증한 뒤 보내요. 요청 번호는 주문일마다 1부터 매기는 순번이고, 단건은 줄마다 요청 1건, 바스켓(STP-1310)에서 가져온 줄(BK)은 함께 체크해서 요청 1건(주문 유형 바스켓)이 되고 그 안에 줄 번호가 붙어요. 바스켓은 전부 아니면 전무로 결재돼요. 장부 배분을 쓰는 계좌도 여기서는 장부를 고르지 않아요. 매수 줄은 결재 요청 때 계좌 기본 비율표(STP-1410)로 장부에 나뉘고, 표 머리에 그 비율표 이름이 보여요. 줄마다 장부를 정하거나 다른 비율표를 쓰려면 장부 배분 주문(STP-1230)을 써요(R-120).
 summary: 주문을 한 줄씩 쓰고, 체크한 줄을 묶음 검증한 뒤 한 번에 결재 요청해요.
 guide:
   - target: grid.lines
     title: 주문 줄 쓰기
-    text: "주문은 화면 맨 위와 이 표 머리에 보이는 계좌로 나가요. 다른 계좌로 주문하려면 맨 위 계좌를 바꿔요. **＋ 줄 추가**로 종목·매매구분·수량·지정가를 한 줄씩 써요. 원장에 없는 종목도 종목 마스터에서 찾아 쓸 수 있어요(R-115). 바스켓(STP-1310)에서 넘긴 줄은 BK 묶음으로 들어와요. 쓴 줄은 저장하지 않아요."
-  - target: grid.lines.col.alloc
-    title: 장부
-    text: 대부분은 비워 두면 돼요. 비운 매수 줄은 위의 비율표로 나뉘고(장부 칸에 비율표 이름), 비율표가 없으면 계좌 기본 장부예요. 이 줄만 다르게 나누려면 장부 칸의 찾기로 장부를 체크해요. 하나만 체크하면 주문 수량 전부가 그 장부로, 둘 이상이면 장부마다 수량을 적어요. 매도는 그 종목을 가진 장부가 하나일 때 그 장부예요. 요청한 뒤에는 바꾸지 못해요. 장부가 기본 장부 하나뿐인 계좌에는 이 칸이 보이지 않아요.
-    rule: R-120
-  - target: cond.ratio
-    title: 이번 주문 배분
-    text: 장부를 정하지 않은 매수 줄은 결재 요청 때 이 비율표로 나뉘고 수량이 고정돼요. 비우면 계좌 기본 비율표(STP-1410에서 정함)예요. 찾기에서 '비율표 안 씀'을 고르면 기본 장부로 가요. 줄마다 장부를 고르면 그 줄은 고른 대로예요.
-    rule: R-120
-  - target: grid.books
-    title: 고른 줄의 장부 배분
-    text: 주문 줄을 고르면 그 줄이 어느 장부(보유 목적·자금 출처)에 몇 주, 몇 %씩 들어가는지 보여요. 체결되면 이 비율대로 장부에 나뉘어요(STP-1220).
+    text: "주문은 조회 조건의 주문 계좌(표 머리에도 보여요)로 나가요. **＋ 줄 추가**로 종목·매매구분·수량·지정가를 한 줄씩 써요. 원장에 없는 종목도 종목 마스터에서 찾아 쓸 수 있어요(R-115). 바스켓(STP-1310)에서 넘긴 줄은 BK 묶음으로 들어와요. 쓴 줄은 저장하지 않아요."
+  - target: cond.account
+    title: 주문 계좌
+    text: 주문은 여기서 고른 계좌로 나가요. 맨 위 계좌 선택과 같은 값이라 바꾸면 화면이 그 계좌로 다시 열려요(쓰던 줄은 저장하지 않아요). 장부 배분을 쓰는 계좌면 표 머리에 배분 비율표가 보이고, 매수 줄은 결재 요청 때 그 비율로 장부에 나뉘어요. 줄마다 장부를 정하려면 장부 배분 주문(STP-1230)을 써요.
     rule: R-120
   - target: grid.lines.col.together
     title: 단건과 묶음 결과
@@ -36,7 +28,7 @@ guide:
 layout: split
 left: 64
 conditions:
-  - {name: ratio, label: "이번 주문 배분 (비우면 계좌 기본 비율표)", lookup: ratio, feature: allocation}
+  - {name: account, type: account, label: 주문 계좌}
 grids:
   - id: lines
     title: 주문 작성
@@ -55,7 +47,6 @@ grids:
         - {name: side, source: order_request_lines.side, type: select, options: [BUY, SELL]}
         - {name: qty, source: order_request_lines.qty, type: number}
         - {name: limit_price, label: 지정가 (비우면 시장가), type: number, optional: true}
-        - {name: alloc, label: "장부 (비우면 비율표나 기본 장부)", lookup: book, optional: true, feature: allocation}
     columns:
       - {name: key, label: 줄, format: code, hidden: true}
       - {name: pickable, label: 체크 가능, hidden: true}
@@ -67,7 +58,6 @@ grids:
       - {name: qty, source: order_request_lines.qty, format: number}
       - {name: limit_price, source: order_request_lines.limit_price, format: money}
       - {name: amount, label: 주문금액, format: money}
-      - {name: alloc, label: 장부, feature: allocation}
       - {name: alone, label: 단건, display: pill, color: check}
       - {name: together, label: 묶음, display: pill, color: check}
       - {name: status, source: order_requests_v.status, display: pill, color: status}
@@ -76,8 +66,6 @@ grids:
       - {name: order_type, source: order_requests.order_type, format: code}
       - {name: request_key, label: 요청 키, format: code, hidden: true}
       - {name: group, label: 묶음, format: code, hidden: true}
-      - {name: alloc_spec, label: 장부 배분 수량, format: code, hidden: true}
-      - {name: alloc_basis, label: 배분 근거, hidden: true}
     actions:
       - id: request
         label: 결재 요청
@@ -91,24 +79,6 @@ grids:
         lock: send_lock
         clears: true
         note: 결재 요청과 셀프 승인을 한 번에 해요. 셀프 승인 허용이 있는 승인 권한과 1건 한도 안에서만 돼요. 승인되면 장중 run이 다시 검증하고 바로 보내요.
-  - id: books
-    title: 장부 배분
-    feature: allocation
-    tx: STP1210R04
-    load: master
-    master: lines
-    link: {alloc: alloc_spec, qty: qty, symbol: symbol, side: side, basis: alloc_basis}
-    about: [instrument_name, side, qty]
-    weight: 1
-    meta: {total: 합계}
-    columns:
-      - {name: book_id, source: ledger_books.book_id, format: code, hidden: true}
-      - {name: book_name, source: ledger_books.name}
-      - {name: qty, label: 수량, format: number}
-      - {name: ratio, label: "비율(%)", format: rate}
-      - {name: note, label: 근거}
-      - {name: purpose, source: ledger_books.purpose, format: code}
-      - {name: fund_source, source: ledger_books.fund_source, format: code}
   - id: set
     title: 선택 묶음 검증
     tx: STP1210R02

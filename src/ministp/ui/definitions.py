@@ -56,8 +56,9 @@ EDIT_NEEDS = {"column", "base", "param"}
 EDIT_KEYS = EDIT_NEEDS | {"reset", "add"}
 LAYOUTS = {"stack", "split"}   # stack: grids one under another · split: 목록 왼쪽, 상세 오른쪽
 MAX_DETAILS = 3                # a split screen shows at most this many detail grids next to its list
-CONDITION_TYPES = {"date", "text", "select", "bool", "number"}
-FIELD_TYPES = CONDITION_TYPES  # an input window takes the same kinds of value as a search condition
+CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
+# account: 화면이 보는 계좌(맨 위 계좌 선택과 같은 값)를 조회조건 맨 앞에 둬요. 트랜잭션 조건이 아니고 바꾸면 화면을 다시 열어요.
+FIELD_TYPES = CONDITION_TYPES - {"account"}  # an input window takes the same kinds of value as a search condition
 FIELD_KINDS = {"date": {"date"}, "text": {"text", "select"}, "int": {"number", "text", "select"}, "bool": {"bool"}}
 SCREEN_ID = re.compile(r"^STP-\d{4}$")
 
@@ -158,6 +159,7 @@ class Lookup:
     # 나눠 담기의 합계가 입력 항목이 아니라 정해진 값일 때 (비율표: 100%). 그러면 split은 단위 글자예요.
     split_total: int | None = None
     split_unit: str = "주"
+    jump: bool = True           # 바로 가기 창에 코드로 나오나 (계좌마다 다른 선택지, 예: 배분 비율표는 아니에요)
     from_form: dict[str, str] = field(default_factory=dict)   # tx param -> 같은 입력 창의 다른 항목 (예: 종목)
 
 
@@ -986,9 +988,13 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             if g.chart and not {g.chart.get("x"), g.chart.get("y")} <= {c.name for c in g.columns}:
                 errs.append(f"{gw}: 차트 열 {g.chart}이 열에 없어요")
         search_params -= edit_params(s)   # filled by an 입력 그리드, not by a condition
-        for c in s.conditions:
+        for i, c in enumerate(s.conditions):
             if c.type not in CONDITION_TYPES:
                 errs.append(f"{where} 조회조건 {c.name}: 없는 형식 {c.type}")
+            if c.type == "account":
+                if i != 0 or c.name != "account" or c.lookup or c.feature:
+                    errs.append(f"{where} 조회조건 {c.name}: 계좌 조건은 이름 account로 맨 앞에 하나, 찾기·기능 없이")
+                continue
             if c.name not in search_params:
                 errs.append(f"{where} 조회조건 {c.name}: 이 화면 트랜잭션 어디에도 없는 조건")
             if c.source and column_comment(catalog, c.source) is None:
@@ -1053,8 +1059,8 @@ def jump_targets(screens: dict[str, Screen], catalog: dict, lookups: dict[str, L
     into: dict[str, list[dict]] = {}
     for s in screens.values():
         for c in s.conditions:
-            # a list that needs a fixed parameter is not one list; a 계좌 기능 condition is a choice, not a code to open
-            if c.lookup in lookups and not c.lookup_params and not c.feature:
+            # a list that needs a fixed parameter is not one list; a list marked jump: false is a choice, not a code to open
+            if c.lookup in lookups and not c.lookup_params and lookups[c.lookup].jump:
                 into.setdefault(c.lookup, []).append({"id": s.id, "title": s.title, "param": c.name})
     out = []
     for name, targets in into.items():

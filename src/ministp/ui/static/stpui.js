@@ -103,10 +103,11 @@
     document.title = "[실전] " + document.title;
   }
   // 계좌는 하나뿐이어도 늘 보여요: 주문·잔고·원장 화면이 모두 이 계좌 것이라서 (12/1 사용자)
+  const accountLabel = a => `${a.account_id} ${a.alias}` + (a.company ? ` · ${a.company}` : "")
+    + (ACCOUNT_STATUS[a.status] ? ` · ${ACCOUNT_STATUS[a.status]}` : "");
   function accountPicker() {
     if (!ACCOUNTS.length) return null;
-    const label = a => `${a.account_id} ${a.alias}` + (a.company ? ` · ${a.company}` : "")
-      + (ACCOUNT_STATUS[a.status] ? ` · ${ACCOUNT_STATUS[a.status]}` : "");
+    const label = accountLabel;
     const me = ACCOUNTS.find(a => a.account_id === ACCOUNT) || {};
     const title = `법인 ${me.company_id || ""} ${me.company || ""} · 주문·잔고·원장 모든 화면이 이 계좌를 보여줘요`;
     const cls = "acct" + (me.status && me.status !== "OPEN" ? " warn" : "");
@@ -1013,6 +1014,7 @@
     function condValues() {
       const out = {};
       for (const c of def.conditions) {
+        if (c.type === "account") continue;     // 계좌는 조건 값이 아니라 화면이 보는 계좌 (요청마다 따로 가요)
         const el = condEls[c.name];
         if (c.type === "bool") { if (el.checked) out[c.name] = true; }
         else if (el.value !== "") out[c.name] = el.value;
@@ -1022,6 +1024,14 @@
 
     function condField(c) {
       const id = "c-" + c.name;
+      if (c.type === "account") {    // 계좌 조건: 맨 위 계좌 선택과 같은 값, 바꾸면 그 계좌로 화면을 다시 열어요
+        const el = h("select", { id, disabled: ACCOUNTS.length < 2 }, ACCOUNTS.map(a => h("option", {
+          value: a.account_id, selected: a.account_id === ACCOUNT, text: accountLabel(a) })));
+        el.addEventListener("change", () => { rememberAccount(el.value); location.reload(); });
+        condEls[c.name] = el;
+        return [h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el),
+          def.conditions.length > 1 ? h("div", { class: "cond-break", "aria-hidden": "true" }) : null];   // 나머지 조건은 아래 줄
+      }
       let def0 = urlParams.get(c.name) ?? (c.default === "today" ? DATA.today : c.default);
       let el;
       if (c.type === "select") {
@@ -1181,7 +1191,7 @@
     }
 
     const conds = def.conditions.length ? h("form", { class: "conds", onsubmit: e => { e.preventDefault(); search(); } },
-      def.conditions.map(condField),
+      def.conditions.flatMap(condField),
       h("button", { type: "submit", class: "primary", title: "Ctrl+Enter" }, "조회")) : null;
 
     const panels = def.grids.map(g => {

@@ -926,6 +926,16 @@ def _order_lines(c: TxContext, p) -> TxResult:
     return TxResult({"main": Dataset(ORDER_LINE_COLUMNS, tuple(rows))}, meta)
 
 
+def _order_lines_simple(c: TxContext, p) -> TxResult:
+    """STP-1210 주식 주문: 장부를 고르지 않아요. 배분을 쓰는 계좌는 매수 줄이 계좌 기본 비율표로 나뉘고 머리에 그 이름만."""
+    res = _order_lines(c, {k: v for k, v in p.items() if k != "ratio"})
+    from ..allocation import default_ratio, uses_allocation
+    if uses_allocation(c.conn, c.account_id):
+        r = default_ratio(c.conn, c.account_id)
+        res.meta["ratio"] = r.name if r else "없음 (기본 장부)"
+    return res
+
+
 def _order_set(c: TxContext, p) -> TxResult:
     """STP-1210 선택 묶음 검증: 체크한 줄 + 이미 잡힌 요청(결재 대기·승인 후 미전송)."""
     from .. import approval
@@ -1760,13 +1770,17 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5300R07", "한도 종류", {}, _limit_kinds),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
-    Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text", "ratio": "text"}, _order_lines),
+    Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines_simple),
     Tx("STP1210R02", "선택 묶음 검증", {"lines": "text", "picked": "text"}, _order_set),
     Tx("STP1210R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
-    Tx("STP1210R04", "고른 줄의 장부 배분", {"alloc": "text", "qty": "int", "symbol": "text", "side": "text",
+    # STP-1230 장부 배분 주문: 주식 주문과 같은 줄·검증·이력에 장부와 비율표를 더해요 (R-120, 12/1 사용자 결정)
+    Tx("STP1230R01", "장부 배분 주문 작성과 보낸 요청", {"lines": "text", "picked": "text", "ratio": "text"}, _order_lines),
+    Tx("STP1230R02", "선택 묶음 검증", {"lines": "text", "picked": "text"}, _order_set),
+    Tx("STP1230R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
+    Tx("STP1230R04", "고른 줄의 장부 배분", {"alloc": "text", "qty": "int", "symbol": "text", "side": "text",
                                        "basis": "text"}, _line_books),
-    Tx("STP1210R05", "장부 고르기", {"symbol": "text"}, _pick_books),
-    Tx("STP1210R06", "배분 비율표 고르기", {}, _pick_ratios),
+    Tx("STP1230R05", "장부 고르기", {"symbol": "text"}, _pick_books),
+    Tx("STP1230R06", "배분 비율표 고르기", {}, _pick_ratios),
     Tx("STP5100R01", "결재할 요청", {"status": "text", "trade_date": "date", "picked": "text"}, _approval_requests),
     Tx("STP5100R02", "선택 묶음 검증 (승인 기준)", {"status": "text", "trade_date": "date", "picked": "text"},
        _approval_set),

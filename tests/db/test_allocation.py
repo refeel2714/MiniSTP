@@ -323,19 +323,19 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     j = run_tx("STP3210R01", ctx, {"book_id": "B0002"})
     assert j.meta["balanced"] and {r["account_code"] for r in j.datasets["main"].records()} == {"1120", "2010"}
     assert {(r["trade_date"], r["source_id"]) for r in j.datasets["main"].records()} == {(DAY, "E0001-01")}
-    lines = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:4:80000:B0001=4"}).datasets["main"].records()
+    lines = run_tx("STP1230R01", ctx, {"lines": "N1:069500:BUY:4:80000:B0001=4"}).datasets["main"].records()
     # 주문 줄에는 장부 이름 하나나 '장부 N개'만, 나눔은 오른쪽 장부 배분 표에서
     assert (lines[0]["alloc"], lines[0]["alloc_spec"]) == ("기본 장부", "B0001=4")
     sent_line = next(r for r in lines[1:] if r["alloc"] == "장부 2개")
     assert sent_line["alloc_spec"] == "B0001=6/B0002=4"
-    split = run_tx("STP1210R04", ctx, {"alloc": sent_line["alloc_spec"], "qty": 10, "symbol": "069500", "side": "BUY"})
+    split = run_tx("STP1230R04", ctx, {"alloc": sent_line["alloc_spec"], "qty": 10, "symbol": "069500", "side": "BUY"})
     assert [(r["book_name"], r["qty"], float(r["ratio"])) for r in split.datasets["main"].records()] == [
         ("기본 장부", 6, 60.0), ("전략적 지분", 4, 40.0)] and split.meta["total"] == "10주 / 주문 10주"
-    empty = run_tx("STP1210R04", ctx, {"qty": 3, "symbol": "069500", "side": "BUY"}).datasets["main"].records()
+    empty = run_tx("STP1230R04", ctx, {"qty": 3, "symbol": "069500", "side": "BUY"}).datasets["main"].records()
     assert [(r["book_id"], r["qty"], r["note"]) for r in empty] == [("B0001", 3, "비워 둠: 계좌 기본 장부")]
-    two = run_tx("STP1210R04", ctx, {"qty": 1, "symbol": "069500", "side": "SELL"}).datasets["main"].records()
+    two = run_tx("STP1230R04", ctx, {"qty": 1, "symbol": "069500", "side": "SELL"}).datasets["main"].records()
     assert {r["book_id"] for r in two} == {"B0001", "B0002"} and two[0]["note"] == "어느 장부에서 팔지 골라야 해요"
-    picks = run_tx("STP1210R05", ctx, {"symbol": "069500"}).datasets["main"].records()
+    picks = run_tx("STP1230R05", ctx, {"symbol": "069500"}).datasets["main"].records()
     assert [(r["book_id"], r["held"]) for r in picks] == [("B0001", 4), ("B0002", 2)]      # 기본 장부 먼저
     bk = run_tx("STP1410R01", ctx, {})
     assert bk.meta["account"].startswith("A0001") and bk.datasets["main"].records()[0]["account_id"] == "A0001"
@@ -346,7 +346,7 @@ def test_ratio_screens_manage_the_table_and_the_order_screen_splits_by_it(team):
     from ministp.ui.transactions import TxContext, run_tx
     from db.test_ops import CAL, FEES
     ctx = TxContext(team, CAL, FEES, DAY)
-    lines = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000"})
+    lines = run_tx("STP1230R01", ctx, {"lines": "N1:069500:BUY:5:80000"})
     assert lines.meta["ratio"] is None                       # 장부가 기본 장부 하나뿐: 배분을 쓰지 않는 계좌
     assert lines.datasets["main"].records()[0]["alloc"] is None
     _three_books(team)
@@ -358,25 +358,30 @@ def test_ratio_screens_manage_the_table_and_the_order_screen_splits_by_it(team):
     rows = run_tx("STP1410R04", ctx, {})
     assert [(r["ratio_id"], r["is_default"], r["in_use"]) for r in rows.datasets["main"].records()] == [
         ("P0001", True, True), ("P0002", False, True)] and rows.meta["default"] == "P0001 기본 운용"
-    picks = run_tx("STP1210R06", ctx, {}).datasets["main"].records()
+    picks = run_tx("STP1230R06", ctx, {}).datasets["main"].records()
     assert [r["ratio_id"] for r in picks] == ["P0001", "P0002", "NONE"]
-    ln = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000,N2:069500:BUY:2:80000:B0002=2"})
+    ln = run_tx("STP1230R01", ctx, {"lines": "N1:069500:BUY:5:80000,N2:069500:BUY:2:80000:B0002=2"})
     assert ln.meta["ratio"] == "기본 운용 (기본 장부 60% · 단기 운용 40%)"
     a, b = ln.datasets["main"].records()[:2]
     assert (a["alloc"], a["alloc_spec"], a["alloc_basis"]) == ("기본 운용 (비율표)", "B0001=3/B0003=2", "비율표 P0001 기본 운용")
     assert (b["alloc"], b["alloc_basis"]) == ("전략적 지분", "장부 배분")
-    split = run_tx("STP1210R04", ctx, {"alloc": a["alloc_spec"], "qty": 5, "symbol": "069500", "side": "BUY",
+    split = run_tx("STP1230R04", ctx, {"alloc": a["alloc_spec"], "qty": 5, "symbol": "069500", "side": "BUY",
                                        "basis": a["alloc_basis"]}).datasets["main"].records()
     assert [(r["book_id"], r["qty"], r["note"]) for r in split] == [("B0001", 3, "비율표 P0001 기본 운용"),
                                                                    ("B0003", 2, "비율표 P0001 기본 운용")]
-    none = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000", "ratio": "NONE"})
+    none = run_tx("STP1230R01", ctx, {"lines": "N1:069500:BUY:5:80000", "ratio": "NONE"})
     assert none.datasets["main"].records()[0]["alloc"] is None and none.meta["ratio"].startswith("안 씀")
     with as_("lee"):
-        run_action("STP1210U01", act, {"lines": "N1:069500:BUY:5:80000", "picked": "N1", "ratio": "P0002"})
-    sent = run_tx("STP1210R01", ctx, {}).datasets["main"].records()
+        run_action("STP1230U01", act, {"lines": "N1:069500:BUY:5:80000", "picked": "N1", "ratio": "P0002"})
+    sent = run_tx("STP1230R01", ctx, {}).datasets["main"].records()
     assert (sent[0]["alloc"], sent[0]["alloc_spec"]) == ("전략 (비율표)", "B0002=5")
     with as_("kim"):
         run_action("STP1410U05", act, {"ratio_id": "P0001"})
         assert "없앴어요" not in run_action("STP1410U03", act, {"ratio_id": "P0002"})
         assert "없앴어요" in run_action("STP1410U04", act, {})
     assert run_tx("STP1410R04", ctx, {}).datasets["main"].records()[0]["used_lines"] == 1
+    simple = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000"})       # 주식 주문: 장부 없이 기본 비율표 이름만
+    assert simple.meta["ratio"] == "없음 (기본 장부)"                        # 기본을 없앤 뒤
+    with as_("kim"):
+        run_action("STP1410U03", act, {"ratio_id": "P0002"})
+    assert run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000"}).meta["ratio"] == "전략"

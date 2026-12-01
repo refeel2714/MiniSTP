@@ -74,7 +74,7 @@ limit_kind:
 book:
   # 나눠 담기 팝업 (R-120): 장부를 체크하고 장부마다 수량을 적어요. 하나만 체크하면 주문 수량 전부.
   title: 장부 고르기
-  tx: STP1210R05
+  tx: STP1230R05
   value: book_id
   shows: name
   split: qty
@@ -88,7 +88,7 @@ book:
 ratio_book:
   # 비율표 만들기 (R-120): 장부를 체크하고 장부마다 비율(%)을 적어요. 합계 100%.
   title: 비율표 장부 고르기
-  tx: STP1210R05
+  tx: STP1230R05
   value: book_id
   shows: name
   split: pct
@@ -102,7 +102,8 @@ ratio_book:
 ratio:
   # 이번 주문 배분 (R-120): 장부를 정하지 않은 매수 줄을 나눌 비율표. 비우면 계좌 기본, NONE이면 안 씀.
   title: 배분 비율표 고르기
-  tx: STP1210R06
+  jump: false
+  tx: STP1230R06
   value: ratio_id
   shows: name
   columns:
