@@ -38,7 +38,7 @@ CENT = Decimal("0.01")
 ISSUE_TEXT = {
     "ACCOUNT_NOT_OPEN": "정상 상태의 계좌가 아니에요 (정지·해지 계좌는 주문을 받지 않아요)",
     **{k: v for k, v in REASON_TEXT.items() if k},     # 주문 검증의 거부 사유 그대로 (R-36~38)
-    "NOT_REGISTERED": "등록되지 않은 종목이에요",
+    "NOT_REGISTERED": "종목 마스터에 없거나 아직 다루지 않는 종목이에요 (주권·ETF만, R-115)",
     "NO_PRICE": "현재가가 없어요: 가격을 넣어 주세요",
     "WEIGHT_LIMIT": "주문 후 비중이 종목당 한도를 넘어요",
     "TOTAL_STOCK_LIMIT": "주문 후 주식 투자금액이 총 투자한도를 넘어요 (투자 지침)",
@@ -91,6 +91,7 @@ class AccountState:
     bought_qty_today: dict[str, int] = field(default_factory=dict)   # 오늘 체결된 매수 수량 (거래량 비율용)
     sold_qty_today: dict[str, int] = field(default_factory=dict)     # 오늘 체결된 매도 수량 (거래량 비율용)
     watch: object | None = None         # 그날 공시 기준선 (disclosures.Watch, R-113): 막지 않고 '보고 대상'만 표시
+    halted_symbols: frozenset[str] = frozenset()   # 종목 마스터의 거래정지 종목 (R-115)
 
     @property
     def available_cash(self) -> int:
@@ -256,6 +257,8 @@ def _check(state: AccountState, p: Proposed, run: _Running, limits: RiskLimits,
         return ("NOT_REGISTERED",), None, None, None
     if p.ref_price is None:
         return ("NO_PRICE",), None, None, None
+    if p.symbol in state.halted_symbols:
+        return ("SYMBOL_HALTED",), None, None, None
     s = p.symbol
     held = state.held_qty.get(s, 0)
     tick = tick_size(p.limit_price, inst.asset_type) if p.limit_price else None
