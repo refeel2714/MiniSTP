@@ -133,6 +133,9 @@ def audited(args, today: dt.date):
         return "COMPANY_PROFILE", None, args.company_id, {"legal_name": args.name, "biz_reg_no": args.biz_no,
                                                          "fiscal_end_month": args.fiscal_end, "reason": args.reason,
                                                          "effective_from": args.effective_from}
+    if cmd == "book" and what == "add":
+        return "BOOK_ADD", args.account, args.book_id, {"purpose": args.purpose, "name": args.name,
+                                                       "fund_source": args.source}
     if cmd == "account" and what == "add":
         return "ACCOUNT_ADD", args.account_id, args.account_id, {"company_id": args.company_id, "alias": args.alias,
                                                                 "credential_ref": args.credential}
@@ -187,7 +190,8 @@ def audited(args, today: dt.date):
         return INST_ACTIONS[what], None, target, {k: v for k, v in vars(args).items()
                                                    if k not in ("cmd", "what") and v not in (None, [], False)}
     if cmd == "request" and what == "add":
-        return "ORDER_REQUEST", args.account, None, {"lines": args.line, "basket": args.basket or None}
+        return "ORDER_REQUEST", args.account, None, {"lines": args.line, "basket": args.basket or None,
+                                                     "alloc": args.alloc or None}
     if cmd == "request" and what in REQUEST_ACTIONS:
         return REQUEST_ACTIONS[what], args.account, ",".join(args.ids), {"reason": getattr(args, "reason", None)}
     if cmd == "code" and what in CODE_ACTIONS:
@@ -552,10 +556,12 @@ def _parse_line(text: str):
 
 def _request_add(books, args, calendar, started: dt.datetime) -> int:
     from . import approval
+    from .allocation import parse_allocation
     lines = [_parse_line(t) for t in args.line]
+    allocs = [parse_allocation(t) for t in args.alloc] if args.alloc else None
     day = order_day(calendar, started)
     keys, result = approval.submit(books, started.date(), day, lines, basket=args.basket,
-                                   self_approve=args.approve, now=started)
+                                   self_approve=args.approve, now=started, allocations=allocs)
     kind = "바스켓 " if args.basket else ""
     print(f"결재 요청 ({day} 주문): {kind}요청 {', '.join(str(k.request_no) for k in keys)}"
           + (" · 셀프 승인까지 했어요" if args.approve else ""))
@@ -1005,6 +1011,17 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("load_id", type=int, metavar="적재번호")
     q = what.add_parser("discard", help="저장한 차이를 넣지 않고 끝내요")
     q.add_argument("load_id", type=int, metavar="적재번호"), q.add_argument("reason", metavar="사유")
+    p = sub.add_parser("book", help="배분 장부 목록·등록: 법인 × 보유 목적(FVPL·FVOCI) × 자금 출처 (R-118)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("list")
+    q.add_argument("--account", help="이 계좌의 장부만 (기본: 모든 계좌)")
+    q = what.add_parser("add", parents=[by_account])
+    q.add_argument("purpose", choices=["FVPL", "FVOCI", "fvpl", "fvoci"], metavar="보유목적",
+                   help="FVPL 또는 FVOCI. 정한 뒤에는 바꾸지 못해요 (FVOCI 최초 지정은 취소 불가)")
+    q.add_argument("name", metavar="장부명")
+    q.add_argument("--source", default="GENERAL", metavar="코드", help="자금 출처·사업부 코드 (기본 GENERAL, 예: DIV_NEW)")
+    q.add_argument("--id", dest="book_id", metavar="장부ID", help="B와 숫자 4자리 (기본: 다음 번호)")
+    q.add_argument("--from", dest="opened_on", type=dt.date.fromisoformat, help="개설일 (기본 오늘)")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("add", parents=[by_account])
@@ -1013,6 +1030,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--basket", action="store_true",
                    help="여러 줄을 요청 한 건(바스켓)으로. 없으면 줄마다 단건 요청 한 건 (승인·반려·취소는 요청 단위)")
     q.add_argument("--approve", action="store_true", help="셀프 승인까지 (셀프 승인 허용 권한이 있을 때)")
+    q.add_argument("--alloc", action="append", metavar="장부ID=수량,...",
+                   help="사전 배분명세 (R-118). --line마다 하나씩 같은 순서로, 예: B0001=60,B0003=40. "
+                        "기본 장부로 둘 줄은 '-'. 없으면 모든 줄이 계좌 기본 장부 몫")
     q = what.add_parser("list", parents=[by_account])
     q.add_argument("--date", type=dt.date.fromisoformat, help="주문일 (기본: 오늘과 그 뒤)")
     for name in ("approve", "reject", "cancel"):
@@ -1250,6 +1270,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "guide":
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _guides(conn, args, today)
+
+            if args.cmd == "book":
+                require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _books(conn, args, today)
 
             if args.cmd in ("user", "right") or (args.cmd == "request" and args.what != "add"):
                 require_current_schema(conn)    # 결재는 원장에 쓰지 않아요: run이 떠 있어도 돼요
@@ -1542,6 +1566,25 @@ def _accounts(conn, args, today: dt.date) -> int:
             " (select balance from cash_balance_v where account_id = %(a)s)", {"a": a.account_id}).fetchone()
         print(f"{a.account_id} {a.alias}: 법인 {a.company_id}, {a.broker} {a.env}, {a.status} ({a.status_from}부터), "
               f"이벤트 {n:,}건, 예수금 {int(cash):,}원, 환경변수 {a.env_prefix}_*")
+    return 0
+
+
+def _books(conn, args, today: dt.date) -> int:
+    """`book list | add` (R-118)."""
+    from . import allocation
+    if args.what == "add":
+        b = allocation.add_book(conn, args.account, args.purpose, args.name, opened_on=args.opened_on or today,
+                                fund_source=args.source, book_id=args.book_id)
+        print(f"장부 등록: {b.book_id} {b.name} (계좌 {b.account_id}, 법인 {b.company_id}, "
+              f"{b.purpose} {allocation.PURPOSES[b.purpose]}, 자금 출처 {b.fund_source}, {b.opened_on}부터)")
+        print("보유 목적은 바꾸지 못해요. 주문 요청 때 request add --alloc 으로 이 장부 몫을 적어요.")
+        return 0
+    rows = allocation.books(conn, account_id=args.account)
+    if not rows:
+        print("장부가 없어요.")
+    for b in rows:
+        print(f"{b.book_id} {b.name}: 계좌 {b.account_id}, 법인 {b.company_id}, {b.purpose}, 자금 출처 {b.fund_source}, "
+              f"{b.opened_on}부터" + (" · 기본 장부" if b.is_default else ""))
     return 0
 
 

@@ -1,0 +1,119 @@
+"""배분 장부와 사전 배분명세 (R-118, ERD v2.24): 장부는 계좌 법인 소속, 요청 줄마다 장부별 수량, 요청 뒤에는 고정."""
+import pytest
+
+from db.test_approval import DAY, NOW, as_, team  # noqa: F401
+from db.test_ops import URL, books, broker, conn  # noqa: F401
+from ministp import accounts, allocation, approval
+from ministp.allocation import AllocationError
+from ministp.approval import ApprovalError, Line
+from ministp.ledger import Side
+
+psycopg = pytest.importorskip("psycopg")
+BUY = Side.BUY
+
+
+def test_every_account_starts_with_one_default_book(conn):
+    (b,) = allocation.books(conn)
+    assert (b.book_id, b.account_id, b.company_id, b.purpose, b.is_default) == ("B0001", "A0001", "C0001", "FVPL", True)
+    accounts.add_account(conn, "A0002", "C0001", "둘째", credential_ref="KIS_2", opened_on=DAY)
+    assert allocation.default_book(conn, "A0002").book_id == "B0002"
+    with pytest.raises(psycopg.errors.UniqueViolation):          # 계좌마다 기본 장부 하나
+        conn.execute("insert into ledger_books (book_id, company_id, account_id, purpose, name, is_default, opened_on,"
+                     " created_by) values ('B0099', 'C0001', 'A0001', 'FVPL', 'x', true, %s, 't')", (DAY,))
+
+
+def test_a_book_belongs_to_the_company_of_its_account_and_keeps_its_purpose(conn):
+    b = allocation.add_book(conn, "A0001", "fvoci", "전략적 지분", opened_on=DAY, fund_source="strategic")
+    assert (b.book_id, b.company_id, b.purpose, b.fund_source, b.is_default) == ("B0002", "C0001", "FVOCI", "STRATEGIC", False)
+    with pytest.raises(AllocationError, match="보유 목적"):
+        allocation.add_book(conn, "A0001", "AC", "채권", opened_on=DAY)
+    with pytest.raises(AllocationError, match="이미 있는 장부"):
+        allocation.add_book(conn, "A0001", "FVPL", "x", opened_on=DAY, book_id="B0002")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):    # 보유 목적은 바꾸지 못해요
+        conn.execute("update ledger_books set purpose = 'FVPL' where book_id = 'B0002'")
+    accounts.add_company(conn, "C0002", "계열사", effective_from=DAY)
+    with pytest.raises(psycopg.errors.CheckViolation, match="does not belong"):   # 다른 법인 장부를 남의 계좌에
+        conn.execute("insert into ledger_books (book_id, company_id, account_id, purpose, name, opened_on, created_by)"
+                     " values ('B0050', 'C0002', 'A0001', 'FVPL', '계열사 몫', %s, 't')", (DAY,))
+    assert [r[0] for r in conn.execute("select action from audit_log where action = 'BOOK_ADD'")] == ["BOOK_ADD"]
+
+
+def test_a_request_carries_its_allocation_and_it_is_fixed_once_requested(team):
+    b = books(team)
+    allocation.add_book(team, "A0001", "FVPL", "신사업부", opened_on=DAY, fund_source="DIV_NEW")    # B0002
+    with as_("lee"):
+        with pytest.raises(AllocationError, match="배분 합계 2주가 주문 수량 3주와 달라요"):
+            approval.submit(b, DAY, DAY, [Line("069500", BUY, 3, 80_000)], now=NOW,
+                            allocations=[{"B0001": 1, "B0002": 1}])
+        with pytest.raises(AllocationError, match="장부가 아니에요: B0009"):
+            approval.submit(b, DAY, DAY, [Line("069500", BUY, 3, 80_000)], now=NOW, allocations=[{"B0009": 3}])
+        (bk,), _ = approval.submit(b, DAY, DAY, [Line("069500", BUY, 3, 80_000), Line("069500", BUY, 1, 80_000)],
+                                   basket=True, now=NOW, allocations=[{"B0001": 2, "B0002": 1}, None])
+    assert allocation.line_books(team, bk.trade_date, bk.request_no) == {1: {"B0001": 2, "B0002": 1}, 2: {"B0001": 1}}
+    k = (bk.trade_date, bk.request_no)
+    with pytest.raises(psycopg.errors.CheckViolation, match="lines are fixed"):     # 사후 배분 금지
+        team.execute("insert into order_request_allocations (trade_date, request_no, line_no, book_id, qty)"
+                     " values (%s, %s, 2, 'B0002', 1)", k)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        team.execute("delete from order_request_allocations")
+    detail = team.execute("select detail from audit_log where action = 'ORDER_REQUEST' order by id desc").fetchone()[0]
+    assert detail["lines"][0]["books"] == {"B0001": 2, "B0002": 1} and "books" not in detail["lines"][1]
+
+
+def test_the_database_refuses_a_request_whose_allocation_does_not_add_up(team):
+    with as_("lee"):
+        team.execute("insert into order_requests (trade_date, request_no, account_id, order_type, created_by)"
+                     " values (%s, 9, 'A0001', 'SINGLE', 'lee')", (DAY,))
+        team.execute("insert into order_request_lines (trade_date, request_no, line_no, symbol, side, qty, limit_price)"
+                     " values (%s, 9, 1, '069500', 'BUY', 5, 80000)", (DAY,))
+        team.execute("insert into order_request_allocations (trade_date, request_no, line_no, book_id, qty)"
+                     " values (%s, 9, 1, 'B0001', 4)", (DAY,))
+        with pytest.raises(psycopg.errors.CheckViolation, match="allocated quantity differs"):
+            team.execute("insert into order_approvals (trade_date, request_no, action, actor) values (%s, 9, 'REQUEST', 'lee')",
+                         (DAY,))
+
+
+def test_book_and_allocation_commands(conn, broker, capsys):
+    import datetime as dt
+    import getpass
+
+    from ministp import __main__ as cli
+    env = {"MINISTP_DATABASE_URL": URL, "MINISTP_KIS_APP_KEY": "k", "MINISTP_KIS_APP_SECRET": "s",
+           "MINISTP_KIS_ACCOUNT": "12345678-01"}
+    kw = dict(environ=env, client_factory=lambda cfg: broker, sleep=lambda s: None)
+    at = lambda h, m: (lambda: dt.datetime(2026, 11, 20, h, m))  # noqa: E731
+    me = getpass.getuser()
+    broker.set_day(DAY)
+    assert cli.run(["open"], now=at(8, 0), **kw) == 0
+    assert cli.run(["book", "add", "FVOCI", "전략적 지분", "--source", "STRATEGIC"], now=at(8, 1), **kw) == 0
+    assert "장부 등록: B0002 전략적 지분" in capsys.readouterr().out
+    assert cli.run(["book", "list"], **kw) == 0
+    out = capsys.readouterr().out
+    assert "B0001 기본 장부" in out and "· 기본 장부" in out and "B0002 전략적 지분: 계좌 A0001, 법인 C0001, FVOCI" in out
+    assert cli.run(["user", "add", me, "운영자"], now=at(8, 2), **kw) == 0
+    for args in (["RIGHTS_ADMIN"], ["ORDER_WRITE"]):
+        assert cli.run(["right", "grant", me, *args], now=at(8, 2), **kw) == 0
+    assert cli.run(["request", "add", "--line", "069500:buy:3:80000", "--alloc", "B0001=1,B0002=1"],
+                   now=at(8, 30), **kw) == 1
+    assert "배분 합계 2주가 주문 수량 3주와 달라요" in "".join(capsys.readouterr())
+    assert cli.run(["request", "add", "--line", "069500:buy:3:80000", "--alloc", "B0001=1,B0002=2"],
+                   now=at(8, 30), **kw) == 0
+    (r,) = approval.requests(conn)
+    assert allocation.line_books(conn, r.trade_date, r.request_no) == {1: {"B0001": 1, "B0002": 2}}
+
+
+def test_parse_allocation():
+    assert allocation.parse_allocation("b0001=60, B0003=40") == {"B0001": 60, "B0003": 40}
+    assert allocation.parse_allocation("-") is None
+    for bad in ("B0001", "B1=3", "B0001=0", "B0001=1,B0001=2"):
+        with pytest.raises(AllocationError):
+            allocation.parse_allocation(bad)
+
+
+def test_an_order_without_allocation_stays_in_the_default_book(team):
+    with as_("lee"):
+        (rid,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW)
+    assert allocation.line_books(team, rid.trade_date, rid.request_no) == {1: {"B0001": 2}}
+    with pytest.raises(ApprovalError):          # 결재 흐름은 그대로
+        with as_("lee"):
+            approval.approve(books(team), DAY, [rid], now=NOW)

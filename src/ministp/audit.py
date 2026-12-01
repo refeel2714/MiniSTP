@@ -87,6 +87,7 @@ ACTIONS = {
     "INST_LOAD": "기관 외부 적재",
     "INST_LOAD_APPLY": "기관 적재 적용",
     "INST_LOAD_DISCARD": "기관 적재 버림",
+    "BOOK_ADD": "장부 등록",
 }
 MESSAGE_MAX = 500
 

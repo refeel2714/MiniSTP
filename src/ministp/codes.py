@@ -343,6 +343,10 @@ SEED: tuple[CodeGroup, ...] = (
               "institution_load_ends.outcome", (
         ("APPLIED", "적용", "차이를 DB에 넣음"),
         ("DISCARDED", "버림", "넣지 않고 끝냄"))),
+    CodeGroup("BOOK_PURPOSE", "장부 보유 목적", "배분 장부의 금융자산 분류 (R-118). 장부를 만들 때 정하고 바꾸지 않아요.",
+              "ledger_books.purpose", (
+        ("FVPL", "당기손익-공정가치", "평가손익과 처분손익을 당기손익으로 (기본 장부)"),
+        ("FVOCI", "기타포괄손익-공정가치", "평가손익은 기타포괄손익, 처분 때 이익잉여금으로 옮김 (최초 지정, 취소 불가)"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -399,7 +403,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("INST_INDUSTRY", "기관 업종", "업종(KSIC 코드·업종명)과 업태를 적용시작일과 함께 기록"),
         ("INST_LOAD", "기관 외부 적재", "받은 파일과 DB의 차이를 저장 (아직 넣지 않음)"),
         ("INST_LOAD_APPLY", "기관 적재 적용", "저장한 차이를 한 트랜잭션으로 넣음"),
-        ("INST_LOAD_DISCARD", "기관 적재 버림", "저장한 차이를 넣지 않고 끝냄"))),
+        ("INST_LOAD_DISCARD", "기관 적재 버림", "저장한 차이를 넣지 않고 끝냄"),
+        ("BOOK_ADD", "장부 등록", "계좌에 배분 장부(보유 목적·자금 출처)를 만듦"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -477,7 +482,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import upload
+    from . import allocation, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -509,6 +514,7 @@ def program_codes() -> dict[str, set[str]]:
         "UPLOAD_KIND": set(upload.KINDS),
         "UPLOAD_ACTION": set(upload.ACTIONS),
         "UPLOAD_OUTCOME": set(upload.OUTCOMES),
+        "BOOK_PURPOSE": set(allocation.PURPOSES),
     }
 
 

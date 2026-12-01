@@ -156,6 +156,11 @@ class PostgresLedgerStore:
                 "insert into account_guides (account_id, guide_id, effective_from, reason, set_by)"
                 " values (%s, 'G01', coalesce(%s, date '2000-01-01'), '지침 전의 동작 그대로', 'migration')",
                 (DEFAULT_ACCOUNT, opened_on))
+            # The default account's default book, as the 0024 migration leaves it (R-118).
+            self.conn.execute(
+                "insert into ledger_books (book_id, company_id, account_id, purpose, fund_source, name, is_default,"
+                " opened_on, created_by) values ('B0001', %s, %s, 'FVPL', 'GENERAL', '기본 장부', true,"
+                " coalesce(%s, current_date), 'migration')", (DEFAULT_COMPANY, DEFAULT_ACCOUNT, opened_on))
             # The default company and the broker as institutions, as the 0023 migration leaves them (R-113).
             from ..institutions import SEED_EXISTING_SQL
             self.conn.execute(SEED_EXISTING_SQL)

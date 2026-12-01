@@ -24,6 +24,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import audit
+from .allocation import check_allocations, insert_allocations
 from .ledger import Side
 from .ops import Books, OpsError, refuse_halted, register_from_master
 from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
@@ -335,9 +336,11 @@ def _next_no(conn, trade_date: dt.date) -> int:
 def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line], *, basket: bool = False,
            self_approve: bool = False, limits: RiskLimits = RiskLimits(),
            weight_limit: Decimal | None = None, now: dt.datetime | None = None,
-           prices: dict[str, int] | None = None) -> tuple[list[Key], SetCheck]:
+           prices: dict[str, int] | None = None,
+           allocations: list[dict[str, int] | None] | None = None) -> tuple[list[Key], SetCheck]:
     """결재 요청. 묶음 검증(R-98)을 통과해야 요청으로 남아요. `basket`이면 모든 줄이 요청 한 건(바스켓),
-    아니면 줄마다 단건 요청 한 건이에요. `self_approve`면 같은 자리에서 셀프 승인까지 해요(권한이 있을 때만)."""
+    아니면 줄마다 단건 요청 한 건이에요. `allocations`는 줄마다 장부별 수량(사전 배분명세, R-118)이고
+    None인 줄은 계좌 기본 장부 몫이에요. `self_approve`면 같은 자리에서 셀프 승인까지 해요(권한이 있을 때만)."""
     if not lines:
         raise ApprovalError("요청할 주문 줄이 없어요")
     conn, user = books.conn, actor()
@@ -348,6 +351,8 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
         register_from_master(books, [ln.symbol for ln in lines])   # R-115: 원장에 없는 종목은 마스터에서
         for ln in lines:
             refuse_halted(books, ln.symbol)
+        check_allocations(conn, books.account_id, lines, allocations)
+        allocs = list(allocations) if allocations is not None else [None] * len(lines)
         live = requests(conn, account_id=books.account_id, from_date=today, statuses=LIVE)
         state = account_state(books, today, now, prices)
         selected = [_proposed(state, ln.symbol, ln.side, ln.qty, ln.limit_price, f"#{i}", "new" if basket else "")
@@ -355,7 +360,8 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
         result = check_set(state, selected, _held(state, live), limits, weight_limit)
         if not result.ok:
             raise ApprovalError(f"묶음 검증에 걸려 요청하지 않았어요: {describe(result)}")
-        groups = [list(enumerate(lines, 1))] if basket else [[(1, ln)] for ln in lines]
+        numbered = list(zip(range(1, len(lines) + 1), lines, allocs))
+        groups = [numbered] if basket else [[(1, ln, al)] for _, ln, al in numbered]
         keys: list[Key] = []
         no = _next_no(conn, trade_date)
         for group in groups:
@@ -364,11 +370,12 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
             conn.execute("insert into order_requests (trade_date, request_no, account_id, order_type, created_by)"
                          " values (%s, %s, %s, %s, %s)",
                          (key.trade_date, key.request_no, books.account_id, "BASKET" if basket else "SINGLE", user))
-            for line_no, ln in group:
+            for line_no, ln, al in group:
                 conn.execute(
                     "insert into order_request_lines (trade_date, request_no, line_no, symbol, side, qty, limit_price)"
                     " values (%s, %s, %s, %s, %s, %s, %s)",
                     (key.trade_date, key.request_no, line_no, ln.symbol, ln.side.value, ln.qty, ln.limit_price))
+                insert_allocations(conn, key.trade_date, key.request_no, line_no, al)
             conn.execute("insert into order_approvals (trade_date, request_no, action, actor, set_check)"
                          " values (%s, %s, 'REQUEST', %s, %s)", (key.trade_date, key.request_no, user,
                                                                  Jsonb(snapshot(result))))
@@ -376,7 +383,8 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
         audit.record(conn, "ORDER_REQUEST", account_id=books.account_id, target=",".join(map(str, keys)),
                      detail={"trade_date": trade_date, "order_type": "BASKET" if basket else "SINGLE",
                              "lines": [{"symbol": ln.symbol, "side": ln.side.value, "qty": ln.qty,
-                                        "limit_price": ln.limit_price} for ln in lines]})
+                                        "limit_price": ln.limit_price, **({"books": al} if al else {})}
+                                       for ln, al in zip(lines, allocs)]})
         if self_approve:
             approve(books, today, keys, limits=limits, weight_limit=weight_limit, now=now, prices=prices)
     return keys, result
