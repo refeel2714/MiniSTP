@@ -1840,7 +1840,8 @@ def _book_recon(c: TxContext, p) -> TxResult:
                     {"verdict": "계좌 = 장부 합" if not bad else f"차이 {bad}종목"})
 
 
-BOOK_ENTRY_KINDS = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제", "VALUATION": "평가",
+BOOK_ENTRY_KINDS = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제", "COST_CORRECTION": "장부금액 정정",
+                    "VALUATION": "평가",
                     "VALUATION_REVERSAL": "평가 환입"}
 BOOK_JOURNAL_COLUMNS = ("date", "book_id", "kind", "trade_date", "source_id", "symbol", "account_code", "account_name",
                         "debit", "credit")
