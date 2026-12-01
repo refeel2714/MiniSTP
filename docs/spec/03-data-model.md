@@ -319,6 +319,7 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 |---|---|---|
 | institution_loads_v | load_id, source, as_of, status, new_count, change_count, unmatched_count, … | 상태는 끝 행이 없으면 PREVIEW |
 | ledger_books | book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by, created_at | R-120. 배분 장부(법인 × 보유 목적 FVPL·FVOCI × 자금 출처). 장부 법인 = 계좌 법인(트리거), 계좌마다 기본 장부 하나(FVPL). 수정·삭제 금지 |
+| account_allocation_history | id, account_id, uses_books, reason, actor, at | R-120. 계좌 배분 여부 이력(행이 없으면 N, 마지막 행이 지금 값). Y 계좌만 기본 장부가 아닌 장부와 비율표를 둠(DB 트리거). 수정·삭제 금지. 뷰 `account_allocation_v` |
 | allocation_ratios | ratio_id, account_id, name, created_by, created_at | R-120. 배분 비율표(계좌마다 여러 개). 수정·삭제 금지. 뷰 `allocation_ratios_v`가 구성·사용 여부·계좌 기본 여부를 보여 줌 |
 | allocation_ratio_books | ratio_id, book_id, pct | R-120. 비율표의 장부별 비율. 비율표 계좌의 장부만, 합계 100%(트랜잭션 끝에 확인). 수정·삭제 금지 |
 | allocation_ratio_events | id, account_id, ratio_id, event, actor, at | R-120. 비율표 이력: DEFAULT 기본으로 · NO_DEFAULT 기본 없앰(비율표 비움) · STOP 사용 중지. 수정·삭제 금지 |

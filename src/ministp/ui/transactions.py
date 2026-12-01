@@ -28,6 +28,9 @@ class TxContext:
     today: dt.date
     account_id: str = DEFAULT_ACCOUNT   # the account the screens are looking at (계좌 선택, 화면 공통)
     master_dir: Path | None = None      # R-115: 종목 마스터 폴더 (샘플 DB는 없음)
+    dart_key: str = ""                  # R-118: MINISTP_DART_KEY. Never saved, never shown
+    dart_dir: Path | None = None        # where the DART 고유번호 list is kept (data/dart)
+    dart_download: object = None        # (url) -> bytes; tests pass a fake
 
     @cached_property
     def books(self) -> Books:
@@ -65,10 +68,10 @@ def _holdings(c: TxContext, p) -> TxResult:
     from ..quotes import latest_quotes
     quotes, now = latest_quotes(c.conn, c.today), dt.datetime.now()
     base = q.holdings(c.conn, p.get("day") or c.today, c.account_id)
-    view = q.holdings_view(base, c.books.ledger, quotes, now)
+    view = q.holdings_view(base, c.books.ledger, quotes, now, c.books.listing)
     symbols = [r[view.columns.index("symbol")] for r in view.rows]
     return TxResult({"main": view, "mix": q.holdings_mix(view)},
-                    {"basis": q.valuation_basis(c.books.ledger, symbols, quotes, now)})
+                    {"basis": q.valuation_basis(c.books.ledger, symbols, quotes, now, c.books.listing)})
 
 
 def _cash(c: TxContext, p) -> TxResult:
@@ -382,6 +385,148 @@ def _instrument_rules(c: TxContext, p) -> TxResult:
             return TxResult({"main": q.Dataset(("kind", "item", "value", "note"), ())})   # not a 주권 or an ETF
         raise TxError(f"등록되지 않은 종목이에요: {sym}")
     return TxResult({"main": q.instrument_rules(c.books, sym, c.today, inst)})
+# ---------- STP-7300 시세·지수 (R-119): `run`이 남긴 증권사 기록만 읽어요. 화면 서버는 증권사 키가 없어요 ----------
+
+INDEX_STALE = dt.timedelta(minutes=15)
+
+
+def _num(v):
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _indices(c: TxContext, p) -> TxResult:
+    from ..quotes import INDICES, index_day, index_snapshots
+    cols = ("code", "index_name", "value", "change", "rate", "trend", "at", "state", "note")
+    day = index_day(c.conn, c.today)
+    if day is None:
+        return TxResult({"main": Dataset(cols, ())}, {"day": "받은 지수 없음 (`run`이 장중에 5분마다 받아요)"})
+    snaps = index_snapshots(c.conn, day)
+    now = dt.datetime.now()
+    rows = []
+    for code, name in INDICES.items():
+        seen = [(at, got[code]) for at, got, _ in snaps if code in got]
+        if not seen:
+            last_fail = next((f[code] for _, _, f in reversed(snaps) if code in f), "받은 값 없음")
+            rows.append((code, name, None, None, None, [], None, "못 받음", last_fail))
+            continue
+        at, last = seen[-1]
+        if day != c.today:
+            state = "직전 거래일"
+        else:
+            state = "갱신 멈춤" if now - at > INDEX_STALE else "받는 중"
+        rows.append((code, name, _num(last["value"]), _num(last["change"]), _num(last["rate"]),
+                     [_num(v["value"]) for _, v in seen], f"{at:%H:%M}", state, None))
+    return TxResult({"main": Dataset(cols, tuple(rows))}, {"day": day.isoformat()})
+
+
+def _symbol_quotes(c: TxContext, p) -> TxResult:
+    """`run`이 받은 종목 현재가(보유·미체결 종목)와 원장이 아는 최근 종가의 차이."""
+    from ..quotes import quote_snapshots
+    cols = ("symbol", "instrument_name", "asset_type", "price", "trend", "at", "close", "close_day", "change", "rate")
+    row = c.conn.execute("select max(date) from broker_snapshots where kind = 'INTRADAY_PRICE' and date <= %s",
+                         (c.today,)).fetchone()
+    day = row[0] if row else None
+    if day is None:
+        return TxResult({"main": Dataset(cols, ())}, {"day": "받은 현재가 없음 (`run`이 장중에 1분마다 받아요)"})
+    snaps = quote_snapshots(c.conn, day)
+    close_day, closes = q.last_closes(c.books.ledger)
+    rows = []
+    for sym in sorted({s for _, prices in snaps for s in prices}):
+        seen = [(at, int(prices[sym])) for at, prices in snaps if sym in prices]
+        at, price = seen[-1]
+        inst = c.books.instruments.get(sym)
+        close = closes.get(sym)
+        rows.append((sym, inst.name if inst else sym, inst.asset_type.value if inst else None, price,
+                     [v for _, v in seen], f"{at:%H:%M}", close, close_day.isoformat() if close and close_day else None,
+                     price - close if close else None, round((price - close) / close * 100, 2) if close else None))
+    return TxResult({"main": Dataset(cols, tuple(rows))}, {"day": day.isoformat()})
+
+
+# ---------- STP-7200 공시·기업 (R-118): DART에서 받아 보여만 줘요. DB에 쓰지 않아요 ----------
+
+def _dart_call(c: TxContext, fn):
+    from .. import dart
+    try:
+        return fn(dart, c.dart_download or dart.urllib_download)
+    except (dart.DartError, *dart.NETWORK_ERRORS) as e:
+        raise TxError(dart.safe_message(e, c.dart_key)) from e
+
+
+def _dart_corp(c: TxContext, p) -> tuple[str, str]:
+    if not p.get("symbol"):
+        raise TxError("종목코드가 필요해요")
+    from .. import dart
+    root = c.dart_dir or dart.default_dir({})
+    return _dart_call(c, lambda d, dl: d.corp_code_of(p["symbol"], c.dart_key, root, c.today, dl))
+
+
+def _issuers(c: TxContext, p) -> TxResult:
+    """공시를 내는 발행회사가 있는 등록 종목(ETF 빼고). 보유수량은 오늘 원장 기준."""
+    held = {r["symbol"]: r["qty"] for r in q.holdings(c.conn, c.today).records()}
+    rows, etfs = [], 0
+    for sym, inst in sorted(c.books.instruments.items()):
+        if inst.asset_type.value == "ETF":
+            etfs += 1
+            continue
+        rows.append((sym, inst.name, inst.market.value, inst.asset_type.value, held.get(sym, 0)))
+    rows.sort(key=lambda r: (r[4] == 0, r[0]))     # 보유 종목 먼저
+    return TxResult({"main": Dataset(("symbol", "instrument_name", "market", "asset_type", "qty"), tuple(rows))},
+                    {"etfs": f"{etfs}종목 (발행회사 공시 없음)" if etfs else "없음",
+                     "key": "있음" if c.dart_key else "없음 (MINISTP_DART_KEY)"})
+
+
+def _company(c: TxContext, p) -> TxResult:
+    corp_code, _ = _dart_corp(c, p)
+    got = _dart_call(c, lambda d, dl: d.company(corp_code, c.dart_key, dl))
+    cols = ("corp_name", "corp_cls", "ceo_nm", "induty_code", "est_dt", "acc_mt", "jurir_no", "bizr_no",
+            "corp_code", "adres", "hm_url")
+    return TxResult({"main": Dataset(cols, (tuple(got[k] for k in cols),))})
+
+
+def _filings(c: TxContext, p) -> TxResult:
+    corp_code, _ = _dart_corp(c, p)
+    days = p.get("days") or 90
+    from .. import dart
+    if not 1 <= days <= dart.MAX_DAYS:
+        raise TxError(f"기간은 1~{dart.MAX_DAYS}일이에요")
+    start = c.today - dt.timedelta(days=days - 1)
+    found = _dart_call(c, lambda d, dl: d.search(c.dart_key, corp_code, start, c.today, dl))
+    rows, hidden = [], 0
+    for r in found:
+        nm = r.get("report_nm", "").strip()
+        cat = dart.classify(nm)
+        if cat is dart.OWNERSHIP and not p.get("all"):
+            hidden += 1
+            continue
+        rows.append((f"{r['rcept_dt'][:4]}-{r['rcept_dt'][4:6]}-{r['rcept_dt'][6:]}", cat.priority, cat.name, nm,
+                     dart.correction(nm) or None, "철회" if "철" in (r.get("rm") or "") else None, r.get("flr_nm", ""),
+                     cat.action, dart.VIEW_URL + r.get("rcept_no", ""), r.get("rcept_no", "")))
+    rows.sort(key=lambda r: r[0], reverse=True)               # 최근 것 먼저,
+    rows.sort(key=lambda r: dart.PRIORITY_ORDER[r[1]])        # 그 안에서 우선순위 높은 것 먼저 (stable)
+    cols = ("rcept_dt", "priority", "category_name", "report_nm", "correction", "withdrawn", "filer", "action",
+            "url", "rcept_no")
+    return TxResult({"main": Dataset(cols, tuple(rows))},
+                    {"period": f"{start:%Y-%m-%d} ~ {c.today:%Y-%m-%d}",
+                     "hidden": f"{hidden}건 (임원·주요주주·대량보유)" if hidden else "없음"})
+
+
+def _financials(c: TxContext, p) -> TxResult:
+    corp_code, _ = _dart_corp(c, p)
+    got = _dart_call(c, lambda d, dl: d.financials(corp_code, c.dart_key, c.today, dl))
+    cols = ("item", "this", "last", "before", "change_rate")
+    if got is None:
+        return TxResult({"main": Dataset(cols, ())}, {"basis": "최근 두 해 사업보고서가 없어요"})
+    def mil(v):                                    # 재무제표처럼 백만원, 반올림
+        return None if v is None else (v + 500_000) // 1_000_000
+    rows = tuple((r["item"], mil(r["this"]), mil(r["last"]), mil(r["before"]),
+                  None if r["change_rate"] is None else round(r["change_rate"] * 100, 2)) for r in got.rows)
+    ratio = got.debt_ratio
+    return TxResult({"main": Dataset(cols, rows)},
+                    {"basis": f"{got.year}년 사업보고서, {got.fs_name}",
+                     "debt_ratio": f"{ratio:.1%}" if ratio is not None else "-"})
 
 
 def _account(c: TxContext, p) -> TxResult:
@@ -532,8 +677,22 @@ def _accounts(c: TxContext, p) -> TxResult:
     from ..accounts import masked_account_no
     ds = q.account_list(c.conn)
     ref = ds.columns.index("credential_ref")
-    rows = tuple(r + (masked_account_no(r[ref]) or "이 PC에 없음",) for r in ds.rows)
-    return TxResult({"main": Dataset(ds.columns + ("masked_no",), rows)}, {"selected": c.account_id})
+    uses = dict(c.conn.execute("select account_id, uses_books from account_allocation_v").fetchall())
+    acct = ds.columns.index("account_id")
+    rows = tuple(r + (masked_account_no(r[ref]) or "이 PC에 없음", uses.get(r[acct], False)) for r in ds.rows)
+    return TxResult({"main": Dataset(ds.columns + ("masked_no", "uses_books"), rows)}, {"selected": c.account_id})
+
+
+ALLOCATION_HISTORY_COLUMNS = ("uses_books", "reason", "actor", "at")
+
+
+def _account_allocation_history(c: TxContext, p) -> TxResult:
+    """STP-4400 계좌 배분 여부 이력 (최근 것 먼저)."""
+    if not p.get("account_id"):
+        raise TxError("계좌 ID가 필요해요")
+    rows = c.conn.execute("select uses_books, reason, actor, at from account_allocation_history where account_id = %s"
+                          " order by id desc", (p["account_id"],)).fetchall()
+    return TxResult({"main": Dataset(ALLOCATION_HISTORY_COLUMNS, tuple(map(tuple, rows)))})
 
 
 def _account_status(c: TxContext, p) -> TxResult:
@@ -1612,8 +1771,11 @@ def _book_list(c: TxContext, p) -> TxResult:
         value = sum(x.qty * bl.closes[s] for s, x in held.items()) if priced else None
         rows.append((*who, b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on, len(held), cost,
                      value, value - cost if value is not None else None, bl.realized.get(b.book_id, 0)))
+    from ..allocation import uses_allocation
+    lock = "" if uses_allocation(c.conn, c.account_id) else \
+        "이 계좌는 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾸면 장부를 더할 수 있어요"
     return TxResult({"main": Dataset(BOOK_COLUMNS, tuple(rows))},
-                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}"})
+                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}", "book_lock": lock})
 
 
 BOOK_POSITION_COLUMNS = ("symbol", "instrument_name", "asset_type", "qty", "cost", "avg_price", "close", "value",
@@ -1678,18 +1840,20 @@ def _book_recon(c: TxContext, p) -> TxResult:
                     {"verdict": "계좌 = 장부 합" if not bad else f"차이 {bad}종목"})
 
 
+BOOK_ENTRY_KINDS = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제", "VALUATION": "평가",
+                    "VALUATION_REVERSAL": "평가 환입"}
 BOOK_JOURNAL_COLUMNS = ("date", "book_id", "kind", "trade_date", "source_id", "symbol", "account_code", "account_name",
                         "debit", "credit")
 
 
 def _book_journal(c: TxContext, p) -> TxResult:
-    """STP-3210 장부별 분개: 장부마다 체결·결제·기초 분개 (계좌 원장 이벤트와 체결 배분에서 다시 계산, 저장하지 않음)."""
+    """STP-3210 장부별 분개: 장부마다 기초·체결·결제·평가 분개 (계좌 원장 이벤트와 체결 배분에서 다시 계산, 저장하지 않음)."""
     from ..allocation import ACCOUNTS
     bl = _book_ledger(c)
     lo, hi = p.get("from") or dt.date(2000, 1, 1), p.get("to") or c.today
     want = p.get("book_id") or None
     from ..numbering import exec_numbers
-    kinds = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제"}
+    kinds = BOOK_ENTRY_KINDS
     numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
     traded = {f.exec_id: f.trade_date for f in bl.fills}
     rows = []
@@ -1890,6 +2054,34 @@ def _target_history(c: TxContext, p) -> TxResult:
     return TxResult({"main": Dataset(("set_id", "effective_from", "state", "summary", "reason", "set_by", "created_at"),
                                      rows)})
 
+BOOK_BALANCE_COLUMNS = ("book_id", "book_name", "purpose", "account_code", "account_name", "where", "debit", "credit")
+BOOK_BALANCE_WHERE = {"1110": "당기손익 평가조정", "1130": "기타포괄 평가조정", "3110": "기타포괄손익 누계",
+                      "3120": "이익잉여금", "4020": "당기손익", "5020": "당기손익", "4010": "당기손익",
+                      "5010": "당기손익"}
+
+
+def _book_balances(c: TxContext, p) -> TxResult:
+    """STP-3210 장부별 계정 잔액: 종료일까지의 장부 분개를 계정별로 더한 잔액. 차변이 크면 차변, 대변이 크면 대변 칸.
+    FVOCI 장부의 1130·3110은 그날 보유의 평가손익(기타포괄), FVPL 장부의 1110은 당기손익 평가조정이에요."""
+    from ..allocation import ACCOUNTS
+    bl = _book_ledger(c)
+    hi = p.get("to") or c.today
+    want = p.get("book_id") or None
+    last = max((e.date for e in bl.entries if e.kind == "VALUATION" and e.date <= hi
+                and (not want or e.book_id == want)), default=None)
+    rows = []
+    for (book, code), bal in sorted(bl.balances(hi, want).items()):
+        if not bal:
+            continue
+        b = bl.books[book]
+        rows.append((book, b.name, b.purpose, code, ACCOUNTS.get(code, code), BOOK_BALANCE_WHERE.get(code),
+                     max(bal, 0), max(-bal, 0)))
+    oci = -sum(bal for (_, code), bal in bl.balances(hi, want).items() if code == "3110")
+    return TxResult({"main": Dataset(BOOK_BALANCE_COLUMNS, tuple(rows))},
+                    {"day": hi, "valued": last, "oci": f"{oci:+,}원" if any(r[3] == "3110" for r in rows) else None,
+                     "balanced": sum(r[-2] for r in rows) == sum(r[-1] for r in rows)})
+
+
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),
     Tx("STP1100R02", "예수금·주문가능금액", {}, _cash),
@@ -1930,16 +2122,22 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP3400R01", "계좌 요약", {}, _account),
     Tx("STP3400R02", "예수금 D+n", {}, _ladder),
     Tx("STP3400R03", "결제 예정", {}, _settlements),
-    Tx("STP4100R01", "종목 목록 (시장 전 종목과 등록 종목)", {"date": "date", "market": "text", "sec_group": "text",
+    Tx("STP7100R03", "종목 목록 (시장 전 종목과 등록 종목)", {"date": "date", "market": "text", "sec_group": "text",
                                                    "state": "text", "keyword": "text", "registered_only": "bool"},
        _market),
-    Tx("STP4100R02", "기준일의 종목 속성", {"symbol": "text", "date": "date"}, _market_one),
-    Tx("STP4100R03", "종목 속성 변경 이력", {"symbol": "text", "date": "date"}, _market_history),
-    Tx("STP4100R04", "종목에 적용되는 거래 기준", {"symbol": "text", "date": "date"}, _instrument_rules),
-    Tx("STP4100R05", "등록 종목 (종목 찾기)", {}, _instruments),
-    Tx("STP4100R06", "기준일의 종목 속성 (두 줄 양식)", {"symbol": "text", "date": "date"}, _market_form),
-    Tx("STP4101R01", "마스터 적재 기록", {"date_from": "date", "date_to": "date", "load_id": "int"}, _master_loads),
-    Tx("STP4101R02", "적재에서 바뀐 종목", {"load_id": "int", "change": "text"}, _master_changes),
+    Tx("STP7100R04", "기준일의 종목 속성", {"symbol": "text", "date": "date"}, _market_one),
+    Tx("STP7100R05", "종목 속성 변경 이력", {"symbol": "text", "date": "date"}, _market_history),
+    Tx("STP7100R02", "종목에 적용되는 거래 기준", {"symbol": "text", "date": "date"}, _instrument_rules),
+    Tx("STP7100R01", "등록 종목 (종목 찾기)", {}, _instruments),
+    Tx("STP7100R06", "기준일의 종목 속성 (두 줄 양식)", {"symbol": "text", "date": "date"}, _market_form),
+    Tx("STP7101R01", "마스터 적재 기록", {"date_from": "date", "date_to": "date", "load_id": "int"}, _master_loads),
+    Tx("STP7101R02", "적재에서 바뀐 종목", {"load_id": "int", "change": "text"}, _master_changes),
+    Tx("STP7200R01", "공시를 내는 등록 종목", {}, _issuers),
+    Tx("STP7300R01", "업종지수 (run이 받은 값)", {}, _indices),
+    Tx("STP7300R02", "종목 현재가 대 최근 종가", {}, _symbol_quotes),
+    Tx("STP7200R02", "기업개황 (DART)", {"symbol": "text"}, _company),
+    Tx("STP7200R03", "최근 공시 (DART)", {"symbol": "text", "days": "int", "all": "bool"}, _filings),
+    Tx("STP7200R04", "재무 요약 (DART 사업보고서)", {"symbol": "text"}, _financials),
     Tx("STP4300R01", "수수료·세금", {}, _fees),
     Tx("STP4300R02", "결제주기 규칙", {}, _settlement_rules),
     Tx("STP4300R03", "호가단위", {}, _ticks),
@@ -1948,6 +2146,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP4300R06", "계좌 수수료율 이력", {}, _fee_rates),
     Tx("STP4400R01", "계좌 목록", {}, _accounts),
     Tx("STP4400R02", "계좌 상태 이력", {"account_id": "text"}, _account_status),
+    Tx("STP4400R03", "계좌 배분 여부 이력", {"account_id": "text"}, _account_allocation_history),
     Tx("STP1400R01", "법인 목록", {}, _companies),
     Tx("STP1400R02", "법인 보유 합산", {"company_id": "text"}, _company_positions),
     Tx("STP1220R01", "체결의 장부별 몫", {"date": "date"}, _fill_allocations),
@@ -1957,6 +2156,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1410R03", "계좌와 장부 합 대사", {}, _book_recon),
     Tx("STP1410R04", "배분 비율표", {}, _ratio_list),
     Tx("STP3210R01", "장부별 분개", {"from": "date", "to": "date", "book_id": "text"}, _book_journal),
+    Tx("STP3210R02", "장부별 계정 잔액", {"to": "date", "book_id": "text"}, _book_balances),
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),

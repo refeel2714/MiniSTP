@@ -85,6 +85,21 @@ def _account_status(c: ActionContext, p) -> str:
     return f"계좌 상태를 바꿨어요: {a.account_id} → {a.status} ({a.status_from}부터). 이전 상태는 이력에 남아 있어요."
 
 
+YN = {"Y": True, "N": False}
+
+
+def _account_allocation(c: ActionContext, p) -> str:
+    from .. import allocation
+    on = YN.get((p["uses_books"] or "").upper())
+    if on is None:
+        raise ActionError("배분 여부는 Y나 N이에요.")
+    books = load_books(c.conn, c.calendar, c.fees, p["account_id"])
+    allocation.set_uses_books(c.conn, p["account_id"], on, p["reason"], ledger=books.ledger)
+    return (f"계좌 {p['account_id']}의 배분 여부를 {'Y' if on else 'N'}로 바꿨어요. "
+            + ("장부는 STP-1410에서 더하고, 주문은 장부 배분 주문(STP-1230)으로 해요." if on else
+               "주문은 주식 주문(STP-1210)으로 하고, 매수는 기본 장부 몫이에요."))
+
+
 def _company_add(c: ActionContext, p) -> str:
     accounts.add_company(c.conn, p["company_id"], p["alias"], erp_code=p.get("erp_code") or None,
                          effective_from=c.today)
@@ -443,6 +458,8 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP4400U01", "계좌 등록", {"account_id": "text", "company_id": "text", "alias": "text",
                                     "credential_ref": "text"}, _account_add,
            audit="ACCOUNT_ADD", target=("account_id",), account="account_id"),
+    Action("STP4400U03", "계좌 배분 여부 변경", {"account_id": "text", "uses_books": "text", "reason": "text"},
+           _account_allocation, audit="ACCOUNT_ALLOCATION", target=("account_id",), account="account_id"),
     Action("STP4400U02", "계좌 상태 변경", {"account_id": "text", "status": "text", "effective_from": "date",
                                        "reason": "text"}, _account_status, optional=("effective_from",),
            audit="ACCOUNT_STATUS", target=("account_id",), account="account_id"),

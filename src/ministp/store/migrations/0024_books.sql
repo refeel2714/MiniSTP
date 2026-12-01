@@ -10,6 +10,18 @@
 -- 지금까지의 데이터는 그대로 기본 장부 몫이다. 체결은 원장이 기록할 때 `execution_allocations`에 장부별 몫으로 남는다
 -- (누적 목표 방식). 장부별 보유·분개는 그 둘에서 다시 계산하는 보기다. 기존 행은 바뀌지 않는다.
 
+-- 계좌 배분 여부 (ERD v2.24, 12/1 사용자 결정): 계좌 마스터(STP-4400)에서 Y로 정한 계좌만 기본 장부 말고 장부를 더하고
+-- 비율표를 둔다. 행이 없으면 N, 마지막 행이 지금 값. 고치지 않고 바꿀 때마다 새 행.
+create table if not exists account_allocation_history (
+    id          bigserial primary key,
+    account_id  text not null references trading_accounts (account_id),
+    uses_books  boolean not null,
+    reason      text not null check (length(btrim(reason)) > 0),
+    actor       text not null check (actor <> ''),
+    at          timestamptz not null default now()
+);
+create index if not exists account_allocation_history_account_idx on account_allocation_history (account_id, id);
+
 -- 배분 장부 (ERD v2.24, R-120): 법인 × 보유 목적 × 자금 출처·사업부. 주문·체결·대사는 계좌, 보유·평단·전표는 장부 단위.
 -- 장부는 한 법인 소속이고 그 법인 명의 계좌 하나로 거래한다. 계좌마다 기본 장부가 하나 있고, 장부 배분이 없는 줄은 기본 장부 몫이다.
 create table if not exists ledger_books (
@@ -218,7 +230,8 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('AUDIT_ACTION', 'BOOK_ADD', '장부 등록', '계좌에 배분 장부(보유 목적·자금 출처)를 만듦', 57),
     ('AUDIT_ACTION', 'RATIO_ADD', '배분 비율표 등록', '계좌에 장부별 비율(합계 100%) 비율표를 만듦', 58),
     ('AUDIT_ACTION', 'RATIO_DEFAULT', '기본 비율표 지정', '계좌의 기본 비율표를 정하거나 없앰', 59),
-    ('AUDIT_ACTION', 'RATIO_STOP', '배분 비율표 사용 중지', '비율표를 더는 쓰지 않음', 60);
+    ('AUDIT_ACTION', 'RATIO_STOP', '배분 비율표 사용 중지', '비율표를 더는 쓰지 않음', 60),
+    ('AUDIT_ACTION', 'ACCOUNT_ALLOCATION', '계좌 배분 여부 변경', '계좌가 장부 배분을 쓰는지(Y/N)를 바꿈', 61);
 comment on table execution_allocations is '체결 배분 (체결마다 장부별 수량·수수료·세금, 원장이 체결을 기록할 때 함께, 수정·삭제 불가)';
 comment on column execution_allocations.event_seq is '원장 이벤트 순번';
 comment on column execution_allocations.account_id is '계좌 ID';
@@ -316,6 +329,58 @@ comment on column allocation_ratios_v.is_default is '계좌 기본 비율표 여
 comment on column allocation_ratios_v.created_by is '만든 사람';
 comment on column allocation_ratios_v.created_at is '기록 시각';
 
+-- 기본 장부가 아닌 장부와 배분 비율표는 배분 여부가 Y인 계좌에만 (계좌 마스터에서 정함).
+create or replace function ministp_account_uses_books(acct text) returns boolean language sql stable as $$
+    select coalesce((select uses_books from account_allocation_history where account_id = acct order by id desc limit 1), false)
+$$;
+
+create or replace function ministp_allocation_on() returns trigger language plpgsql as $$
+begin
+    if TG_TABLE_NAME = 'ledger_books' then
+        if new.is_default then
+            return new;
+        end if;
+    end if;
+    if not ministp_account_uses_books(new.account_id) then
+        raise exception 'account % does not use books (배분 여부 N): % refused', new.account_id, TG_TABLE_NAME
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'ledger_books_allocation_on') then
+        create trigger ledger_books_allocation_on before insert on ledger_books
+            for each row execute function ministp_allocation_on();
+        create trigger allocation_ratios_allocation_on before insert on allocation_ratios
+            for each row execute function ministp_allocation_on();
+    end if;
+end $$;
+
+-- 계좌별 지금 배분 여부 (행이 없으면 N).
+create or replace view account_allocation_v as
+select a.account_id, ministp_account_uses_books(a.account_id) as uses_books,
+       h.at as changed_at, h.reason, h.actor
+  from trading_accounts a
+  left join lateral (select at, reason, actor from account_allocation_history x
+                      where x.account_id = a.account_id order by id desc limit 1) h on true;
+
+comment on table account_allocation_history is '계좌 배분 여부 이력 (Y면 장부를 더하고 비율표를 둠, 행이 없으면 N, 수정·삭제 불가)';
+comment on column account_allocation_history.id is '이력 순번';
+comment on column account_allocation_history.account_id is '계좌 ID';
+comment on column account_allocation_history.uses_books is '장부 배분 여부';
+comment on column account_allocation_history.reason is '사유';
+comment on column account_allocation_history.actor is '바꾼 사람';
+comment on column account_allocation_history.at is '기록 시각';
+comment on view account_allocation_v is '계좌별 지금 배분 여부';
+comment on column account_allocation_v.account_id is '계좌 ID';
+comment on column account_allocation_v.uses_books is '장부 배분 여부';
+comment on column account_allocation_v.changed_at is '마지막 변경 시각';
+comment on column account_allocation_v.reason is '마지막 변경 사유';
+comment on column account_allocation_v.actor is '바꾼 사람';
+
+
 create trigger allocation_ratios_append_only before update or delete on allocation_ratios
     for each row execute function ministp_forbid_change();
 create trigger allocation_ratios_no_truncate before truncate on allocation_ratios
@@ -327,4 +392,9 @@ create trigger allocation_ratio_books_no_truncate before truncate on allocation_
 create trigger allocation_ratio_events_append_only before update or delete on allocation_ratio_events
     for each row execute function ministp_forbid_change();
 create trigger allocation_ratio_events_no_truncate before truncate on allocation_ratio_events
+    for each statement execute function ministp_forbid_change();
+
+create trigger account_allocation_history_append_only before update or delete on account_allocation_history
+    for each row execute function ministp_forbid_change();
+create trigger account_allocation_history_no_truncate before truncate on account_allocation_history
     for each statement execute function ministp_forbid_change();

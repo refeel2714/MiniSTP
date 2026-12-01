@@ -35,6 +35,8 @@
     "일치": "ok", "불일치(판단함)": "warn", "불일치": "bad", "대사 없음": "miss",   // miss: something owed is not there
     "결제 완료": "ok", "결제 대기": "info", "체결 대기": "info", "부분 체결": "warn",   // info: on its way, nothing to do
     "접수 거부": "bad", "결제 지연": "bad", "접수 기록 없음": "miss",
+    "높음": "bad", "보통": "warn", "낮음": "info", "철회": "warn",   // 공시 우선순위 (R-117)
+    "받는 중": "ok", "갱신 멈춤": "warn", "직전 거래일": "info", "못 받음": "bad",   // 지수 (R-119)
     "정상": "ok", "주의": "warn", "확인 필요": "bad", "평가 전": "info",
     "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info",
     RENAMED: "warn", DIFFERENT: "bad", DELISTED: "bad", MISSING: "miss",   // 종목 마스터 대조 (R-95)
@@ -235,6 +237,13 @@
       case "json": return typeof v === "string" ? v : JSON.stringify(v);
       default: return String(v);
     }
+  }
+  // 바깥 링크: http(s) 주소만 새 창으로, 이 화면 정보를 넘기지 않게(noopener noreferrer). 다른 값은 글자로
+  function outLink(v, text) {
+    const s = v == null ? "" : String(v);
+    if (!/^https?:\/\//i.test(s)) return document.createTextNode(s || "-");
+    return h("a", { class: "olink", href: s, target: "_blank", rel: "noopener noreferrer", text: (text || s.replace(/^https?:\/\//i, "")) + " ↗",
+      onclick: e => e.stopPropagation() });
   }
   function tone(v, rule, row) {
     if (rule === "verdict") return row && row.ok === true ? "st-ok" : row && row.ok === false ? "st-bad" : "";
@@ -797,8 +806,8 @@
   // (a refused order, a reconciliation break) stays until closed. Fills of one order update one card.
   // Only a tab that is in view shows cards; with 창 밖 알림 on, a hidden page asks the system to say it (one per notice).
   const Notices = (() => {
-    const KINDS = ["체결", "주문", "결재", "결제", "마감", "대사", "입출금"];
-    const TABS = [["전체", null], ["체결", ["체결", "결제"]], ["주문·결재", ["주문", "결재"]], ["마감", ["마감", "입출금"]], ["대사·오류", null, true]];
+    const KINDS = ["체결", "주문", "결재", "시세", "결제", "마감", "대사", "입출금"];
+    const TABS = [["전체", null], ["체결", ["체결", "결제"]], ["주문·결재", ["주문", "결재"]], ["시세", ["시세"]], ["마감", ["마감", "입출금"]], ["대사·오류", null, true]];
     const GO = { "STP-1200": "블로터에서 보기", "STP-2100": "대사 결과 보기", "STP-2400": "마감 점검 보기", "STP-3400": "예수금 보기",
                  "STP-5100": "결재 화면 보기" };
     const MAX_CARDS = 4, LIFE_MS = 6000;
@@ -1045,7 +1054,8 @@
     function condField(c) {
       const id = "c-" + c.name;
       if (c.type === "account") {    // 계좌 조건: 맨 위 계좌 선택과 같은 값, 바꾸면 그 계좌로 화면을 다시 열어요
-        const el = h("select", { id, disabled: ACCOUNTS.length < 2 }, ACCOUNTS.map(a => h("option", {
+        const mine = ACCOUNTS.filter(a => fits(c.accounts, a));     // 이 화면에서 주문하는 계좌만
+        const el = h("select", { id, disabled: mine.length < 2 }, mine.map(a => h("option", {
           value: a.account_id, selected: a.account_id === ACCOUNT, text: accountLabel(a) })));
         el.addEventListener("change", () => { rememberAccount(el.value); location.reload(); });
         condEls[c.name] = el;
@@ -2117,7 +2127,8 @@
       const r = rows[0];
       if (!r) return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" }));
       const old = previous.get("card");
-      const values = g.columns.map(c => { const named = codeName(c, r[c.name]);
+      const values = g.columns.map(c => { if (c.display === "link") return h("div", { class: "cv" }, outLink(r[c.name]));
+        const named = codeName(c, r[c.name]);
         return h("div", { class: ["cv", c.format === "datetime" ? "dt" : "", tone(r[c.name], c.color, r)].filter(Boolean).join(" "),
           // a card has room for the minute, not the second: the full time is in the tooltip
           text: named ?? ((c.format === "datetime" ? fmt(r[c.name], c.format).slice(0, 16) : fmt(r[c.name], c.format)) || "-"),
@@ -2259,6 +2270,7 @@
         else if (c.display === "target") td.append(goalBar(v, c.goal.map(x => r[x]), peak[c.name]));
         else if (c.display === "spark") td.append(spark(v));
         else if (c.display === "pill" && text) td.append(h("span", { class: ("pill " + tone(v, c.color, r)).trim(), text }));
+        else if (c.display === "link") td.append(outLink(v, "원문"));
         else if (c.display === "bar" && peak[c.name]) td.style.setProperty("--p", (Math.abs(Number(v) || 0) / peak[c.name] * 100).toFixed(1) + "%");
         if (NUMERIC.has(c.format) && !drawn && !c.sub && flashed(r, c.name)) {
           const was = previous.get(rowKey(r));
@@ -2583,7 +2595,14 @@
   // The tree starts shut where the viewer shut it, and on a narrow window (it would push the screen down).
   const narrow = window.matchMedia && window.matchMedia("(max-width: 900px)").matches;
   if ((prefs.get("nav") || (narrow ? "off" : "on")) === "off") document.body.dataset.nav = "off";
-  if (DATA.screen) Screen(DATA.screen); else home();
+  // 계좌 조건이 콤보의 계좌를 가르는 화면(주식 주문 ↔ 장부 배분 주문): 지금 계좌가 맞지 않으면 짝 화면으로
+  // 같은 조회조건(쓴 줄 포함)을 들고 옮겨 가요.
+  const fits = (want, a) => !want || (want.startsWith("!") ? !hasFeature(a, want.slice(1)) : hasFeature(a, want));
+  function hasFeature(a, f) { return !!((a || {}).features || {})[f]; }
+  const acctCond = DATA.screen && (DATA.screen.conditions || []).find(c => c.type === "account" && c.accounts);
+  if (acctCond && !fits(acctCond.accounts, ACCOUNTS.find(a => a.account_id === ACCOUNT)) && acctCond.other) {
+    location.replace("/screen/" + acctCond.other + location.search);
+  } else if (DATA.screen) Screen(DATA.screen); else home();
   try {
     const said = sessionStorage.getItem(TOAST_KEY);
     if (said) { sessionStorage.removeItem(TOAST_KEY); toast(said); }

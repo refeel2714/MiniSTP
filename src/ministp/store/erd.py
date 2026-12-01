@@ -205,8 +205,8 @@ GROUPS = [
      "나눠요. 장부는 그 법인 명의 계좌 하나로 거래하고 계좌마다 기본 장부가 하나 있어요. 결재 요청 줄마다 장부별 수량(장부 배분)을 "
      "남기고, 합계는 줄 수량과 같아야 하며 요청 뒤에는 바꾸지 못해요. 장부 배분이 없는 줄은 기본 장부 몫이에요. "
      "체결은 원장이 기록하는 순간 누적 목표 방식으로 장부에 나뉘어 체결 배분에 남아요. "
-     "배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어 수량이 고정돼요.",
-     ["ledger_books", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
+     "계좌 마스터에서 배분 여부를 Y로 정한 계좌만 장부를 더하고 비율표를 둬요. 배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어 수량이 고정돼요.",
+     ["account_allocation_history", "ledger_books", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
       "order_request_allocations", "execution_allocations"]),
     ("목표 자산배분", "장부 배분과 다른 포트폴리오 층(R-122). 자산군·상세분류는 법인이 정하는 공통코드이고, 종목마다 자산군을 "
      "적용 시작일과 함께 쌓아요(정하지 않은 주권은 국내주식). 목표는 계좌에 매핑된 투자 지침에 자산군별 목표·하한·상한과 대표 종목을 "
@@ -242,7 +242,7 @@ LAYOUT = [
              ["institution_profiles", "institution_roles", "institution_ids", "institution_listings",
               "institution_industries"],
              ["institution_loads", "institution_load_items", "institution_load_ends"]]),
-    ("배분 장부", [["trading_accounts"], ["ledger_books", "allocation_ratios"],
+    ("배분 장부", [["trading_accounts", "account_allocation_history"], ["ledger_books", "allocation_ratios"],
                ["order_request_allocations", "execution_allocations", "allocation_ratio_books"],
                ["order_request_lines", "allocation_ratio_events"]]),
     ("목표 자산배분", [["investment_guides"], ["allocation_target_sets"], ["allocation_targets"],

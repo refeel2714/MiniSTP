@@ -129,12 +129,14 @@ def same_origin(request: Request) -> bool:
 
 def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today=None,
                connect=psycopg.connect, allowed_hosts=LOCAL_HOSTS, label: str = "",
-               write_dsn: str | None = None, env: str = "paper", logo_dir=None, master_dir=None) -> FastAPI:
+               write_dsn: str | None = None, env: str = "paper", logo_dir=None, master_dir=None,
+               dart_key: str = "", dart_dir=None, dart_download=None) -> FastAPI:
     """`today`: a date, or a callable giving one (the sample DB passes its last business day).
     `write_dsn`: where 처리 buttons write. Without it the server is read only and the buttons are off.
     `env`: sample, paper or live (ENVS). Every page of a live server wears the 실전 frame.
     `logo_dir`: the PC's folder of institution logos (`inst logo`); without it every name keeps its letter badge.
-    `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet)."""
+    `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet).
+    `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works."""
     if env not in ENVS:
         raise ValueError(f"env는 {sorted(ENVS)} 중 하나")
     screens = load_screens()
@@ -175,9 +177,9 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                 "select s.account_id, s.alias, s.company_id, s.status, t.env, c.alias from account_status_v s"
                 " join trading_accounts t using (account_id) left join companies c on c.company_id = s.company_id"
                 " order by s.account_id")]
-            # 계좌가 쓰는 기능 (definitions.FEATURES): 배분 장부는 기본 장부 말고 장부가 있을 때
-            using = {a for (a,) in conn.execute("select distinct account_id from ledger_books where not is_default")} \
-                if conn.execute("select to_regclass('ledger_books')").fetchone()[0] else set()
+            # 계좌가 쓰는 기능 (definitions.FEATURES): 배분 장부는 계좌 마스터의 배분 여부가 Y일 때
+            using = {a for (a,) in conn.execute("select account_id from account_allocation_v where uses_books")} \
+                if conn.execute("select to_regclass('account_allocation_v')").fetchone()[0] else set()
             return [r | {"features": {"allocation": r["account_id"] in using}} for r in rows]
 
     def code_names() -> dict[str, dict[str, str]]:
@@ -270,7 +272,8 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             with connect_read_only(dsn, connect) as conn, audit.acting_as("UI", tx=tx_id):
                 if conn.execute("select 1 from trading_accounts where account_id = %s", (account,)).fetchone() is None:
                     raise TxError(f"등록되지 않은 계좌예요: {account}")
-                result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), account, master_dir), params)
+                result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), account, master_dir,
+                                                     dart_key, dart_dir, dart_download), params)
         except (TxError, OpsError, CalendarNotLoadedError) as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except psycopg.Error as e:
