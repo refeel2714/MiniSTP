@@ -47,7 +47,15 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
     if parent_id(screen.id):
         out += [f"딸린 화면: [{parent_id(screen.id)}]({parent_id(screen.id)}.md)에서 들어와요. 메뉴트리에는 따로 나오지 않고,"
                 " 화면 제목 위의 돌아가기로 들어온 화면으로 돌아가요.", ""]
+    if screen.summary:
+        out += [f"한 줄 요약: {screen.summary}", ""]
     out += ["## 목적", "", screen.purpose, ""]
+    if screen.guide:
+        out += ["## 설명 단계", "", "화면의 `설명 보기` 버튼을 누르면 이 순서로 화면의 한 곳씩 밝히며 말풍선을 띄워요.", "",
+                "| 단계 | 가리키는 곳 | 제목 | 설명 | 근거 |", "|---|---|---|---|---|"]
+        for i, st in enumerate(screen.guide, 1):
+            out.append(f"| {i} | `{st.target}` | {_cell(st.title)} | {_cell(st.text)} | {_cell(st.rule)} |")
+        out.append("")
     if screen.layout == "split":
         left, right, below = split_sides(screen)
         intro = ("좌우 구성이에요. 왼쪽에 입력하면 오른쪽이 그 값으로 다시 계산돼요." if any(g.edit for g in left)
@@ -133,6 +141,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
         out += facts + ["", "| 열 | 한글명 | DB 컬럼 | DB 주석 | 형식 | 정렬 | 색 | 표시 |", "|---|---|---|---|---|---|---|---|"]
         for c, cd in zip(g.columns, gd["columns"]):
             comment = column_comment(catalog, c.source) if c.source else "(화면 계산·집계 값)"
+            if c.help:
+                comment = f"{comment} · 설명: {c.help}"
             shown = DISPLAY_TEXT[c.display]
             if cd["inside"]:
                 host = next(x for x in g.columns if x.name == cd["inside"])
