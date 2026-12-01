@@ -102,12 +102,14 @@ class LedgerMachine(RuleBasedStateMachine):
         qty = data.draw(st.integers(1, held))
         before = self.led.position(sym)
         r = self._execute(sym, Side.SELL, qty, price)
-        # R-32·R-33: 이동평균 원가, 전량 매도는 남은 원가 전부
+        # R-32 v2·R-33: 평균단가는 그대로 두고 잔여 매입금액을 원 미만 절사, 전량 매도는 남은 원가 전부
         if qty == held:
             assert r.cost_of_sale == before.book_cost
         else:
-            exact = Decimal(before.book_cost) * qty / held
-            assert r.cost_of_sale <= exact < r.cost_of_sale + 1
+            left = before.exact_cost * (held - qty) / held
+            assert before.book_cost - r.cost_of_sale == int(left)
+            assert self.led.position(sym).exact_cost == left            # 평균단가 그대로
+        assert self.led.cost_gaps() == {}                                # v2만 쓴 장부는 정정할 것이 없어요
         assert r.realized_pnl == r.gross - r.cost_of_sale
         assert r.net == r.gross - r.commission - r.tx_tax - r.rural_tax
         self.cost_out[sym] += r.cost_of_sale
