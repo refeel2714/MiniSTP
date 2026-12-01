@@ -324,6 +324,9 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | allocation_ratio_events | id, account_id, ratio_id, event, actor, at | R-120. 비율표 이력: DEFAULT 기본으로 · NO_DEFAULT 기본 없앰(비율표 비움) · STOP 사용 중지. 수정·삭제 금지 |
 | order_request_allocations | trade_date, request_no, line_no, book_id, qty, ratio_id | R-120. 장부 배분(요청 줄마다 장부별 수량). 요청 계좌의 장부만, 결재 요청 때 합계 = 줄 수량, 요청 뒤에는 더하지 못함. 비율표로 나눈 줄은 근거 비율표. 수정·삭제 금지. 뷰 `order_line_books_v`는 장부 배분이 없으면 기본 장부에 전부 |
 | execution_allocations | event_seq, account_id, exec_id, book_id, qty, commission, taxes, trade_date, request_no, line_no | R-120. 체결 배분(체결 × 장부). 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로. 요청 없이 낸 주문은 요청 줄이 비고 기본 장부. 수정·삭제 금지 |
+| instrument_asset_classes | id, symbol, class_code, subclass_code, effective_from, reason, set_by, created_at | R-122. 종목별 자산군 이력. 상세분류는 자산군 코드로 시작(CHECK), 정하지 않은 주권은 국내주식. 수정·삭제 금지 |
+| allocation_target_sets | set_id, guide_id, effective_from, reason, set_by, created_at | R-122. 지침의 목표 한 벌(적용 시작일). G00 금지. 수정·삭제 금지 |
+| allocation_targets | set_id, class_code, target_pct, lower_pct, upper_pct, over_buy, rep_symbol | R-122. 자산군별 목표·하한·상한, 상한 넘는 매수, 대표 종목. 한 벌 합계 100(트랜잭션 끝 트리거). 수정·삭제 금지 |
 
 ## 원장 무결성 점검 (v1.11)
 

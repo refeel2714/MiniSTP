@@ -356,6 +356,49 @@ SEED: tuple[CodeGroup, ...] = (
         ("DEFAULT", "기본으로", "계좌의 기본 비율표로 정함 (장부를 정하지 않은 매수 줄에 자동 적용)"),
         ("NO_DEFAULT", "기본 없앰", "계좌에 기본 비율표를 두지 않음 (장부를 정하지 않은 매수 줄은 기본 장부)"),
         ("STOP", "사용 중지", "더는 쓰지 않음. 이미 나눈 요청 줄의 근거로는 남아요"))),
+    CodeGroup("ASSET_CLASS", "자산군", "목표 자산배분의 자산군 (R-122, D10). 법인이 정하는 값이라 코드 관리(STP-4600)에서"
+              " 더하고 이름을 바꿔요. 예수금은 늘 현금성(CASH)이고, 정하지 않은 주권은 국내주식(KR_EQ)으로 세요.",
+              "instrument_asset_classes.class_code", (
+        ("KR_EQ", "국내주식", "국내 상장 주식과 국내 주식형 ETF"),
+        ("GL_EQ", "해외주식", "해외 주식과 해외 주식형 ETF"),
+        ("BOND", "채권", "국공채·회사채와 채권형 ETF"),
+        ("ALT", "대체", "금·원자재·리츠"),
+        ("CASH", "현금성", "예수금·RP·CD·CP·전단채·MMF와 단기자금 ETF"),
+        ("KR_DRV", "국내파생", "장내·장외 파생상품과 파생형 ETF (비중은 공정가치, 명목 노출은 따로)")), fixed=False),
+    CodeGroup("ASSET_SUBCLASS", "자산 상세분류", "자산군 아래 상세분류 (R-122). 코드는 자산군 코드와 밑줄로 시작해요"
+              "(예 BOND_KTB). 법인이 더하고 이름을 바꿔요.", "instrument_asset_classes.subclass_code", (
+        ("KR_EQ_COMMON", "보통주", "국내 상장 보통주"),
+        ("KR_EQ_PREF", "우선주", "국내 상장 우선주"),
+        ("KR_EQ_INDEX", "시장대표", "코스피200 등 시장대표 지수형"),
+        ("KR_EQ_SECTOR", "업종·테마", "업종·테마 지수형"),
+        ("GL_EQ_US", "미국", "미국 주식·지수형"),
+        ("GL_EQ_OTHER", "기타 해외", "미국 밖 해외 주식·지수형"),
+        ("BOND_KTB", "국고채", "국고채권"),
+        ("BOND_MSB", "통안채", "통화안정증권"),
+        ("BOND_AGENCY", "특수채", "공사채·은행채 등 특수채"),
+        ("BOND_CORP", "회사채", "회사채"),
+        ("BOND_GLOBAL", "해외채권", "해외 국채·회사채"),
+        ("ALT_GOLD", "금", "금 현물·선물"),
+        ("ALT_COMMODITY", "원자재", "금 밖의 원자재"),
+        ("ALT_REIT", "리츠", "부동산투자회사·인프라"),
+        ("CASH_DEPOSIT", "예수금", "증권계좌 예수금 (자동)"),
+        ("CASH_RP", "RP(REPO)", "환매조건부채권"),
+        ("CASH_CD", "CD", "양도성예금증서·CD금리형"),
+        ("CASH_CP", "CP", "기업어음"),
+        ("CASH_STB", "전단채", "전자단기사채"),
+        ("CASH_MMF", "MMF", "머니마켓펀드·단기자금형"),
+        ("KR_DRV_INDEX_FUT", "지수선물", "코스피200 선물 등"),
+        ("KR_DRV_INDEX_OPT", "지수옵션", "코스피200 옵션 등"),
+        ("KR_DRV_KTB_FUT", "국채선물", "3년·10년 국채선물"),
+        ("KR_DRV_IRS", "IRS", "이자율스왑"),
+        ("KR_DRV_CRS", "통화스왑", "통화스왑(CRS)"),
+        ("KR_DRV_TRS", "TRS", "총수익스왑"),
+        ("KR_DRV_ETF", "파생형 ETF", "레버리지·인버스 등 파생형 ETF")), fixed=False),
+    CodeGroup("TARGET_OVER_BUY", "상한 넘는 매수", "목표 자산배분 상한을 넘기는 매수를 어떻게 할지 (R-122).",
+              "allocation_targets.over_buy", (
+        ("NONE", "그대로", "검사하지 않음"),
+        ("WARN", "경고", "주문은 받고 묶음 검증에 경고"),
+        ("BLOCK", "막음", "주문 전 검증에서 막음"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -416,7 +459,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("BOOK_ADD", "장부 등록", "계좌에 배분 장부(보유 목적·자금 출처)를 만듦"),
         ("RATIO_ADD", "배분 비율표 등록", "계좌에 장부별 비율(합계 100%) 비율표를 만듦"),
         ("RATIO_DEFAULT", "기본 비율표 지정", "계좌의 기본 비율표를 정하거나 없앰"),
-        ("RATIO_STOP", "배분 비율표 사용 중지", "비율표를 더는 쓰지 않음"))),
+        ("RATIO_STOP", "배분 비율표 사용 중지", "비율표를 더는 쓰지 않음"),
+        ("ASSET_CLASS_SET", "종목 자산군 지정", "종목의 자산군·상세분류를 적용 시작일과 함께 정함"),
+        ("TARGET_SET", "목표 자산배분 지정", "투자 지침의 자산군별 목표·하한·상한·대표 종목을 한 벌로 정함"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -494,7 +539,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import allocation, upload
+    from . import allocation, asset_allocation, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -528,6 +573,7 @@ def program_codes() -> dict[str, set[str]]:
         "UPLOAD_OUTCOME": set(upload.OUTCOMES),
         "BOOK_PURPOSE": set(allocation.PURPOSES),
         "RATIO_EVENT": set(allocation.RATIO_EVENTS),
+        "TARGET_OVER_BUY": set(asset_allocation.OVER_BUY),
     }
 
 
@@ -655,7 +701,8 @@ SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": 
               "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
-              "institution_industries.source": "INST_SOURCE"}
+              "institution_industries.source": "INST_SOURCE",
+              "allocation_targets.class_code": "ASSET_CLASS"}
 
 
 def check(conn: psycopg.Connection) -> list[str]:

@@ -190,6 +190,14 @@ def audited(args, today: dt.date):
     if cmd == "guide" and what == "assign":
         return "GUIDE_ASSIGN", args.account, args.account, {
             "after": args.guide_id, "reason": args.reason, "effective_from": args.effective_from}
+    if cmd == "alloc" and what == "set":
+        return "ASSET_CLASS_SET", None, args.symbol, {"after": [args.class_code, args.subclass], "reason": args.reason,
+                                                     "effective_from": args.effective_from}
+    if cmd == "alloc" and what == "target":
+        return "TARGET_SET", None, args.guide_id, {"targets": args.spec, "reason": args.reason,
+                                                   "effective_from": args.effective_from}
+    if cmd == "alloc" and what == "rebalance" and args.request:
+        return "ORDER_REQUEST", args.account, None, {"rebalance": True, "all": args.all or None}
     if cmd == "inst" and what in INST_ACTIONS:
         target = {"add": None, "issuer": getattr(args, "inst_id", None)}.get(what, getattr(args, "inst_id", None))
         if what in ("apply", "discard"):
@@ -1040,6 +1048,28 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("ratio_id", metavar="비율표ID|none")
     q = what.add_parser("ratio-stop", parents=[by_account], help="비율표 사용 중지 (이미 나눈 요청 줄의 근거로는 남아요)")
     q.add_argument("ratio_id", metavar="비율표ID")
+    p = sub.add_parser("alloc", help="목표 자산배분: 종목 자산군, 지침별 목표, 현황, 리밸런싱 주문안 (R-122)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("classes", help="자산군·상세분류 코드와 자산군을 정한 종목")
+    q = what.add_parser("set", help="종목의 자산군을 정해요 (적용 시작일이 있는 새 행)")
+    q.add_argument("symbol", metavar="종목코드")
+    q.add_argument("class_code", metavar="자산군", help="예 KR_EQ, GL_EQ, BOND, ALT, CASH, KR_DRV (alloc classes)")
+    q.add_argument("subclass", nargs="?", metavar="상세분류", help="예 BOND_KTB (자산군 코드로 시작)")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("target", help="지침의 목표 자산배분을 한 벌로 정해요 (목표 합계 100%%)")
+    q.add_argument("guide_id", metavar="지침ID")
+    q.add_argument("spec", metavar="자산군=목표:하한:상한:넘는매수:대표종목,...",
+                   help="예: KR_EQ=40:35:45:WARN:069500,BOND=25:20:30::114260,CASH=10:5:15 (넘는 매수 NONE·WARN·BLOCK)")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("targets", help="지침의 오늘 목표와 변경 이력")
+    q.add_argument("guide_id", metavar="지침ID")
+    what.add_parser("status", parents=[by_account], help="계좌의 자산군 비중 대 목표 (보유 평가 + 결제 후 예수금)")
+    q = what.add_parser("rebalance", parents=[by_account],
+                        help="범위 밖 자산군의 목표까지 금액을 대표 종목 주문안으로. --request면 결재 요청(바스켓)으로 올려요")
+    q.add_argument("--all", action="store_true", help="범위 안 자산군도 목표로 맞춰요")
+    q.add_argument("--request", action="store_true", help="주문안을 결재 요청(바스켓) 한 건으로 올려요")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("add", parents=[by_account])
@@ -1301,6 +1331,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _books(conn, args, today)
 
+            if args.cmd == "alloc" and args.what in ("classes", "set", "target", "targets"):
+                require_current_schema(conn)    # 자산군·목표는 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _alloc(conn, args, today)
+
             if args.cmd in ("user", "right") or (args.cmd == "request" and args.what != "add"):
                 require_current_schema(conn)    # 결재는 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _approval(conn, args, today, order_day(calendar, started))
@@ -1344,6 +1378,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "request":     # add: 이 계좌의 지금 모습으로 묶음 검증 (R-98)
                 return _request_add(books, args, calendar, started)
+
+            if args.cmd == "alloc":       # status · rebalance: 바스켓과 같은 계좌의 지금 모습으로
+                return _alloc_account(conn, books, args, calendar, started)
 
             if args.cmd == "status":
                 led = books.ledger
@@ -1594,6 +1631,104 @@ def _accounts(conn, args, today: dt.date) -> int:
               f"이벤트 {n:,}건, 예수금 {int(cash):,}원, 환경변수 {a.env_prefix}_*")
     return 0
 
+
+
+def _alloc(conn, args, today: dt.date) -> int:
+    """`alloc classes | set | target | targets` (R-122)."""
+    from . import asset_allocation as aa
+    if args.what == "set":
+        r = aa.set_class(conn, args.symbol, args.class_code, args.subclass, args.effective_from or today, args.reason,
+                         today)
+        nm = aa.names(conn)
+        print(f"{r.symbol} 자산군: {nm.get(r.class_code, r.class_code)}"
+              + (f" · {nm.get(r.subclass_code, r.subclass_code)}" if r.subclass_code else "")
+              + f" ({r.effective_from}부터). 이전 값은 이력에 남아요.")
+        return 0
+    if args.what == "target":
+        t = aa.set_targets(conn, args.guide_id, aa.parse_targets(args.spec), args.effective_from or today,
+                           args.reason, today)
+        print(f"{t.guide_id} 목표 자산배분 ({t.effective_from}부터):")
+        _print_targets(conn, t)
+        return 0
+    if args.what == "targets":
+        hist = aa.target_history(conn, args.guide_id.upper())
+        if not hist:
+            print(f"{args.guide_id}에 목표 자산배분이 없어요. alloc target으로 정해요.")
+            return 0
+        now = aa.targets_on(conn, args.guide_id.upper(), today)
+        for t in hist:
+            mark = " · 오늘 적용" if now and t.set_id == now.set_id else (" · 예정" if t.effective_from > today else "")
+            print(f"[{t.set_id}] {t.effective_from}부터 · {t.reason} · {t.set_by}{mark}")
+            _print_targets(conn, t)
+        return 0
+    nm = aa.names(conn)
+    for code, name in aa.class_codes(conn):
+        subs = [f"{c} {n}" for c, n in aa.class_codes(conn, "ASSET_SUBCLASS") if c.startswith(code + "_")]
+        print(f"{code} {name}: " + (", ".join(subs) or "상세분류 없음"))
+    rows = conn.execute("select distinct on (symbol) symbol, class_code, subclass_code, effective_from"
+                        " from instrument_asset_classes where effective_from <= %s"
+                        " order by symbol, effective_from desc, id desc", (today,)).fetchall()
+    print(f"자산군을 정한 종목 {len(rows)}개 (정하지 않은 주권은 국내주식·보통주, 정하지 않은 ETF는 미분류):")
+    for symbol, c, sc, since in rows:
+        print(f"  {symbol} {nm.get(c, c)}" + (f" · {nm.get(sc, sc)}" if sc else "") + f" ({since}부터)")
+    return 0
+
+
+def _print_targets(conn, t) -> None:
+    from . import asset_allocation as aa
+    nm = aa.names(conn)
+    for x in t.targets:
+        print(f"  {nm.get(x.class_code, x.class_code):8} 목표 {x.target}% (범위 {x.lower}~{x.upper}%)"
+              f" · 상한 넘는 매수 {aa.OVER_BUY[x.over_buy]}" + (f" · 대표 종목 {x.rep_symbol}" if x.rep_symbol else ""))
+
+
+def _alloc_account(conn, books, args, calendar, started: dt.datetime) -> int:
+    """`alloc status | rebalance` (R-122): 바스켓 시뮬레이션과 같은 현재가·보유·결제 후 예수금으로."""
+    from . import approval, basket
+    from . import asset_allocation as aa
+    today = started.date()
+    pf = basket.load_portfolio(books, conn, today, started)
+    if args.what == "status":
+        st = aa.account_status(conn, books, pf, today)
+        print(f"계좌 {st.account_id} 자산배분 · 지침 {st.guide_id}"
+              + ("" if st.target_set else " (목표 없음)") + f" · 계산 기준 {pf.price_basis or '가격 없음'}")
+        print(f"  총자산 {st.total:,} = 보유 평가 {st.holdings_value:,} + 결제 후 예수금 {st.cash:,}"
+              + (f" · 목표와 차이 합의 절반 {st.drift}%p" if st.drift is not None else ""))
+        for c in st.classes:
+            t = c.target
+            tt = f"목표 {t.target}% ({t.lower}~{t.upper})" if t else "목표 없음"
+            gap = st.to_target(c)
+            print(f"  {c.name:8} {c.value:>15,} {c.weight or 0:>7}%  {tt}  {c.state}"
+                  + (f"  목표까지 {'+' if gap > 0 else ''}{gap:,}" if gap else ""))
+        if st.unpriced:
+            print(f"  평가 가격이 없어 셈에 넣지 않은 종목: {', '.join(st.unpriced)}")
+        return 0
+    try:
+        st, lines = aa.plan_for(conn, books, pf, today, all_classes=args.all)
+    except aa.AssetAllocationError as e:
+        print(f"주문안을 만들지 않았어요: {e}")
+        return 1
+    if not lines:
+        print("범위 밖 자산군이 없어 주문안이 없어요." + ("" if args.all else " 전부 목표로 맞추려면 --all"))
+        return 0
+    print(f"계좌 {st.account_id} 리밸런싱 주문안 (지침 {st.guide_id}, 총자산 {st.total:,}, 계산 기준 {pf.price_basis}):")
+    for ln in lines:
+        side = {"BUY": "매수", "SELL": "매도", None: "-"}[ln.side]
+        print(f"  {ln.class_name:8} {side} {ln.symbol or '-':8} {ln.instrument_name:16} 목표까지 {ln.amount:>13,}"
+              f"  {ln.qty:>6,}주 × {ln.price or 0:>9,} = {ln.order_value:>13,}" + (f"  ({ln.note})" if ln.note else ""))
+    after = aa.after_weights(st, lines)
+    print("  주문 후 비중: " + ", ".join(f"{c.name} {after.get(c.class_code)}%" for c in st.classes))
+    orders = [approval.Line(ln.symbol, Side(ln.side), ln.qty, None) for ln in lines if ln.side and ln.qty]
+    if not args.request:
+        print("결재 요청으로 올리려면 --request (바스켓 한 건, 시장가, 묶음 검증을 통과해야 올라가요)")
+        return 0
+    if not orders:
+        print("올릴 줄이 없어요.")
+        return 1
+    day = order_day(calendar, started)
+    keys, _ = approval.submit(books, today, day, orders, basket=True, now=started, prices=pf.prices)
+    print(f"결재 요청 ({day} 주문): 바스켓 요청 {keys[0].request_no} ({len(orders)}줄). 다른 승인자가 승인하면 run이 보내요.")
+    return 0
 
 def _books(conn, args, today: dt.date) -> int:
     """`book list | add` (R-120)."""

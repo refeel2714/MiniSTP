@@ -208,6 +208,11 @@ GROUPS = [
      "배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어 수량이 고정돼요.",
      ["ledger_books", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
       "order_request_allocations", "execution_allocations"]),
+    ("목표 자산배분", "장부 배분과 다른 포트폴리오 층(R-122). 자산군·상세분류는 법인이 정하는 공통코드이고, 종목마다 자산군을 "
+     "적용 시작일과 함께 쌓아요(정하지 않은 주권은 국내주식). 목표는 계좌에 매핑된 투자 지침에 자산군별 목표·하한·상한과 대표 종목을 "
+     "한 벌로 쌓아요(목표 합계 100). 현황은 보유 평가 + 예수금을 자산군으로 나눠 목표와 비교하고, 범위 밖 자산군의 목표까지 금액을 "
+     "대표 종목 주문안으로 바꿔 결재 요청(바스켓)으로 넘겨요.",
+     ["instrument_asset_classes", "allocation_target_sets", "allocation_targets"]),
 ]
 
 
@@ -240,6 +245,8 @@ LAYOUT = [
     ("배분 장부", [["trading_accounts"], ["ledger_books", "allocation_ratios"],
                ["order_request_allocations", "execution_allocations", "allocation_ratio_books"],
                ["order_request_lines", "allocation_ratio_events"]]),
+    ("목표 자산배분", [["investment_guides"], ["allocation_target_sets"], ["allocation_targets"],
+                 ["instrument_asset_classes"]]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22

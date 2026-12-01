@@ -727,3 +727,13 @@ tfoot td.bad { color: var(--bad); }
 .nkinds { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; font-size: 12px; }
 .nos { display: block; font-size: 12px; margin-bottom: 4px; }
 .dlg.lookup input.qty { width: 72px; text-align: right; padding: 3px 6px; border: 1px solid var(--line, #cfd5dd); border-radius: 4px; font: inherit; }   /* 나눠 담기 팝업의 수량 (R-120) */
+
+/* 목표 막대 (R-122): 비중 막대 + 목표 선 + 허용 범위 띠 */
+.goal { display: flex; flex-direction: column; gap: 3px; width: 220px; }
+.goal span { font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1; }
+.gtrack { position: relative; height: 10px; background: var(--line, #e3e6eb); border-radius: 3px; }
+.gtrack i { position: absolute; left: 0; top: 2px; bottom: 2px; border-radius: 2px; background: var(--accent, #1f5fbf); }
+.gtrack i.over { background: #d0312d; } .gtrack i.under { background: #d49a2a; } .gtrack i.in { background: #1f9d8a; }
+.gtrack .gband { position: absolute; top: 0; bottom: 0; background: rgba(31, 157, 138, .18);
+  border-left: 1px dashed #6cbfb2; border-right: 1px dashed #6cbfb2; }
+.gtrack .gmark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: currentColor; text-decoration: none; }

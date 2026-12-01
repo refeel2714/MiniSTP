@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.24  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.25  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -607,6 +607,45 @@ create table if not exists allocation_ratio_events (
 );
 create index if not exists allocation_ratio_events_account_idx on allocation_ratio_events (account_id, id);
 
+-- 목표 자산배분 (ERD v2.25, R-122, 스펙 D10): 자산군·상세분류는 법인이 정하는 공통코드(ASSET_CLASS, ASSET_SUBCLASS).
+-- 종목별 자산군은 적용 시작일이 있는 이력이고(주권은 정하지 않으면 국내주식으로 셈), 목표는 투자 지침마다 자산군별
+-- 목표·하한·상한과 대표 종목을 한 벌로 쌓는다. 셋 다 수정·삭제·비우기 금지.
+create table if not exists instrument_asset_classes (
+    id             bigserial primary key,
+    symbol         text not null check (symbol ~ '^[0-9A-Z]{6,12}$'),
+    class_code     text not null check (class_code ~ '^[A-Z][A-Z0-9_]{0,19}$'),
+    subclass_code  text check (subclass_code ~ '^[A-Z][A-Z0-9_]{0,29}$'),
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now(),
+    check (subclass_code is null or left(subclass_code, length(class_code) + 1) = class_code || '_')
+);
+create index if not exists instrument_asset_classes_symbol_idx on instrument_asset_classes (symbol, effective_from);
+
+create table if not exists allocation_target_sets (
+    set_id         bigserial primary key,
+    guide_id       text not null references investment_guides (guide_id),
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now(),
+    check (guide_id <> 'G00')
+);
+create index if not exists allocation_target_sets_guide_idx on allocation_target_sets (guide_id, effective_from);
+
+create table if not exists allocation_targets (
+    set_id         bigint not null references allocation_target_sets (set_id),
+    class_code     text not null check (class_code ~ '^[A-Z][A-Z0-9_]{0,19}$'),
+    target_pct     numeric(5, 2) not null,
+    lower_pct      numeric(5, 2) not null,
+    upper_pct      numeric(5, 2) not null,
+    over_buy       text not null default 'NONE' check (over_buy in ('NONE', 'WARN', 'BLOCK')),
+    rep_symbol     text check (rep_symbol ~ '^[0-9A-Z]{6,12}$'),
+    primary key (set_id, class_code),
+    check (0 <= lower_pct and lower_pct <= target_pct and target_pct <= upper_pct and upper_pct <= 100)
+);
+
 -- 장부 배분 (R-120): 요청 줄마다 장부별 수량. 결재 요청 뒤에는 더하지 못하고(줄과 같은 트리거), 요청할 때 합계가 줄 수량과 같아야 한다.
 create table if not exists order_request_allocations (
     trade_date  date not null,
@@ -899,7 +938,8 @@ begin
                              'instrument_issuers',
                              'company_institutions', 'ledger_books', 'order_request_allocations',
                              'execution_allocations', 'allocation_ratios', 'allocation_ratio_books',
-                             'allocation_ratio_events'] loop
+                             'allocation_ratio_events', 'instrument_asset_classes',
+                             'allocation_target_sets', 'allocation_targets'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2428,3 +2468,48 @@ comment on column allocation_ratios_v.in_use is '사용 여부';
 comment on column allocation_ratios_v.is_default is '계좌 기본 비율표 여부';
 comment on column allocation_ratios_v.created_by is '만든 사람';
 comment on column allocation_ratios_v.created_at is '기록 시각';
+
+-- 한 벌의 목표 합계는 100 (트랜잭션 끝에 확인).
+create or replace function ministp_target_total() returns trigger language plpgsql as $$
+declare total numeric;
+begin
+    select sum(target_pct) into total from allocation_targets where set_id = new.set_id;
+    if total <> 100 then
+        raise exception 'allocation target set %: targets add up to %, not 100', new.set_id, total
+            using errcode = 'check_violation';
+    end if;
+    return null;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'allocation_targets_total') then
+        create constraint trigger allocation_targets_total after insert on allocation_targets
+            deferrable initially deferred for each row execute function ministp_target_total();
+    end if;
+end $$;
+
+comment on table instrument_asset_classes is '종목별 자산군 이력 (적용 시작일, 정하지 않은 주권은 국내주식, 수정·삭제 불가)';
+comment on column instrument_asset_classes.id is '이력 순번';
+comment on column instrument_asset_classes.symbol is '종목코드';
+comment on column instrument_asset_classes.class_code is '자산군 (공통코드 ASSET_CLASS)';
+comment on column instrument_asset_classes.subclass_code is '상세분류 (공통코드 ASSET_SUBCLASS, 자산군 코드로 시작)';
+comment on column instrument_asset_classes.effective_from is '적용 시작일';
+comment on column instrument_asset_classes.reason is '사유';
+comment on column instrument_asset_classes.set_by is '정한 사람';
+comment on column instrument_asset_classes.created_at is '기록 시각';
+comment on table allocation_target_sets is '목표 자산배분 (투자 지침마다 적용 시작일이 있는 한 벌, 수정·삭제 불가)';
+comment on column allocation_target_sets.set_id is '목표 번호';
+comment on column allocation_target_sets.guide_id is '지침 ID';
+comment on column allocation_target_sets.effective_from is '적용 시작일';
+comment on column allocation_target_sets.reason is '사유';
+comment on column allocation_target_sets.set_by is '정한 사람';
+comment on column allocation_target_sets.created_at is '기록 시각';
+comment on table allocation_targets is '자산군별 목표 (목표·하한·상한 %, 목표 합계 100, 수정·삭제 불가)';
+comment on column allocation_targets.set_id is '목표 번호';
+comment on column allocation_targets.class_code is '자산군';
+comment on column allocation_targets.target_pct is '목표 (%)';
+comment on column allocation_targets.lower_pct is '하한 (%)';
+comment on column allocation_targets.upper_pct is '상한 (%)';
+comment on column allocation_targets.over_buy is '상한 넘는 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음)';
+comment on column allocation_targets.rep_symbol is '대표 종목 (리밸런싱 주문안에 쓰는 종목)';

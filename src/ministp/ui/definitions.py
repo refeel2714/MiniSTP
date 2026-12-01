@@ -24,9 +24,10 @@ COLORS = {None, "sign", "side", "status", "verdict", "check"}  # verdict: the ro
 #   spark  추세선: 숫자열(오래된 값부터)
 #   pill   상태 표시: 색 규칙이 고른 색의 둥근 표시
 #   steps  진행 단계: 단계마다 점 하나 (끝 · 진행 중 · 멈춤 · 전), 값은 단계별 상태의 목록
-DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps"}
+#   target 목표 막대: 0~1 비중을 막대로, 같은 행의 목표·하한·상한 열(goal)을 검은 선과 옅은 띠로 (목표 자산배분 R-122)
+DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps", "target"}
 DISPLAY_FORMATS = {"badge": {"text"}, "bar": {"number", "money"}, "meter": {"rate", "number"}, "spark": {"series"},
-                   "pill": {"text", "code"}, "steps": {"steps"}}
+                   "pill": {"text", "code"}, "steps": {"steps"}, "target": {"rate"}}
 DRAWN_ONLY = {"series": "spark", "steps": "steps"}   # formats that have no text form: they are always drawn
 STEP_STATES = {"done", "now", "stop", "wait"}
 MAX_STEPS = 6
@@ -87,6 +88,7 @@ class Column:
     # meter on a quantity: the column that is the whole ("4 / 10"); it is drawn inside this cell too
     of: str | None = None
     steps: list[str] = field(default_factory=list)   # steps: the name of each step, in order
+    goal: list[str] = field(default_factory=list)    # target: [목표, 하한, 상한] 열 이름 (같은 그리드의 rate 열)
     sub: str | None = None      # another column written small under this value (its time, its rate); drawn here
     hidden: bool = False        # in the rows (row key, link, button values) but not drawn as a column
     # 코드명: the 공통코드 group whose names this column is shown with. A column whose source is the column a group
@@ -599,6 +601,10 @@ def _display_problems(c: Column, where: str) -> list[str]:
         errs.append(f"{at}: 비율 막대는 비율(rate)이거나, 수량(number)에 of로 전체가 되는 열을 적어요")
     if c.display == "steps" and not 2 <= len(c.steps) <= MAX_STEPS:
         errs.append(f"{at}: 진행 단계는 steps에 단계 이름을 2~{MAX_STEPS}개 적어요")
+    if c.display == "target" and len(c.goal) != 3:
+        errs.append(f"{at}: 목표 막대는 goal에 [목표, 하한, 상한] 열 이름 셋을 적어요")
+    if c.display != "target" and c.goal:
+        errs.append(f"{at}: goal(목표·하한·상한 열)은 목표 막대(display: target)에만 써요")
     if c.display != "steps" and c.steps:
         errs.append(f"{at}: steps(단계 이름)는 진행 단계(display: steps)에만 써요")
     if c.hidden and c.display:
@@ -938,6 +944,9 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                     errs.append(f"{gw}.{c.name}: 아래에 적는 열(sub)은 표시 유형이 없는 칸에만 써요")
                 if c.of and c.of not in {x.name for x in g.columns if x.format == "number" and x.name != c.name}:
                     errs.append(f"{gw}.{c.name}: 전체가 되는 열 {c.of}가 이 그리드의 다른 수량(number) 열이 아니에요")
+                if c.goal and any(x not in {y.name for y in g.columns if y.format == "rate" and y.name != c.name}
+                                  for x in c.goal):
+                    errs.append(f"{gw}.{c.name}: 목표 막대의 goal 열이 이 그리드의 다른 비율(rate) 열이 아니에요")
                 if c.hidden and g.view != "grid":
                     errs.append(f"{gw}.{c.name}: 숨긴 열은 표 보기에만 써요")
             if all(c.hidden or any(c.name in (x.code, x.shape, x.of, x.sub) for x in g.columns) for c in g.columns):

@@ -91,6 +91,8 @@ ACTIONS = {
     "RATIO_ADD": "배분 비율표 등록",
     "RATIO_DEFAULT": "기본 비율표 지정",
     "RATIO_STOP": "배분 비율표 사용 중지",
+    "ASSET_CLASS_SET": "종목 자산군 지정",
+    "TARGET_SET": "목표 자산배분 지정",
 }
 MESSAGE_MAX = 500
 
