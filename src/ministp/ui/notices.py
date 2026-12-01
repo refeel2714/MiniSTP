@@ -8,7 +8,8 @@ read is kept in that viewer's browser only.
 
 Kinds: 체결 (a fill), 결제 (settlements of one day), 마감 (the day's NAV, the last
 step of `daily`), 입출금 (a deposit; withdrawals come with #46), 주문 (an order the broker accepted or refused) and
-대사 (a reconciliation run). 장부 마감 (R-77, a DayClosedEvent) is a 마감 notice too, and a fill
+대사 (a reconciliation run) and 시세 (a price that moved past a new step from the previous close, R-121:
+`run` writes it as a PRICE_MOVE broker record). 장부 마감 (R-77, a DayClosedEvent) is a 마감 notice too, and a fill
 learned after its day closed (R-78) a 체결 notice that says so. 결재 (R-99~102) is every step of an
 order request (요청, 승인, 반려, 취소, 만료) and a line the sender could not send. An order sent with no usable
 answer (R-103) has no ack row on purpose; its audit row (ORDER FAILED, unknown) is the 주문 notice that says so.
@@ -27,6 +28,7 @@ import datetime as dt
 SIDES = {"BUY": "매수", "SELL": "매도"}
 # A change worth a card. Intraday reconciliation runs all day: only a change of state is news.
 RECON_KINDS = ("DAILY_RECON", "INTRADAY_RECON")
+MOVE_KIND = "PRICE_MOVE"
 LEDGER_KINDS = ("ExecutionEvent", "LateExecutionEvent", "SettlementEvent", "NavEvent", "DayClosedEvent", "DepositEvent")
 
 
@@ -40,14 +42,15 @@ def _iso(v) -> str:
 
 def head_cursor(conn) -> dict:
     """Where the stream starts: now. A page that opens is not told about the past (the history list is)."""
-    seq, ack, recon, appr, send = conn.execute(
+    seq, ack, recon, appr, send, move = conn.execute(
         "select (select coalesce(max(seq), 0) from ledger_events),"
         "       (select max(created_at) from oms_order_acks),"
         "       (select coalesce(max(run_id), 0) from recon_results),"
         "       (select coalesce(max(id), 0) from order_approvals),"
-        "       (select coalesce(max(id), 0) from order_sends)").fetchone()
-    audit_id = conn.execute("select coalesce(max(id), 0) from audit_log").fetchone()[0]
-    return {"seq": seq, "ack": ack, "recon": recon, "appr": appr, "send": send, "audit": audit_id}
+        "       (select coalesce(max(id), 0) from order_sends),"
+        "       (select coalesce(max(snapshot_id), 0) from broker_snapshots where kind = %s)", (MOVE_KIND,)).fetchone()
+    return {"seq": seq, "ack": ack, "recon": recon, "appr": appr, "send": send, "move": move,
+            "audit": conn.execute("select coalesce(max(id), 0) from audit_log").fetchone()[0]}
 
 
 def since(conn, cursor: dict) -> tuple[list[dict], dict]:
@@ -62,12 +65,14 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
         " where %s::timestamptz is null or a.created_at > %s order by a.created_at, a.client_id",
         (cursor["ack"], cursor["ack"])).fetchall()
     runs = _runs(conn, "run_id > %s", (cursor["recon"],))
+    moves = _moves(conn, "snapshot_id > %s order by snapshot_id", (cursor.get("move", 0),))
     steps = _approvals(conn, "o.id > %s order by o.id", (cursor.get("appr", 0),))
     fails = _failed_sends(conn, "x.id > %s order by x.id", (cursor.get("send", 0),))
     unknown = _unknowns(conn, "l.id > %s order by l.id", (cursor.get("audit", 0),))
     out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
            + [_from_step(s) for s in steps] + [_from_fail(conn, f) for f in fails]
-           + [_from_unknown(conn, u) for u in unknown])
+           + [_from_unknown(conn, u) for u in unknown]
+           + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"])
     nxt = dict(cursor)
     if events:
@@ -82,6 +87,8 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
     if fails:
         nxt["send"] = fails[-1][0]
     nxt["audit"] = conn.execute("select coalesce(max(id), 0) from audit_log").fetchone()[0]
+    if moves:
+        nxt["move"] = moves[-1][0]
     return out, nxt
 
 
@@ -105,6 +112,7 @@ def recent(conn, limit: int = 60) -> list[dict]:
         " limit %s", (limit,)).fetchall()
     runs = _runs(conn, "run_id in (select run_id from recon_results group by run_id order by run_id desc limit %s)",
                  (limit,))
+    moves = _moves(conn, "true order by snapshot_id desc limit %s", (limit,))
     steps = _approvals(conn, "o.id in (select id from order_approvals order by id desc limit %s) order by o.id", (limit,))
     fails = _failed_sends(conn, "x.id in (select id from order_sends where outcome = 'FAILED' order by id desc limit %s)"
                                 " order by x.id", (limit,))
@@ -112,7 +120,8 @@ def recent(conn, limit: int = 60) -> list[dict]:
                               " order by id desc limit %s) order by l.id", (limit,))
     out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
            + [_from_step(s) for s in steps] + [_from_fail(conn, f) for f in fails]
-           + [_from_unknown(conn, u) for u in unknown])
+           + [_from_unknown(conn, u) for u in unknown]
+           + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"], reverse=True)
     return out[:limit]
 
@@ -336,3 +345,22 @@ def _from_unknown(conn, row) -> dict:
             "detail": "증권사 답이 없어요. 확인될 때까지 이 계좌는 다른 주문을 보내지 않아요 (주문내역 조회 또는 confirm)"
                       + (f" · {message}" if message else ""),
             "screen": "STP-1200", "params": {"day": _iso(day), "row": client_id}}
+
+
+# ---------- 시세 (R-121) ----------
+
+def _moves(conn, where: str, args) -> list:
+    return conn.execute(f"select snapshot_id, payload from broker_snapshots where kind = %s and {where}",
+                        (MOVE_KIND, *args)).fetchall()
+
+
+def _from_move(conn, m) -> dict:
+    snap, p = m
+    sym, pct = p["symbol"], float(p["change_pct"])
+    name = _names(conn, [sym]).get(sym, sym)
+    up = pct > 0
+    return {"id": f"m{snap}", "kind": "시세", "level": "info" if up else "warn", "at": p["at"],
+            "title": f"{name} {'급등' if up else '급락'} {pct:+.2f}%",
+            "detail": f"현재가 {won(p['price'])} · {p['ref_source']} {won(p['ref'])} 대비 "
+                      f"(기준선 {float(p['threshold']):g}%마다 알림)",
+            "screen": "STP-1100", "params": {"row": sym}}
