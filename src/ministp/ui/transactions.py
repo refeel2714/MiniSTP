@@ -1676,18 +1676,20 @@ def _book_recon(c: TxContext, p) -> TxResult:
                     {"verdict": "계좌 = 장부 합" if not bad else f"차이 {bad}종목"})
 
 
+BOOK_ENTRY_KINDS = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제", "VALUATION": "평가",
+                    "VALUATION_REVERSAL": "평가 환입"}
 BOOK_JOURNAL_COLUMNS = ("date", "book_id", "kind", "trade_date", "source_id", "symbol", "account_code", "account_name",
                         "debit", "credit")
 
 
 def _book_journal(c: TxContext, p) -> TxResult:
-    """STP-3210 장부별 분개: 장부마다 체결·결제·기초 분개 (계좌 원장 이벤트와 체결 배분에서 다시 계산, 저장하지 않음)."""
+    """STP-3210 장부별 분개: 장부마다 기초·체결·결제·평가 분개 (계좌 원장 이벤트와 체결 배분에서 다시 계산, 저장하지 않음)."""
     from ..allocation import ACCOUNTS
     bl = _book_ledger(c)
     lo, hi = p.get("from") or dt.date(2000, 1, 1), p.get("to") or c.today
     want = p.get("book_id") or None
     from ..numbering import exec_numbers
-    kinds = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제"}
+    kinds = BOOK_ENTRY_KINDS
     numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
     traded = {f.exec_id: f.trade_date for f in bl.fills}
     rows = []
@@ -1700,6 +1702,34 @@ def _book_journal(c: TxContext, p) -> TxResult:
                          ACCOUNTS.get(ln.code, ln.code), ln.debit, ln.credit))
     return TxResult({"main": Dataset(BOOK_JOURNAL_COLUMNS, tuple(rows))},
                     {"lines": f"{len(rows)}줄", "balanced": sum(r[-2] for r in rows) == sum(r[-1] for r in rows)})
+
+
+BOOK_BALANCE_COLUMNS = ("book_id", "book_name", "purpose", "account_code", "account_name", "where", "debit", "credit")
+BOOK_BALANCE_WHERE = {"1110": "당기손익 평가조정", "1130": "기타포괄 평가조정", "3110": "기타포괄손익 누계",
+                      "3120": "이익잉여금", "4020": "당기손익", "5020": "당기손익", "4010": "당기손익",
+                      "5010": "당기손익"}
+
+
+def _book_balances(c: TxContext, p) -> TxResult:
+    """STP-3210 장부별 계정 잔액: 종료일까지의 장부 분개를 계정별로 더한 잔액. 차변이 크면 차변, 대변이 크면 대변 칸.
+    FVOCI 장부의 1130·3110은 그날 보유의 평가손익(기타포괄), FVPL 장부의 1110은 당기손익 평가조정이에요."""
+    from ..allocation import ACCOUNTS
+    bl = _book_ledger(c)
+    hi = p.get("to") or c.today
+    want = p.get("book_id") or None
+    last = max((e.date for e in bl.entries if e.kind == "VALUATION" and e.date <= hi
+                and (not want or e.book_id == want)), default=None)
+    rows = []
+    for (book, code), bal in sorted(bl.balances(hi, want).items()):
+        if not bal:
+            continue
+        b = bl.books[book]
+        rows.append((book, b.name, b.purpose, code, ACCOUNTS.get(code, code), BOOK_BALANCE_WHERE.get(code),
+                     max(bal, 0), max(-bal, 0)))
+    oci = -sum(bal for (_, code), bal in bl.balances(hi, want).items() if code == "3110")
+    return TxResult({"main": Dataset(BOOK_BALANCE_COLUMNS, tuple(rows))},
+                    {"day": hi, "valued": last, "oci": f"{oci:+,}원" if any(r[3] == "3110" for r in rows) else None,
+                     "balanced": sum(r[-2] for r in rows) == sum(r[-1] for r in rows)})
 
 
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
@@ -1770,6 +1800,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1410R03", "계좌와 장부 합 대사", {}, _book_recon),
     Tx("STP1410R04", "배분 비율표", {}, _ratio_list),
     Tx("STP3210R01", "장부별 분개", {"from": "date", "to": "date", "book_id": "text"}, _book_journal),
+    Tx("STP3210R02", "장부별 계정 잔액", {"to": "date", "book_id": "text"}, _book_balances),
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),

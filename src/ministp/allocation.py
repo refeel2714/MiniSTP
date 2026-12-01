@@ -12,7 +12,7 @@
 """
 import datetime as dt
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 import psycopg
@@ -521,7 +521,7 @@ def allocate_execution(conn: psycopg.Connection, account_id: str, seq: int, exec
 
 # ---------- 장부별 원장 (R-120): 계좌 원장 이벤트 + 체결 배분에서 다시 계산해요 ----------
 
-ACCOUNTS = {   # 장부 분개에 쓰는 계정. FVOCI 넷은 계정과목표 v2에 더할 후보(장부 보기에서만 써요)
+ACCOUNTS = {   # 장부 분개에 쓰는 계정. FVOCI 넷(1120·1130·3110·3120)은 계정과목표 v2에 더할 후보(장부 보기에서만 써요)
     "1010": "증권예치금", "1020": "매도미수금", "1100": "FVPL 금융자산", "1110": "FVPL 금융자산 평가조정",
     "1120": "FVOCI 금융자산", "1130": "FVOCI 금융자산 평가조정", "2010": "매수미지급금", "3010": "본사 자금 대체",
     "3110": "FVOCI 평가손익(기타포괄)", "3120": "이익잉여금(FVOCI 처분 대체)", "4010": "매매이익",
@@ -546,7 +546,7 @@ class BookLine:
 class BookEntry:
     book_id: str
     date: dt.date
-    kind: str            # OPENING / EXECUTION / SETTLEMENT
+    kind: str            # OPENING / EXECUTION / SETTLEMENT / VALUATION_REVERSAL / VALUATION
     source_id: str
     symbol: str
     lines: tuple[BookLine, ...]
@@ -577,6 +577,18 @@ class BookLedger:
     fills: list[BookFill]
     entries: list[BookEntry]
     closes: dict[str, int]                          # 마지막 평가 종가
+    last_valuation: dict[str, BookEntry] = field(default_factory=dict)   # 다음 평가 때 되돌릴 전표
+
+    def balances(self, upto: dt.date | None = None, book_id: str | None = None) -> dict[tuple[str, str], int]:
+        """(장부, 계정) -> 차변 − 대변 잔액, upto까지."""
+        out: dict[tuple[str, str], int] = {}
+        for e in self.entries:
+            if (upto and e.date > upto) or (book_id and e.book_id != book_id):
+                continue
+            for ln in e.lines:
+                k = (e.book_id, ln.code)
+                out[k] = out.get(k, 0) + ln.debit - ln.credit
+        return out
 
     def holdings(self, book_id: str) -> dict[str, BookPosition]:
         return {s: p for s, p in self.positions.get(book_id, {}).items() if p.qty}
@@ -668,4 +680,34 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str) -> BookLedger
                 bl.entries.append(BookEntry(book, ev.date, "SETTLEMENT", ev.exec_id, "", lines))
         elif isinstance(ev, RevaluationEvent):
             bl.closes = dict(ev.closes)
+            _revalue_books(bl, ev.date, bl.closes)
     return bl
+
+
+def valuation_lines(purpose: str, diff: int) -> tuple[BookLine, ...]:
+    """장부 하나의 종가 평가 분개 (R-120). FVPL은 평가조정(1110)과 당기손익(4020·5020),
+    FVOCI는 평가조정(1130)과 기타포괄손익(3110). 합계 평가손익 한 줄씩(계좌 JT-09·10과 같은 모양)."""
+    if purpose == "FVOCI":
+        return _lines(_dr("1130", max(diff, 0)), _cr("3110", max(diff, 0)),
+                      _dr("3110", max(-diff, 0)), _cr("1130", max(-diff, 0)))
+    return _lines(_dr("1110", max(diff, 0)), _cr("4020", max(diff, 0)),
+                  _dr("5020", max(-diff, 0)), _cr("1110", max(-diff, 0)))
+
+
+def _revalue_books(bl: "BookLedger", day: dt.date, closes: dict[str, int]) -> None:
+    """계좌 원장의 종가 평가(R-55)와 같은 방식으로 장부마다: 직전 평가 전표를 차대만 바꿔 되돌리고(평가 환입),
+    오늘 종가로 (수량 × 종가 − 장부금액)의 합계를 새로 잡아요. FVOCI 장부의 처분손익은 체결 전표가
+    이익잉여금으로 옮기고, 판 주식의 평가분은 이 환입으로 빠져요. 평가손익이 0이면 전표가 없어요."""
+    for book_id, book in bl.books.items():
+        prev = bl.last_valuation.pop(book_id, None)
+        if prev is not None:
+            back = tuple(BookLine(ln.code, debit=ln.credit, credit=ln.debit) for ln in prev.lines)
+            bl.entries.append(BookEntry(book_id, day, "VALUATION_REVERSAL", prev.source_id, "", back))
+        held = bl.holdings(book_id)
+        if not held or any(s not in closes for s in held):
+            continue
+        diff = sum(x.qty * closes[s] - x.cost for s, x in held.items())
+        if diff:
+            e = BookEntry(book_id, day, "VALUATION", day.isoformat(), "", valuation_lines(book.purpose, diff))
+            bl.entries.append(e)
+            bl.last_valuation[book_id] = e
