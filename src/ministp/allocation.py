@@ -7,10 +7,13 @@
 - 장부 배분은 요청 줄마다 장부별 수량이고 합계가 줄 수량과 같아야 결재를 올릴 수 있어요. 결재 요청 뒤에는 바꾸지 못해요
   (체결 뒤 몰아주기 금지, DB 트리거).
 - 보유 목적은 장부를 만들 때 정하고 바꾸지 않아요(FVOCI 최초 지정은 취소 불가). 장부는 지우거나 고치지 않아요.
+- 배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면, 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어
+  수량이 고정돼요. 줄마다 장부를 고르면 그 줄은 비율표 대신 고른 대로예요. 비율표도 고치지 않고 새로 만들어요.
 """
 import datetime as dt
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 import psycopg
 
@@ -22,6 +25,9 @@ BOOK_ID_RE = re.compile(r"^B[0-9]{4}$")
 SOURCE_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,19}$")
 DEFAULT_SOURCE = "GENERAL"
 DEFAULT_NAME = "기본 장부"
+RATIO_ID_RE = re.compile(r"^P[0-9]{4}$")
+RATIO_EVENTS = {"DEFAULT": "기본으로", "NO_DEFAULT": "기본 없앰", "STOP": "사용 중지"}
+NO_RATIO = "NONE"        # 이번 요청은 비율표를 쓰지 않음 (장부를 정하지 않은 매수 줄은 기본 장부)
 
 
 class AllocationError(OpsError):
@@ -197,10 +203,10 @@ def resolve_sells(conn: psycopg.Connection, ledger, account_id: str, lines, allo
 
 
 def insert_allocations(conn: psycopg.Connection, trade_date: dt.date, request_no: int, line_no: int,
-                       alloc: dict[str, int] | None) -> None:
+                       alloc: dict[str, int] | None, ratio_id: str | None = None) -> None:
     for book_id, qty in (alloc or {}).items():
-        conn.execute("insert into order_request_allocations (trade_date, request_no, line_no, book_id, qty)"
-                     " values (%s, %s, %s, %s, %s)", (trade_date, request_no, line_no, book_id, qty))
+        conn.execute("insert into order_request_allocations (trade_date, request_no, line_no, book_id, qty, ratio_id)"
+                     " values (%s, %s, %s, %s, %s, %s)", (trade_date, request_no, line_no, book_id, qty, ratio_id))
 
 
 def line_books(conn: psycopg.Connection, trade_date: dt.date, request_no: int) -> dict[int, dict[str, int]]:
@@ -211,6 +217,180 @@ def line_books(conn: psycopg.Connection, trade_date: dt.date, request_no: int) -
             " order by line_no, book_id", (trade_date, request_no)):
         out.setdefault(line_no, {})[book_id] = qty
     return out
+
+
+# ---------- 배분 비율표 (R-120, 12/1 사용자 결정: 기본 비율표 자동 적용) ----------
+
+@dataclass(frozen=True)
+class Ratio:
+    ratio_id: str
+    account_id: str
+    name: str
+    books: dict[str, Decimal]      # book_id -> %, 큰 비율부터
+    in_use: bool
+    is_default: bool
+
+    def text(self, names: dict[str, str] | None = None) -> str:
+        return " · ".join(f"{(names or {}).get(b, b)} {_pct(p)}%" for b, p in self.books.items())
+
+
+def _pct(p: Decimal) -> str:
+    return f"{p.normalize():f}"
+
+
+def ratios(conn: psycopg.Connection, account_id: str, *, in_use_only: bool = False) -> list[Ratio]:
+    rows = conn.execute("select ratio_id, account_id, name, in_use, is_default from allocation_ratios_v"
+                        " where account_id = %s order by ratio_id", (account_id,)).fetchall()
+    shares: dict[str, dict[str, Decimal]] = {}
+    for rid, book, pct in conn.execute(
+            "select x.ratio_id, x.book_id, x.pct from allocation_ratio_books x join allocation_ratios r using (ratio_id)"
+            " where r.account_id = %s order by x.ratio_id, x.pct desc, x.book_id", (account_id,)):
+        shares.setdefault(rid, {})[book] = pct
+    out = [Ratio(rid, acct, name, shares.get(rid, {}), in_use, is_default)
+           for rid, acct, name, in_use, is_default in rows]
+    return [r for r in out if r.in_use] if in_use_only else out
+
+
+def get_ratio(conn: psycopg.Connection, account_id: str, ratio_id: str) -> Ratio:
+    found = next((r for r in ratios(conn, account_id) if r.ratio_id == ratio_id.upper()), None)
+    if found is None:
+        raise AllocationError(f"계좌 {account_id}의 배분 비율표가 아니에요: {ratio_id}")
+    return found
+
+
+def default_ratio(conn: psycopg.Connection, account_id: str) -> Ratio | None:
+    return next((r for r in ratios(conn, account_id) if r.is_default), None)
+
+
+def parse_ratio(text: str) -> dict[str, Decimal]:
+    """'B0001=60/B0003=40' -> {'B0001': 60, 'B0003': 40}. 비율은 %이고 소수 둘째 자리까지."""
+    out: dict[str, Decimal] = {}
+    bad = f"비율표는 장부ID=비율(%)을 '/'나 쉼표로 이어요 (예: B0001=60/B0003=40): {text}"
+    for part in filter(None, re.split(r"[,/\s]+", (text or "").strip())):
+        book, _, pct = part.partition("=")
+        book = book.strip().upper()
+        try:
+            n = Decimal(pct.strip().rstrip("%"))
+        except ArithmeticError:
+            raise AllocationError(bad) from None
+        if not BOOK_ID_RE.match(book) or not n.is_finite() or n <= 0 or n > 100 or n != n.quantize(Decimal("0.01")):
+            raise AllocationError(bad)
+        if book in out:
+            raise AllocationError(f"같은 장부가 두 번 있어요: {book}")
+        out[book] = n
+    if not out:
+        raise AllocationError(bad)
+    return out
+
+
+def _next_ratio_id(conn) -> str:
+    conn.execute("select pg_advisory_xact_lock(hashtext('ministp.ratio_id'))")
+    n = conn.execute("select coalesce(max(substr(ratio_id, 2)::int), 0) + 1 from allocation_ratios").fetchone()[0]
+    if n > 9999:
+        raise AllocationError("비율표 ID를 더 만들 수 없어요 (P9999까지)")
+    return f"P{n:04d}"
+
+
+def add_ratio(conn: psycopg.Connection, account_id: str, name: str, shares: dict[str, Decimal], *,
+              make_default: bool = False) -> Ratio:
+    """계좌에 배분 비율표를 만들어요. 장부는 그 계좌 것이고 비율 합계는 100%예요."""
+    if not name.strip():
+        raise AllocationError("비율표명을 넣어 주세요.")
+    mine = {b.book_id for b in books(conn, account_id=account_id)}
+    if not mine:
+        raise AllocationError(f"등록되지 않은 계좌이거나 장부가 없어요: {account_id}")
+    other = [b for b in shares if b not in mine]
+    if other:
+        raise AllocationError(f"계좌 {account_id}의 장부가 아니에요: {', '.join(other)}")
+    total = sum(shares.values())
+    if total != 100:
+        raise AllocationError(f"비율 합계가 {_pct(total)}%예요. 100%가 되게 적어 주세요.")
+    user = audit.origin()[1]
+    with conn.transaction():
+        rid = _next_ratio_id(conn)
+        conn.execute("insert into allocation_ratios (ratio_id, account_id, name, created_by) values (%s, %s, %s, %s)",
+                     (rid, account_id, name.strip(), user))
+        with conn.cursor() as cur:
+            cur.executemany("insert into allocation_ratio_books (ratio_id, book_id, pct) values (%s, %s, %s)",
+                            [(rid, b, p) for b, p in shares.items()])
+        audit.record(conn, "RATIO_ADD", account_id=account_id, target=rid,
+                     detail={"name": name.strip(), "books": {b: str(p) for b, p in shares.items()}})
+        if make_default:
+            set_default(conn, account_id, rid)
+    return get_ratio(conn, account_id, rid)
+
+
+def set_default(conn: psycopg.Connection, account_id: str, ratio_id: str | None) -> Ratio | None:
+    """계좌의 기본 비율표를 정해요. None이면 기본을 없애요(장부를 정하지 않은 매수 줄은 기본 장부)."""
+    with conn.transaction():
+        if ratio_id is None:
+            if default_ratio(conn, account_id) is None:
+                raise AllocationError(f"계좌 {account_id}에는 기본 비율표가 없어요.")
+            conn.execute("insert into allocation_ratio_events (account_id, ratio_id, event, actor)"
+                         " values (%s, null, 'NO_DEFAULT', %s)", (account_id, audit.origin()[1]))
+            audit.record(conn, "RATIO_DEFAULT", account_id=account_id, target=None, detail={"event": "NO_DEFAULT"})
+            return None
+        r = get_ratio(conn, account_id, ratio_id)
+        if not r.in_use:
+            raise AllocationError(f"사용 중지한 비율표예요: {r.ratio_id} {r.name}")
+        if r.is_default:
+            raise AllocationError(f"이미 계좌 기본 비율표예요: {r.ratio_id} {r.name}")
+        conn.execute("insert into allocation_ratio_events (account_id, ratio_id, event, actor)"
+                     " values (%s, %s, 'DEFAULT', %s)", (account_id, r.ratio_id, audit.origin()[1]))
+        audit.record(conn, "RATIO_DEFAULT", account_id=account_id, target=r.ratio_id, detail={"event": "DEFAULT"})
+    return get_ratio(conn, account_id, r.ratio_id)
+
+
+def stop_ratio(conn: psycopg.Connection, account_id: str, ratio_id: str) -> Ratio:
+    """비율표를 더는 쓰지 않아요. 계좌 기본이었으면 기본도 없어져요. 이미 나눈 요청 줄의 근거로는 남아요."""
+    with conn.transaction():
+        r = get_ratio(conn, account_id, ratio_id)
+        if not r.in_use:
+            raise AllocationError(f"이미 사용 중지한 비율표예요: {r.ratio_id} {r.name}")
+        conn.execute("insert into allocation_ratio_events (account_id, ratio_id, event, actor)"
+                     " values (%s, %s, 'STOP', %s)", (account_id, r.ratio_id, audit.origin()[1]))
+        audit.record(conn, "RATIO_STOP", account_id=account_id, target=r.ratio_id,
+                     detail={"was_default": r.is_default})
+    return get_ratio(conn, account_id, r.ratio_id)
+
+
+def uses_allocation(conn: psycopg.Connection, account_id: str) -> bool:
+    """계좌가 배분 장부를 쓰나: 기본 장부 말고 장부가 있으면. 아니면 화면의 장부 칸·배분 표를 숨겨요."""
+    return conn.execute("select exists (select 1 from ledger_books where account_id = %s and not is_default)",
+                        (account_id,)).fetchone()[0]
+
+
+def chosen_ratio(conn: psycopg.Connection, account_id: str, ratio: str | None) -> Ratio | None:
+    """이번 요청의 비율표: 비우면 계좌 기본, NONE이면 안 씀, 아니면 그 비율표(사용 중이어야)."""
+    ratio = (ratio or "").strip().upper()
+    if ratio in ("", "-"):
+        return default_ratio(conn, account_id)
+    if ratio == NO_RATIO:
+        return None
+    r = get_ratio(conn, account_id, ratio)
+    if not r.in_use:
+        raise AllocationError(f"사용 중지한 비율표예요: {r.ratio_id} {r.name}")
+    return r
+
+
+def ratio_split(r: Ratio, qty: int) -> dict[str, int]:
+    """줄 수량을 비율표대로 나눠요(큰 나머지 순). 0주가 된 장부는 빠져요."""
+    got = split_by(qty, {b: int(p * 100) for b, p in r.books.items()})
+    return {b: q for b, q in got.items() if q}
+
+
+def apply_ratio(conn: psycopg.Connection, account_id: str, lines, allocations, ratio: str | None):
+    """장부를 정하지 않은 매수 줄을 비율표로 나눠요. (줄마다 장부별 수량, 줄마다 근거 비율표 ID 또는 None)."""
+    from .ledger import Side
+    allocs = list(allocations) if allocations is not None else [None] * len(lines)
+    r = chosen_ratio(conn, account_id, ratio)
+    used: list[str | None] = [None] * len(lines)
+    if r is None:
+        return allocs, used
+    for i, ln in enumerate(lines):
+        if ln.side is Side.BUY and not allocs[i]:
+            allocs[i], used[i] = ratio_split(r, ln.qty), r.ratio_id
+    return allocs, used
 
 
 # ---------- 체결 배분 (R-120) ----------

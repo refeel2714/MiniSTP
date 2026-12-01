@@ -125,6 +125,90 @@ def test_an_order_without_allocation_stays_in_the_default_book(team):
             approval.approve(books(team), DAY, [rid], now=NOW)
 
 
+def _three_books(conn):
+    codes.add_code(conn, "FUND_SOURCE", "STRATEGIC", "전략 투자")
+    allocation.add_book(conn, "A0001", "FVOCI", "전략적 지분", opened_on=DAY, fund_source="STRATEGIC")    # B0002
+    allocation.add_book(conn, "A0001", "FVPL", "단기 운용", opened_on=DAY)                              # B0003
+
+
+def test_a_ratio_table_adds_up_to_100_and_keeps_its_history(conn):
+    from decimal import Decimal
+    _three_books(conn)
+    assert not allocation.ratios(conn, "A0001") and allocation.default_ratio(conn, "A0001") is None
+    with pytest.raises(AllocationError, match="합계가 90%"):
+        allocation.add_ratio(conn, "A0001", "x", allocation.parse_ratio("B0001=50/B0003=40"))
+    with pytest.raises(AllocationError, match="장부가 아니에요: B0009"):
+        allocation.add_ratio(conn, "A0001", "x", allocation.parse_ratio("B0001=50/B0009=50"))
+    r = allocation.add_ratio(conn, "A0001", "기본 운용", allocation.parse_ratio("B0001=60/b0003=40"), make_default=True)
+    assert (r.ratio_id, r.books, r.is_default, r.in_use) == ("P0001", {"B0001": 60, "B0003": 40}, True, True)
+    assert r.text({"B0001": "기본 장부", "B0003": "단기 운용"}) == "기본 장부 60% · 단기 운용 40%"
+    r2 = allocation.add_ratio(conn, "A0001", "전략 포함", allocation.parse_ratio("B0001=33.34/B0002=33.33/B0003=33.33"))
+    assert r2.books["B0002"] == Decimal("33.33") and not r2.is_default
+    assert allocation.set_default(conn, "A0001", "P0002").is_default
+    assert [x.is_default for x in allocation.ratios(conn, "A0001")] == [False, True]
+    allocation.stop_ratio(conn, "A0001", "P0002")                       # 기본을 중지하면 기본도 없어요
+    assert allocation.default_ratio(conn, "A0001") is None
+    with pytest.raises(AllocationError, match="사용 중지한 비율표"):
+        allocation.set_default(conn, "A0001", "P0002")
+    allocation.set_default(conn, "A0001", "P0001")
+    assert allocation.set_default(conn, "A0001", None) is None and allocation.default_ratio(conn, "A0001") is None
+    for bad in ("B0001", "B0001=0", "B0001=101", "B0001=10.555", "B0001=50/B0001=50"):
+        with pytest.raises(AllocationError):
+            allocation.parse_ratio(bad)
+    with pytest.raises(psycopg.errors.CheckViolation, match="add up to 50"):     # DB도 합계 100을 지켜요
+        with conn.transaction():
+            conn.execute("insert into allocation_ratios (ratio_id, account_id, name, created_by)"
+                         " values ('P0009', 'A0001', 'x', 't')")
+            conn.execute("insert into allocation_ratio_books values ('P0009', 'B0001', 50)")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("update allocation_ratio_books set pct = 50")
+    assert [a for (a,) in conn.execute("select action from audit_log where action like 'RATIO%' order by id")] == [
+        "RATIO_ADD", "RATIO_DEFAULT", "RATIO_ADD", "RATIO_DEFAULT", "RATIO_STOP", "RATIO_DEFAULT", "RATIO_DEFAULT"]
+
+
+def test_a_buy_line_without_books_is_split_by_the_default_ratio_when_requested(team):
+    _three_books(team)
+    allocation.add_ratio(team, "A0001", "기본 운용", allocation.parse_ratio("B0001=60/B0003=40"), make_default=True)
+    allocation.add_ratio(team, "A0001", "전략", allocation.parse_ratio("B0002=100"))
+    with as_("lee"):
+        (k1, k2, k3), _ = approval.submit(
+            books(team), DAY, DAY, [Line("069500", BUY, 7, 80_000), Line("069500", BUY, 5, 80_000),
+                                   Line("069500", BUY, 1, 80_000)],
+            now=NOW, allocations=[None, {"B0002": 5}, None])
+        (k4,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW, ratio="P0002")
+        (k5,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW, ratio="none")
+    lb = lambda k: allocation.line_books(team, k.trade_date, k.request_no)[1]  # noqa: E731
+    assert lb(k1) == {"B0001": 4, "B0003": 3}            # 7주 × 60/40 = 4.2/2.8 → 큰 나머지 순
+    assert lb(k2) == {"B0002": 5}                         # 줄에서 고른 장부가 이겨요
+    assert lb(k3) == {"B0001": 1}                         # 1주는 0주가 된 장부가 빠져요
+    assert lb(k4) == {"B0002": 2} and lb(k5) == {"B0001": 2}
+    basis = dict(team.execute("select request_no, string_agg(distinct coalesce(ratio_id, '-'), ',')"
+                              " from order_request_allocations group by request_no").fetchall())
+    assert basis == {k1.request_no: "P0001", k2.request_no: "-", k3.request_no: "P0001", k4.request_no: "P0002"}
+    detail = team.execute("select detail from audit_log where action = 'ORDER_REQUEST' order by id").fetchone()[0]
+    assert detail["lines"][0]["ratio"] == "P0001" and "ratio" not in detail["lines"][1]
+    allocation.stop_ratio(team, "A0001", "P0002")
+    with as_("lee"), pytest.raises(AllocationError, match="사용 중지한 비율표"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW, ratio="P0002")
+
+
+def test_ratio_commands(conn, capsys):
+    from ministp import __main__ as cli
+    env = {"MINISTP_DATABASE_URL": URL}
+    _three_books(conn)
+    assert cli.run(["book", "ratio-add", "기본 운용", "B0001=70/B0003=30", "--default"], environ=env) == 0
+    assert "배분 비율표 등록: P0001 기본 운용 (계좌 A0001): B0001 70% · B0003 30% · 계좌 기본" in capsys.readouterr().out
+    assert cli.run(["book", "ratio-add", "틀림", "B0001=70"], environ=env) == 1
+    assert "합계가 70%" in "".join(capsys.readouterr())
+    assert cli.run(["book", "ratio-default", "none"], environ=env) == 0
+    assert "기본 비율표: 없음" in capsys.readouterr().out
+    assert cli.run(["book", "ratio-stop", "P0001"], environ=env) == 0
+    assert cli.run(["book", "ratios"], environ=env) == 0
+    assert "P0001 기본 운용: B0001 70% · B0003 30% · 사용 중지" in capsys.readouterr().out
+    assert [a for (a,) in conn.execute("select action from audit_log where action like 'RATIO%' and outcome <> 'DONE'")] \
+        == ["RATIO_ADD"]
+
+
 def _partial(broker, order_no, filled, price):
     from ministp.broker import BrokerOrder
     o = broker.orders[broker.today][order_no]
@@ -255,3 +339,44 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     assert [(r["book_id"], r["held"]) for r in picks] == [("B0001", 4), ("B0002", 2)]      # 기본 장부 먼저
     bk = run_tx("STP1410R01", ctx, {})
     assert bk.meta["account"].startswith("A0001") and bk.datasets["main"].records()[0]["account_id"] == "A0001"
+
+
+def test_ratio_screens_manage_the_table_and_the_order_screen_splits_by_it(team):
+    from ministp.ui.actions import ActionContext, run_action
+    from ministp.ui.transactions import TxContext, run_tx
+    from db.test_ops import CAL, FEES
+    ctx = TxContext(team, CAL, FEES, DAY)
+    lines = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000"})
+    assert "ratio" not in lines.meta                         # 장부가 기본 장부 하나뿐: 배분을 쓰지 않는 계좌
+    assert lines.datasets["main"].records()[0]["alloc"] is None
+    _three_books(team)
+    act = ActionContext(team, CAL, FEES, DAY)
+    with as_("kim"):
+        msg = run_action("STP1410U02", act, {"name": "기본 운용", "books": "B0001=60/B0003=40", "make_default": True})
+        assert "P0001 기본 운용 (기본 장부 60% · 단기 운용 40%). 계좌 기본" in msg
+        run_action("STP1410U02", act, {"name": "전략", "books": "B0002=100"})
+    rows = run_tx("STP1410R04", ctx, {})
+    assert [(r["ratio_id"], r["is_default"], r["in_use"]) for r in rows.datasets["main"].records()] == [
+        ("P0001", True, True), ("P0002", False, True)] and rows.meta["default"] == "P0001 기본 운용"
+    picks = run_tx("STP1210R06", ctx, {}).datasets["main"].records()
+    assert [r["ratio_id"] for r in picks] == ["P0001", "P0002", "NONE"]
+    ln = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000,N2:069500:BUY:2:80000:B0002=2"})
+    assert ln.meta["ratio"] == "기본 운용 (기본 장부 60% · 단기 운용 40%)"
+    a, b = ln.datasets["main"].records()[:2]
+    assert (a["alloc"], a["alloc_spec"], a["alloc_basis"]) == ("기본 운용 (비율표)", "B0001=3/B0003=2", "비율표 P0001 기본 운용")
+    assert (b["alloc"], b["alloc_basis"]) == ("전략적 지분", "장부 배분")
+    split = run_tx("STP1210R04", ctx, {"alloc": a["alloc_spec"], "qty": 5, "symbol": "069500", "side": "BUY",
+                                       "basis": a["alloc_basis"]}).datasets["main"].records()
+    assert [(r["book_id"], r["qty"], r["note"]) for r in split] == [("B0001", 3, "비율표 P0001 기본 운용"),
+                                                                   ("B0003", 2, "비율표 P0001 기본 운용")]
+    none = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000", "ratio": "NONE"})
+    assert none.datasets["main"].records()[0]["alloc"] is None and none.meta["ratio"].startswith("안 씀")
+    with as_("lee"):
+        run_action("STP1210U01", act, {"lines": "N1:069500:BUY:5:80000", "picked": "N1", "ratio": "P0002"})
+    sent = run_tx("STP1210R01", ctx, {}).datasets["main"].records()
+    assert (sent[0]["alloc"], sent[0]["alloc_spec"]) == ("전략 (비율표)", "B0002=5")
+    with as_("kim"):
+        run_action("STP1410U05", act, {"ratio_id": "P0001"})
+        assert "없앴어요" not in run_action("STP1410U03", act, {"ratio_id": "P0002"})
+        assert "없앴어요" in run_action("STP1410U04", act, {})
+    assert run_tx("STP1410R04", ctx, {}).datasets["main"].records()[0]["used_lines"] == 1

@@ -85,3 +85,28 @@ book:
     - {name: purpose, source: ledger_books.purpose, format: code}
     - {name: fund_source, source: ledger_books.fund_source, format: code}
     - {name: held, label: 이 종목 보유, format: number}
+ratio_book:
+  # 비율표 만들기 (R-120): 장부를 체크하고 장부마다 비율(%)을 적어요. 합계 100%.
+  title: 비율표 장부 고르기
+  tx: STP1210R05
+  value: book_id
+  shows: name
+  split: pct
+  split_total: 100
+  split_unit: "%"
+  columns:
+    - {name: book_id, source: ledger_books.book_id, format: code}
+    - {name: name, source: ledger_books.name}
+    - {name: purpose, source: ledger_books.purpose, format: code}
+    - {name: fund_source, source: ledger_books.fund_source, format: code}
+ratio:
+  # 이번 주문 배분 (R-120): 장부를 정하지 않은 매수 줄을 나눌 비율표. 비우면 계좌 기본, NONE이면 안 씀.
+  title: 배분 비율표 고르기
+  tx: STP1210R06
+  value: ratio_id
+  shows: name
+  columns:
+    - {name: ratio_id, source: allocation_ratios.ratio_id, format: code}
+    - {name: name, source: allocation_ratios.name}
+    - {name: books, source: allocation_ratios_v.books}
+    - {name: is_default, source: allocation_ratios_v.is_default}

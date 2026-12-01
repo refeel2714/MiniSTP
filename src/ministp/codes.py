@@ -351,6 +351,11 @@ SEED: tuple[CodeGroup, ...] = (
               "ledger_books.purpose", (
         ("FVPL", "당기손익-공정가치", "평가손익과 처분손익을 당기손익으로 (기본 장부)"),
         ("FVOCI", "기타포괄손익-공정가치", "평가손익은 기타포괄손익, 처분 때 이익잉여금으로 옮김 (최초 지정, 취소 불가)"))),
+    CodeGroup("RATIO_EVENT", "배분 비율표 이벤트", "배분 비율표 이력의 종류 (R-120). 비율표는 고치지 않고 새로 만들어요.",
+              "allocation_ratio_events.event", (
+        ("DEFAULT", "기본으로", "계좌의 기본 비율표로 정함 (장부를 정하지 않은 매수 줄에 자동 적용)"),
+        ("NO_DEFAULT", "기본 없앰", "계좌에 기본 비율표를 두지 않음 (장부를 정하지 않은 매수 줄은 기본 장부)"),
+        ("STOP", "사용 중지", "더는 쓰지 않음. 이미 나눈 요청 줄의 근거로는 남아요"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -408,7 +413,10 @@ SEED: tuple[CodeGroup, ...] = (
         ("INST_LOAD", "기관 외부 적재", "받은 파일과 DB의 차이를 저장 (아직 넣지 않음)"),
         ("INST_LOAD_APPLY", "기관 적재 적용", "저장한 차이를 한 트랜잭션으로 넣음"),
         ("INST_LOAD_DISCARD", "기관 적재 버림", "저장한 차이를 넣지 않고 끝냄"),
-        ("BOOK_ADD", "장부 등록", "계좌에 배분 장부(보유 목적·자금 출처)를 만듦"))),
+        ("BOOK_ADD", "장부 등록", "계좌에 배분 장부(보유 목적·자금 출처)를 만듦"),
+        ("RATIO_ADD", "배분 비율표 등록", "계좌에 장부별 비율(합계 100%) 비율표를 만듦"),
+        ("RATIO_DEFAULT", "기본 비율표 지정", "계좌의 기본 비율표를 정하거나 없앰"),
+        ("RATIO_STOP", "배분 비율표 사용 중지", "비율표를 더는 쓰지 않음"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -519,6 +527,7 @@ def program_codes() -> dict[str, set[str]]:
         "UPLOAD_ACTION": set(upload.ACTIONS),
         "UPLOAD_OUTCOME": set(upload.OUTCOMES),
         "BOOK_PURPOSE": set(allocation.PURPOSES),
+        "RATIO_EVENT": set(allocation.RATIO_EVENTS),
     }
 
 

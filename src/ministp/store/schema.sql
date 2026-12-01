@@ -580,6 +580,33 @@ create table if not exists ledger_books (
 create unique index if not exists ledger_books_default_key on ledger_books (account_id) where is_default;
 create index if not exists ledger_books_company_idx on ledger_books (company_id);
 
+-- 배분 비율표 (R-120, 12/1 사용자): 대부분의 주문은 늘 같은 비율로 장부에 나누므로 비율을 미리 정해 둔다.
+-- 계좌마다 여러 개, 그중 하나가 기본이고 장부를 정하지 않은 매수 줄은 기본 비율표로 나눈다. 고치지 않고 새로 만든다.
+create table if not exists allocation_ratios (
+    ratio_id    text primary key check (ratio_id ~ '^P[0-9]{4}$'),
+    account_id  text not null references trading_accounts (account_id),
+    name        text not null check (length(btrim(name)) > 0),
+    created_by  text not null check (created_by <> ''),
+    created_at  timestamptz not null default now()
+);
+create table if not exists allocation_ratio_books (
+    ratio_id    text not null references allocation_ratios (ratio_id),
+    book_id     text not null references ledger_books (book_id),
+    pct         numeric(5, 2) not null check (pct > 0 and pct <= 100),
+    primary key (ratio_id, book_id)
+);
+-- 기본으로 정함·기본 없앰·사용 중지. 계좌의 기본 비율표는 그 계좌의 마지막 DEFAULT·NO_DEFAULT 이벤트(중지된 비율표면 없음).
+create table if not exists allocation_ratio_events (
+    id          bigserial primary key,
+    account_id  text not null references trading_accounts (account_id),
+    ratio_id    text references allocation_ratios (ratio_id),
+    event       text not null check (event in ('DEFAULT', 'NO_DEFAULT', 'STOP')),
+    actor       text not null check (actor <> ''),
+    at          timestamptz not null default now(),
+    check ((event = 'NO_DEFAULT') = (ratio_id is null))
+);
+create index if not exists allocation_ratio_events_account_idx on allocation_ratio_events (account_id, id);
+
 -- 장부 배분 (R-120): 요청 줄마다 장부별 수량. 결재 요청 뒤에는 더하지 못하고(줄과 같은 트리거), 요청할 때 합계가 줄 수량과 같아야 한다.
 create table if not exists order_request_allocations (
     trade_date  date not null,
@@ -587,6 +614,7 @@ create table if not exists order_request_allocations (
     line_no     integer not null,
     book_id     text not null references ledger_books (book_id),
     qty         bigint not null check (qty > 0),
+    ratio_id    text references allocation_ratios (ratio_id),
     primary key (trade_date, request_no, line_no, book_id),
     foreign key (trade_date, request_no, line_no) references order_request_lines (trade_date, request_no, line_no)
 );
@@ -870,7 +898,8 @@ begin
                              'institution_load_ends', 'institution_ids', 'institution_listings', 'institution_industries',
                              'instrument_issuers',
                              'company_institutions', 'ledger_books', 'order_request_allocations',
-                             'execution_allocations'] loop
+                             'execution_allocations', 'allocation_ratios', 'allocation_ratio_books',
+                             'allocation_ratio_events'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2314,3 +2343,88 @@ comment on column execution_allocations.taxes is '배분 세금 (거래세·농�
 comment on column execution_allocations.trade_date is '요청 주문일 (요청 없이 낸 주문은 비움)';
 comment on column execution_allocations.request_no is '요청 번호';
 comment on column execution_allocations.line_no is '줄 번호';
+
+-- 배분 비율표 (R-120): 비율표의 장부는 비율표 계좌의 장부, 비율 합계는 100(트랜잭션 끝에 확인), 이벤트의 비율표는 그 계좌 것.
+create or replace function ministp_ratio_book() returns trigger language plpgsql as $$
+begin
+    if not exists (select 1 from allocation_ratios r join ledger_books b on b.account_id = r.account_id
+                    where r.ratio_id = new.ratio_id and b.book_id = new.book_id) then
+        raise exception 'allocation ratio %: book % is not a book of the ratio''s account', new.ratio_id, new.book_id
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_ratio_total() returns trigger language plpgsql as $$
+declare total numeric;
+begin
+    select sum(pct) into total from allocation_ratio_books where ratio_id = new.ratio_id;
+    if total <> 100 then
+        raise exception 'allocation ratio %: percentages add up to %, not 100', new.ratio_id, total
+            using errcode = 'check_violation';
+    end if;
+    return null;
+end $$;
+
+create or replace function ministp_ratio_event() returns trigger language plpgsql as $$
+begin
+    if new.ratio_id is not null and not exists (select 1 from allocation_ratios r
+                                                 where r.ratio_id = new.ratio_id and r.account_id = new.account_id) then
+        raise exception 'allocation ratio % is not a ratio of account %', new.ratio_id, new.account_id
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'allocation_ratio_books_book') then
+        create trigger allocation_ratio_books_book before insert on allocation_ratio_books
+            for each row execute function ministp_ratio_book();
+        create constraint trigger allocation_ratio_books_total after insert on allocation_ratio_books
+            deferrable initially deferred for each row execute function ministp_ratio_total();
+        create trigger allocation_ratio_events_ratio before insert on allocation_ratio_events
+            for each row execute function ministp_ratio_event();
+    end if;
+end $$;
+
+-- 비율표의 지금 상태: 구성(장부명 비율), 사용 중(중지 이벤트 없음), 계좌 기본(그 계좌의 마지막 DEFAULT·NO_DEFAULT가 이 비율표).
+create or replace view allocation_ratios_v as
+select r.ratio_id, r.account_id, r.name,
+       (select string_agg(b.name || ' ' || to_char(x.pct, 'FM990.99') || '%', ' · ' order by x.pct desc, x.book_id)
+          from allocation_ratio_books x join ledger_books b using (book_id) where x.ratio_id = r.ratio_id) as books,
+       not exists (select 1 from allocation_ratio_events e where e.ratio_id = r.ratio_id and e.event = 'STOP') as in_use,
+       coalesce((select e.ratio_id = r.ratio_id from allocation_ratio_events e
+                  where e.account_id = r.account_id and e.event in ('DEFAULT', 'NO_DEFAULT')
+                  order by e.id desc limit 1), false)
+         and not exists (select 1 from allocation_ratio_events e where e.ratio_id = r.ratio_id and e.event = 'STOP') as is_default,
+       r.created_by, r.created_at
+  from allocation_ratios r;
+
+comment on table allocation_ratios is '배분 비율표 (계좌마다 여러 개, 장부를 정하지 않은 매수 줄을 기본 비율표로 나눔, 수정·삭제 불가)';
+comment on column allocation_ratios.ratio_id is '비율표 ID (P와 숫자 4자리)';
+comment on column allocation_ratios.account_id is '계좌 ID';
+comment on column allocation_ratios.name is '비율표명';
+comment on column allocation_ratios.created_by is '만든 사람';
+comment on column allocation_ratios.created_at is '기록 시각';
+comment on table allocation_ratio_books is '배분 비율표의 장부별 비율 (합계 100%, 수정·삭제 불가)';
+comment on column allocation_ratio_books.ratio_id is '비율표 ID';
+comment on column allocation_ratio_books.book_id is '장부 ID';
+comment on column allocation_ratio_books.pct is '비율 (%)';
+comment on table allocation_ratio_events is '배분 비율표 이력 (기본으로 정함·기본 없앰·사용 중지, 수정·삭제 불가)';
+comment on column allocation_ratio_events.id is '이력 순번';
+comment on column allocation_ratio_events.account_id is '계좌 ID';
+comment on column allocation_ratio_events.ratio_id is '비율표 ID (기본 없앰이면 비움)';
+comment on column allocation_ratio_events.event is '비율표 이벤트 (DEFAULT 기본으로 / NO_DEFAULT 기본 없앰 / STOP 사용 중지)';
+comment on column allocation_ratio_events.actor is '한 사람';
+comment on column allocation_ratio_events.at is '기록 시각';
+comment on column order_request_allocations.ratio_id is '근거 비율표 ID (비율표로 나눈 줄이면)';
+comment on view allocation_ratios_v is '배분 비율표의 지금 상태 (구성, 사용 여부, 계좌 기본 여부)';
+comment on column allocation_ratios_v.ratio_id is '비율표 ID';
+comment on column allocation_ratios_v.account_id is '계좌 ID';
+comment on column allocation_ratios_v.name is '비율표명';
+comment on column allocation_ratios_v.books is '구성 (장부명 비율)';
+comment on column allocation_ratios_v.in_use is '사용 여부';
+comment on column allocation_ratios_v.is_default is '계좌 기본 비율표 여부';
+comment on column allocation_ratios_v.created_by is '만든 사람';
+comment on column allocation_ratios_v.created_at is '기록 시각';

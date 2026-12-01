@@ -137,6 +137,12 @@ def audited(args, today: dt.date):
     if cmd == "book" and what == "add":
         return "BOOK_ADD", args.account, args.book_id, {"purpose": args.purpose, "name": args.name,
                                                        "fund_source": args.source}
+    if cmd == "book" and what == "ratio-add":
+        return "RATIO_ADD", args.account, None, {"name": args.name, "books": args.spec, "default": args.default}
+    if cmd == "book" and what == "ratio-default":
+        return "RATIO_DEFAULT", args.account, args.ratio_id, None
+    if cmd == "book" and what == "ratio-stop":
+        return "RATIO_STOP", args.account, args.ratio_id, None
     if cmd == "account" and what == "add":
         return "ACCOUNT_ADD", args.account_id, args.account_id, {"company_id": args.company_id, "alias": args.alias,
                                                                 "credential_ref": args.credential}
@@ -562,7 +568,7 @@ def _request_add(books, args, calendar, started: dt.datetime) -> int:
     allocs = [parse_allocation(t) for t in args.alloc] if args.alloc else None
     day = order_day(calendar, started)
     keys, result = approval.submit(books, started.date(), day, lines, basket=args.basket,
-                                   self_approve=args.approve, now=started, allocations=allocs)
+                                   self_approve=args.approve, now=started, allocations=allocs, ratio=args.ratio)
     kind = "바스켓 " if args.basket else ""
     print(f"결재 요청 ({day} 주문): {kind}요청 {', '.join(str(k.request_no) for k in keys)}"
           + (" · 셀프 승인까지 했어요" if args.approve else ""))
@@ -1023,6 +1029,17 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--source", default="GENERAL", metavar="코드", help="자금 출처·사업부 코드 (기본 GENERAL, 예: DIV_NEW)")
     q.add_argument("--id", dest="book_id", metavar="장부ID", help="B와 숫자 4자리 (기본: 다음 번호)")
     q.add_argument("--from", dest="opened_on", type=dt.date.fromisoformat, help="개설일 (기본 오늘)")
+    what.add_parser("ratios", parents=[by_account], help="계좌의 배분 비율표 (장부별 %%, 사용 여부, 계좌 기본)")
+    q = what.add_parser("ratio-add", parents=[by_account],
+                        help="배분 비율표 등록: 장부를 정하지 않은 매수 줄을 이 비율로 나눠요 (합계 100%%)")
+    q.add_argument("name", metavar="비율표명")
+    q.add_argument("spec", metavar="장부ID=비율,...", help="예: B0001=60/B0003=40 (%%, 소수 둘째 자리까지)")
+    q.add_argument("--default", action="store_true", help="만들면서 계좌 기본 비율표로")
+    q = what.add_parser("ratio-default", parents=[by_account],
+                        help="계좌 기본 비율표 지정. none이면 기본 없앰 (장부를 정하지 않은 매수 줄은 기본 장부)")
+    q.add_argument("ratio_id", metavar="비율표ID|none")
+    q = what.add_parser("ratio-stop", parents=[by_account], help="비율표 사용 중지 (이미 나눈 요청 줄의 근거로는 남아요)")
+    q.add_argument("ratio_id", metavar="비율표ID")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("add", parents=[by_account])
@@ -1034,6 +1051,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--alloc", action="append", metavar="장부ID=수량,...",
                    help="장부 배분 (R-120). --line마다 하나씩 같은 순서로, 예: B0001=60,B0003=40. "
                         "기본 장부로 둘 줄은 '-'. 없으면 모든 줄이 계좌 기본 장부 몫")
+    q.add_argument("--ratio", metavar="비율표ID|NONE",
+                   help="장부를 정하지 않은 매수 줄을 나눌 배분 비율표 (기본: 계좌 기본 비율표, NONE이면 안 씀)")
     q = what.add_parser("list", parents=[by_account])
     q.add_argument("--date", type=dt.date.fromisoformat, help="주문일 (기본: 오늘과 그 뒤)")
     for name in ("approve", "reject", "cancel"):
@@ -1585,6 +1604,30 @@ def _books(conn, args, today: dt.date) -> int:
         print(f"장부 등록: {b.book_id} {b.name} (계좌 {b.account_id}, 법인 {b.company_id}, "
               f"{b.purpose} {allocation.PURPOSES[b.purpose]}, 자금 출처 {b.fund_source}, {b.opened_on}부터)")
         print("보유 목적은 바꾸지 못해요. 주문 요청 때 request add --alloc 으로 이 장부 몫을 적어요.")
+        return 0
+    if args.what == "ratio-add":
+        r = allocation.add_ratio(conn, args.account, args.name, allocation.parse_ratio(args.spec),
+                                 make_default=args.default)
+        print(f"배분 비율표 등록: {r.ratio_id} {r.name} (계좌 {r.account_id}): {r.text()}"
+              + (" · 계좌 기본" if r.is_default else ". 계좌 기본으로 쓰려면 book ratio-default " + r.ratio_id))
+        return 0
+    if args.what == "ratio-default":
+        none = args.ratio_id.lower() == "none"
+        r = allocation.set_default(conn, args.account, None if none else args.ratio_id)
+        print(f"계좌 {args.account} 기본 비율표: " + ("없음. 장부를 정하지 않은 매수 줄은 기본 장부 몫이에요." if r is None
+                                                   else f"{r.ratio_id} {r.name} ({r.text()})"))
+        return 0
+    if args.what == "ratio-stop":
+        r = allocation.stop_ratio(conn, args.account, args.ratio_id)
+        print(f"비율표 사용 중지: {r.ratio_id} {r.name}. 이미 나눈 요청 줄은 그대로예요.")
+        return 0
+    if args.what == "ratios":
+        rows = allocation.ratios(conn, args.account)
+        if not rows:
+            print(f"계좌 {args.account}에 배분 비율표가 없어요. 장부를 정하지 않은 매수 줄은 기본 장부 몫이에요.")
+        for r in rows:
+            print(f"{r.ratio_id} {r.name}: {r.text()}" + (" · 계좌 기본" if r.is_default else "")
+                  + ("" if r.in_use else " · 사용 중지"))
         return 0
     rows = allocation.books(conn, account_id=args.account)
     if not rows:

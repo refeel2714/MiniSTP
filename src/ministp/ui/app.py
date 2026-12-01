@@ -171,10 +171,14 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         """For the account picker in the top bar: id, alias, company, status and environment (PAPER/LIVE, for
         the 실전 테두리). Never a number or a key."""
         with connect_read_only(dsn, connect) as conn:
-            return [dict(zip(("account_id", "alias", "company_id", "status", "env", "company"), r)) for r in conn.execute(
+            rows = [dict(zip(("account_id", "alias", "company_id", "status", "env", "company"), r)) for r in conn.execute(
                 "select s.account_id, s.alias, s.company_id, s.status, t.env, c.alias from account_status_v s"
                 " join trading_accounts t using (account_id) left join companies c on c.company_id = s.company_id"
                 " order by s.account_id")]
+            # 계좌가 쓰는 기능 (definitions.FEATURES): 배분 장부는 기본 장부 말고 장부가 있을 때
+            using = {a for (a,) in conn.execute("select distinct account_id from ledger_books where not is_default")} \
+                if conn.execute("select to_regclass('ledger_books')").fetchone()[0] else set()
+            return [r | {"features": {"allocation": r["account_id"] in using}} for r in rows]
 
     def code_names() -> dict[str, dict[str, str]]:
         """공통코드 as the page shows it: group -> code -> name, read when the page is made so a renamed code

@@ -673,6 +673,17 @@ def test_band_problems(grid, problem):
     assert any(problem in e for e in errs), errs
 
 
+def test_a_feature_is_one_the_accounts_know():
+    """계좌가 쓰는 기능(배분 장부)에만 보이는 열: 기능 이름은 정해진 것, 사라지는 열을 다른 칸이 그리지 않아요."""
+    ok = [Column("symbol", "instruments.symbol", format="code"), Column("qty", "positions_v.qty", format="number",
+                                                                           feature="allocation")]
+    assert validate(screen(ok), CATALOG) == []
+    assert any("없는 기능 books" in e for e in validate(screen([Column("qty", "positions_v.qty", feature="books")]), CATALOG))
+    inside = [Column("symbol", "instruments.symbol", format="code", feature="allocation"),
+              Column("name", "instruments.name", code="symbol", display="badge")]
+    assert any("사라지는 열" in e for e in validate(screen(inside), CATALOG))
+
+
 def test_guide_steps_point_at_what_the_screen_has():
     """설명 보기: 단계가 가리키는 조건·그리드·열·버튼·상태 표시가 화면에 없으면 서버가 서지 않아요(설명과 화면이 어긋나지 않게)."""
     from ministp.ui.definitions import GuideStep

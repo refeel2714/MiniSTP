@@ -100,6 +100,34 @@ def _book_add(c: ActionContext, p) -> str:
             "보유 목적은 바꾸지 못해요. 주문 작성(STP-1210)의 장부 배분 칸에 이 장부 ID를 적어요.")
 
 
+def _ratio_add(c: ActionContext, p) -> str:
+    from .. import allocation
+    r = allocation.add_ratio(c.conn, c.account_id, p["name"], allocation.parse_ratio(p["books"]),
+                             make_default=bool(p.get("make_default")))
+    names = {b.book_id: b.name for b in allocation.books(c.conn, account_id=c.account_id)}
+    return (f"배분 비율표를 만들었어요: {r.ratio_id} {r.name} ({r.text(names)})"
+            + (". 계좌 기본이라 장부를 정하지 않은 매수 줄이 이 비율로 나뉘어요." if r.is_default
+               else ". 계좌 기본으로 쓰려면 이 비율표를 고르고 기본으로를 눌러요."))
+
+
+def _ratio_default(c: ActionContext, p) -> str:
+    from .. import allocation
+    r = allocation.set_default(c.conn, c.account_id, p["ratio_id"])
+    return f"계좌 기본 비율표를 {r.ratio_id} {r.name}(으)로 정했어요. 이미 요청한 줄은 그대로예요."
+
+
+def _ratio_no_default(c: ActionContext, p) -> str:
+    from .. import allocation
+    allocation.set_default(c.conn, c.account_id, None)
+    return "계좌 기본 비율표를 없앴어요. 장부를 정하지 않은 매수 줄은 계좌 기본 장부 몫이에요."
+
+
+def _ratio_stop(c: ActionContext, p) -> str:
+    from .. import allocation
+    r = allocation.stop_ratio(c.conn, c.account_id, p["ratio_id"])
+    return f"비율표 {r.ratio_id} {r.name}을(를) 사용 중지했어요. 이미 나눈 요청 줄의 근거로는 남아요."
+
+
 def _company_erp_code(c: ActionContext, p) -> str:
     day = p.get("effective_from") or c.today
     accounts.set_erp_code(c.conn, p["company_id"], p["erp_code"], day, p["reason"])
@@ -286,7 +314,7 @@ def _request(c: ActionContext, p, self_approve: bool) -> str:
     now = dt.datetime.combine(c.today, dt.datetime.now().time())
     day = approval.order_day(c.calendar, now)
     keys, _ = approval.submit(_books(c), c.today, day, lines, basket=basket, self_approve=self_approve, now=now,
-                              allocations=allocs if any(allocs) else None)
+                              allocations=allocs if any(allocs) else None, ratio=p.get("ratio"))
     if basket:
         head = f"바스켓 1건({len(lines)}종목)을 결재 요청했어요 ({day} 주문): 요청 {_numbers(keys)}"
     else:
@@ -362,6 +390,13 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="ACCOUNT_STATUS", target=("account_id",), account="account_id"),
     Action("STP1410U01", "장부 추가", {"purpose": "text", "name": "text", "fund_source": "text"}, _book_add,
            optional=("fund_source",), audit="BOOK_ADD", target=("name",), writer=False),
+    Action("STP1410U02", "배분 비율표 추가", {"name": "text", "books": "text", "make_default": "bool"}, _ratio_add,
+           optional=("make_default",), audit="RATIO_ADD", target=("name",), writer=False),
+    Action("STP1410U03", "기본 비율표로", {"ratio_id": "text"}, _ratio_default,
+           audit="RATIO_DEFAULT", target=("ratio_id",), writer=False),
+    Action("STP1410U04", "기본 비율표 없앰", {}, _ratio_no_default, audit="RATIO_DEFAULT", writer=False),
+    Action("STP1410U05", "비율표 사용 중지", {"ratio_id": "text"}, _ratio_stop,
+           audit="RATIO_STOP", target=("ratio_id",), writer=False),
     Action("STP1400U01", "법인 등록", {"company_id": "text", "alias": "text", "erp_code": "text"}, _company_add,
            optional=("erp_code",), audit="COMPANY_ADD", target=("company_id",)),
     Action("STP1400U02", "ERP 회사코드 지정", {"company_id": "text", "erp_code": "text", "effective_from": "date",
@@ -404,10 +439,10 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            _code_rename, optional=("description",), audit="CODE_RENAME", target=("group_id", "code")),
     Action("STP4600U04", "코드 사용 여부 변경", {"group_id": "text", "code": "text", "in_use": "text"}, _code_use,
            audit="CODE_USE", target=("group_id", "code")),
-    Action("STP1210U01", "결재 요청", {"lines": "text", "picked": "text"}, _request_only,
-           audit="ORDER_REQUEST", target=("picked",), writer=False),
-    Action("STP1210U02", "결재 요청하고 셀프 승인", {"lines": "text", "picked": "text"}, _request_send,
-           audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1210U01", "결재 요청", {"lines": "text", "picked": "text", "ratio": "text"}, _request_only,
+           optional=("ratio",), audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1210U02", "결재 요청하고 셀프 승인", {"lines": "text", "picked": "text", "ratio": "text"}, _request_send,
+           optional=("ratio",), audit="ORDER_REQUEST", target=("picked",), writer=False),
     Action("STP5100U01", "승인", {"picked": "text"}, _approve, audit="ORDER_APPROVE", target=("picked",), writer=False),
     Action("STP5100U02", "반려", {"picked": "text", "reason": "text"}, _reject,
            audit="ORDER_REJECT", target=("picked",), writer=False),

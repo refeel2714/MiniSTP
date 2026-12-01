@@ -66,6 +66,11 @@ class DefinitionError(ValueError):
     pass
 
 
+# 계좌가 쓰는 기능: 화면의 조건·그리드·열·입력 항목에 `feature`를 적으면 그 기능을 쓰는 계좌에서만 보여요.
+#   allocation  배분 장부 (R-120): 계좌에 기본 장부 말고 장부가 있거나 배분 비율표가 있을 때
+FEATURES = {"allocation": "배분 장부 (기본 장부 말고 장부가 있는 계좌)"}
+
+
 @dataclass
 class Column:
     name: str
@@ -87,6 +92,7 @@ class Column:
     # is stored in (code_groups.used_by) gets it by itself; write it only for a value that has no such source.
     codes: str | None = None
     help: str | None = None     # 열 머리에 머물면 뜨는 설명. 없으면 DB 주석을 써요(화면 계산 값은 여기에 적어요)
+    feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
 
     @property
     def align(self) -> str:
@@ -116,6 +122,7 @@ class Field:
     lookup: str | None = None   # 찾기 팝업: a name in lookups.yaml
     lookup_params: dict[str, str] = field(default_factory=dict)   # fixed parameters of that list
     optional: bool = False      # 화면에서 쓰는 줄의 항목만: 비워도 돼요 (예: 지정가가 비면 시장가)
+    feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
 
 
 @dataclass
@@ -148,6 +155,9 @@ class Lookup:
     # 나눠 담기 팝업: 행 여러 개를 체크하고 행마다 수량을 적어 `ID=수량/ID=수량`을 넣어요. 값은 같은 입력 창의
     # 이 항목(수량)을 나눈 것이고, 하나만 체크하면 그 수량 전부예요 (장부 배분 R-120).
     split: str | None = None
+    # 나눠 담기의 합계가 입력 항목이 아니라 정해진 값일 때 (비율표: 100%). 그러면 split은 단위 글자예요.
+    split_total: int | None = None
+    split_unit: str = "주"
     from_form: dict[str, str] = field(default_factory=dict)   # tx param -> 같은 입력 창의 다른 항목 (예: 종목)
 
 
@@ -189,6 +199,7 @@ class Grid:
     bands: list[dict] = field(default_factory=list)
     emphasis: str | None = None   # a column whose value is the row's level: class and total rows are drawn bold
     tab: str | None = None        # 탭: the id of the screen tab this grid is on (screens with `tabs`)
+    feature: str | None = None    # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
 
 
 @dataclass
@@ -202,6 +213,7 @@ class Condition:
     required: bool = False      # grids are not loaded until it has a value
     lookup: str | None = None   # 찾기 팝업: a name in lookups.yaml
     lookup_params: dict[str, str] = field(default_factory=dict)
+    feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
 
 
 @dataclass
@@ -475,6 +487,21 @@ def visible_columns(g: Grid) -> list[str]:
     """The columns drawn as their own column: not hidden, not drawn inside another (code, shape, sub)."""
     inside = {x for c in g.columns for x in (c.code, c.shape, c.of, c.sub) if x}
     return [c.name for c in g.columns if not c.hidden and c.name not in inside]
+
+
+def _feature_problems(s: Screen, where: str) -> list[str]:
+    """`feature`는 FEATURES 가운데 하나. 기능을 끈 계좌에서 사라지는 열은 같은 그리드의 다른 칸이 기대지 않아야 해요."""
+    errs, named = [], [(f"조건 {c.name}", c.feature) for c in s.conditions]
+    for g in s.grids:
+        named.append((f"그리드 {g.id}", g.feature))
+        named += [(f"그리드 {g.id}.{c.name}", c.feature) for c in g.columns]
+        named += [(f"그리드 {g.id} 줄 항목 {f.name}", f.feature) for f in (g.draft or {}).get("fields", [])]
+        named += [(f"그리드 {g.id} 버튼 {b.id}.{f.name}", f.feature) for b in g.actions for f in b.fields]
+        gone = {c.name for c in g.columns if c.feature}
+        errs += [f"{where} 그리드 {g.id}.{c.name}: 기능을 끈 계좌에서 사라지는 열을 칸 안에 그려요"
+                 for c in g.columns if not c.feature and {c.code, c.shape, c.of, c.sub} & gone]
+    return errs + [f"{where} {what}: 없는 기능 {f} ({', '.join(FEATURES)} 가운데 하나)" for what, f in named
+                   if f and f not in FEATURES]
 
 
 def _guide_problems(s: Screen, where: str) -> list[str]:
@@ -872,6 +899,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
         errs += _tab_problems(s, where)
         errs += _layout_problems(s, where)
         errs += _guide_problems(s, where)
+        errs += _feature_problems(s, where)
         for g in s.grids:
             gw = f"{where} 그리드 {g.id}"
             tx = TRANSACTIONS.get(g.tx)
@@ -1025,7 +1053,8 @@ def jump_targets(screens: dict[str, Screen], catalog: dict, lookups: dict[str, L
     into: dict[str, list[dict]] = {}
     for s in screens.values():
         for c in s.conditions:
-            if c.lookup in lookups and not c.lookup_params:      # a list that needs a fixed parameter is not one list
+            # a list that needs a fixed parameter is not one list; a 계좌 기능 condition is a choice, not a code to open
+            if c.lookup in lookups and not c.lookup_params and not c.feature:
                 into.setdefault(c.lookup, []).append({"id": s.id, "title": s.title, "param": c.name})
     out = []
     for name, targets in into.items():

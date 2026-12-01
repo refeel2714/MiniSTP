@@ -828,7 +828,7 @@ def _line_status(r, ln) -> str:
 
 ORDER_LINE_COLUMNS = ("key", "pickable", "symbol", "instrument_name", "asset_type", "side", "kind", "qty",
                       "limit_price", "amount", "alone", "together", "status", "request_no", "order_type", "line_no",
-                      "request_key", "group", "alloc", "alloc_spec")
+                      "request_key", "group", "alloc", "alloc_spec", "alloc_basis")
 
 
 def _alloc_text(alloc, names: dict[str, str] | None = None) -> str | None:
@@ -841,28 +841,50 @@ def _alloc_text(alloc, names: dict[str, str] | None = None) -> str | None:
     return f"장부 {len(alloc)}개"
 
 
-def _alloc_cells(alloc, names) -> tuple[str | None, str | None]:
-    """(장부 칸, 오른쪽 표가 받을 `B0001=12/B0003=8`)."""
-    return _alloc_text(alloc, names), "/".join(f"{b}={q}" for b, q in alloc.items()) if alloc else None
+def _alloc_cells(alloc, names, ratio=None) -> tuple[str | None, str | None, str | None]:
+    """(장부 칸, 오른쪽 표가 받을 `B0001=12/B0003=8`, 근거). 비율표로 나눈 줄은 장부 칸에 비율표 이름이 보여요."""
+    spec = "/".join(f"{b}={q}" for b, q in alloc.items()) if alloc else None
+    if ratio is not None and alloc:
+        return f"{ratio.name} (비율표)", spec, f"비율표 {ratio.ratio_id} {ratio.name}"
+    return _alloc_text(alloc, names), spec, "장부 배분" if alloc else None
+
+
+def _order_ratio(c: TxContext, p):
+    """이번 주문의 비율표 (비우면 계좌 기본, NONE이면 안 씀)."""
+    from ..allocation import AllocationError, chosen_ratio
+    try:
+        return chosen_ratio(c.conn, c.account_id, p.get("ratio"))
+    except AllocationError as e:
+        raise TxError(str(e)) from None
 
 
 def _order_lines(c: TxContext, p) -> TxResult:
     """STP-1210 주문 작성: 화면에서 쓴 줄(저장 전)과 이 계좌의 오늘 이후 요청의 줄. 체크한 줄의 묶음 결과도 함께."""
     from .. import approval
     state, drafts, chosen, alone, together, _ = _drafts_checked(c, p)
-    from ..allocation import books as list_books
+    from ..allocation import books as list_books, ratio_split, ratios as list_ratios, uses_allocation
+    from ..ledger import Side
     book_names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
+    ratio = _order_ratio(c, p)
     by_key = {ln.item.key: ln for ln in together.lines}
     rows = []
     for d in drafts:
         a, inst = alone[d.key], state.instruments.get(d.line.symbol)
         t = by_key.get(d.key)
+        by_ratio = ratio is not None and not d.alloc and d.line.side is Side.BUY
+        cells = _alloc_cells(ratio_split(ratio, d.line.qty), book_names, ratio) if by_ratio \
+            else _alloc_cells(d.alloc, book_names)
         rows.append((d.key, True, d.line.symbol, inst.name if inst else "", inst.asset_type.value if inst else "",
                      d.line.side.value, "지정가" if d.line.limit_price else "시장가", d.line.qty, d.line.limit_price,
                      a.item.amount if a.item.ref_price else None, check_short(a.alone),
                      check_short(t.together) if t else NOT_PICKED, DRAFT, None,
-                     "BASKET" if d.group else "SINGLE", None, None, d.group or None, *_alloc_cells(d.alloc, book_names)))
+                     "BASKET" if d.group else "SINGLE", None, None, d.group or None, *cells))
     from ..allocation import line_books
+    all_ratios = {r.ratio_id: r for r in list_ratios(c.conn, c.account_id)}
+    basis = {(td, rno, lno): rid for td, rno, lno, rid in c.conn.execute(
+        "select distinct a.trade_date, a.request_no, a.line_no, a.ratio_id from order_request_allocations a"
+        " join order_requests q using (trade_date, request_no) where q.account_id = %s and a.trade_date >= %s"
+        " and a.ratio_id is not null", (c.account_id, c.today))}
     for r in sorted(approval.requests(c.conn, account_id=c.account_id, from_date=c.today),
                     key=lambda r: r.key, reverse=True):
         split = line_books(c.conn, r.trade_date, r.request_no)
@@ -873,7 +895,8 @@ def _order_lines(c: TxContext, p) -> TxResult:
                          inst.asset_type.value if inst else "", ln.side.value, "지정가" if ln.limit_price else "시장가",
                          ln.qty, ln.limit_price, ln.qty * price if price else None, "", "보낸 요청",
                          _line_status(r, ln), r.request_no, r.order_type, ln.line_no, str(r.key), None,
-                         *_alloc_cells(split.get(ln.line_no), book_names)))
+                         *_alloc_cells(split.get(ln.line_no), book_names,
+                                       all_ratios.get(basis.get((r.trade_date, r.request_no, ln.line_no))))))
     user, rights = _who(c)
     lock = _write_lock(c, user, rights)
     if not lock and not chosen:
@@ -896,9 +919,11 @@ def _order_lines(c: TxContext, p) -> TxResult:
     day = approval.order_day(c.calendar, dt.datetime.combine(c.today, dt.datetime.now().time()))
     acct = c.conn.execute("select a.account_id || ' ' || a.alias || coalesce(' · ' || co.alias, '') from trading_accounts a"
                           " left join companies co using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
-    return TxResult({"main": Dataset(ORDER_LINE_COLUMNS, tuple(rows))},
-                    {"account": acct[0] if acct else c.account_id, "order_date": day.isoformat(), "user": user,
-                     "request_lock": lock, "send_lock": send})
+    meta = {"account": acct[0] if acct else c.account_id, "order_date": day.isoformat(), "user": user,
+            "request_lock": lock, "send_lock": send}
+    if uses_allocation(c.conn, c.account_id):
+        meta["ratio"] = (f"{ratio.name} ({ratio.text(book_names)})" if ratio else "안 씀 (장부를 정하지 않은 매수 줄은 기본 장부)")
+    return TxResult({"main": Dataset(ORDER_LINE_COLUMNS, tuple(rows))}, meta)
 
 
 def _order_set(c: TxContext, p) -> TxResult:
@@ -1421,7 +1446,7 @@ def _line_books(c: TxContext, p) -> TxResult:
         alloc = parse_allocation(p.get("alloc") or "")
     except AllocationError as e:
         raise TxError(str(e)) from None
-    note = "장부 배분"
+    note = p.get("basis") or "장부 배분"
     if not alloc:
         if (p.get("side") or "").upper() == "SELL":
             bl = book_ledger(c.conn, c.books.ledger, c.account_id)
@@ -1455,6 +1480,38 @@ def _pick_books(c: TxContext, p) -> TxResult:
         x = bl.positions.get(b.book_id, {}).get(sym) if sym else None
         rows.append((b.book_id, b.name, b.purpose, b.fund_source, x.qty if x else 0, b.is_default))
     return TxResult({"main": Dataset(PICK_BOOK_COLUMNS, tuple(rows))})
+
+
+PICK_RATIO_COLUMNS = ("ratio_id", "name", "books", "is_default")
+
+
+def _pick_ratios(c: TxContext, p) -> TxResult:
+    """비율표 고르기 팝업: 이 계좌의 사용 중인 비율표 (기본 먼저)와 '안 씀'."""
+    from ..allocation import NO_RATIO, books as list_books, ratios as list_ratios
+    names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
+    rows = [(r.ratio_id, r.name, r.text(names), r.is_default) for r in
+            sorted(list_ratios(c.conn, c.account_id, in_use_only=True), key=lambda r: (not r.is_default, r.ratio_id))]
+    rows.append((NO_RATIO, "비율표 안 씀", "장부를 정하지 않은 매수 줄은 계좌 기본 장부", False))
+    return TxResult({"main": Dataset(PICK_RATIO_COLUMNS, tuple(rows))})
+
+
+RATIO_COLUMNS = ("ratio_id", "name", "books", "is_default", "in_use", "used_lines", "created_by", "created_at")
+
+
+def _ratio_list(c: TxContext, p) -> TxResult:
+    """STP-1410 배분 비율표: 계좌의 비율표, 계좌 기본 여부, 사용 여부, 이 비율표로 나눈 요청 줄 수."""
+    from ..allocation import books as list_books, ratios as list_ratios
+    names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
+    used = dict(c.conn.execute(
+        "select ratio_id, count(distinct (trade_date, request_no, line_no)) from order_request_allocations"
+        " where ratio_id is not null group by ratio_id").fetchall())
+    made = {rid: (by, at) for rid, by, at in c.conn.execute(
+        "select ratio_id, created_by, created_at from allocation_ratios where account_id = %s", (c.account_id,))}
+    rows = tuple((r.ratio_id, r.name, r.text(names), r.is_default, r.in_use, used.get(r.ratio_id, 0), *made[r.ratio_id])
+                 for r in sorted(list_ratios(c.conn, c.account_id), key=lambda r: (not r.in_use, not r.is_default, r.ratio_id)))
+    d = next((r for r in rows if r[3]), None)
+    return TxResult({"main": Dataset(RATIO_COLUMNS, rows)},
+                    {"default": f"{d[0]} {d[1]}" if d else "없음 (장부를 정하지 않은 매수 줄은 기본 장부)"})
 
 
 FILL_ALLOC_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument_name", "asset_type", "side", "book_id",
@@ -1683,6 +1740,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1410R01", "장부 목록", {}, _book_list),
     Tx("STP1410R02", "장부의 보유", {"book_id": "text"}, _book_positions),
     Tx("STP1410R03", "계좌와 장부 합 대사", {}, _book_recon),
+    Tx("STP1410R04", "배분 비율표", {}, _ratio_list),
     Tx("STP3210R01", "장부별 분개", {"from": "date", "to": "date", "book_id": "text"}, _book_journal),
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
@@ -1702,11 +1760,13 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5300R07", "한도 종류", {}, _limit_kinds),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
-    Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines),
+    Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text", "ratio": "text"}, _order_lines),
     Tx("STP1210R02", "선택 묶음 검증", {"lines": "text", "picked": "text"}, _order_set),
     Tx("STP1210R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
-    Tx("STP1210R04", "고른 줄의 장부 배분", {"alloc": "text", "qty": "int", "symbol": "text", "side": "text"}, _line_books),
+    Tx("STP1210R04", "고른 줄의 장부 배분", {"alloc": "text", "qty": "int", "symbol": "text", "side": "text",
+                                       "basis": "text"}, _line_books),
     Tx("STP1210R05", "장부 고르기", {"symbol": "text"}, _pick_books),
+    Tx("STP1210R06", "배분 비율표 고르기", {}, _pick_ratios),
     Tx("STP5100R01", "결재할 요청", {"status": "text", "trade_date": "date", "picked": "text"}, _approval_requests),
     Tx("STP5100R02", "선택 묶음 검증 (승인 기준)", {"status": "text", "trade_date": "date", "picked": "text"},
        _approval_set),

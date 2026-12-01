@@ -77,6 +77,24 @@
   // 실전 테두리: the shell's environment or the picked account's (trading_accounts.env), whichever is live.
   // The server could only write the shell's into the page, because the account is picked in this browser.
   // A sample stays a sample whatever its accounts say.
+  // 계좌가 쓰는 기능 (definitions.FEATURES): 화면에서 feature가 붙은 조건·그리드·열·입력 항목은 그 기능을 쓰는 계좌에서만 보여요.
+  // 배분 장부를 쓰지 않는 계좌(기본 장부 하나)는 장부 칸·장부 배분 표·비율표 선택이 없는 단순한 화면이에요.
+  const FEATURES = new Set(Object.entries((ACCOUNTS.find(a => a.account_id === ACCOUNT) || {}).features || {})
+    .filter(([, on]) => on).map(([f]) => f));
+  function featured(def) {
+    const on = x => !x.feature || FEATURES.has(x.feature);
+    const gone = [];
+    const keep = (list, name) => list.filter(x => on(x) || (gone.push(name(x)), false));
+    def.conditions = keep(def.conditions, c => "cond." + c.name);
+    def.grids = keep(def.grids, g => "grid." + g.id);
+    for (const g of def.grids) {
+      g.columns = keep(g.columns, c => `grid.${g.id}.col.${c.name}`);
+      if (g.draft) g.draft.fields = g.draft.fields.filter(on);
+      for (const b of g.actions || []) b.fields = b.fields.filter(on);
+    }
+    def.guide = (def.guide || []).filter(st => !gone.some(x => st.target === x || st.target.startsWith(x + ".")));
+    return def;
+  }
   const ACCOUNT_LIVE = DATA.env !== "sample" && (ACCOUNTS.find(a => a.account_id === ACCOUNT) || {}).env === "LIVE";
   if (ACCOUNT_LIVE && DATA.env !== "live") {
     DATA.env = "live";
@@ -323,7 +341,8 @@
   // 나눠 담기 팝업 (장부 배분 R-120): 행을 체크하고 행마다 수량을 적어요. 입력 창의 lk.split 항목(수량)을 나눈 값이
   // `ID=수량/ID=수량`으로 들어가요. 하나만 체크하면 수량을 비워도 전부, 아무것도 체크하지 않으면 비움(기본값).
   function openSplit(lk, fixed, form, typed, onPut) {
-    const total = Number(form[lk.split] || 0);
+    const total = lk.split_total ?? Number(form[lk.split] || 0), unit = lk.split_unit || "주";
+    const same = (a, b) => Math.round(a * 100) === Math.round(b * 100);   // 비율은 소수 둘째 자리까지
     const params = Object.assign({}, fixed);
     Object.entries(lk.from_form || {}).forEach(([p, f]) => { if (form[f]) params[p] = form[f]; });
     const had = Object.fromEntries(typed.split(/[\/,\s]+/).filter(Boolean).map(x => x.split("=")).map(([k, v]) => [k.toUpperCase(), Number(v)]));
@@ -334,10 +353,10 @@
     const box = h("div", { class: "lkbody" }, h("div", { class: "empty", text: "불러오는 중이에요" }));
     const ok = h("button", { type: "button", class: "primary", onclick: apply }, "적용");
     const dlg = h("dialog", { class: "dlg lookup", "aria-label": lk.title },
-      h("div", { class: "dhead" }, h("h2", { text: lk.title + (total ? ` · ${nf.format(total)}주` : "") }), sum,
+      h("div", { class: "dhead" }, h("h2", { text: lk.title + (total ? ` · ${nf.format(total)}${unit}` : "") }), sum,
         h("span", { class: "txid", title: "조회 트랜잭션", text: lk.tx })),
       box, err,
-      h("div", { class: "dfoot" }, h("span", { class: "hint", text: "하나만 체크하면 수량 전부 · 둘 이상이면 수량을 적어요 · 아무것도 체크하지 않으면 비워 둠" }),
+      h("div", { class: "dfoot" }, h("span", { class: "hint", text: lk.split_total ? `둘 이상 체크하고 합계 ${total}${unit}가 되게 적어요` : "하나만 체크하면 수량 전부 · 둘 이상이면 수량을 적어요 · 아무것도 체크하지 않으면 비워 둠" }),
         h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "닫기"), ok));
     const picked = () => rows.filter(r => checks[r[lk.value]].checked);
     function amounts() {
@@ -348,8 +367,8 @@
     function recount() {
       const got = amounts().reduce((a, [, q]) => a + q, 0);
       const none = !picked().length;
-      sum.textContent = none ? "체크 없음 (비워 둠)" : `합계 ${nf.format(got)}주 / ${nf.format(total)}주`;
-      const good = none || (got === total && amounts().every(([, q]) => q > 0));
+      sum.textContent = none ? "체크 없음 (비워 둠)" : `합계 ${nf.format(got)}${unit} / ${nf.format(total)}${unit}`;
+      const good = none || (same(got, total) && amounts().every(([, q]) => q > 0));
       sum.className = "count " + (good ? "st-ok" : "st-bad");
       ok.disabled = !good;
     }
@@ -370,11 +389,11 @@
       box.replaceChildren(h("table", { class: "grid", "aria-label": lk.title },
         h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "" }),
           lk.columns.map(c => h("th", { scope: "col", class: c.align === "right" ? "r" : null, text: c.label })),
-          h("th", { scope: "col", class: "r", text: "넣을 수량" }))),
+          h("th", { scope: "col", class: "r", text: lk.split_total ? `비율(${unit})` : "넣을 수량" }))),
         h("tbody", {}, rows.map(r => {
           const id = r[lk.value];
           checks[id] = h("input", { type: "checkbox", checked: id in had, "aria-label": id, onchange: recount });
-          qtys[id] = h("input", { type: "number", min: "1", class: "qty", value: id in had && Object.keys(had).length > 1 ? had[id] : "",
+          qtys[id] = h("input", { type: "number", min: lk.split_total ? "0.01" : "1", step: lk.split_total ? "0.01" : "1", class: "qty", value: id in had && Object.keys(had).length > 1 ? had[id] : "",
             oninput: () => { if (qtys[id].value) checks[id].checked = true; recount(); } });
           return h("tr", {}, h("td", {}, checks[id]),
             lk.columns.map(c => h("td", { class: c.align === "right" ? "r" : null, text: codeName(c, r[c.name]) ?? fmt(r[c.name], c.format) })),
@@ -985,6 +1004,7 @@
 
   // ---------- screen ----------
   function Screen(def) {
+    def = featured(def);
     const grids = {};
     const condEls = {};
     const status = h("div", { class: "status", role: "status", "aria-live": "polite" });
@@ -1133,7 +1153,8 @@
     function onAction(g, b, row) {
       const ctx = Object.assign({}, grids[g.id].params || {}, row || {});
       const given = grids[g.id].given();
-      const extra = Object.fromEntries((b.params || []).filter(p => p in given).map(p => [p, given[p]]));
+      const cv = condValues();     // 이번 주문 배분처럼 조건 칸의 값도 받는 처리 (그리드가 주는 값이 먼저)
+      const extra = Object.fromEntries((b.params || []).filter(p => p in given || p in cv).map(p => [p, p in given ? given[p] : cv[p]]));
       const n = g.pick && b.params.includes(g.pick.param) ? grids[g.id].pickedKeys().length : 0;
       openForm(def, g, b, ctx, async res => {
         if (b.reload) {   // the top bar shows it too (계좌 선택): open the page again and say it there

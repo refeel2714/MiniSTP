@@ -43,7 +43,7 @@
 | [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02` |
 | [STP-1400](STP-1400.md) | 법인별 보유 | 4 | `STP1400R01`, `STP1400R02`, `STP1400R03`, `STP1400R04`, `STP1400U01`, `STP1400U03`, `STP1400U02` |
 | [STP-1401](STP-1401.md) | 법인 정보 이력 | 1 | `STP1401R01` |
-| [STP-1410](STP-1410.md) | 장부별 보유 | 3 | `STP1410R01`, `STP1410R02`, `STP1410R03`, `STP1410U01` |
+| [STP-1410](STP-1410.md) | 장부별 보유 | 4 | `STP1410R01`, `STP1410R02`, `STP1410R04`, `STP1410R03`, `STP1410U01`, `STP1410U02`, `STP1410U03`, `STP1410U04`, `STP1410U05` |
 | [STP-2100](STP-2100.md) | 일일 대사 결과 | 2 | `STP2100R02`, `STP2100R01`, `STP2100U01` |
 | [STP-2110](STP-2110.md) | 원장 내부 대사 | 3 | `STP2110R01`, `STP2110R02` |
 | [STP-2200](STP-2200.md) | 순자산·무오류 현황 | 1 | `STP2200R01` |
@@ -96,6 +96,13 @@
 | `account_status_v.status` | 현재 상태 | STP-1400 accounts, STP-3400 account, STP-4400 accounts |
 | `accounts_chart.code` | 계정코드 | STP-2210 bridge, STP-3300 trial, STP-4500 lines |
 | `accounts_chart.name` | 계정명 | STP-2210 bridge, STP-3200 journal, STP-3300 trial, STP-4500 lines |
+| `allocation_ratios.created_at` | 기록 시각 | STP-1410 ratios |
+| `allocation_ratios.created_by` | 만든 사람 | STP-1410 ratios |
+| `allocation_ratios.name` | 비율표명 | STP-1410 ratios, STP-1410 ratios 버튼 add |
+| `allocation_ratios.ratio_id` | 비율표 ID | STP-1410 ratios, STP-1410 ratios 버튼 default, STP-1410 ratios 버튼 stop |
+| `allocation_ratios_v.books` | 구성 | STP-1410 ratios |
+| `allocation_ratios_v.in_use` | 사용 여부 | STP-1410 ratios |
+| `allocation_ratios_v.is_default` | 계좌 기본 비율표 여부 | STP-1410 ratios |
 | `app_users.created_at` | 등록 시각 | STP-5200 users |
 | `app_users.created_by` | 등록한 사람 | STP-5200 users |
 | `app_users.name` | 이름 | STP-5200 users, STP-5200 users 버튼 add |

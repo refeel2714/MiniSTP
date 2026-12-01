@@ -88,6 +88,9 @@ ACTIONS = {
     "INST_LOAD_APPLY": "기관 적재 적용",
     "INST_LOAD_DISCARD": "기관 적재 버림",
     "BOOK_ADD": "장부 등록",
+    "RATIO_ADD": "배분 비율표 등록",
+    "RATIO_DEFAULT": "기본 비율표 지정",
+    "RATIO_STOP": "배분 비율표 사용 중지",
 }
 MESSAGE_MAX = 500
 
