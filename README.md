@@ -249,6 +249,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp master load                   :: 받은 종목정보를 DB 이력에 넣기 (바뀐 종목만)
 .venv\Scripts\python -m ministp erp export --from 2026-11-18 :: 분개를 ERP 일반전표 업로드 CSV로 (읽기만)
 .venv\Scripts\python -m ministp basket simulate --amount 10000000 :: 바스켓 주문 시뮬레이션 (계산만, 주문 안 함)
+.venv\Scripts\python -m ministp mcp --list                   :: AI 에이전트용 읽기 전용 도구 목록 (아래 "AI 에이전트 연결")
 ```
 
 주문 결재 (ERD v2.9부터, R-99~102): 모든 주문은 요청으로 먼저 남고 승인된 요청만 `run`이 보냅니다. 화면에서는 STP-1210 주식 주문(작성·결재 요청), STP-5100 주문 결재(승인·반려), STP-5200 결재 권한(사용자·권한)에서 같은 일을 합니다. 처음 한 번 사용자와 권한을 정합니다. 셀프 승인 허용이 있으면 `order`와 `run` 창의 buy/sell은 지금처럼 바로 나갑니다(요청, 셀프 승인, 전송이 한 번에).
@@ -350,6 +351,39 @@ MiniSTP는 돈을 옮기지 않습니다. 증권사 앱에서 넣거나 뺀 돈�
 `erp export`는 분개를 회사 ERP의 일반전표 업로드 파일(CSV)로 내보냅니다(R-96, D9 "체결이 곧 전표다"). 회계 담당자가 증권사 거래내역을 보고 전표를 다시 치는 대신 이 파일을 ERP 엑셀 업로드로 올리면 됩니다. `--by entry`(기본)는 분개 1건이 전표 1건이고 증빙번호가 `MSTP-이벤트번호-순번`이라, ERP가 이미 받은 전표를 다시 받지 않게 할 수 있습니다. 평가 역분개 같은 반대전표에는 되돌리는 전표의 증빙번호가 붙습니다. `--by day`는 장부를 마감한 날(`daily`가 깨끗한 대사로 마감했거나 `close`로 마감한 날)마다 계정별 순액 전표 1건입니다. 평가만 하고 마감하지 않은 날은 내보내지 않습니다. 계좌는 하나씩 냅니다(`--account`, 기본 A0001). `--all-accounts`는 모든 계좌를 한 파일로 내고, 어느 경우든 줄마다 계좌·계좌명·종목코드 관리항목 열이 붙습니다. 계정은 기본으로 MiniSTP 계정을 그대로 쓰고, `--mapping`으로 회사 계정코드 매핑 파일을 주면 바꿔서 냅니다([예시](docs/erp/mapping.example.yaml): 투자원금은 법인 장부에서 보통예금 이체, 원천징수 법인세는 선납세금). 매핑이 빠진 계정이 있거나 차대가 안 맞거나 같은 파일이 이미 있으면 만들지 않습니다. 끝에 ERP 총계정원장과 맞춰 볼 계정별 합계를 보여 줍니다. DB에는 쓰지 않아서 `run`과 함께 돌려도 됩니다. 샘플 DB로 보려면 `erp export --sample --from 2026-09-01 --to 2026-09-30 --mapping docs/erp/mapping.example.yaml`.
 
 `basket simulate`는 바스켓 주문 시뮬레이션입니다(R-97, D9 운용 주문 도구). 목표 편입비와 총 주문금액을 넣으면 종목별 주문가·수량·주문금액, 실제 편입비와 목표의 차이, 예상 수수료, 주문 후 비중을 계산하고 주문가능금액·매도가능수량·종목당 한도(`--limit`, 기본 30%)를 검사합니다. 바스켓 CSV(`종목코드,편입비[,가격]`)를 주지 않으면 지금 보유 종목을 현재 편입비 그대로 씁니다. `--price current|tick1|market`으로 주문가 기준을, `--side sell`로 매도를 고르고, `--out`을 붙이면 결과표를 CSV로 저장해 품의 첨부로 쓸 수 있습니다. 같은 계산이 화면 STP-1310에 있고, 화면에서는 목표 편입비를 고치면 바로 다시 계산되며 ↺로 처음 값(현재 편입비)으로 되돌립니다. 계산만 하고 DB에 쓰지 않으며 주문도 내지 않습니다. 화면의 "주문 줄로 보내기"를 누르면 수량이 있는 줄이 STP-1210 주식 주문에 바스켓 묶음(BK)으로 들어가고, 거기서 결재 요청합니다(R-102).
+
+## AI 에이전트 연결 (MCP, 읽기 전용)
+
+`mcp`는 MiniSTP를 이 PC의 MCP 서버로 열어, Claude 같은 AI 에이전트가 원장을 근거로 답하게 합니다(R-116). 회계 담당자가 "어제 전표 이상 없어?", 운용역이 "오늘 마감이 왜 안 끝났어?"라고 물으면 에이전트가 화면과 같은 조회를 읽기 전용으로 실행하고, 답마다 같은 숫자를 볼 수 있는 화면 번호(STP-2400 등)를 붙입니다.
+
+- 도구 12개: 보유, 계좌 요약, 원장 이벤트, 이벤트 근거 추적(체결 → 보유·예수금 변동 → 분개 → ERP 증빙번호), 시산표, 주문·체결 블로터, 증권사 대사·게이트, 마감 점검, 원장 내부 대사, 순자산 변동 원인, 시세 점검, ERP 전표 미리보기. 목록은 `python -m ministp mcp --list`.
+- 절차 프롬프트 3개: 일 마감 점검, 전표 설명, ERP 전송 전 검토.
+- 하지 않는 것: 주문·취소·결재 승인·마감·불일치 판단 도구는 없습니다. DB 세션이 읽기 전용이고, 증권사 키를 읽지 않으며, 파일도 만들지 않습니다.
+
+설치는 `uv sync --extra mcp`. 서버는 표준 입출력으로 이야기하므로 비밀번호를 묻지 않고, DB 주소를 환경변수 `MINISTP_MCP_DATABASE_URL`에서 읽습니다. 조회 전용 DB 역할을 따로 만들어 쓰기를 권합니다(psql에서 한 번):
+
+```sql
+create role ministp_reader login password '...';
+grant connect on database ministp to ministp_reader;
+grant usage on schema public to ministp_reader;
+grant select on all tables in schema public to ministp_reader;
+```
+
+Claude Desktop에 붙이려면 설정 파일(`claude_desktop_config.json`)의 `mcpServers`에 넣습니다. 경로는 이 저장소를 받은 폴더로 바꿔 주세요. 샘플 DB로 먼저 보려면 `args` 끝에 `"--sample"`을 붙입니다.
+
+```json
+{
+  "mcpServers": {
+    "ministp": {
+      "command": "D:\\MiniSTP\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "ministp", "mcp"],
+      "env": {"MINISTP_MCP_DATABASE_URL": "postgresql://ministp_reader:비밀번호@localhost:5432/ministp"}
+    }
+  }
+}
+```
+
+Claude Code에서는 `claude mcp add ministp -e MINISTP_MCP_DATABASE_URL=... -- .venv\Scripts\python -m ministp mcp`. 에이전트가 쓰는 일(결재 요청 초안, 감사 로그에 행위자=에이전트)은 게이트 뒤 결재·감사 로그 스키마가 들어간 다음에 붙입니다.
 
 ## 보안
 
