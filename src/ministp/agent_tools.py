@@ -227,11 +227,12 @@ class ReadTools:
 
     # ---------- D. 공시·권리 감시 ----------
 
-    def disclosures(self, days: int = 14, symbol: str | None = None) -> dict:
+    def disclosures(self, days: int = 14, symbol: str | None = None, include_ownership: bool = False) -> dict:
         """보유 종목 발행회사의 최근 공시(DART)를 권리 사건으로 나눠 보여 줘요: 상장폐지·거래정지 위험, 주식분할·병합,
         합병·분할, 감자(높음), 배당, 증자, 자기주식, 주주총회(보통), 정기보고서·기타(낮음). 공시마다 MiniSTP에서
         할 일(action)과 원문 링크(url)가 있어요. days는 오늘부터 거슬러 볼 날 수(최대 90), symbol을 주면 그 종목만
-        (보유하지 않은 종목도 됨). ETF는 건너뛰어요. 원장에는 아무것도 쓰지 않아요. 법인 자신의 지분 보고는 이 도구가 아니에요."""
+        (보유하지 않은 종목도 됨). ETF는 건너뛰어요. 임원·주요주주·대량보유자의 지분 보고는 건수(ownership_reports)만
+        세고 목록에서 빼요(include_ownership=true면 포함). 원장에는 아무것도 쓰지 않아요. 법인 자신의 지분 보고는 이 도구가 아니에요."""
         if not 1 <= days <= dart.MAX_DAYS:
             raise ToolFailure(f"days는 1~{dart.MAX_DAYS}이어야 해요")
         today = self.today()
@@ -252,7 +253,7 @@ class ReadTools:
                              self.dart_download)
         except (dart.DartError, *dart.NETWORK_ERRORS) as e:
             return base | {"ok": False, "reason": dart.safe_message(e, self.dart_key)}
-        return base | {"ok": True, "holdings": len(held)} | got.record()
+        return base | {"ok": True, "holdings": len(held)} | got.record(include_ownership)
 
 
 TOOL_NAMES = ("holdings", "account_overview", "ledger_events", "explain_event", "trial_balance", "order_blotter",
