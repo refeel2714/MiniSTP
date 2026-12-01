@@ -228,6 +228,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp master check                  :: 받은 종목정보 점검 (읽기만)
 .venv\Scripts\python -m ministp erp export --from 2026-11-18 :: 분개를 ERP 일반전표 업로드 CSV로 (읽기만)
 .venv\Scripts\python -m ministp basket simulate --amount 10000000 :: 바스켓 주문 시뮬레이션 (계산만, 주문 안 함)
+.venv\Scripts\python -m ministp dart watch                   :: 보유 종목 최근 공시(DART)를 권리 사건으로 (읽기만, 인증키 필요)
 .venv\Scripts\python -m ministp mcp --list                   :: AI 에이전트용 읽기 전용 도구 목록 (아래 "AI 에이전트 연결")
 ```
 
@@ -245,9 +246,9 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 
 `mcp`는 MiniSTP를 이 PC의 MCP 서버로 열어, Claude 같은 AI 에이전트가 원장을 근거로 답하게 합니다(R-116). 회계 담당자가 "어제 전표 이상 없어?", 운용역이 "오늘 마감이 왜 안 끝났어?"라고 물으면 에이전트가 화면과 같은 조회를 읽기 전용으로 실행하고, 답마다 같은 숫자를 볼 수 있는 화면 번호(STP-2400 등)를 붙입니다.
 
-- 도구 12개: 보유, 계좌 요약, 원장 이벤트, 이벤트 근거 추적(체결 → 보유·예수금 변동 → 분개 → ERP 증빙번호), 시산표, 주문·체결 블로터, 증권사 대사·게이트, 마감 점검, 원장 내부 대사, 순자산 변동 원인, 시세 점검, ERP 전표 미리보기. 목록은 `python -m ministp mcp --list`.
-- 절차 프롬프트 3개: 일 마감 점검, 전표 설명, ERP 전송 전 검토.
-- 하지 않는 것: 주문·취소·결재 승인·마감·불일치 판단 도구는 없습니다. DB 세션이 읽기 전용이고, 증권사 키를 읽지 않으며, 파일도 만들지 않습니다.
+- 도구 13개: 보유, 계좌 요약, 원장 이벤트, 이벤트 근거 추적(체결 → 보유·예수금 변동 → 분개 → ERP 증빙번호), 시산표, 주문·체결 블로터, 증권사 대사·게이트, 마감 점검, 원장 내부 대사, 순자산 변동 원인, 시세 점검, ERP 전표 미리보기, 보유 종목 공시·권리 감시(DART, 아래). 목록은 `python -m ministp mcp --list`.
+- 절차 프롬프트 4개: 일 마감 점검, 전표 설명, ERP 전송 전 검토, 보유 종목 공시 점검.
+- 하지 않는 것: 주문·취소·결재 승인·마감·불일치 판단 도구는 없습니다. DB 세션이 읽기 전용이고, 증권사 키를 읽지 않습니다. 인터넷에 나가는 도구는 공시 감시 하나뿐입니다.
 
 설치는 `uv sync --extra mcp`. 서버는 표준 입출력으로 이야기하므로 비밀번호를 묻지 않고, DB 주소를 환경변수 `MINISTP_MCP_DATABASE_URL`에서 읽습니다. 조회 전용 DB 역할을 따로 만들어 쓰기를 권합니다(psql에서 한 번):
 
@@ -273,6 +274,12 @@ Claude Desktop에 붙이려면 설정 파일(`claude_desktop_config.json`)의 `m
 ```
 
 Claude Code에서는 `claude mcp add ministp -e MINISTP_MCP_DATABASE_URL=... -- .venv\Scripts\python -m ministp mcp`. 에이전트가 쓰는 일(결재 요청 초안, 감사 로그에 행위자=에이전트)은 게이트 뒤 결재·감사 로그 스키마가 들어간 다음에 붙입니다.
+
+### 보유 종목 공시 감시 (DART)
+
+`dart watch`는 보유 종목 발행회사의 최근 공시를 금융감독원 DART에서 받아 권리 사건으로 나눕니다(R-117). 주식분할·병합, 합병, 감자, 상장폐지·거래정지 위험은 높음, 배당·증자·자기주식·주주총회는 보통, 정기보고서는 낮음으로 표시하고, 공시마다 MiniSTP에서 할 일(예: 분할 효력일에 수량·단가가 바뀌니 대사 전 원장 조정)과 원문 링크를 보여 줍니다. ETF는 발행회사 공시가 없어 건너뜁니다. DB에는 쓰지 않고, 고유번호 목록 파일(`data/dart/`)만 일주일 동안 다시 씁니다.
+
+인증키는 [opendart.fss.or.kr](https://opendart.fss.or.kr)에서 무료로 받습니다. 키는 저장소에 넣지 말고 이 PC에서만 씁니다: `set MINISTP_DART_KEY=발급받은키`로 그 창에서만 두거나, 비워 두면 명령이 물어봅니다(화면에 표시되지 않고 저장하지 않음). MCP 서버로 쓸 때는 Claude Desktop 설정의 `env`에 `"MINISTP_DART_KEY"`를 함께 넣습니다. `--days 30`(최대 90), `--symbol 005930`(보유하지 않은 종목도 됨), `--sample`(샘플 DB의 보유 종목).
 
 ## 보안
 
