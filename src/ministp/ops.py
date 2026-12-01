@@ -240,8 +240,8 @@ def order_capacity(books: Books, day: dt.date, symbol: str, ref_price: int,
 def place_order(books: Books, broker: BrokerGateway, day: dt.date, symbol: str, side: Side,
                 qty: int, limit_price: int | None = None, wait=None) -> tuple[TradingSession, str | None]:
     """Submit one order; if `wait` is given (callable returning False to stop), poll for fills."""
+    refuse_halted(books, symbol)          # before registering: a refused symbol leaves no row behind
     register_from_master(books, [symbol])
-    refuse_halted(books, symbol)
     session = session_for(books, broker, day)
     cid = session.submit(day, symbol, side, qty, limit_price)
     if cid is not None and wait is not None:
@@ -657,8 +657,8 @@ class IntradayRunner:
             if cmd in ("buy", "sell") and len(parts) in (3, 4):
                 symbol, qty = parts[1], int(parts[2])
                 limit = int(parts[3]) if len(parts) == 4 else None
-                register_from_master(self.books, [symbol])
                 refuse_halted(self.books, symbol)
+                register_from_master(self.books, [symbol])
                 cid = self.session.submit(self.day, symbol, Side(cmd.upper()), qty, limit)
                 if cid is None:
                     self.out(f"주문 실패: {failure_text(self.session.anomalies[-1].detail)}")
