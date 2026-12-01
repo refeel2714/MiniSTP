@@ -53,7 +53,7 @@ def test_dividend_entries_find_their_templates():
                       Dr(Account.DIVIDEND_INCOME, 90), Cr(Account.DIVIDEND_RECEIVABLE, 1000))
     cancel = entry(DAY, "DIVIDEND_CANCEL", "CA-2", Dr(Account.DIVIDEND_INCOME, 1000),
                    Cr(Account.DIVIDEND_RECEIVABLE, 1000))
-    assert [template_of(e).code for e in (accrual, paid_less, cancel)] == ["JT-14", "JT-15", "JT-16"]
+    assert [template_of(e).code for e in (accrual, paid_less, cancel)] == ["JT-16", "JT-17", "JT-18"]
 
 
 def test_adjustment_entries_find_the_template_of_their_reason():
@@ -65,4 +65,4 @@ def test_adjustment_entries_find_the_template_of_their_reason():
     fee = entry(DAY, "ADJUSTMENT", "ADJ-2", Dr(Account.COMMISSION, 30), Cr(Account.CASH, 30))
     assert template_of(interest).case == "사유 예탁금 이용료" and template_of(fee).case == "사유 수수료 차이"
     back = entry(DAY, "ADJUSTMENT_CANCEL", "ADJ-2", Dr(Account.CASH, 30), Cr(Account.COMMISSION, 30), reverses=fee)
-    assert template_of(back).code == "JT-26"
+    assert template_of(back).code == "JT-28"
