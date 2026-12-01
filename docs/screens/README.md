@@ -20,7 +20,7 @@
 |  | 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |
 |  | 33 시산표 | [STP-3300](STP-3300.md) 시산표 (딸린 화면 [STP-3301](STP-3301.md) 종목별 보조원장) |
 |  | 34 계좌 현황 | [STP-3400](STP-3400.md) 예수금·결제 현황 |
-| **4 기준정보**<br>위 세 단계가 함께 쓰는 종목, 거래 기준, 분개 모형, 계좌 등록 정보, 공통코드 (보유와 잔액은 1~3에 있어요) | 41 종목 | [STP-4100](STP-4100.md) 종목정보 (딸린 화면 [STP-4101](STP-4101.md) 마스터 적재 이력) |
+| **4 기준정보**<br>위 세 단계가 함께 쓰는 종목, 거래 기준, 분개 모형, 계좌 등록 정보, 공통코드 (보유와 잔액은 1~3에 있어요) | 41 종목 | [STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력) |
 |  | 43 거래 기준 | [STP-4300](STP-4300.md) 거래 기준 |
 |  | 44 계좌 관리 | [STP-4400](STP-4400.md) 계좌 관리 |
 |  | 45 회계 기준 | [STP-4500](STP-4500.md) 분개 모형 |
@@ -52,8 +52,8 @@
 | [STP-3300](STP-3300.md) | 시산표 | 1 | `STP3300R01` |
 | [STP-3301](STP-3301.md) | 종목별 보조원장 | 2 | `STP3301R01`, `STP3301R02` |
 | [STP-3400](STP-3400.md) | 예수금·결제 현황 | 3 | `STP3400R01`, `STP3400R02`, `STP3400R03` |
-| [STP-4100](STP-4100.md) | 종목정보 | 2 | `STP4100R01`, `STP4100R06` |
-| [STP-4101](STP-4101.md) | 마스터 적재 이력 | 2 | `STP4101R01`, `STP4101R02` |
+| [STP-7100](STP-7100.md) | 종목정보 | 2 | `STP7100R03`, `STP7100R06` |
+| [STP-7101](STP-7101.md) | 마스터 적재 이력 | 2 | `STP7101R01`, `STP7101R02` |
 | [STP-4300](STP-4300.md) | 거래 기준 | 6 | `STP4300R01`, `STP4300R06`, `STP4300R02`, `STP4300R03`, `STP4300R04`, `STP4300R05` |
 | [STP-4400](STP-4400.md) | 계좌 관리 | 2 | `STP4400R01`, `STP4400R02`, `STP4400U01`, `STP4400U02` |
 | [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
@@ -132,14 +132,14 @@
 | `guide_limits.limit_value` | 한도 | STP-5300 limits 버튼 set |
 | `guide_limits.reason` | 사유 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
 | `guide_limits.set_by` | 정한 사람 | STP-5300 limits, STP-5300 history |
-| `instrument_master.load_id` | 적재 번호 | STP-4100 attrs |
-| `instrument_master.market` | 시장 | STP-4100 instruments |
-| `instrument_master.name` | 종목명 | STP-4100 instruments, STP-4101 changes |
-| `instrument_master.sec_group` | 증권그룹 구분 | STP-4100 instruments, STP-4100 조회조건, STP-4101 changes |
-| `instrument_master.symbol` | 단축코드 | STP-4100 instruments, STP-4101 changes |
-| `instrument_master_match_v.status` | 대조 결과 | STP-4100 instruments |
+| `instrument_master.load_id` | 적재 번호 | STP-7100 attrs |
+| `instrument_master.market` | 시장 | STP-7100 instruments |
+| `instrument_master.name` | 종목명 | STP-7100 instruments, STP-7101 changes |
+| `instrument_master.sec_group` | 증권그룹 구분 | STP-7100 instruments, STP-7100 조회조건, STP-7101 changes |
+| `instrument_master.symbol` | 단축코드 | STP-7100 instruments, STP-7101 changes |
+| `instrument_master_match_v.status` | 대조 결과 | STP-7100 instruments |
 | `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-5100 requests, STP-5100 lines, STP-5101 lines |
-| `instruments.market` | 시장 | STP-4100 조회조건, STP-4300 fees |
+| `instruments.market` | 시장 | STP-7100 조회조건, STP-4300 fees |
 | `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-5100 requests, STP-5100 lines, STP-5101 lines |
 | `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements |
 | `investment_guides.created_at` | 등록 시각 | STP-5300 guides |
@@ -167,12 +167,12 @@
 | `limit_kinds.measure` | 계산 방식 | STP-5300 kinds, STP-5300 kinds 버튼 add |
 | `limit_kinds.name` | 한도 종류 이름 | STP-5300 limits, STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit, STP-5300 usage |
 | `limit_kinds.sort_order` | 순서 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
-| `master_loads.base_date` | 기준일 | STP-4101 loads |
-| `master_loads.load_id` | 적재 번호 | STP-4101 loads, STP-4101 조회조건 |
-| `master_loads.rows_changed` | 변경 | STP-4101 loads |
-| `master_loads.rows_delisted` | 빠짐 | STP-4101 loads |
-| `master_loads.rows_new` | 신규 | STP-4101 loads |
-| `master_loads.rows_total` | 종목 수 | STP-4101 loads |
+| `master_loads.base_date` | 기준일 | STP-7101 loads |
+| `master_loads.load_id` | 적재 번호 | STP-7101 loads, STP-7101 조회조건 |
+| `master_loads.rows_changed` | 변경 | STP-7101 loads |
+| `master_loads.rows_delisted` | 빠짐 | STP-7101 loads |
+| `master_loads.rows_new` | 신규 | STP-7101 loads |
+| `master_loads.rows_total` | 종목 수 | STP-7101 loads |
 | `oms_order_acks.detail` | 거부 사유 | STP-1200 order |
 | `oms_order_acks.order_no` | 증권사 주문번호 | STP-1200 order, STP-1200 lines, STP-5101 lines |
 | `oms_order_acks.outcome` | 결과 | STP-1200 order |
