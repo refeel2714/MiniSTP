@@ -201,7 +201,7 @@ def test_the_list_joins_the_instrument_by_its_code(conn):
         "BC", "상장", "KOSPI", "005930", 1)
     assert (rows[unlisted]["listing_state"], rows[unlisted]["market"]) == ("비상장", None)
     links = queries.institution_links(conn, a).records()
-    assert [(r["link"], r["target"], r["opens"]) for r in links] == [("종목 (거래코드)", "005930", "STP-4100")]
+    assert [(r["link"], r["target"], r["opens"]) for r in links] == [("종목 (거래코드)", "005930", "STP-7100")]
 
 
 # ---------- 업종 ----------

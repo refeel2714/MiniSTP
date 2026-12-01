@@ -1244,7 +1244,7 @@ def institution_history(conn: psycopg.Connection, inst_id: str) -> Dataset:
 def institution_links(conn: psycopg.Connection, inst_id: str) -> Dataset:
     """What points at one institution: instruments (발행사·운용사), companies of ours, accounts (증권사)."""
     return _q(conn, """
-        select x.*, case when x.link like '종목%%' then 'STP-4100' end as opens from (
+        select x.*, case when x.link like '종목%%' then 'STP-7100' end as opens from (
             select '종목' as link, ii.symbol as target, s.name as target_name, s.asset_type, ii.effective_from,
                    ii.reason
               from instrument_issuers ii join instruments s using (symbol)
