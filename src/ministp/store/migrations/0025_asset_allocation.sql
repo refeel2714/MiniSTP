@@ -148,5 +148,5 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('TARGET_OVER_BUY', 'NONE', '그대로', '검사하지 않음', 1),
     ('TARGET_OVER_BUY', 'WARN', '경고', '주문은 받고 묶음 검증에 경고', 2),
     ('TARGET_OVER_BUY', 'BLOCK', '막음', '주문 전 검증에서 막음', 3),
-    ('AUDIT_ACTION', 'ASSET_CLASS_SET', '종목 자산군 지정', '종목의 자산군·상세분류를 적용 시작일과 함께 정함', 61),
-    ('AUDIT_ACTION', 'TARGET_SET', '목표 자산배분 지정', '투자 지침의 자산군별 목표·하한·상한·대표 종목을 한 벌로 정함', 62);
+    ('AUDIT_ACTION', 'ASSET_CLASS_SET', '종목 자산군 지정', '종목의 자산군·상세분류를 적용 시작일과 함께 정함', 62),
+    ('AUDIT_ACTION', 'TARGET_SET', '목표 자산배분 지정', '투자 지침의 자산군별 목표·하한·상한·대표 종목을 한 벌로 정함', 63);
