@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import psycopg
 
 from ..accounting import Account
-from ..ledger import Ledger
+from ..ledger import ExecutionEvent, Ledger, Side
 from .postgres import cash_rows, from_payload, position_row
 
 # Tables no one may UPDATE, DELETE or TRUNCATE (R-04). Same list as the loop in schema.sql;
@@ -147,6 +147,70 @@ def check_cash(conn: psycopg.Connection, ledger: Ledger) -> Check:
     return Check("cash", "현금", True, f"현금 원장 {len(stored):,}행, 예수금 {balance:,}원 일치")
 
 
+# ---------- the books against themselves (rules, not storage) ----------
+#
+# The checks above ask "does the database hold what the events say?". These ask "do the events, once
+# booked, agree with each other?": a rule that moved a position without its journal line, or left a
+# payable behind after settlement, passes every check above and fails one of these. They are part of
+# the report (STP-2110, STP-2400 원장 내부 대사, `verify`) but not of `projection_checks`, so a finding
+# here is shown, not a reason for every command to refuse to start.
+
+def tie_rows(conn: psycopg.Connection, ledger: Ledger) -> list[tuple[str, int, int, str]]:
+    """(item, account balance, what it has to equal, where that comes from), stored rows where they exist."""
+    acct = {c: int(b) for c, b in conn.execute("select code, balance from account_balances_v")}
+    book = int(conn.execute("select coalesce(sum(book_cost), 0) from positions_v").fetchone()[0])
+    cash = int(conn.execute("select balance from cash_balance_v").fetchone()[0])
+    pending = ledger.pending_settlements()
+    buys = sum(s.net for s in pending if s.side is Side.BUY)
+    sells = sum(s.net for s in pending if s.side is Side.SELL)
+    last = conn.execute(
+        "select e.kind, coalesce(sum(l.debit - l.credit) filter (where l.account_code = %s), 0)"
+        " from journal_entries e join journal_lines l using (entry_id)"
+        " where e.kind in ('VALUATION', 'VALUATION_REVERSAL')"
+        " group by e.entry_id, e.kind order by e.entry_id desc limit 1", (Account.FVPL_VALUATION.code,)).fetchone()
+    valuation = int(last[1]) if last and last[0] == "VALUATION" else 0
+    a = Account
+    return [(f"{a.FVPL_STOCK.code} {a.FVPL_STOCK.value[1]}", acct.get(a.FVPL_STOCK.code, 0), book,
+             "보유 종목 장부금액 합계"),
+            (f"{a.CASH.code} {a.CASH.value[1]}", acct.get(a.CASH.code, 0), cash, "현금 원장 합계"),
+            (f"{a.BUY_PAYABLE.code} {a.BUY_PAYABLE.value[1]}", acct.get(a.BUY_PAYABLE.code, 0), buys,
+             f"결제 전 매수 {sum(s.side is Side.BUY for s in pending)}건의 정산금액 합계"),
+            (f"{a.SELL_RECEIVABLE.code} {a.SELL_RECEIVABLE.value[1]}", acct.get(a.SELL_RECEIVABLE.code, 0), sells,
+             f"결제 전 매도 {sum(s.side is Side.SELL for s in pending)}건의 정산금액 합계"),
+            (f"{a.FVPL_VALUATION.code} {a.FVPL_VALUATION.value[1]}", acct.get(a.FVPL_VALUATION.code, 0), valuation,
+             "마지막 평가 전표 금액 (앞 평가는 모두 되돌렸어야 함)")]
+
+
+def check_ties(conn: psycopg.Connection, ledger: Ledger) -> Check:
+    rows = tie_rows(conn, ledger)
+    diff = [f"{item} {bal:,} / {basis} {want:,}" for item, bal, want, basis in rows if bal != want]
+    if diff:
+        return Check("ties", "계정과 원장 맞물림", False, f"맞지 않는 계정: {_some(diff)}")
+    return Check("ties", "계정과 원장 맞물림", True,
+                 f"계정 {len(rows)}개가 보유·현금·미결제·평가 원장과 맞물려요")
+
+
+def check_cost_rule(ledger: Ledger) -> Check:
+    """R-32 v2: each held symbol's book cost is what the v2 sell-cost rule gives over its whole history.
+    A sell booked under v1 leaves up to 1원 a sell behind; `cost-fix` books the difference. Books that
+    end before the v2 rule took effect were right under the rule of their day, so there it is a note."""
+    gaps = ledger.cost_gaps()
+    if not gaps:
+        return Check("cost_rule", "매도원가 규칙(R-32 v2)", True,
+                     f"보유 {len(ledger.positions())}종목의 장부금액이 새 규칙 결과와 같아요")
+    said = _some(f"{s} {a:+,}원" for s, a in gaps.items())
+    dates = [ev.trade_date if isinstance(ev, ExecutionEvent) else ev.date for ev in ledger.events]
+    if max(dates) < ledger.sell_cost_v2_from:
+        return Check("cost_rule", "매도원가 규칙(R-32 v2)", True,
+                     f"{ledger.sell_cost_v2_from} 전 장부라 옛 규칙 그대로예요 (새 규칙으로는 {said})")
+    return Check("cost_rule", "매도원가 규칙(R-32 v2)", False,
+                 f"장부금액이 새 규칙 결과와 달라요: {said}. `python -m ministp cost-fix`로 확인 뒤 정정하세요")
+
+
+def rule_checks(conn: psycopg.Connection, ledger: Ledger) -> list[Check]:
+    return [check_ties(conn, ledger), check_cost_rule(ledger)]
+
+
 def projection_checks(conn: psycopg.Connection, ledger: Ledger) -> list[Check]:
     """Everything derived from events, against `ledger` (a replay of those events)."""
     return [check_journal(conn, ledger), check_accounts(conn, ledger),
@@ -169,4 +233,4 @@ def integrity_report(conn: psycopg.Connection, calendar, fees, instruments) -> l
             ledger = Ledger.replay(events, calendar, fees, instruments)
         except Exception as e:   # a stored event the rules reject is itself the finding
             return checks + [Check("replay", "이벤트 재생", False, f"{type(e).__name__}: {e}")]
-        return checks + projection_checks(conn, ledger)
+        return checks + projection_checks(conn, ledger) + rule_checks(conn, ledger)
