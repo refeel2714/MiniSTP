@@ -230,7 +230,7 @@ def test_approval_buttons_do_not_wait_for_the_writer_lock(sample, conn, ctx):
 def test_the_screens_sit_in_the_new_area_and_split_as_drawn():
     screens = load_screens()
     left, right, below = split_sides(screens["STP-1210"])
-    assert [g.id for g in left] == ["lines"] and [g.id for g in right] == ["set", "history"] and below == []
+    assert [g.id for g in left] == ["lines"] and [g.id for g in right] == ["books", "set", "history"] and below == []
     left, right, _ = split_sides(screens["STP-5100"])
     assert [g.id for g in left] == ["requests"] and [g.id for g in right] == ["set", "lines"]   # 결재·전송 이력은 STP-5101로
     assert screens["STP-1310"].grids[1].handoff["screen"] == "STP-1210"

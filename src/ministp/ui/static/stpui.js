@@ -84,16 +84,20 @@
     document.body.dataset.env = "live";
     document.title = "[실전] " + document.title;
   }
+  // 계좌는 하나뿐이어도 늘 보여요: 주문·잔고·원장 화면이 모두 이 계좌 것이라서 (12/1 사용자)
   function accountPicker() {
-    if (ACCOUNTS.length < 2) return null;   // one account: nothing to pick, the bar stays as it was
+    if (!ACCOUNTS.length) return null;
+    const label = a => `${a.account_id} ${a.alias}` + (a.company ? ` · ${a.company}` : "")
+      + (ACCOUNT_STATUS[a.status] ? ` · ${ACCOUNT_STATUS[a.status]}` : "");
+    const me = ACCOUNTS.find(a => a.account_id === ACCOUNT) || {};
+    const title = `법인 ${me.company_id || ""} ${me.company || ""} · 주문·잔고·원장 모든 화면이 이 계좌를 보여줘요`;
+    const cls = "acct" + (me.status && me.status !== "OPEN" ? " warn" : "");
+    if (ACCOUNTS.length < 2) return h("span", { class: cls, title }, h("span", { text: "계좌" }), h("b", { id: "acct", text: label(me) }));
     const el = h("select", { id: "acct", "aria-label": "조회할 계좌" }, ACCOUNTS.map(a => h("option", {
-      value: a.account_id, selected: a.account_id === ACCOUNT,
-      text: `${a.account_id} ${a.alias}` + (ACCOUNT_STATUS[a.status] ? ` · ${ACCOUNT_STATUS[a.status]}` : ""),
+      value: a.account_id, selected: a.account_id === ACCOUNT, text: label(a),
     })));
     el.addEventListener("change", () => { rememberAccount(el.value); location.reload(); });
-    const me = ACCOUNTS.find(a => a.account_id === ACCOUNT) || {};
-    return h("label", { class: "acct" + (me.status && me.status !== "OPEN" ? " warn" : ""), for: "acct",
-      title: `법인 ${me.company_id || ""} · 모든 화면이 이 계좌를 보여줘요` }, h("span", { text: "계좌" }), el);
+    return h("label", { class: cls, for: "acct", title }, h("span", { text: "계좌" }), el);
   }
 
   function h(tag, attrs, ...kids) {
@@ -297,20 +301,87 @@
   // ---------- 찾기 팝업 ----------
   // An input that takes a code gets a 찾기 button (F2): a list to pick from, narrowed as you type.
   // Typing the code directly still works; the list is help, not a gate.
-  function withLookup(input, lk, fixed) {
+  function withLookup(input, lk, fixed, form) {
     const name = h("span", { class: "lkname" });
-    const open = () => openLookup(lk, fixed || {}, input.value.trim(), row => {
-      input.value = row[lk.value] ?? "";
-      name.textContent = lk.shows ? (row[lk.shows] ?? "") : "";
+    const put = (value, shown) => {
+      input.value = value;
+      name.textContent = shown;
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.focus();
-    });
+    };
+    const open = () => lk.split
+      ? openSplit(lk, fixed || {}, form ? form() : {}, input.value.trim(), put)
+      : openLookup(lk, fixed || {}, input.value.trim(), row => put(row[lk.value] ?? "", lk.shows ? (row[lk.shows] ?? "") : ""));
     input.addEventListener("keydown", e => {
       if (e.key === "F2" || (e.altKey && e.key === "ArrowDown")) { e.preventDefault(); open(); }
     });
     input.addEventListener("input", e => { if (e.isTrusted) name.textContent = ""; });   // typed over: that name is gone
     return h("span", { class: "lk" }, input,
       h("button", { type: "button", class: "find", title: lk.title + " (F2)", onclick: open }, "찾기"), name);
+  }
+
+  // 나눠 담기 팝업 (장부 배분 R-120): 행을 체크하고 행마다 수량을 적어요. 입력 창의 lk.split 항목(수량)을 나눈 값이
+  // `ID=수량/ID=수량`으로 들어가요. 하나만 체크하면 수량을 비워도 전부, 아무것도 체크하지 않으면 비움(기본값).
+  function openSplit(lk, fixed, form, typed, onPut) {
+    const total = Number(form[lk.split] || 0);
+    const params = Object.assign({}, fixed);
+    Object.entries(lk.from_form || {}).forEach(([p, f]) => { if (form[f]) params[p] = form[f]; });
+    const had = Object.fromEntries(typed.split(/[\/,\s]+/).filter(Boolean).map(x => x.split("=")).map(([k, v]) => [k.toUpperCase(), Number(v)]));
+    let rows = [];
+    const checks = {}, qtys = {};
+    const sum = h("span", { class: "count" });
+    const err = h("div", { class: "ferr", role: "alert" });
+    const box = h("div", { class: "lkbody" }, h("div", { class: "empty", text: "불러오는 중이에요" }));
+    const ok = h("button", { type: "button", class: "primary", onclick: apply }, "적용");
+    const dlg = h("dialog", { class: "dlg lookup", "aria-label": lk.title },
+      h("div", { class: "dhead" }, h("h2", { text: lk.title + (total ? ` · ${nf.format(total)}주` : "") }), sum,
+        h("span", { class: "txid", title: "조회 트랜잭션", text: lk.tx })),
+      box, err,
+      h("div", { class: "dfoot" }, h("span", { class: "hint", text: "하나만 체크하면 수량 전부 · 둘 이상이면 수량을 적어요 · 아무것도 체크하지 않으면 비워 둠" }),
+        h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "닫기"), ok));
+    const picked = () => rows.filter(r => checks[r[lk.value]].checked);
+    function amounts() {
+      const on = picked();
+      if (on.length === 1 && !qtys[on[0][lk.value]].value.trim()) return [[on[0], total]];
+      return on.map(r => [r, Number(qtys[r[lk.value]].value || 0)]);
+    }
+    function recount() {
+      const got = amounts().reduce((a, [, q]) => a + q, 0);
+      const none = !picked().length;
+      sum.textContent = none ? "체크 없음 (비워 둠)" : `합계 ${nf.format(got)}주 / ${nf.format(total)}주`;
+      const good = none || (got === total && amounts().every(([, q]) => q > 0));
+      sum.className = "count " + (good ? "st-ok" : "st-bad");
+      ok.disabled = !good;
+    }
+    function apply() {
+      const on = amounts();
+      if (!on.length) { dlg.close(); return onPut("", ""); }
+      const text = on.map(([r, q]) => `${r[lk.value]}=${q}`).join("/");
+      dlg.close();
+      onPut(text, on.length === 1 ? (on[0][0][lk.shows] ?? "") : `장부 ${on.length}개`);
+    }
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    call(lk.tx, params).then(res => {
+      const ds = res.datasets.main;
+      rows = ds.rows.map(r => Object.fromEntries(ds.columns.map((c, i) => [c, r[i]])));
+      if (!rows.length) return box.replaceChildren(h("div", { class: "empty", text: "항목이 없어요" }));
+      box.replaceChildren(h("table", { class: "grid", "aria-label": lk.title },
+        h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "" }),
+          lk.columns.map(c => h("th", { scope: "col", class: c.align === "right" ? "r" : null, text: c.label })),
+          h("th", { scope: "col", class: "r", text: "넣을 수량" }))),
+        h("tbody", {}, rows.map(r => {
+          const id = r[lk.value];
+          checks[id] = h("input", { type: "checkbox", checked: id in had, "aria-label": id, onchange: recount });
+          qtys[id] = h("input", { type: "number", min: "1", class: "qty", value: id in had && Object.keys(had).length > 1 ? had[id] : "",
+            oninput: () => { if (qtys[id].value) checks[id].checked = true; recount(); } });
+          return h("tr", {}, h("td", {}, checks[id]),
+            lk.columns.map(c => h("td", { class: c.align === "right" ? "r" : null, text: codeName(c, r[c.name]) ?? fmt(r[c.name], c.format) })),
+            h("td", { class: "r" }, qtys[id]));
+        }))));
+      recount();
+    }).catch(e => box.replaceChildren(h("div", { class: "err", role: "alert", text: e.message })));
   }
 
   function openLookup(lk, fixed, typed, onPick) {
@@ -526,7 +597,7 @@
       const lk = f.lookup && !f.readonly ? def.lookups[f.lookup] : null;
       return h("div", { class: "frow" },
         h("label", { class: "fl", for: id }, f.label, f.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
-        lk ? withLookup(el, lk, f.lookup_params) : el);
+        lk ? withLookup(el, lk, f.lookup_params, () => values()) : el);
     });
     function values() {
       const out = {};
@@ -1033,7 +1104,9 @@
       if (!details.length || !row) return;
       const linked = g => Object.fromEntries(Object.entries(g.link).map(([p, col]) => [p, row[col]]));
       const said = col => codeName(master.columns.find(c => c.name === col), row[col]) ?? row[col];   // a code by its name
-      details.forEach(g => grids[g.id].about([...new Set(Object.values(g.link).map(said).filter(v => v != null && v !== ""))].join(" · ")));   // whose detail this is
+      const aboutCols = g => g.about && g.about.length ? g.about : Object.values(g.link);
+      details.forEach(g => grids[g.id].about([...new Set(aboutCols(g).map(said).filter(v => v != null && v !== ""))]
+        .map(v => typeof v === "number" ? nf.format(v) : v).join(" · ")));   // whose detail this is
       load(details, linked);
     }
 

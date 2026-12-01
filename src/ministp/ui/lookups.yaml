@@ -71,3 +71,17 @@ limit_kind:
     - {name: measure_name, label: 계산 방식}
     - {name: breach_text, label: 위반 기준}
     - {name: in_use, source: limit_kinds.in_use}
+book:
+  # 나눠 담기 팝업 (R-120): 장부를 체크하고 장부마다 수량을 적어요. 하나만 체크하면 주문 수량 전부.
+  title: 장부 고르기
+  tx: STP1210R05
+  value: book_id
+  shows: name
+  split: qty
+  from_form: {symbol: symbol}
+  columns:
+    - {name: book_id, source: ledger_books.book_id, format: code}
+    - {name: name, source: ledger_books.name}
+    - {name: purpose, source: ledger_books.purpose, format: code}
+    - {name: fund_source, source: ledger_books.fund_source, format: code}
+    - {name: held, label: 이 종목 보유, format: number}

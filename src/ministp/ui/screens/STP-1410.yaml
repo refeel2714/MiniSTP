@@ -5,7 +5,7 @@ summary: 계좌를 장부별로 나눈 보유·평가손익·처분손익과, �
 guide:
   - target: grid.books
     title: 장부
-    text: 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 처분손익이에요. 처분손익은 FVPL 장부면 당기손익(실현손익), FVOCI 장부면 당기손익을 거치지 않고 이익잉여금으로 가는 금액이에요. 기본 장부는 장부 배분 없이 낸 주문과 기초 보유를 받아요. 오른쪽 위 **장부 추가**로 장부를 만들어요.
+    text: 위쪽에서 고른 계좌의 장부예요. 표 머리와 앞 칸에 어느 법인·계좌의 장부인지 나와요. 다른 계좌의 장부는 위쪽 계좌 선택을 바꿔서 봐요. 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 처분손익이에요. 처분손익은 FVPL 장부면 당기손익(실현손익), FVOCI 장부면 당기손익을 거치지 않고 이익잉여금으로 가는 금액이에요. 기본 장부는 장부 배분 없이 낸 주문과 기초 보유를 받아요. 오른쪽 위 **장부 추가**로 장부를 만들어요.
     rule: R-120
   - target: grid.positions
     title: 장부의 보유
@@ -21,7 +21,12 @@ grids:
     load: open
     key: book_id
     totals: [cost, value, unrealized, realized]
+    meta: {company: 법인, account: 계좌}
     columns:
+      - {name: company_id, source: companies.company_id, format: code, hidden: true}
+      - {name: company_alias, source: companies.alias}
+      - {name: account_id, source: trading_accounts.account_id, format: code}
+      - {name: account_alias, source: trading_accounts.alias, hidden: true}
       - {name: book_id, source: ledger_books.book_id, format: code}
       - {name: name, source: ledger_books.name}
       - {name: purpose, source: ledger_books.purpose, format: code}

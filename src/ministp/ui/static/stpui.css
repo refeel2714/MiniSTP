@@ -87,6 +87,7 @@ body[data-nav="off"] .tree { display: none; }
 .acct select:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
 .acct select option { color: #111; background: #fff; }
 .acct.warn select { border-color: var(--warn); }
+.acct b { color: var(--top-ink); font-weight: 600; }   /* 계좌가 하나면 고르지 않고 이름만 */
 .env { color: var(--top-muted); font-size: 12px; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
 .env .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 
@@ -723,3 +724,4 @@ tfoot td.bad { color: var(--bad); }
 .nset summary { cursor: pointer; color: var(--accent); font-size: 12px; font-weight: 600; }
 .nkinds { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; font-size: 12px; }
 .nos { display: block; font-size: 12px; margin-bottom: 4px; }
+.dlg.lookup input.qty { width: 72px; text-align: right; padding: 3px 6px; border: 1px solid var(--line, #cfd5dd); border-radius: 4px; font: inherit; }   /* 나눠 담기 팝업의 수량 (R-120) */

@@ -37,7 +37,7 @@
 |---|---|---|---|
 | [STP-1100](STP-1100.md) | 실시간 잔고 | 3 | `STP1100R02`, `STP1100R01` |
 | [STP-1200](STP-1200.md) | 주문·체결 블로터 | 4 | `STP1200R01`, `STP1200R02` |
-| [STP-1210](STP-1210.md) | 주식 주문 | 3 | `STP1210R01`, `STP1210R02`, `STP1210R03`, `STP1210U01`, `STP1210U02` |
+| [STP-1210](STP-1210.md) | 주식 주문 | 4 | `STP1210R01`, `STP1210R04`, `STP1210R02`, `STP1210R03`, `STP1210U01`, `STP1210U02` |
 | [STP-1220](STP-1220.md) | 체결 배분 | 2 | `STP1220R01`, `STP1220R02` |
 | [STP-1300](STP-1300.md) | 주문가능 조회 | 2 | `STP1300R02`, `STP1300R01` |
 | [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02` |
@@ -115,8 +115,8 @@
 | `common_codes.group_id` | 코드 그룹 ID | STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename, STP-4600 codes 버튼 use |
 | `common_codes.in_use` | 사용 여부 | STP-4600 codes, STP-4600 codes 버튼 use |
 | `common_codes.name` | 코드명 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename |
-| `companies.alias` | 법인 별칭 | STP-1400 companies, STP-1400 companies 버튼 add, STP-4400 accounts |
-| `companies.company_id` | 법인 ID | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 profile, STP-1400 companies 버튼 erp_code, STP-1401 조회조건 |
+| `companies.alias` | 법인 별칭 | STP-1400 companies, STP-1400 companies 버튼 add, STP-1410 books, STP-4400 accounts |
+| `companies.company_id` | 법인 ID | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 profile, STP-1400 companies 버튼 erp_code, STP-1401 조회조건, STP-1410 books |
 | `company_accounts.code` | 법인 계정코드 | STP-3200 journal, STP-4500 lines |
 | `company_accounts.name` | 법인 계정명 | STP-3200 journal, STP-4500 lines |
 | `company_erp_codes.effective_from` | 적용 시작일 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
@@ -212,12 +212,12 @@
 | `journal_lines.account_code` | 계정코드 | STP-3200 journal |
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
-| `ledger_books.book_id` | 장부 ID | STP-1220 fills, STP-1220 progress, STP-1410 books, STP-3210 journal, STP-3210 조회조건 |
-| `ledger_books.fund_source` | 자금 출처·사업부 | STP-1220 fills, STP-1220 progress, STP-1410 books, STP-1410 books 버튼 add |
+| `ledger_books.book_id` | 장부 ID | STP-1210 books, STP-1220 fills, STP-1220 progress, STP-1410 books, STP-3210 journal, STP-3210 조회조건 |
+| `ledger_books.fund_source` | 자금 출처·사업부 | STP-1210 books, STP-1220 fills, STP-1220 progress, STP-1410 books, STP-1410 books 버튼 add |
 | `ledger_books.is_default` | 계좌 기본 장부 여부 | STP-1410 books |
-| `ledger_books.name` | 장부명 | STP-1220 fills, STP-1220 progress, STP-1410 books, STP-1410 books 버튼 add |
+| `ledger_books.name` | 장부명 | STP-1210 books, STP-1220 fills, STP-1220 progress, STP-1410 books, STP-1410 books 버튼 add |
 | `ledger_books.opened_on` | 개설일 | STP-1410 books |
-| `ledger_books.purpose` | 보유 목적 | STP-1220 fills, STP-1410 books, STP-1410 books 버튼 add |
+| `ledger_books.purpose` | 보유 목적 | STP-1210 books, STP-1220 fills, STP-1410 books, STP-1410 books 버튼 add |
 | `ledger_events.event_type` | 이벤트 유형 | STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 moves, STP-4500 templates |
 | `ledger_events.payload` | 이벤트 내용 | STP-3100 events |
 | `ledger_events.recorded_at` | 기록 시각 | STP-3100 events |
@@ -286,9 +286,9 @@
 | `recon_results.key` | 항목 키 | STP-2100 results |
 | `recon_results.note` | 판단 메모 | STP-2100 results 버튼 resolve |
 | `recon_results.status` | 상태 | STP-2100 results |
-| `trading_accounts.account_id` | 계좌 ID | STP-1400 accounts, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status |
+| `trading_accounts.account_id` | 계좌 ID | STP-1400 accounts, STP-1410 books, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status |
 | `trading_accounts.account_type` | 계좌 유형 | STP-4400 accounts |
-| `trading_accounts.alias` | 계좌 별칭 | STP-1400 accounts, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-5300 accounts, STP-5300 mapping |
+| `trading_accounts.alias` | 계좌 별칭 | STP-1400 accounts, STP-1410 books, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-5300 accounts, STP-5300 mapping |
 | `trading_accounts.broker` | 증권사 | STP-4400 accounts |
 | `trading_accounts.company_id` | 법인 ID | STP-4400 accounts 버튼 add, STP-5300 mapping |
 | `trading_accounts.credential_ref` | 인증정보 참조 | STP-4400 accounts 버튼 add |

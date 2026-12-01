@@ -828,13 +828,22 @@ def _line_status(r, ln) -> str:
 
 ORDER_LINE_COLUMNS = ("key", "pickable", "symbol", "instrument_name", "asset_type", "side", "kind", "qty",
                       "limit_price", "amount", "alone", "together", "status", "request_no", "order_type", "line_no",
-                      "request_key", "group", "alloc")
+                      "request_key", "group", "alloc", "alloc_spec")
 
 
 def _alloc_text(alloc, names: dict[str, str] | None = None) -> str | None:
-    """장부 배분을 장부 이름으로: `기본 장부 12 · 신사업부 투자예산 8` (모르는 장부는 ID)."""
-    names = names or {}
-    return " · ".join(f"{names.get(b, b)} {q:,}" for b, q in alloc.items()) if alloc else None
+    """주문 줄의 장부 칸: 장부 하나면 그 이름, 여럿이면 `장부 2개` (나눔은 오른쪽 장부 배분 표에서)."""
+    if not alloc:
+        return None
+    if len(alloc) == 1:
+        b = next(iter(alloc))
+        return (names or {}).get(b, b)
+    return f"장부 {len(alloc)}개"
+
+
+def _alloc_cells(alloc, names) -> tuple[str | None, str | None]:
+    """(장부 칸, 오른쪽 표가 받을 `B0001=12/B0003=8`)."""
+    return _alloc_text(alloc, names), "/".join(f"{b}={q}" for b, q in alloc.items()) if alloc else None
 
 
 def _order_lines(c: TxContext, p) -> TxResult:
@@ -852,7 +861,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
                      d.line.side.value, "지정가" if d.line.limit_price else "시장가", d.line.qty, d.line.limit_price,
                      a.item.amount if a.item.ref_price else None, check_short(a.alone),
                      check_short(t.together) if t else NOT_PICKED, DRAFT, None,
-                     "BASKET" if d.group else "SINGLE", None, None, d.group or None, _alloc_text(d.alloc, book_names)))
+                     "BASKET" if d.group else "SINGLE", None, None, d.group or None, *_alloc_cells(d.alloc, book_names)))
     from ..allocation import line_books
     for r in sorted(approval.requests(c.conn, account_id=c.account_id, from_date=c.today),
                     key=lambda r: r.key, reverse=True):
@@ -864,7 +873,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
                          inst.asset_type.value if inst else "", ln.side.value, "지정가" if ln.limit_price else "시장가",
                          ln.qty, ln.limit_price, ln.qty * price if price else None, "", "보낸 요청",
                          _line_status(r, ln), r.request_no, r.order_type, ln.line_no, str(r.key), None,
-                         _alloc_text(split.get(ln.line_no), book_names)))
+                         *_alloc_cells(split.get(ln.line_no), book_names)))
     user, rights = _who(c)
     lock = _write_lock(c, user, rights)
     if not lock and not chosen:
@@ -885,8 +894,11 @@ def _order_lines(c: TxContext, p) -> TxResult:
                     f"{approval.over_limit(right, chosen)[1]:,}원이 1건 승인 한도 {right.max_order_value:,}원을 넘어요. "
                     "결재 요청만 할 수 있어요")
     day = approval.order_day(c.calendar, dt.datetime.combine(c.today, dt.datetime.now().time()))
+    acct = c.conn.execute("select a.account_id || ' ' || a.alias || coalesce(' · ' || co.alias, '') from trading_accounts a"
+                          " left join companies co using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
     return TxResult({"main": Dataset(ORDER_LINE_COLUMNS, tuple(rows))},
-                    {"order_date": day.isoformat(), "user": user, "request_lock": lock, "send_lock": send})
+                    {"account": acct[0] if acct else c.account_id, "order_date": day.isoformat(), "user": user,
+                     "request_lock": lock, "send_lock": send})
 
 
 def _order_set(c: TxContext, p) -> TxResult:
@@ -1396,6 +1408,55 @@ def _inst(c: TxContext, sym: str) -> tuple[str, str]:
     return (inst.name, inst.asset_type.value) if inst else ("", "")
 
 
+LINE_BOOK_COLUMNS = ("book_id", "book_name", "purpose", "fund_source", "qty", "ratio", "note")
+
+
+def _line_books(c: TxContext, p) -> TxResult:
+    """STP-1210 장부 배분: 고른 주문 줄이 어느 장부에 몇 주씩 들어가는지. 비워 둔 줄은 매수면 기본 장부,
+    매도면 그 종목을 가진 장부(하나일 때)예요 (R-120)."""
+    from ..allocation import AllocationError, book_ledger, books as list_books, parse_allocation
+    qty = p.get("qty") or 0
+    bks = {b.book_id: b for b in list_books(c.conn, account_id=c.account_id)}
+    try:
+        alloc = parse_allocation(p.get("alloc") or "")
+    except AllocationError as e:
+        raise TxError(str(e)) from None
+    note = "장부 배분"
+    if not alloc:
+        if (p.get("side") or "").upper() == "SELL":
+            bl = book_ledger(c.conn, c.books.ledger, c.account_id)
+            holders = [b for b in bks if (x := bl.positions.get(b, {}).get(p.get("symbol"))) and x.qty > 0]
+            if len(holders) > 1:
+                return TxResult({"main": Dataset(LINE_BOOK_COLUMNS, tuple(
+                    (b, bks[b].name, bks[b].purpose, bks[b].fund_source, None, None, "어느 장부에서 팔지 골라야 해요")
+                    for b in holders))}, {"total": "장부를 고르세요"})
+            alloc, note = ({holders[0]: qty}, "가진 장부가 하나라 그 장부") if holders else ({}, "")
+        else:
+            d = next((b for b in bks.values() if b.is_default), None)
+            alloc, note = ({d.book_id: qty}, "비워 둠: 계좌 기본 장부") if d else ({}, "")
+    total = sum(alloc.values())
+    rows = tuple((b, bks[b].name if b in bks else "", bks[b].purpose if b in bks else None,
+                  bks[b].fund_source if b in bks else None, q, Decimal(q) * 100 / total if total else None,
+                  note if b in bks else "이 계좌의 장부가 아니에요") for b, q in alloc.items())
+    return TxResult({"main": Dataset(LINE_BOOK_COLUMNS, rows)},
+                    {"total": f"{total:,}주 / 주문 {qty:,}주" + ("" if total == qty else " (합계가 달라요)")})
+
+
+PICK_BOOK_COLUMNS = ("book_id", "name", "purpose", "fund_source", "held", "is_default")
+
+
+def _pick_books(c: TxContext, p) -> TxResult:
+    """장부 고르기 팝업: 이 계좌의 장부와 그 장부가 가진 이 종목 수량 (기본 장부 먼저)."""
+    from ..allocation import book_ledger, books as list_books
+    bl = book_ledger(c.conn, c.books.ledger, c.account_id)
+    sym = p.get("symbol")
+    rows = []
+    for b in sorted(list_books(c.conn, account_id=c.account_id), key=lambda b: (not b.is_default, b.book_id)):
+        x = bl.positions.get(b.book_id, {}).get(sym) if sym else None
+        rows.append((b.book_id, b.name, b.purpose, b.fund_source, x.qty if x else 0, b.is_default))
+    return TxResult({"main": Dataset(PICK_BOOK_COLUMNS, tuple(rows))})
+
+
 FILL_ALLOC_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument_name", "asset_type", "side", "book_id",
                       "book_name", "purpose", "fund_source", "qty", "price", "gross", "commission", "taxes", "cost_of_sale",
                       "realized", "request", "basis", "order_no")
@@ -1448,22 +1509,25 @@ def _line_progress(c: TxContext, p) -> TxResult:
     return TxResult({"main": Dataset(LINE_PROGRESS_COLUMNS, tuple(rows))})
 
 
-BOOK_COLUMNS = ("book_id", "name", "purpose", "fund_source", "is_default", "opened_on", "symbols", "cost", "value",
-                "unrealized", "realized")
+BOOK_COLUMNS = ("company_id", "company_alias", "account_id", "account_alias", "book_id", "name", "purpose", "fund_source",
+                "is_default", "opened_on", "symbols", "cost", "value", "unrealized", "realized")
 
 
 def _book_list(c: TxContext, p) -> TxResult:
     """STP-1410 장부: 계좌의 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 실현손익."""
     bl = _book_ledger(c)
+    who = c.conn.execute("select a.company_id, c.alias, a.account_id, a.alias from trading_accounts a"
+                         " join companies c using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
     rows = []
     for b in bl.books.values():
         held = bl.holdings(b.book_id)
         cost = sum(x.cost for x in held.values())
         priced = all(s in bl.closes for s in held)
         value = sum(x.qty * bl.closes[s] for s, x in held.items()) if priced else None
-        rows.append((b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on, len(held), cost, value,
-                     value - cost if value is not None else None, bl.realized.get(b.book_id, 0)))
-    return TxResult({"main": Dataset(BOOK_COLUMNS, tuple(rows))})
+        rows.append((*who, b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on, len(held), cost,
+                     value, value - cost if value is not None else None, bl.realized.get(b.book_id, 0)))
+    return TxResult({"main": Dataset(BOOK_COLUMNS, tuple(rows))},
+                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}"})
 
 
 BOOK_POSITION_COLUMNS = ("symbol", "instrument_name", "asset_type", "qty", "cost", "avg_price", "close", "value",
@@ -1641,6 +1705,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines),
     Tx("STP1210R02", "선택 묶음 검증", {"lines": "text", "picked": "text"}, _order_set),
     Tx("STP1210R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
+    Tx("STP1210R04", "고른 줄의 장부 배분", {"alloc": "text", "qty": "int", "symbol": "text", "side": "text"}, _line_books),
+    Tx("STP1210R05", "장부 고르기", {"symbol": "text"}, _pick_books),
     Tx("STP5100R01", "결재할 요청", {"status": "text", "trade_date": "date", "picked": "text"}, _approval_requests),
     Tx("STP5100R02", "선택 묶음 검증 (승인 기준)", {"status": "text", "trade_date": "date", "picked": "text"},
        _approval_set),

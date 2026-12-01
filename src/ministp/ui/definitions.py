@@ -145,6 +145,10 @@ class Lookup:
     value: str                  # the column that goes into the field
     columns: list[Column]
     shows: str | None = None    # the column shown next to the field once a row is picked (the code's name)
+    # 나눠 담기 팝업: 행 여러 개를 체크하고 행마다 수량을 적어 `ID=수량/ID=수량`을 넣어요. 값은 같은 입력 창의
+    # 이 항목(수량)을 나눈 것이고, 하나만 체크하면 그 수량 전부예요 (장부 배분 R-120).
+    split: str | None = None
+    from_form: dict[str, str] = field(default_factory=dict)   # tx param -> 같은 입력 창의 다른 항목 (예: 종목)
 
 
 @dataclass
@@ -158,6 +162,7 @@ class Grid:
                                 # · input: again on every condition change (주문가능 재계산)
     master: str | None = None
     link: dict[str, str] = field(default_factory=dict)   # tx param -> master column
+    about: list[str] = field(default_factory=list)       # 상세 제목 옆에 보일 마스터 열 (없으면 link 열)
     totals: list[str] = field(default_factory=list)
     view: str = "grid"          # VIEWS: grid | cards (one-row summaries) | calendar (a cell a day) | taccount
     calendar: dict | None = None  # view: calendar: {date: column, state: column}; the rest show on hover
@@ -685,7 +690,8 @@ def _lookup_use_problems(name: str | None, params: dict, where: str, lookups: di
     if lk is None:
         return [f"{where}: 없는 찾기 팝업 {name}"]
     tx = TRANSACTIONS.get(lk.tx)
-    return [f"{where}: 찾기 {name}의 {lk.tx}에 없는 조건 {p}" for p in params if tx and p not in tx.params]
+    return [f"{where}: 찾기 {name}의 {lk.tx}에 없는 조건 {p}" for p in list(params) + list(lk.from_form)
+            if tx and p not in tx.params]
 
 
 def _edit_problems(g: Grid, s: Screen, gw: str, lookups: dict[str, Lookup]) -> list[str]:
@@ -882,6 +888,10 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                 for param in g.link:
                     if param not in tx.params:
                         errs.append(f"{gw}: {g.tx}에 없는 조회조건 {param}")
+                master_cols = {c.name for x in s.grids if x.id == g.master for c in x.columns}
+                for col in list(g.link.values()) + g.about:
+                    if master_cols and col not in master_cols:
+                        errs.append(f"{gw}: 마스터 그리드 {g.master}에 없는 열 {col}")
             else:  # search and open grids both take the screen conditions
                 search_params |= set(tx.params)
             ids.add(g.id)
