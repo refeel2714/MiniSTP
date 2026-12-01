@@ -8,6 +8,7 @@ import datetime as dt
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
+from fractions import Fraction
 
 from .accounting import Account, Cr, Dr, JournalEntry, entry
 from .calendar import BusinessCalendar, SettlementCycle
@@ -16,6 +17,10 @@ from .instruments import Instrument
 from .money import round2, truncate_won
 
 INITIAL_NAV = Decimal("1000.00")
+# R-32 v2 (spec v1.63): sells from this trade date keep the average unit cost exact and truncate the
+# remaining book cost (증권사 잔고의 매입금액 = 매입평균가 × 잔고수량, 원 미만 절사). Sells before it keep
+# the v1 rule (매도원가 절사, 잔여가 끝전을 흡수) so the journals already stored replay unchanged.
+SELL_COST_V2_FROM = dt.date(2026, 12, 2)
 
 
 class Side(StrEnum):
@@ -125,6 +130,17 @@ class SettlementEvent:
 
 
 @dataclass(frozen=True)
+class CostCorrectionEvent:
+    """R-32 v2 정정: a held symbol's book cost restated to what the v2 rule gives over its whole history
+    (a sell booked under v1 left the remaining cost 1원 off the broker's). `amount` is signed: + raises
+    the book cost. The difference goes to realized P&L, since it is cost of sale booked wrong."""
+    date: dt.date
+    symbol: str
+    amount: int
+    note: str
+
+
+@dataclass(frozen=True)
 class RevaluationEvent:
     date: dt.date
     closes: tuple[tuple[str, int], ...]
@@ -187,7 +203,7 @@ class DividendCancelEvent:
     symbol: str
 
 
-Event = (DepositEvent | OpeningPositionEvent | ExecutionEvent | SettlementEvent | RevaluationEvent | NavEvent
+Event = (DepositEvent | OpeningPositionEvent | ExecutionEvent | SettlementEvent | CostCorrectionEvent | RevaluationEvent | NavEvent
          | LateExecutionEvent | DayClosedEvent | DividendAccrualEvent | DividendPaymentEvent | DividendCancelEvent
          | WithdrawalEvent | TransferOutEvent | TransferInEvent)
 
@@ -217,6 +233,11 @@ def book_date(ev) -> dt.date:
 class Position:
     qty: int = 0
     book_cost: int = 0
+    exact: Fraction | None = field(default=None, compare=False)   # 원 미만까지의 취득원가 (R-32 v2)
+
+    @property
+    def exact_cost(self) -> Fraction:
+        return Fraction(self.book_cost) if self.exact is None else self.exact
 
     @property
     def avg_price(self) -> Decimal | None:
@@ -325,9 +346,11 @@ class _State:
 
 class Ledger:
     def __init__(self, calendar: BusinessCalendar, fees: FeeSchedule, instruments: dict[str, Instrument],
-                 settlement_cycle: SettlementCycle = SettlementCycle.t_plus(2)):
+                 settlement_cycle: SettlementCycle = SettlementCycle.t_plus(2),
+                 sell_cost_v2_from: dt.date = SELL_COST_V2_FROM):
         self.calendar = calendar
         self.settlement_cycle = settlement_cycle
+        self.sell_cost_v2_from = sell_cost_v2_from
         self.fees = fees
         self.instruments = instruments
         self._events: list[Event] = []
@@ -415,6 +438,25 @@ class Ledger:
         for s in due:
             self._record(SettlementEvent(when, s.exec_id))
         return [s.exec_id for s in due]
+
+    def cost_gaps(self) -> dict[str, int]:
+        """R-32 v2 정정 대상: held symbols whose book cost differs from a replay that applies the v2 rule to
+        every sell (corrections left out, since they only exist to close this gap). + = book cost too low."""
+        v2 = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, dt.date.min)
+        for ev in self._events:
+            if not isinstance(ev, CostCorrectionEvent):
+                v2._apply(ev)
+        return {sym: v2.position(sym).book_cost - pos.book_cost for sym, pos in sorted(self.positions().items())
+                if v2.position(sym).book_cost != pos.book_cost}
+
+    def correct_costs(self, date: dt.date, note: str) -> dict[str, int]:
+        """Book one CostCorrectionEvent per symbol `cost_gaps` finds. Returns what it booked."""
+        if not note.strip():
+            raise ValueError("정정 사유(메모)를 적어 주세요")
+        gaps = self.cost_gaps()
+        for sym, amount in gaps.items():
+            self._record(CostCorrectionEvent(date, sym, amount, note.strip()))
+        return gaps
 
     def revalue(self, date: dt.date, closes: dict[str, int]) -> None:
         """R-55: reverse yesterday's valuation entry, book today's."""
@@ -603,7 +645,7 @@ class Ledger:
     def nav_steps(self) -> list[tuple[NavRow, tuple[JournalEntry, ...]]]:
         """Every recorded NAV with the journal entries booked after the NAV before it, in recording
         order: what the books say moved net assets from one NAV to the next (STP-2210)."""
-        led = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle)
+        led = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, self.sell_cost_v2_from)
         steps, since = [], 0
         for ev in self._events:
             led._record(ev)
@@ -619,7 +661,7 @@ class Ledger:
 
     def nav_history(self) -> list[NavRow]:
         """Every recorded NAV as it stood on its own day (replays the events in order)."""
-        led = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle)
+        led = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, self.sell_cost_v2_from)
         rows: dict[dt.date, NavRow] = {}
         for ev in self._events:
             led._record(ev)
@@ -629,8 +671,9 @@ class Ledger:
 
     @classmethod
     def replay(cls, events, calendar, fees, instruments,
-               settlement_cycle: SettlementCycle = SettlementCycle.t_plus(2)) -> "Ledger":
-        led = cls(calendar, fees, instruments, settlement_cycle)
+               settlement_cycle: SettlementCycle = SettlementCycle.t_plus(2),
+               sell_cost_v2_from: dt.date = SELL_COST_V2_FROM) -> "Ledger":
+        led = cls(calendar, fees, instruments, settlement_cycle, sell_cost_v2_from)
         for ev in events:
             led._record(ev)
         return led
@@ -673,6 +716,8 @@ class Ledger:
                 self._apply_execution(ev)
             case SettlementEvent():
                 self._apply_settlement(ev)
+            case CostCorrectionEvent():
+                self._apply_cost_correction(ev)
             case RevaluationEvent():
                 self._apply_revaluation(ev)
             case NavEvent():
@@ -762,18 +807,24 @@ class Ledger:
 
         if not is_sell:
             net = gross + c.commission  # R-14
-            self._s.positions[ev.symbol] = Position(pos.qty + ev.qty, pos.book_cost + gross)  # R-31
+            self._s.positions[ev.symbol] = Position(pos.qty + ev.qty, pos.book_cost + gross,
+                                                    pos.exact_cost + gross)  # R-31
             cost_of_sale = pnl = None
             lines = [Dr(Account.FVPL_STOCK, gross), Dr(Account.COMMISSION, c.commission),
                      Cr(Account.BUY_PAYABLE, net)]  # R-51
         else:
             net = gross - c.commission - c.taxes  # R-14
-            if ev.qty == pos.qty:
-                cost_of_sale = pos.book_cost  # R-33
+            left = pos.qty - ev.qty
+            if left == 0:
+                cost_of_sale, exact = pos.book_cost, Fraction(0)  # R-33
+            elif ev.trade_date >= self.sell_cost_v2_from:
+                exact = pos.exact_cost * left / pos.qty   # R-32 v2: 평균단가는 그대로, 잔여 매입금액 절사
+                cost_of_sale = pos.book_cost - int(exact)
             else:
-                cost_of_sale = truncate_won(Decimal(pos.book_cost) * ev.qty / pos.qty)  # R-32
+                cost_of_sale = truncate_won(Decimal(pos.book_cost) * ev.qty / pos.qty)  # R-32 v1
+                exact = Fraction(pos.book_cost - cost_of_sale)
             pnl = gross - cost_of_sale  # R-34
-            self._s.positions[ev.symbol] = Position(pos.qty - ev.qty, pos.book_cost - cost_of_sale)
+            self._s.positions[ev.symbol] = Position(left, pos.book_cost - cost_of_sale, exact)
             lines = [Dr(Account.SELL_RECEIVABLE, net), Dr(Account.COMMISSION, c.commission),
                      Dr(Account.TAXES, c.taxes), Cr(Account.FVPL_STOCK, cost_of_sale),
                      Cr(Account.TRADING_GAIN, max(pnl, 0)), Dr(Account.TRADING_LOSS, max(-pnl, 0))]  # R-53
@@ -794,6 +845,19 @@ class Ledger:
         else:
             lines = (Dr(Account.CASH, s.net), Cr(Account.SELL_RECEIVABLE, s.net))  # R-54
         self._s.journal.append(entry(ev.date, "SETTLEMENT", ev.exec_id, *lines))
+
+    def _apply_cost_correction(self, ev: CostCorrectionEvent) -> None:
+        pos = self.position(ev.symbol)
+        if not pos.qty:
+            raise ValueError(f"{ev.symbol}: 보유하지 않은 종목은 원가를 정정할 수 없어요")
+        if ev.amount == 0 or pos.book_cost + ev.amount <= 0:
+            raise ValueError(f"{ev.symbol}: 정정 금액이 맞지 않아요 ({ev.amount:+,})")
+        self._s.positions[ev.symbol] = Position(pos.qty, pos.book_cost + ev.amount)
+        if ev.amount > 0:   # 매도원가를 더 잡았던 만큼 장부금액을 올리고 그만큼 이익
+            lines = (Dr(Account.FVPL_STOCK, ev.amount), Cr(Account.TRADING_GAIN, ev.amount))
+        else:               # 매도원가를 덜 잡았던 만큼 장부금액을 내리고 그만큼 손실
+            lines = (Dr(Account.TRADING_LOSS, -ev.amount), Cr(Account.FVPL_STOCK, -ev.amount))
+        self._s.journal.append(entry(ev.date, "COST_CORRECTION", ev.symbol, *lines))
 
     def _apply_revaluation(self, ev: RevaluationEvent) -> None:
         closes = dict(ev.closes)

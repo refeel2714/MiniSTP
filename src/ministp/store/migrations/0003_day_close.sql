@@ -92,6 +92,6 @@ comment on column unclosed_events_v.recorded_at is '기록 시각';
 
 -- 5. 새 코드 (ministp.codes.SEED와 같다. tests/db/test_codes.py가 확인) -----------------------
 insert into common_codes (group_id, code, name, description, sort_order) values
-    ('EVENT_TYPE', 'LateExecutionEvent', '마감 후 체결', '마감한 날의 체결을 열린 날에 정정으로 기록', 7),
-    ('EVENT_TYPE', 'DayClosedEvent', '일 마감', '이 날짜까지 장부를 마감', 8),
-    ('JOURNAL_KIND', 'LATE_EXECUTION', '마감 후 체결', '마감한 날의 체결을 열린 날 전표로 인식 (정정)', 7);
+    ('EVENT_TYPE', 'LateExecutionEvent', '마감 후 체결', '마감한 날의 체결을 열린 날에 정정으로 기록', 8),
+    ('EVENT_TYPE', 'DayClosedEvent', '일 마감', '이 날짜까지 장부를 마감', 9),
+    ('JOURNAL_KIND', 'LATE_EXECUTION', '마감 후 체결', '마감한 날의 체결을 열린 날 전표로 인식 (정정)', 8);

@@ -47,6 +47,7 @@ KIND_NAMES = {
     "OPENING": "기초 잔고", "EXECUTION": "체결", "LATE_EXECUTION": "지연 체결", "SETTLEMENT": "결제",
     "VALUATION": "평가", "VALUATION_REVERSAL": "평가 역분개", "DIVIDEND_ACCRUAL": "배당 미수", "DIVIDEND": "배당 입금",
     "DIVIDEND_CANCEL": "배당 취소", "ADJUSTMENT": "수동 조정", "ADJUSTMENT_CANCEL": "조정 취소",
+    "COST_CORRECTION": "원가 정정",
 }
 SIDE_NAMES = {"D": "차변", "C": "대변"}
 
@@ -106,6 +107,14 @@ TEMPLATES: tuple[JournalTemplate, ...] = (
         D(A.VALUATION_LOSS, "Σ(장부금액 − 보유수량 × 종가)"),
         C(A.FVPL_VALUATION, "Σ(장부금액 − 보유수량 × 종가)")),
         "종목별이 아니라 계좌 합계로 한 전표"),
+    JournalTemplate("JT-11", "CostCorrectionEvent", "COST_CORRECTION", "장부금액을 올릴 때", (
+        D(A.FVPL_STOCK, "정정 금액", "R-32"),
+        C(A.TRADING_GAIN, "정정 금액", "R-32")),
+        "옛 규칙(v1)으로 잡은 매도원가가 새 규칙(v2)보다 컸던 만큼"),
+    JournalTemplate("JT-12", "CostCorrectionEvent", "COST_CORRECTION", "장부금액을 내릴 때", (
+        D(A.TRADING_LOSS, "정정 금액", "R-32"),
+        C(A.FVPL_STOCK, "정정 금액", "R-32")),
+        "옛 규칙(v1)으로 잡은 매도원가가 새 규칙(v2)보다 작았던 만큼 (예: 12/1 069500 1원)"),
 )
 
 
@@ -113,26 +122,26 @@ TEMPLATES: tuple[JournalTemplate, ...] = (
 TEMPLATES += tuple(
     JournalTemplate(code, "LateExecutionEvent", "LATE_EXECUTION", f"{t.case}, 마감한 날의 체결", t.lines,
                     f"줄은 {t.code}와 같고 회계일만 다음 영업일이에요 (R-78)")
-    for code, t in zip(("JT-11", "JT-12", "JT-13"), (t for t in TEMPLATES if t.kind == "EXECUTION")))
+    for code, t in zip(("JT-13", "JT-14", "JT-15"), (t for t in TEMPLATES if t.kind == "EXECUTION")))
 
 
 # 현금배당(R-57, R-23): 기준일에 미수배당금을 잡고, 들어온 날 지운다. 지급 전에 권리가 취소되면 되돌린다.
 TEMPLATES += (
-    JournalTemplate("JT-14", "DividendAccrualEvent", "DIVIDEND_ACCRUAL", "배당 기준일 (권리 확정)", (
+    JournalTemplate("JT-16", "DividendAccrualEvent", "DIVIDEND_ACCRUAL", "배당 기준일 (권리 확정)", (
         D(A.DIVIDEND_RECEIVABLE, "기준일까지 결제된 보유수량 × 주당 배당금", "R-57"),
         C(A.DIVIDEND_INCOME, "기준일까지 결제된 보유수량 × 주당 배당금", "R-57")),
         "돈이 들어오기 전에 수익으로 잡아요"),
-    JournalTemplate("JT-15", "DividendPaymentEvent", "DIVIDEND", "배당 입금", (
+    JournalTemplate("JT-17", "DividendPaymentEvent", "DIVIDEND", "배당 입금", (
         D(A.CASH, "세전 배당금 − 원천징수"),
         D(A.WITHHOLDING_TAX, "원천징수 세액", "R-23"),
         C(A.DIVIDEND_RECEIVABLE, "기준일에 잡은 미수배당금", "R-57"),
         C(A.DIVIDEND_INCOME, "더 받은 만큼 (세전 배당금 − 미수배당금)"),
         D(A.DIVIDEND_INCOME, "덜 받은 만큼 (미수배당금 − 세전 배당금)")),
         "기준일에 잡은 금액과 다르면 배당수익이 차이만큼 움직여요"),
-    JournalTemplate("JT-16", "DividendCancelEvent", "DIVIDEND_CANCEL", "지급 전 권리 취소", (
+    JournalTemplate("JT-18", "DividendCancelEvent", "DIVIDEND_CANCEL", "지급 전 권리 취소", (
         D(A.DIVIDEND_INCOME, "기준일에 잡은 미수배당금"),
         C(A.DIVIDEND_RECEIVABLE, "기준일에 잡은 미수배당금")),
-        "JT-14를 그대로 되돌려요"),
+        "JT-16을 그대로 되돌려요"),
 )
 
 

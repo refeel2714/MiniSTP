@@ -8,7 +8,8 @@ read is kept in that viewer's browser only.
 
 Kinds: 체결 (a fill), 결제 (settlements of one day), 마감 (the day's NAV, the last
 step of `daily`), 입출금 (a deposit; withdrawals come with #46), 주문 (an order the broker accepted or refused) and
-대사 (a reconciliation run). 장부 마감 (R-77, a DayClosedEvent) is a 마감 notice too, and a fill
+대사 (a reconciliation run) and 시세 (a price that moved past a new step from the previous close, R-121:
+`run` writes it as a PRICE_MOVE broker record). 장부 마감 (R-77, a DayClosedEvent) is a 마감 notice too, and a fill
 learned after its day closed (R-78) a 체결 notice that says so. Approvals join when their tables do.
 
 A notice is a dict: id (stable, so a browser can remember it read), kind, level
@@ -25,6 +26,7 @@ import datetime as dt
 SIDES = {"BUY": "매수", "SELL": "매도"}
 # A change worth a card. Intraday reconciliation runs all day: only a change of state is news.
 RECON_KINDS = ("DAILY_RECON", "INTRADAY_RECON")
+MOVE_KIND = "PRICE_MOVE"
 LEDGER_KINDS = ("ExecutionEvent", "LateExecutionEvent", "SettlementEvent", "NavEvent", "DayClosedEvent", "DepositEvent")
 
 
@@ -38,11 +40,12 @@ def _iso(v) -> str:
 
 def head_cursor(conn) -> dict:
     """Where the stream starts: now. A page that opens is not told about the past (the history list is)."""
-    seq, ack, recon = conn.execute(
+    seq, ack, recon, move = conn.execute(
         "select (select coalesce(max(seq), 0) from ledger_events),"
         "       (select max(created_at) from oms_order_acks),"
-        "       (select coalesce(max(run_id), 0) from recon_results)").fetchone()
-    return {"seq": seq, "ack": ack, "recon": recon}
+        "       (select coalesce(max(run_id), 0) from recon_results),"
+        "       (select coalesce(max(snapshot_id), 0) from broker_snapshots where kind = %s)", (MOVE_KIND,)).fetchone()
+    return {"seq": seq, "ack": ack, "recon": recon, "move": move}
 
 
 def since(conn, cursor: dict) -> tuple[list[dict], dict]:
@@ -57,7 +60,9 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
         " where %s::timestamptz is null or a.created_at > %s order by a.created_at, a.client_id",
         (cursor["ack"], cursor["ack"])).fetchall()
     runs = _runs(conn, "run_id > %s", (cursor["recon"],))
-    out = _from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
+    moves = _moves(conn, "snapshot_id > %s order by snapshot_id", (cursor.get("move", 0),))
+    out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
+           + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"])
     nxt = dict(cursor)
     if events:
@@ -67,6 +72,8 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
         nxt["ack"] = acks[-1][3]
     if runs:
         nxt["recon"] = max(r[0] for r in runs)
+    if moves:
+        nxt["move"] = moves[-1][0]
     return out, nxt
 
 
@@ -90,7 +97,9 @@ def recent(conn, limit: int = 60) -> list[dict]:
         " limit %s", (limit,)).fetchall()
     runs = _runs(conn, "run_id in (select run_id from recon_results group by run_id order by run_id desc limit %s)",
                  (limit,))
-    out = _from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
+    moves = _moves(conn, "true order by snapshot_id desc limit %s", (limit,))
+    out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
+           + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"], reverse=True)
     return out[:limit]
 
@@ -237,3 +246,22 @@ def _from_runs(conn, runs) -> list[dict]:
         out.append({"id": f"r{run_id}", "kind": "대사", "at": _iso(at), "screen": "STP-2100", "params": params,
                     "account": acct, **note})
     return out
+
+
+# ---------- 시세 (R-121) ----------
+
+def _moves(conn, where: str, args) -> list:
+    return conn.execute(f"select snapshot_id, payload from broker_snapshots where kind = %s and {where}",
+                        (MOVE_KIND, *args)).fetchall()
+
+
+def _from_move(conn, m) -> dict:
+    snap, p = m
+    sym, pct = p["symbol"], float(p["change_pct"])
+    name = _names(conn, [sym]).get(sym, sym)
+    up = pct > 0
+    return {"id": f"m{snap}", "kind": "시세", "level": "info" if up else "warn", "at": p["at"],
+            "title": f"{name} {'급등' if up else '급락'} {pct:+.2f}%",
+            "detail": f"현재가 {won(p['price'])} · {p['ref_source']} {won(p['ref'])} 대비 "
+                      f"(기준선 {float(p['threshold']):g}%마다 알림)",
+            "screen": "STP-1100", "params": {"row": sym}}
