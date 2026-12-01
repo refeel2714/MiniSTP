@@ -65,4 +65,4 @@ def test_adjustment_entries_find_the_template_of_their_reason():
     fee = entry(DAY, "ADJUSTMENT", "ADJ-2", Dr(Account.COMMISSION, 30), Cr(Account.CASH, 30))
     assert template_of(interest).case == "사유 예탁금 이용료" and template_of(fee).case == "사유 수수료 차이"
     back = entry(DAY, "ADJUSTMENT_CANCEL", "ADJ-2", Dr(Account.CASH, 30), Cr(Account.COMMISSION, 30), reverses=fee)
-    assert template_of(back).code == "JT-26"
+    assert template_of(back).code == "JT-28"

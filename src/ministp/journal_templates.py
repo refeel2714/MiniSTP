@@ -168,7 +168,7 @@ def _adjustment_templates() -> tuple[JournalTemplate, ...]:
                       C(income, "+ 조정 금액", "R-66")]
         if expense is not None:
             lines += [D(expense, "− 조정 금액", "R-66"), C(A.CASH, "− 조정 금액", "R-66")]
-        out.append(JournalTemplate(f"JT-{20 + n}", "AdjustmentEvent", "ADJUSTMENT",
+        out.append(JournalTemplate(f"JT-{22 + n}", "AdjustmentEvent", "ADJUSTMENT",
                                    f"사유 {ADJUSTMENT_REASON_NAMES.get(reason, reason)}", tuple(lines),
                                    "+는 예수금이 늘 때, −는 줄 때. 메모가 있어야 하고 대사 불일치를 가리킬 수 있어요"))
     return tuple(out)
@@ -176,7 +176,7 @@ def _adjustment_templates() -> tuple[JournalTemplate, ...]:
 
 TEMPLATES += _adjustment_templates()
 TEMPLATES += (
-    JournalTemplate("JT-26", "AdjustmentCancelEvent", "ADJUSTMENT_CANCEL", "조정 취소", (
+    JournalTemplate("JT-28", "AdjustmentCancelEvent", "ADJUSTMENT_CANCEL", "조정 취소", (
         D(None, "조정 전표의 대변 줄 그대로"),
         C(None, "조정 전표의 차변 줄 그대로")),
         "조정은 고치지 않고 반대 전표로 되돌려요 (R-04)"),
