@@ -224,6 +224,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp daily                         :: 영업일 15:40 이후
 .venv\Scripts\python -m ministp status
 .venv\Scripts\python -m ministp resolve 12 FEE_DIFF "메모"     :: 불일치 판단 기록
+.venv\Scripts\python -m ministp cost-fix                      :: 장부금액 정정 대상 보기 (R-32 v2), --apply --note "사유"로 기록
 .venv\Scripts\python -m ministp master fetch                  :: 시장 전체 종목정보 받기 (아침, 키 필요 없음)
 .venv\Scripts\python -m ministp master check                  :: 받은 종목정보 점검 (읽기만)
 .venv\Scripts\python -m ministp erp export --from 2026-11-18 :: 분개를 ERP 일반전표 업로드 CSV로 (읽기만)

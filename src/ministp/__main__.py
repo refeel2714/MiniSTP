@@ -7,6 +7,7 @@
     python -m ministp daily                       # 매 영업일 장 마감 후(15:40~): 결제, NAV, 대사
     python -m ministp status                      # 보유, 예수금, NAV, 무오류 연속일
     python -m ministp resolve 12 FEE_DIFF "메모"   # 불일치 판단 기록 (새 행으로 추가)
+    python -m ministp cost-fix                    # 장부금액 정정 대상 보기 (R-32 v2), --apply --note "메모"로 기록
     python -m ministp sample-db                   # 데모용 샘플 DB(ministp_sample) 만들기, 운영 DB와 별개
     python -m ministp master fetch                # 시장 전체 종목정보(KIS 마스터 파일) 받아 두기, 키 필요 없음
     python -m ministp master check                # 받은 종목정보 점검: 전일 대비, 등록 종목, 기준가 대조 (읽기 전용)
@@ -43,6 +44,30 @@ from .store import PostgresLedgerStore
 
 DB_NAME = "ministp"
 MARKET_OPEN, MARKET_CLOSE, DAILY_FROM = dt.time(9, 0), dt.time(15, 20), dt.time(15, 40)
+
+
+def _cost_fix(books, today: dt.date, args) -> int:
+    """R-32 v2: show (and with --apply, book) the book-cost corrections the new sell-cost rule gives."""
+    led = books.ledger
+    gaps = led.cost_gaps()
+    if not gaps:
+        print("정정할 장부금액이 없어요 (보유 종목 모두 새 규칙 R-32 v2 결과와 같아요).")
+        return 0
+    for sym, amount in gaps.items():
+        pos = led.position(sym)
+        print(f"  {sym}: 장부금액 {pos.book_cost:,} → {pos.book_cost + amount:,} ({amount:+,}원)")
+    if not args.apply:
+        print('기록하려면: python -m ministp cost-fix --apply --note "사유"')
+        return 0
+    if not args.note.strip():
+        print("--note로 정정 사유를 적어 주세요.")
+        return 2
+    led.correct_costs(today, args.note)
+    problems = books.store.verify(led)
+    if problems:
+        raise OpsError(f"DB 원장 검증 실패: {problems}")
+    print(f"정정 기록 완료: {len(gaps)}종목, 날짜 {today}.")
+    return 0
 
 
 def since_start(nav) -> float:
@@ -174,6 +199,9 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
     p = sub.add_parser("resolve")
     p.add_argument("result_id", type=int), p.add_argument("cause", choices=[c.value for c in Cause])
     p.add_argument("note")
+    p = sub.add_parser("cost-fix", help="장부금액 정정(R-32 v2): 옛 매도원가 규칙으로 남은 끝전 차이를 보기, --apply면 정정 전표로 기록")
+    p.add_argument("--apply", action="store_true", help="보기만 하지 않고 정정 이벤트를 원장에 추가")
+    p.add_argument("--note", default="", help="정정 사유 (--apply에 필수)")
     p = sub.add_parser("sample-db")
     p.add_argument("--days", type=int, default=40, help="시뮬레이션할 영업일 수")
     p = sub.add_parser("db-migrate", help="기존 DB를 다음 ERD 버전으로 (기본은 상태와 계획만 보여줘요)")
@@ -294,7 +322,7 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
             return _verify(target, connect, calendar, fees)
 
         with connect(url, autocommit=True) as conn:
-            if args.cmd in ("open", "order", "cancel", "daily", "run", "resolve"):
+            if args.cmd in ("open", "order", "cancel", "daily", "run", "resolve", "cost-fix"):
                 acquire_writer(conn)
 
             if args.cmd == "resolve":
@@ -316,6 +344,9 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
                 last = navs[-1].date if navs else today
                 print(gate_status(conn, calendar, led, last).line())
                 return 0
+
+            if args.cmd == "cost-fix":
+                return _cost_fix(books, today, args)
 
             broker = _broker(environ, client_factory)
 
