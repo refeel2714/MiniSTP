@@ -15,7 +15,8 @@ D = dt.date
     ("주식병합결정", "SPLIT"), ("회사분할결정", "MERGER"), ("회사합병결정", "MERGER"), ("감자결정", "REDUCTION"),
     ("무상증자결정", "CAPITAL"), ("주요사항보고서(자기주식취득결정)", "TREASURY"), ("주주총회소집결의", "MEETING"),
     ("분기보고서 (2026.09)", "PERIODIC"), ("상장폐지사유발생", "DELISTING"), ("매매거래정지및정지해제(중요내용공시)", "DELISTING"),
-    ("주식등의대량보유상황보고서(일반)", "OTHER"), ("임원ㆍ주요주주특정증권등소유상황보고서", "OTHER"), ("투자설명서", "OTHER"),
+    ("주식등의대량보유상황보고서(일반)", "OWNERSHIP"), ("임원ㆍ주요주주특정증권등소유상황보고서", "OWNERSHIP"),
+    ("임원·주요주주특정증권등소유상황보고서", "OWNERSHIP"), ("투자설명서", "OTHER"),
 ])
 def test_report_names_become_corporate_actions(name, code):
     assert dart.classify(name).code == code
@@ -31,9 +32,12 @@ def test_watch_sorts_by_priority_skips_etfs_and_unknown_codes(tmp_path):
             ("123456", "없는회사", "STOCK")]
     w = dart.watch(held, "KEY", tmp_path, D(2026, 10, 10), D(2026, 10, 26), D(2026, 10, 26), fake)
     rec = w.record()
-    assert [f["category"] for f in rec["filings"]] == ["SPLIT", "DIVIDEND", "PERIODIC", "OTHER"]
+    assert [f["category"] for f in rec["filings"]] == ["SPLIT", "DIVIDEND", "PERIODIC"]
+    assert rec["ownership_reports"] == 1 and rec["ownership_shown"] is False
     assert rec["filings"][0]["url"].endswith("20261021800004") and rec["filings"][2]["correction"] == "기재정정"
-    assert rec["by_priority"] == {"높음": 1, "보통": 1, "낮음": 2}
+    assert rec["by_priority"] == {"높음": 1, "보통": 1, "낮음": 1}
+    everything = w.record(include_ownership=True)
+    assert [f["category"] for f in everything["filings"]][-1] == "OWNERSHIP" and everything["by_priority"]["낮음"] == 2
     assert {s["symbol"]: s["reason"][:3] for s in rec["skipped"]} == {"069500": "ETF", "123456": "DAR"}
     assert (tmp_path / "2026-10-26" / "CORPCODE.xml").exists()
     json.dumps(rec, ensure_ascii=False)

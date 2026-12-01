@@ -80,6 +80,8 @@ CATEGORIES = (
              ("사업보고서", "반기보고서", "분기보고서")),
 )
 OTHER = Category("OTHER", "기타", "낮음", "참고용이에요.", ())
+OWNERSHIP = Category("OWNERSHIP", "남의 지분 보고", "낮음",
+                     "임원·주요주주·대량보유자가 낸 보고라 발행회사의 권리 사건이 아니에요. 기본으로 숨겨요.", ())
 PRIORITY_ORDER = {"높음": 0, "보통": 1, "낮음": 2}
 _TAG = re.compile(r"^\s*\[[^\]]*\]\s*")
 
@@ -87,7 +89,7 @@ _TAG = re.compile(r"^\s*\[[^\]]*\]\s*")
 def classify(report_nm: str) -> Category:
     name = _TAG.sub("", report_nm).replace(" ", "")
     if "대량보유" in name or "임원ㆍ주요주주" in name or "임원·주요주주" in name:
-        return OTHER       # 남의 지분 보고: 발행회사의 권리 사건이 아님
+        return OWNERSHIP   # 남의 지분 보고: 발행회사의 권리 사건이 아님 (큰 회사는 한 달에 수십 건)
     return next((c for c in CATEGORIES if any(w in name for w in c.words)), OTHER)
 
 
@@ -189,11 +191,15 @@ class Watch:
         return sorted(self.filings, key=lambda f: (PRIORITY_ORDER[f.category.priority], -f.rcept_dt.toordinal(),
                                                    f.symbol, f.rcept_no))
 
-    def record(self) -> dict:
+    def record(self, include_ownership: bool = False) -> dict:
+        """남의 지분 보고 is counted but left out unless asked for: it buries the filings that matter."""
+        shown = [f for f in self.sorted() if include_ownership or f.category is not OWNERSHIP]
         return {"date_from": self.date_from.isoformat(), "date_to": self.date_to.isoformat(),
                 "corp_codes_day": self.corp_codes_day.isoformat() if self.corp_codes_day else None,
-                "filings": [f.record() for f in self.sorted()],
-                "by_priority": {p: sum(f.category.priority == p for f in self.filings) for p in PRIORITY_ORDER},
+                "filings": [f.record() for f in shown],
+                "by_priority": {p: sum(f.category.priority == p for f in shown) for p in PRIORITY_ORDER},
+                "ownership_reports": sum(f.category is OWNERSHIP for f in self.filings),
+                "ownership_shown": include_ownership,
                 "skipped": [{"symbol": s, "name": n, "reason": r} for s, n, r in self.skipped]}
 
 
