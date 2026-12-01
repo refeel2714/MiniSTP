@@ -50,7 +50,8 @@ KIND_NAMES = {"DEPOSIT": "본사 자금 입금", "OPENING": "기초 보유", "EX
               "VALUATION": "공정가치 평가", "VALUATION_REVERSAL": "전일 평가 역분개",
               "LATE_EXECUTION": "마감 후 체결", "DIVIDEND_ACCRUAL": "배당 인식", "DIVIDEND": "배당 입금",
               "DIVIDEND_CANCEL": "배당 인식 취소", "WITHDRAWAL": "출금", "TRANSFER_OUT": "대체 출금",
-              "TRANSFER_IN": "대체 입금", "ADJUSTMENT": "수동 조정", "ADJUSTMENT_CANCEL": "수동 조정 취소"}
+              "TRANSFER_IN": "대체 입금", "ADJUSTMENT": "수동 조정", "ADJUSTMENT_CANCEL": "수동 조정 취소",
+              "COST_CORRECTION": "장부금액 정정"}
 # The 적요 of a reversal names the kind of the entry it is; the code table (JOURNAL_KIND) wins over these.
 SIDE_NAMES = {"BUY": "매수", "SELL": "매도"}
 MINISTP_NAMES = {a.code: a.value[1] for a in Account}
@@ -223,6 +224,8 @@ def _memos(conn: psycopg.Connection, seqs: set[int]) -> dict[int, str]:
             out[seq] = "본사 자금 입금"
         elif t == "OpeningPositionEvent":
             out[seq] = f"기초 보유 {stock(p['symbol'])} {p['qty']:,}주"
+        elif t == "CostCorrectionEvent":
+            out[seq] = f"매입원가 정정 {stock(p['symbol'])} {p['amount']:+,}원 ({p['note']})"
         elif t in ("NavEvent", "RevaluationEvent"):
             out[seq] = f"{p['date']} 종가 공정가치 평가"
         elif t == "WithdrawalEvent":

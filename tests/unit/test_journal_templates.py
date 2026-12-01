@@ -53,7 +53,7 @@ def test_dividend_entries_find_their_templates():
                       Dr(Account.DIVIDEND_INCOME, 90), Cr(Account.DIVIDEND_RECEIVABLE, 1000))
     cancel = entry(DAY, "DIVIDEND_CANCEL", "CA-2", Dr(Account.DIVIDEND_INCOME, 1000),
                    Cr(Account.DIVIDEND_RECEIVABLE, 1000))
-    assert [template_of(e).code for e in (accrual, paid_less, cancel)] == ["JT-14", "JT-15", "JT-16"]
+    assert [template_of(e).code for e in (accrual, paid_less, cancel)] == ["JT-16", "JT-17", "JT-18"]
 
 
 def test_adjustment_entries_find_the_template_of_their_reason():
@@ -65,16 +65,16 @@ def test_adjustment_entries_find_the_template_of_their_reason():
     fee = entry(DAY, "ADJUSTMENT", "ADJ-2", Dr(Account.COMMISSION, 30), Cr(Account.CASH, 30))
     assert template_of(interest).case == "사유 예탁금 이용료" and template_of(fee).case == "사유 수수료 차이"
     back = entry(DAY, "ADJUSTMENT_CANCEL", "ADJ-2", Dr(Account.CASH, 30), Cr(Account.COMMISSION, 30), reverses=fee)
-    assert template_of(back).code == "JT-26"
+    assert template_of(back).code == "JT-28"
 
 
 def test_a_line_is_found_by_its_template_side_and_account():
     # 법인 계정 매핑(R-109)의 키: 한 모형 안에서 (차대, MiniSTP 계정)이 같은 줄은 같은 줄로 봐요. 그런 모형은 원천징수 차이
-    # 조정(JT-24) 하나예요: 원천징수 줄과 조정 줄이 둘 다 차변 선납세금이라 전표에서도 한 줄로 모여요.
+    # 조정(JT-26) 하나예요: 원천징수 줄과 조정 줄이 둘 다 차변 선납세금이라 전표에서도 한 줄로 모여요.
     twice = [t.code for t in TEMPLATES if len([(ln.side, ln.account) for ln in t.lines if ln.account])
              != len(line_keys(t))]
-    assert twice == ["JT-24"]
-    assert REVERSALS == {"JT-08", "JT-26"}
+    assert twice == ["JT-26"]
+    assert REVERSALS == {"JT-08", "JT-28"}
 
 
 def test_a_sell_with_no_gain_fits_both_sell_templates_and_they_share_their_lines():
