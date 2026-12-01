@@ -387,7 +387,7 @@ def test_notices_after_a_cursor_are_only_what_was_recorded_since(sample, conn):
         assert again == []
         assert [n["title"] for n in back] == ["장중 대사 다시 일치"]
         # 시세 (R-121): `run`이 남긴 급등락 기록이 알림이 되고, 누르면 실시간 잔고의 그 종목 줄로 가요
-        conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'PRICE_MOVE', %s)",
+        conn.execute("insert into broker_snapshots (date, kind, payload, account_id) values (%s, 'PRICE_MOVE', %s, 'A0001')",
                      (far, psycopg.types.json.Jsonb({"at": f"{far}T10:05:00", "symbol": "069500", "price": 76_000,
                                                      "ref": 80_540, "ref_source": "전일 종가", "change_pct": -5.64,
                                                      "threshold": 5.0, "band": -1})))
