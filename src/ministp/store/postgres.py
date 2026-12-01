@@ -11,12 +11,12 @@ from importlib.resources import files
 import psycopg
 
 from ..accounting import Account
-from ..ledger import (DepositEvent, ExecutionEvent, Ledger, NavEvent, OpeningPositionEvent,
+from ..ledger import (CostCorrectionEvent, DepositEvent, ExecutionEvent, Ledger, NavEvent, OpeningPositionEvent,
                       RevaluationEvent, SettlementEvent, Side)
 
 EVENT_TYPES = {cls.__name__: cls for cls in
                (DepositEvent, OpeningPositionEvent, ExecutionEvent, SettlementEvent, RevaluationEvent,
-                NavEvent)}
+                NavEvent, CostCorrectionEvent)}
 DATE_FIELDS = {"date", "trade_date"}
 
 
@@ -56,6 +56,8 @@ def position_row(ledger: Ledger, ev) -> tuple | None:
     """What an event adds to position_ledger: (trade_date, symbol, exec_id, qty_delta, cost_delta, realized_pnl)."""
     if isinstance(ev, OpeningPositionEvent):
         return (ev.date, ev.symbol, f"OPEN-{ev.symbol}", ev.qty, ev.book_cost, None)
+    if isinstance(ev, CostCorrectionEvent):   # R-32 v2 정정: 수량은 그대로, 장부금액과 실현손익만
+        return (ev.date, ev.symbol, f"COSTFIX-{ev.date:%Y%m%d}-{ev.symbol}", 0, ev.amount, ev.amount)
     if isinstance(ev, ExecutionEvent):
         r = ledger.execution_result(ev.exec_id)
         buy = ev.side is Side.BUY

@@ -353,6 +353,7 @@ class GateStatus:
     since: dt.date | None        # first day of the streak (None when the streak is 0)
     sell_traded: str | None      # a sell executed on a streak day
     sell_settled: str | None     # a sell executed and settled on streak days
+    sell_uncounted: str | None = None   # a sell on `up_to` itself that the streak did not count (that day broke)
 
     @property
     def passed(self) -> bool:
@@ -367,8 +368,10 @@ class GateStatus:
         """The `daily`/`status` line, e.g. 무오류 연속 영업일 7 / 10 · 매도 체결 X · 매도 결제 X."""
         mark = lambda v: "O" if v else "X"
         tail = " · 게이트 통과" if self.passed else ""
+        why = (" (오늘 매도는 불일치가 남은 날이라 세지 않았어요. 불일치를 판단(resolve)하면 다시 세요)"
+               if self.sell_uncounted and not self.sell_traded else "")
         return (f"무오류 연속 영업일 {self.streak} / {GATE_DAYS} · 매도 체결 {mark(self.sell_traded)}"
-                f" · 매도 결제 {mark(self.sell_settled)}{tail}")
+                f" · 매도 결제 {mark(self.sell_settled)}{tail}{why}")
 
 
 def gate_status(conn: psycopg.Connection, calendar: BusinessCalendar, ledger: Ledger, up_to: dt.date) -> GateStatus:
@@ -376,7 +379,9 @@ def gate_status(conn: psycopg.Connection, calendar: BusinessCalendar, ledger: Le
     one sell executed and its settlement (T+2, T+1 after the cutover) booked."""
     streak = clean_streak(conn, calendar, up_to)
     if streak == 0:
-        return GateStatus(0, None, None, None)
+        todays = sorted(ev.exec_id for ev in ledger.events
+                        if isinstance(ev, ExecutionEvent) and ev.side is Side.SELL and ev.trade_date == up_to)
+        return GateStatus(0, None, None, None, todays[0] if todays else None)
     since = up_to
     for _ in range(streak - 1):
         since = _prev(calendar, since)
