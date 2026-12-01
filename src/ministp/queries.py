@@ -997,6 +997,20 @@ def ref_price(books, symbol: str, closes: dict[str, int], close_day: dt.date | N
     return None, None, None
 
 
+def listed_symbols(books) -> Dataset:
+    """종목 찾기 (시장 전체, R-115): 원장에 있는 종목과, 원장에 없지만 종목 마스터에 있는 주권·ETF.
+    주문가능 판단과 바스켓처럼 보유하지 않은 종목도 고를 수 있어야 하는 칸에서 써요."""
+    from .master import GROUP_ASSET
+    lst = books.listing
+    rows = [(s, i.name, i.market.value, i.asset_type.value, lst.base_price(s), "원장",
+             "거래정지" if lst.halted(s) else "") for s, i in books.instruments.items()]
+    rows += [(s, r.name, r.market.value, GROUP_ASSET[r.group].value, lst.base_price(s), f"종목 마스터 {lst.day}",
+              "거래정지" if r.halted else "")
+             for s, r in lst.rows.items() if s not in books.instruments and r.group in GROUP_ASSET]
+    return Dataset(("symbol", "instrument_name", "market", "asset_type", "base_price", "found_in", "note"),
+                   tuple(sorted(rows)))
+
+
 def capacity_by_symbol(books, day: dt.date) -> Dataset:
     """종목별 주문가능: 최근 종가(없으면 마스터 기준가, R-115) 기준 최대 매수수량과 매도가능수량 (R-37과 같은 계산)."""
     from .ops import order_capacity
