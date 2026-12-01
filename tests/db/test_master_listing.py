@@ -52,7 +52,7 @@ def test_a_symbol_the_master_cannot_give_is_refused_before_the_broker(opened, li
     for sym, why in (("123450", "거래정지"), ("580001", "ETN"), ("999999", "종목 마스터에 없는")):
         with pytest.raises(OpsError, match=why):
             place_order(with_master(conn, listing), broker, DAY, sym, Side.BUY, 1)
-    assert broker.calls == [] and "580001" not in registered(conn) and "999999" not in registered(conn)
+    assert broker.calls == [] and registered(conn).isdisjoint({"123450", "580001", "999999"})
 
 
 def test_the_console_buys_from_the_master_too(opened, listing):  # noqa: F811
