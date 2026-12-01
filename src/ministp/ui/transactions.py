@@ -831,14 +831,18 @@ ORDER_LINE_COLUMNS = ("key", "pickable", "symbol", "instrument_name", "asset_typ
                       "request_key", "group", "alloc")
 
 
-def _alloc_text(alloc) -> str | None:
-    return " ".join(f"{b}={q:,}" for b, q in alloc.items()) if alloc else None
+def _alloc_text(alloc, names: dict[str, str] | None = None) -> str | None:
+    """장부 배분을 장부 이름으로: `기본 장부 12 · 신사업부 투자예산 8` (모르는 장부는 ID)."""
+    names = names or {}
+    return " · ".join(f"{names.get(b, b)} {q:,}" for b, q in alloc.items()) if alloc else None
 
 
 def _order_lines(c: TxContext, p) -> TxResult:
     """STP-1210 주문 작성: 화면에서 쓴 줄(저장 전)과 이 계좌의 오늘 이후 요청의 줄. 체크한 줄의 묶음 결과도 함께."""
     from .. import approval
     state, drafts, chosen, alone, together, _ = _drafts_checked(c, p)
+    from ..allocation import books as list_books
+    book_names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
     by_key = {ln.item.key: ln for ln in together.lines}
     rows = []
     for d in drafts:
@@ -848,7 +852,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
                      d.line.side.value, "지정가" if d.line.limit_price else "시장가", d.line.qty, d.line.limit_price,
                      a.item.amount if a.item.ref_price else None, check_short(a.alone),
                      check_short(t.together) if t else NOT_PICKED, DRAFT, None,
-                     "BASKET" if d.group else "SINGLE", None, None, d.group or None, _alloc_text(d.alloc)))
+                     "BASKET" if d.group else "SINGLE", None, None, d.group or None, _alloc_text(d.alloc, book_names)))
     from ..allocation import line_books
     for r in sorted(approval.requests(c.conn, account_id=c.account_id, from_date=c.today),
                     key=lambda r: r.key, reverse=True):
@@ -860,7 +864,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
                          inst.asset_type.value if inst else "", ln.side.value, "지정가" if ln.limit_price else "시장가",
                          ln.qty, ln.limit_price, ln.qty * price if price else None, "", "보낸 요청",
                          _line_status(r, ln), r.request_no, r.order_type, ln.line_no, str(r.key), None,
-                         _alloc_text(split.get(ln.line_no))))
+                         _alloc_text(split.get(ln.line_no), book_names)))
     user, rights = _who(c)
     lock = _write_lock(c, user, rights)
     if not lock and not chosen:
@@ -1392,36 +1396,41 @@ def _inst(c: TxContext, sym: str) -> tuple[str, str]:
     return (inst.name, inst.asset_type.value) if inst else ("", "")
 
 
-FILL_ALLOC_COLUMNS = ("exec_id", "trade_date", "symbol", "instrument_name", "asset_type", "side", "book_id", "book_name",
-                      "purpose", "qty", "price", "gross", "commission", "taxes", "cost_of_sale", "realized", "request",
-                      "basis")
+FILL_ALLOC_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument_name", "asset_type", "side", "book_id",
+                      "book_name", "purpose", "fund_source", "qty", "price", "gross", "commission", "taxes", "cost_of_sale",
+                      "realized", "request", "basis", "order_no")
 
 
 def _fill_allocations(c: TxContext, p) -> TxResult:
     """STP-1220 체결 배분: 그날 체결마다 장부별 몫 (수량·체결가·수수료·세금, 매도면 장부 원가와 실현손익)."""
+    from ..numbering import exec_numbers, exec_parts, request_line_label
     bl = _book_ledger(c)
     day = p.get("date") or c.today
+    numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
     rows = []
     for f in bl.fills:
         if f.trade_date != day:
             continue
         b = bl.books[f.book_id]
-        rows.append((f.exec_id, f.trade_date, f.symbol, *_inst(c, f.symbol), f.side, f.book_id, b.name, b.purpose,
-                     f.qty, f.price, f.qty * f.price, f.commission, f.taxes, f.cost_of_sale, f.realized, f.request,
-                     "장부 배분" if f.specified else ("요청 없음" if not f.request else "기본 장부")))
+        rows.append((f.trade_date, numbers[f.exec_id], f.exec_id, f.symbol, *_inst(c, f.symbol), f.side, f.book_id,
+                     b.name, b.purpose, b.fund_source, f.qty, f.price, f.qty * f.price, f.commission, f.taxes,
+                     f.cost_of_sale, f.realized, request_line_label(f.request)[1],
+                     "장부 배분" if f.specified else ("요청 없음" if not f.request else "기본 장부"),
+                     exec_parts(f.exec_id)[0]))
     return TxResult({"main": Dataset(FILL_ALLOC_COLUMNS, tuple(rows))},
-                    {"fills": f"체결 {len({r[0] for r in rows})}건", "books": f"장부 몫 {len(rows)}줄"})
+                    {"fills": f"체결 {len({r[1] for r in rows})}건", "books": f"장부 몫 {len(rows)}줄"})
 
 
-LINE_PROGRESS_COLUMNS = ("request", "symbol", "instrument_name", "asset_type", "side", "book_id", "book_name", "spec_qty",
-                         "filled_qty", "progress", "basis")
+LINE_PROGRESS_COLUMNS = ("order_date", "request", "symbol", "instrument_name", "asset_type", "side", "book_id",
+                         "book_name", "fund_source", "spec_qty", "filled_qty", "progress", "basis")
 
 
 def _line_progress(c: TxContext, p) -> TxResult:
     """STP-1220 요청 줄의 배분 진행: 배분 수량 대비 지금까지 그 장부에 나뉜 체결 수량."""
     from ..allocation import books as list_books
     day = p.get("date") or c.today
-    names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
+    from ..numbering import request_number
+    names = {b.book_id: b for b in list_books(c.conn, account_id=c.account_id)}
     filled = {(td, rno, lno, b): int(q) for td, rno, lno, b, q in c.conn.execute(
         "select trade_date, request_no, line_no, book_id, sum(qty) from execution_allocations where account_id = %s"
         " and trade_date = %s group by 1, 2, 3, 4", (c.account_id, day))}
@@ -1432,7 +1441,9 @@ def _line_progress(c: TxContext, p) -> TxResult:
             " join order_requests q using (trade_date, request_no) where q.account_id = %s and v.trade_date = %s"
             " order by v.request_no, v.line_no, v.book_id", (c.account_id, day)):
         got = filled.get((td, rno, lno, book), 0)
-        rows.append((f"{td:%Y%m%d}-{rno}:{lno}", sym, *_inst(c, sym), side, book, names.get(book, ""), qty, got,
+        bk = names.get(book)
+        rows.append((td, request_number(rno, lno), sym, *_inst(c, sym), side, book, bk.name if bk else "",
+                     bk.fund_source if bk else None, qty, got,
                      Decimal(got) / qty if qty else None, "장부 배분" if spec else "기본 장부"))
     return TxResult({"main": Dataset(LINE_PROGRESS_COLUMNS, tuple(rows))})
 
@@ -1517,8 +1528,8 @@ def _book_recon(c: TxContext, p) -> TxResult:
                     {"verdict": "계좌 = 장부 합" if not bad else f"차이 {bad}종목"})
 
 
-BOOK_JOURNAL_COLUMNS = ("date", "book_id", "kind", "source_id", "symbol", "account_code", "account_name", "debit",
-                        "credit")
+BOOK_JOURNAL_COLUMNS = ("date", "book_id", "kind", "trade_date", "source_id", "symbol", "account_code", "account_name",
+                        "debit", "credit")
 
 
 def _book_journal(c: TxContext, p) -> TxResult:
@@ -1527,16 +1538,20 @@ def _book_journal(c: TxContext, p) -> TxResult:
     bl = _book_ledger(c)
     lo, hi = p.get("from") or dt.date(2000, 1, 1), p.get("to") or c.today
     want = p.get("book_id") or None
+    from ..numbering import exec_numbers
     kinds = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제"}
+    numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
+    traded = {f.exec_id: f.trade_date for f in bl.fills}
     rows = []
     for e in bl.entries:
         if not (lo <= e.date <= hi) or (want and e.book_id != want):
             continue
         for ln in e.lines:
-            rows.append((e.date, e.book_id, kinds.get(e.kind, e.kind), e.source_id, e.symbol or None, ln.code,
+            rows.append((e.date, e.book_id, kinds.get(e.kind, e.kind), traded.get(e.source_id),
+                         numbers.get(e.source_id, e.source_id), e.symbol or None, ln.code,
                          ACCOUNTS.get(ln.code, ln.code), ln.debit, ln.credit))
     return TxResult({"main": Dataset(BOOK_JOURNAL_COLUMNS, tuple(rows))},
-                    {"lines": f"{len(rows)}줄", "balanced": sum(r[7] for r in rows) == sum(r[8] for r in rows)})
+                    {"lines": f"{len(rows)}줄", "balanced": sum(r[-2] for r in rows) == sum(r[-1] for r in rows)})
 
 
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [

@@ -37,11 +37,11 @@ grids:
       - id: add
         label: 장부 추가
         tx: STP1410U01
-        note: 이 계좌(그 법인 명의)로 거래하는 장부를 만들어요. 보유 목적은 만든 뒤 바꾸지 못해요.
+        note: 이 계좌(그 법인 명의)로 거래하는 장부를 만들어요. 보유 목적은 만든 뒤 바꾸지 못해요. 자금 출처·사업부는 공통코드(FUND_SOURCE)에서 골라요. 새 사업부는 코드 관리(STP-4600)에서 먼저 더해요.
         fields:
           - {name: purpose, source: ledger_books.purpose, type: select, options: [FVPL, FVOCI]}
           - {name: name, source: ledger_books.name}
-          - {name: fund_source, source: ledger_books.fund_source}
+          - {name: fund_source, source: ledger_books.fund_source, lookup: code, lookup_params: {group_id: FUND_SOURCE}, default: GENERAL}
   - id: positions
     title: 장부의 보유
     tx: STP1410R02

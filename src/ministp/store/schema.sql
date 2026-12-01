@@ -2284,7 +2284,7 @@ comment on column ledger_books.book_id is '장부 ID (B와 숫자 4자리)';
 comment on column ledger_books.company_id is '법인 ID (계좌의 법인과 같아야 함)';
 comment on column ledger_books.account_id is '거래 계좌 ID';
 comment on column ledger_books.purpose is '보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함)';
-comment on column ledger_books.fund_source is '자금 출처·사업부 코드 (기본 GENERAL)';
+comment on column ledger_books.fund_source is '자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL)';
 comment on column ledger_books.name is '장부명';
 comment on column ledger_books.is_default is '계좌 기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)';
 comment on column ledger_books.opened_on is '개설일';

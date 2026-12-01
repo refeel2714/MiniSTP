@@ -200,6 +200,7 @@
   // ---------- formatting ----------
   function fmt(v, format) {
     if (v === null || v === undefined || v === "") return "";
+    if (typeof v === "boolean") return v ? "Y" : "N";   // 여부 칸은 Y/N (12/1 사용자 규칙)
     switch (format) {
       case "number": case "money": return nf.format(v);
       case "rate": return rf.format(v);

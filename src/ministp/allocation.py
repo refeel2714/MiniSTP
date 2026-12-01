@@ -94,6 +94,12 @@ def add_book(conn: psycopg.Connection, account_id: str, purpose: str, name: str,
     fund_source = fund_source.upper()
     if not SOURCE_RE.match(fund_source):
         raise AllocationError("자금 출처·사업부 코드는 영문 대문자로 시작하는 대문자·숫자·밑줄 20자 이내예요 (예: DIV_NEW).")
+    known = {code: in_use for code, _, _, in_use in conn.execute(
+        "select code, name, description, in_use from common_codes where group_id = 'FUND_SOURCE'").fetchall()}
+    if not known.get(fund_source):
+        why = "사용 안 함으로 꺼져 있어요" if fund_source in known else "공통코드에 없어요"
+        raise AllocationError(f"자금 출처·사업부 {fund_source}가 {why}. 코드 관리(STP-4600)의 FUND_SOURCE 그룹에서"
+                              f" 먼저 더하거나 켜 주세요 (명령: code add FUND_SOURCE {fund_source} 이름).")
     if book_id is not None and not BOOK_ID_RE.match(book_id):
         raise AllocationError(f"장부 ID는 B와 숫자 4자리예요 (예: B0002). 받은 값: {book_id}")
     acct = conn.execute("select company_id from trading_accounts where account_id = %s", (account_id,)).fetchone()

@@ -213,7 +213,7 @@
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
 | `ledger_books.book_id` | 장부 ID | STP-1220 fills, STP-1220 progress, STP-1410 books, STP-3210 journal, STP-3210 조회조건 |
-| `ledger_books.fund_source` | 자금 출처·사업부 코드 | STP-1410 books, STP-1410 books 버튼 add |
+| `ledger_books.fund_source` | 자금 출처·사업부 | STP-1220 fills, STP-1220 progress, STP-1410 books, STP-1410 books 버튼 add |
 | `ledger_books.is_default` | 계좌 기본 장부 여부 | STP-1410 books |
 | `ledger_books.name` | 장부명 | STP-1220 fills, STP-1220 progress, STP-1410 books, STP-1410 books 버튼 add |
 | `ledger_books.opened_on` | 개설일 | STP-1410 books |

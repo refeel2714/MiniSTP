@@ -146,7 +146,7 @@ comment on column ledger_books.book_id is '장부 ID (B와 숫자 4자리)';
 comment on column ledger_books.company_id is '법인 ID (계좌의 법인과 같아야 함)';
 comment on column ledger_books.account_id is '거래 계좌 ID';
 comment on column ledger_books.purpose is '보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함)';
-comment on column ledger_books.fund_source is '자금 출처·사업부 코드 (기본 GENERAL)';
+comment on column ledger_books.fund_source is '자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL)';
 comment on column ledger_books.name is '장부명';
 comment on column ledger_books.is_default is '계좌 기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)';
 comment on column ledger_books.opened_on is '개설일';
@@ -177,8 +177,10 @@ select 'B' || lpad((row_number() over (order by account_id))::text, 4, '0'), com
   from trading_accounts;
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
+    ('FUND_SOURCE', '자금 출처·사업부', '배분 장부의 자금 출처나 사업부 (R-120). 법인이 정하는 값이라 코드 관리(STP-4600)에서 더하고 이름을 바꿔요. 장부를 만들 때 이 코드 가운데 하나를 골라요.', 'ledger_books.fund_source', false),
     ('BOOK_PURPOSE', '장부 보유 목적', '배분 장부의 금융자산 분류 (R-120). 장부를 만들 때 정하고 바꾸지 않아요.', 'ledger_books.purpose', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
+    ('FUND_SOURCE', 'GENERAL', '일반 자금', '따로 정하지 않은 자금 (계좌 기본 장부)', 1),
     ('BOOK_PURPOSE', 'FVPL', '당기손익-공정가치', '평가손익과 처분손익을 당기손익으로 (기본 장부)', 1),
     ('BOOK_PURPOSE', 'FVOCI', '기타포괄손익-공정가치', '평가손익은 기타포괄손익, 처분 때 이익잉여금으로 옮김 (최초 지정, 취소 불가)', 2),
     ('AUDIT_ACTION', 'BOOK_ADD', '장부 등록', '계좌에 배분 장부(보유 목적·자금 출처)를 만듦', 57);

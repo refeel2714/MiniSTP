@@ -343,6 +343,10 @@ SEED: tuple[CodeGroup, ...] = (
               "institution_load_ends.outcome", (
         ("APPLIED", "적용", "차이를 DB에 넣음"),
         ("DISCARDED", "버림", "넣지 않고 끝냄"))),
+    CodeGroup("FUND_SOURCE", "자금 출처·사업부", "배분 장부의 자금 출처나 사업부 (R-120). 법인이 정하는 값이라 코드 관리"
+              "(STP-4600)에서 더하고 이름을 바꿔요. 장부를 만들 때 이 코드 가운데 하나를 골라요.",
+              "ledger_books.fund_source", (
+        ("GENERAL", "일반 자금", "따로 정하지 않은 자금 (계좌 기본 장부)"),), fixed=False),
     CodeGroup("BOOK_PURPOSE", "장부 보유 목적", "배분 장부의 금융자산 분류 (R-120). 장부를 만들 때 정하고 바꾸지 않아요.",
               "ledger_books.purpose", (
         ("FVPL", "당기손익-공정가치", "평가손익과 처분손익을 당기손익으로 (기본 장부)"),

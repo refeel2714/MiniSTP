@@ -3,7 +3,7 @@ import pytest
 
 from db.test_approval import DAY, NOW, as_, team  # noqa: F401
 from db.test_ops import URL, books, broker, conn  # noqa: F401
-from ministp import accounts, allocation, approval
+from ministp import accounts, allocation, approval, codes
 from ministp.allocation import AllocationError
 from ministp.approval import ApprovalError, Line
 from ministp.ledger import Side
@@ -24,6 +24,9 @@ def test_every_account_starts_with_one_default_book(conn):
 
 
 def test_a_book_belongs_to_the_company_of_its_account_and_keeps_its_purpose(conn):
+    with pytest.raises(AllocationError, match="STRATEGIC가 공통코드에 없어요"):   # 자금 출처·사업부는 공통코드
+        allocation.add_book(conn, "A0001", "FVOCI", "전략적 지분", opened_on=DAY, fund_source="STRATEGIC")
+    codes.add_code(conn, "FUND_SOURCE", "STRATEGIC", "전략 투자")
     b = allocation.add_book(conn, "A0001", "fvoci", "전략적 지분", opened_on=DAY, fund_source="strategic")
     assert (b.book_id, b.company_id, b.purpose, b.fund_source, b.is_default) == ("B0002", "C0001", "FVOCI", "STRATEGIC", False)
     with pytest.raises(AllocationError, match="보유 목적"):
@@ -41,6 +44,7 @@ def test_a_book_belongs_to_the_company_of_its_account_and_keeps_its_purpose(conn
 
 def test_a_request_carries_its_allocation_and_it_is_fixed_once_requested(team):
     b = books(team)
+    codes.add_code(team, "FUND_SOURCE", "DIV_NEW", "신사업부")
     allocation.add_book(team, "A0001", "FVPL", "신사업부", opened_on=DAY, fund_source="DIV_NEW")    # B0002
     with as_("lee"):
         with pytest.raises(AllocationError, match="배분 합계 2주가 주문 수량 3주와 달라요"):
@@ -86,6 +90,7 @@ def test_book_and_allocation_commands(conn, broker, capsys):
     me = getpass.getuser()
     broker.set_day(DAY)
     assert cli.run(["open"], now=at(8, 0), **kw) == 0
+    assert cli.run(["code", "add", "FUND_SOURCE", "STRATEGIC", "전략 투자"], now=at(8, 1), **kw) == 0
     assert cli.run(["book", "add", "FVOCI", "전략적 지분", "--source", "STRATEGIC"], now=at(8, 1), **kw) == 0
     assert "장부 등록: B0002 전략적 지분" in capsys.readouterr().out
     assert cli.run(["book", "list"], **kw) == 0
@@ -218,8 +223,12 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     ctx = TxContext(team, CAL, FEES, DAY)
     fills = run_tx("STP1220R01", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
     assert [(r["book_id"], r["qty"], r["basis"]) for r in fills] == [("B0001", 3, "장부 배분"), ("B0002", 2, "장부 배분")]
+    # 체결일은 따로, 체결번호 E + 그날 주문 순번 4자리 + 체결 순번 2자리, 요청 번호 R0001-01 (12/1 사용자 규칙)
+    assert {(r["trade_date"], r["exec_no"], r["request"], r["order_no"], r["fund_source"]) for r in fills} == {
+        (DAY, "E0001-01", "R0001-01", no, "GENERAL")}
     prog = run_tx("STP1220R02", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
     assert [(r["book_id"], r["spec_qty"], r["filled_qty"]) for r in prog] == [("B0001", 6, 3), ("B0002", 4, 2)]
+    assert {(r["order_date"], r["request"]) for r in prog} == {(DAY, "R0001-01")}
     bks = {r["book_id"]: r for r in run_tx("STP1410R01", ctx, {}).datasets["main"].records()}
     assert bks["B0002"]["purpose"] == "FVOCI" and bks["B0001"]["is_default"]
     pos = run_tx("STP1410R02", ctx, {"book_id": "B0002"}).datasets["main"].records()
@@ -229,5 +238,6 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     assert recon.datasets["main"].records()[0]["result"] == "일치 (FVOCI 수수료 원가 포함)"
     j = run_tx("STP3210R01", ctx, {"book_id": "B0002"})
     assert j.meta["balanced"] and {r["account_code"] for r in j.datasets["main"].records()} == {"1120", "2010"}
+    assert {(r["trade_date"], r["source_id"]) for r in j.datasets["main"].records()} == {(DAY, "E0001-01")}
     lines = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:4:80000:B0001=4"}).datasets["main"].records()
-    assert lines[0]["alloc"] == "B0001=4" and any(r["alloc"] == "B0001=6 B0002=4" for r in lines[1:])
+    assert lines[0]["alloc"] == "기본 장부 4" and any(r["alloc"] == "기본 장부 6 · 전략적 지분 4" for r in lines[1:])
