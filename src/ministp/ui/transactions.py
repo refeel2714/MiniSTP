@@ -1265,7 +1265,7 @@ def _limit_status(c: TxContext, p) -> TxResult:
     if acct and acct != c.account_id:
         if c.conn.execute("select 1 from trading_accounts where account_id = %s", (acct,)).fetchone() is None:
             return TxResult({"main": Dataset(USAGE_COLUMNS, ())}, {"account": acct, "guide": "등록되지 않은 계좌"})
-        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct)
+        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct, c.master_dir)
     state = approval.account_state(c.books, c.today)
     g = state.guide
     usage = _limit_usage(state)
