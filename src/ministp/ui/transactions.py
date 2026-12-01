@@ -2,6 +2,7 @@
 import datetime as dt
 from dataclasses import dataclass, field
 from functools import cached_property
+from pathlib import Path
 
 import psycopg
 
@@ -23,10 +24,16 @@ class TxContext:
     calendar: BusinessCalendar
     fees: FeeSchedule
     today: dt.date
+    master_dir: Path | None = None      # R-115: 종목 마스터 폴더 (샘플 DB는 없음)
 
     @cached_property
     def books(self) -> Books:
-        return load_books(self.conn, self.calendar, self.fees)
+        from ..master import Listing, MasterError, latest_listing
+        try:
+            listing = latest_listing(self.master_dir, self.today) if self.master_dir else Listing()
+        except (MasterError, OSError, ValueError):   # 화면은 계속 열리고, 원장에 없는 종목만 찾지 못해요
+            listing = Listing()
+        return load_books(self.conn, self.calendar, self.fees, listing=listing)
 
 
 @dataclass(frozen=True)
