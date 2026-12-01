@@ -562,8 +562,8 @@ create table if not exists order_sends (
     check (outcome <> 'FAILED' or coalesce(reason, '') <> '')
 );
 
--- 배분 장부 (ERD v2.24, R-118): 법인 × 보유 목적 × 자금 출처·사업부. 주문·체결·대사는 계좌, 보유·평단·전표는 장부 단위.
--- 장부는 한 법인 소속이고 그 법인 명의 계좌 하나로 거래한다. 계좌마다 기본 장부가 하나 있고, 배분명세가 없는 줄은 기본 장부 몫이다.
+-- 배분 장부 (ERD v2.24, R-120): 법인 × 보유 목적 × 자금 출처·사업부. 주문·체결·대사는 계좌, 보유·평단·전표는 장부 단위.
+-- 장부는 한 법인 소속이고 그 법인 명의 계좌 하나로 거래한다. 계좌마다 기본 장부가 하나 있고, 장부 배분이 없는 줄은 기본 장부 몫이다.
 create table if not exists ledger_books (
     book_id     text primary key check (book_id ~ '^B[0-9]{4}$'),
     company_id  text not null references companies (company_id),
@@ -580,7 +580,7 @@ create table if not exists ledger_books (
 create unique index if not exists ledger_books_default_key on ledger_books (account_id) where is_default;
 create index if not exists ledger_books_company_idx on ledger_books (company_id);
 
--- 사전 배분명세 (R-118): 요청 줄마다 장부별 수량. 결재 요청 뒤에는 더하지 못하고(줄과 같은 트리거), 요청할 때 합계가 줄 수량과 같아야 한다.
+-- 장부 배분 (R-120): 요청 줄마다 장부별 수량. 결재 요청 뒤에는 더하지 못하고(줄과 같은 트리거), 요청할 때 합계가 줄 수량과 같아야 한다.
 create table if not exists order_request_allocations (
     trade_date  date not null,
     request_no  integer not null,
@@ -591,6 +591,26 @@ create table if not exists order_request_allocations (
     foreign key (trade_date, request_no, line_no) references order_request_lines (trade_date, request_no, line_no)
 );
 
+
+-- 체결 배분 (R-120): 체결마다 장부별 수량과 수수료·세금. 원장이 체결을 기록하는 같은 트랜잭션에서 남긴다.
+-- 장부 배분이 있는 요청 줄의 체결은 누적 목표 방식(누적 체결 × 배분 비율, 끝수는 큰 몫부터)으로, 나머지는 기본 장부에 전부.
+create table if not exists execution_allocations (
+    event_seq   bigint not null references ledger_events (seq),
+    account_id  text not null references trading_accounts (account_id),
+    exec_id     text not null,
+    book_id     text not null references ledger_books (book_id),
+    qty         bigint not null check (qty > 0),
+    commission  bigint not null check (commission >= 0),
+    taxes       bigint not null check (taxes >= 0),
+    trade_date  date,
+    request_no  integer,
+    line_no     integer,
+    primary key (account_id, exec_id, book_id),
+    foreign key (event_seq, account_id) references ledger_events (seq, account_id),
+    foreign key (trade_date, request_no, line_no) references order_request_lines (trade_date, request_no, line_no),
+    check ((trade_date is null) = (request_no is null) and (request_no is null) = (line_no is null))
+);
+create index if not exists execution_allocations_line_idx on execution_allocations (trade_date, request_no, line_no);
 
 -- ERP 전송 이력 (ERD v2.11, R-104): 내보낸 파일마다 한 행, 그 파일의 전표마다 한 행, ERP가 받지 않은 파일의 무효.
 create table if not exists erp_exports (
@@ -849,7 +869,8 @@ begin
                              'institution_roles', 'institution_loads', 'institution_load_items',
                              'institution_load_ends', 'institution_ids', 'institution_listings', 'institution_industries',
                              'instrument_issuers',
-                             'company_institutions', 'ledger_books', 'order_request_allocations'] loop
+                             'company_institutions', 'ledger_books', 'order_request_allocations',
+                             'execution_allocations'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2196,7 +2217,7 @@ begin
     return new;
 end $$;
 
--- 배분명세의 장부는 요청 계좌의 장부여야 한다.
+-- 장부 배분의 장부는 요청 계좌의 장부여야 한다.
 create or replace function ministp_allocation_book() returns trigger language plpgsql as $$
 begin
     if not exists (select 1 from order_requests q join ledger_books b on b.account_id = q.account_id
@@ -2207,7 +2228,7 @@ begin
     return new;
 end $$;
 
--- 결재 요청 때 배분명세가 있는 줄은 장부별 수량 합계가 줄 수량과 같아야 한다.
+-- 결재 요청 때 장부 배분이 있는 줄은 장부별 수량 합계가 줄 수량과 같아야 한다.
 create or replace function ministp_allocation_complete() returns trigger language plpgsql as $$
 declare bad integer;
 begin
@@ -2246,7 +2267,7 @@ begin
     end if;
 end $$;
 
--- 줄마다 실제로 나눌 장부별 수량: 배분명세가 있으면 그대로, 없으면 계좌 기본 장부에 줄 수량 전부.
+-- 줄마다 실제로 나눌 장부별 수량: 장부 배분이 있으면 그대로, 없으면 계좌 기본 장부에 줄 수량 전부.
 create or replace view order_line_books_v as
 select a.trade_date, a.request_no, a.line_no, a.book_id, a.qty, true as specified
   from order_request_allocations a
@@ -2265,20 +2286,31 @@ comment on column ledger_books.account_id is '거래 계좌 ID';
 comment on column ledger_books.purpose is '보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함)';
 comment on column ledger_books.fund_source is '자금 출처·사업부 코드 (기본 GENERAL)';
 comment on column ledger_books.name is '장부명';
-comment on column ledger_books.is_default is '계좌 기본 장부 여부 (계좌마다 하나, 배분명세 없는 줄의 몫)';
+comment on column ledger_books.is_default is '계좌 기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)';
 comment on column ledger_books.opened_on is '개설일';
 comment on column ledger_books.created_by is '만든 사람';
 comment on column ledger_books.created_at is '기록 시각';
-comment on table order_request_allocations is '사전 배분명세 (요청 줄마다 장부별 수량, 결재 요청 뒤에는 더하지 못함, 수정·삭제 불가)';
+comment on table order_request_allocations is '장부 배분 (요청 줄마다 장부별 수량, 결재 요청 뒤에는 더하지 못함, 수정·삭제 불가)';
 comment on column order_request_allocations.trade_date is '주문일';
 comment on column order_request_allocations.request_no is '요청 번호';
 comment on column order_request_allocations.line_no is '줄 번호';
 comment on column order_request_allocations.book_id is '장부 ID';
 comment on column order_request_allocations.qty is '배분 수량';
-comment on view order_line_books_v is '요청 줄의 장부별 수량 (배분명세가 없으면 계좌 기본 장부에 전부)';
+comment on view order_line_books_v is '요청 줄의 장부별 수량 (장부 배분이 없으면 계좌 기본 장부에 전부)';
 comment on column order_line_books_v.trade_date is '주문일';
 comment on column order_line_books_v.request_no is '요청 번호';
 comment on column order_line_books_v.line_no is '줄 번호';
 comment on column order_line_books_v.book_id is '장부 ID';
 comment on column order_line_books_v.qty is '배분 수량';
-comment on column order_line_books_v.specified is '배분명세로 정함 여부 (거짓이면 기본 장부)';
+comment on column order_line_books_v.specified is '장부 배분으로 정함 여부 (거짓이면 기본 장부)';
+comment on table execution_allocations is '체결 배분 (체결마다 장부별 수량·수수료·세금, 원장이 체결을 기록할 때 함께, 수정·삭제 불가)';
+comment on column execution_allocations.event_seq is '원장 이벤트 순번';
+comment on column execution_allocations.account_id is '계좌 ID';
+comment on column execution_allocations.exec_id is '체결 ID';
+comment on column execution_allocations.book_id is '장부 ID';
+comment on column execution_allocations.qty is '배분 수량';
+comment on column execution_allocations.commission is '배분 수수료';
+comment on column execution_allocations.taxes is '배분 세금 (거래세·농특세)';
+comment on column execution_allocations.trade_date is '요청 주문일 (요청 없이 낸 주문은 비움)';
+comment on column execution_allocations.request_no is '요청 번호';
+comment on column execution_allocations.line_no is '줄 번호';

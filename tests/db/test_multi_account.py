@@ -203,7 +203,7 @@ def test_db_migrate_and_verify_commands_on_v1_1(old, capsys):
     assert "적용된 DB에서 원장 무결성 점검 16개 통과" in out and out.count("16개 통과") == 2   # rehearsed, then applied
     assert cli.run(["verify"], environ=env) == 0
     out = capsys.readouterr().out
-    assert "문제" not in out and "56개 테이블" in out and "[A0001]" not in out      # one account: no prefix
+    assert "문제" not in out and "57개 테이블" in out and "[A0001]" not in out      # one account: no prefix
 
 
 def test_apply_refuses_a_database_whose_ledger_would_not_verify_afterwards(old, capsys):

@@ -6,6 +6,10 @@ guide:
   - target: grid.lines
     title: 주문 줄 쓰기
     text: "**＋ 줄 추가**로 종목·매매구분·수량·지정가를 한 줄씩 써요. 원장에 없는 종목도 종목 마스터에서 찾아 쓸 수 있어요(R-115). 바스켓(STP-1310)에서 넘긴 줄은 BK 묶음으로 들어와요. 쓴 줄은 저장하지 않아요."
+  - target: grid.lines.col.alloc
+    title: 장부 배분
+    text: 줄마다 어느 장부(보유 목적·자금 출처)에 몇 주씩 넣을지 적어요. 합계가 수량과 같아야 결재를 올릴 수 있고, 요청한 뒤에는 바꾸지 못해요. 비우면 매수는 계좌 기본 장부, 매도는 그 종목을 가진 장부가 하나일 때 그 장부예요. 체결되면 이 비율대로 장부에 나뉘어요(STP-1220).
+    rule: R-120
   - target: grid.lines.col.together
     title: 단건과 묶음 결과
     text: 줄 하나만 보면 통과해도, 체크한 줄과 이미 잡힌 요청·미체결 주문을 함께 보면 예수금이나 비중이 모자랄 수 있어요. 그래서 두 결과를 나란히 보여 줘요.
@@ -41,6 +45,7 @@ grids:
         - {name: side, source: order_request_lines.side, type: select, options: [BUY, SELL]}
         - {name: qty, source: order_request_lines.qty, type: number}
         - {name: limit_price, label: 지정가 (비우면 시장가), type: number, optional: true}
+        - {name: alloc, label: "장부 배분 (예: B0001=6/B0002=4, 비우면 기본 장부)", optional: true}
     columns:
       - {name: key, label: 줄, format: code, hidden: true}
       - {name: pickable, label: 체크 가능, hidden: true}
@@ -60,6 +65,7 @@ grids:
       - {name: order_type, source: order_requests.order_type, format: code}
       - {name: request_key, label: 요청 키, format: code, hidden: true}
       - {name: group, label: 묶음, format: code, hidden: true}
+      - {name: alloc, label: 장부 배분, format: code}
     actions:
       - id: request
         label: 결재 요청

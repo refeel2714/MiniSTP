@@ -1012,7 +1012,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("load_id", type=int, metavar="적재번호")
     q = what.add_parser("discard", help="저장한 차이를 넣지 않고 끝내요")
     q.add_argument("load_id", type=int, metavar="적재번호"), q.add_argument("reason", metavar="사유")
-    p = sub.add_parser("book", help="배분 장부 목록·등록: 법인 × 보유 목적(FVPL·FVOCI) × 자금 출처 (R-118)")
+    p = sub.add_parser("book", help="배분 장부 목록·등록: 법인 × 보유 목적(FVPL·FVOCI) × 자금 출처 (R-120)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list")
     q.add_argument("--account", help="이 계좌의 장부만 (기본: 모든 계좌)")
@@ -1032,7 +1032,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                    help="여러 줄을 요청 한 건(바스켓)으로. 없으면 줄마다 단건 요청 한 건 (승인·반려·취소는 요청 단위)")
     q.add_argument("--approve", action="store_true", help="셀프 승인까지 (셀프 승인 허용 권한이 있을 때)")
     q.add_argument("--alloc", action="append", metavar="장부ID=수량,...",
-                   help="사전 배분명세 (R-118). --line마다 하나씩 같은 순서로, 예: B0001=60,B0003=40. "
+                   help="장부 배분 (R-120). --line마다 하나씩 같은 순서로, 예: B0001=60,B0003=40. "
                         "기본 장부로 둘 줄은 '-'. 없으면 모든 줄이 계좌 기본 장부 몫")
     q = what.add_parser("list", parents=[by_account])
     q.add_argument("--date", type=dt.date.fromisoformat, help="주문일 (기본: 오늘과 그 뒤)")
@@ -1577,7 +1577,7 @@ def _accounts(conn, args, today: dt.date) -> int:
 
 
 def _books(conn, args, today: dt.date) -> int:
-    """`book list | add` (R-118)."""
+    """`book list | add` (R-120)."""
     from . import allocation
     if args.what == "add":
         b = allocation.add_book(conn, args.account, args.purpose, args.name, opened_on=args.opened_on or today,

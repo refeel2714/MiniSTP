@@ -202,9 +202,10 @@ GROUPS = [
        "institution_industries", "instrument_issuers",
       "company_institutions", "institution_loads", "institution_load_items", "institution_load_ends"]),
     ("배분 장부", "법인 × 보유 목적(FVPL·FVOCI) × 자금 출처·사업부. 주문·체결·대사는 계좌 단위 그대로이고, 보유·평단·전표를 장부로 "
-     "나눠요. 장부는 그 법인 명의 계좌 하나로 거래하고 계좌마다 기본 장부가 하나 있어요. 결재 요청 줄마다 장부별 수량(사전 배분명세)을 "
-     "남기고, 합계는 줄 수량과 같아야 하며 요청 뒤에는 바꾸지 못해요. 명세가 없는 줄은 기본 장부 몫이에요.",
-     ["ledger_books", "order_request_allocations"]),
+     "나눠요. 장부는 그 법인 명의 계좌 하나로 거래하고 계좌마다 기본 장부가 하나 있어요. 결재 요청 줄마다 장부별 수량(장부 배분)을 "
+     "남기고, 합계는 줄 수량과 같아야 하며 요청 뒤에는 바꾸지 못해요. 장부 배분이 없는 줄은 기본 장부 몫이에요. "
+     "체결은 원장이 기록하는 순간 누적 목표 방식으로 장부에 나뉘어 체결 배분에 남아요.",
+     ["ledger_books", "order_request_allocations", "execution_allocations"]),
 ]
 
 
@@ -234,7 +235,7 @@ LAYOUT = [
              ["institution_profiles", "institution_roles", "institution_ids", "institution_listings",
               "institution_industries"],
              ["institution_loads", "institution_load_items", "institution_load_ends"]]),
-    ("배분 장부", [["trading_accounts"], ["ledger_books"], ["order_request_allocations"], ["order_request_lines"]]),
+    ("배분 장부", [["trading_accounts"], ["ledger_books"], ["order_request_allocations", "execution_allocations"], ["order_request_lines"]]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22

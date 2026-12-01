@@ -24,7 +24,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import audit
-from .allocation import check_allocations, insert_allocations
+from .allocation import check_allocations, insert_allocations, resolve_sells
 from .ledger import Side
 from .ops import Books, OpsError, refuse_halted, register_from_master
 from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
@@ -339,7 +339,7 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
            prices: dict[str, int] | None = None,
            allocations: list[dict[str, int] | None] | None = None) -> tuple[list[Key], SetCheck]:
     """결재 요청. 묶음 검증(R-98)을 통과해야 요청으로 남아요. `basket`이면 모든 줄이 요청 한 건(바스켓),
-    아니면 줄마다 단건 요청 한 건이에요. `allocations`는 줄마다 장부별 수량(사전 배분명세, R-118)이고
+    아니면 줄마다 단건 요청 한 건이에요. `allocations`는 줄마다 장부별 수량(장부 배분, R-120)이고
     None인 줄은 계좌 기본 장부 몫이에요. `self_approve`면 같은 자리에서 셀프 승인까지 해요(권한이 있을 때만)."""
     if not lines:
         raise ApprovalError("요청할 주문 줄이 없어요")
@@ -352,7 +352,7 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
             refuse_halted(books, ln.symbol)
         register_from_master(books, [ln.symbol for ln in lines])
         check_allocations(conn, books.account_id, lines, allocations)
-        allocs = list(allocations) if allocations is not None else [None] * len(lines)
+        allocs = resolve_sells(conn, books.ledger, books.account_id, lines, allocations)
         live = requests(conn, account_id=books.account_id, from_date=today, statuses=LIVE)
         state = account_state(books, today, now, prices)
         selected = [_proposed(state, ln.symbol, ln.side, ln.qty, ln.limit_price, f"#{i}", "new" if basket else "")

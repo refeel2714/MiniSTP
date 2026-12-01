@@ -92,6 +92,14 @@ def _company_add(c: ActionContext, p) -> str:
     return f"법인을 등록했어요: {p['company_id']} {p['alias']}{code}"
 
 
+def _book_add(c: ActionContext, p) -> str:
+    from .. import allocation
+    b = allocation.add_book(c.conn, c.account_id, p["purpose"], p["name"], opened_on=c.today,
+                            fund_source=p.get("fund_source") or allocation.DEFAULT_SOURCE)
+    return (f"장부를 만들었어요: {b.book_id} {b.name} ({b.purpose}, 자금 출처 {b.fund_source}). "
+            "보유 목적은 바꾸지 못해요. 주문 작성(STP-1210)의 장부 배분 칸에 이 장부 ID를 적어요.")
+
+
 def _company_erp_code(c: ActionContext, p) -> str:
     day = p.get("effective_from") or c.today
     accounts.set_erp_code(c.conn, p["company_id"], p["erp_code"], day, p["reason"])
@@ -264,7 +272,7 @@ def _picked_lines(p) -> tuple[list, bool]:
     groups = {d.group for d in chosen}
     if len(groups) > 1:
         raise ActionError("바스켓에서 온 줄(BK)은 바스켓 줄끼리 요청해요")
-    return [d.line for d in chosen], groups == {"BK"}
+    return [d.line for d in chosen], groups == {"BK"}, [d.alloc for d in chosen]
 
 
 def _numbers(keys) -> str:
@@ -274,10 +282,11 @@ def _numbers(keys) -> str:
 
 
 def _request(c: ActionContext, p, self_approve: bool) -> str:
-    lines, basket = _picked_lines(p)
+    lines, basket, allocs = _picked_lines(p)
     now = dt.datetime.combine(c.today, dt.datetime.now().time())
     day = approval.order_day(c.calendar, now)
-    keys, _ = approval.submit(_books(c), c.today, day, lines, basket=basket, self_approve=self_approve, now=now)
+    keys, _ = approval.submit(_books(c), c.today, day, lines, basket=basket, self_approve=self_approve, now=now,
+                              allocations=allocs if any(allocs) else None)
     if basket:
         head = f"바스켓 1건({len(lines)}종목)을 결재 요청했어요 ({day} 주문): 요청 {_numbers(keys)}"
     else:
@@ -351,6 +360,8 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP4400U02", "계좌 상태 변경", {"account_id": "text", "status": "text", "effective_from": "date",
                                        "reason": "text"}, _account_status, optional=("effective_from",),
            audit="ACCOUNT_STATUS", target=("account_id",), account="account_id"),
+    Action("STP1410U01", "장부 추가", {"purpose": "text", "name": "text", "fund_source": "text"}, _book_add,
+           optional=("fund_source",), audit="BOOK_ADD", target=("name",), writer=False),
     Action("STP1400U01", "법인 등록", {"company_id": "text", "alias": "text", "erp_code": "text"}, _company_add,
            optional=("erp_code",), audit="COMPANY_ADD", target=("company_id",)),
     Action("STP1400U02", "ERP 회사코드 지정", {"company_id": "text", "erp_code": "text", "effective_from": "date",

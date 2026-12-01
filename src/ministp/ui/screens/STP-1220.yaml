@@ -1,0 +1,62 @@
+id: STP-1220
+title: 체결 배분
+purpose: 체결이 장부(법인 × 보유 목적 × 자금 출처)에 어떻게 나뉘었는지 봐요(R-120). 결재 요청 때 적은 장부 배분대로, 체결이 들어올 때마다 누적 목표 방식(누적 체결 × 배분 비율, 끝수는 큰 몫부터)으로 나누고, 모든 장부가 같은 체결가를 받아요. 수수료·세금은 수량 비율로 나눠요. 배분은 원장이 체결을 기록하는 같은 순간에 남고 고치지 못해요. 위에는 그날 체결마다 장부별 몫이, 아래에는 요청 줄마다 배분 수량 대비 지금까지 나뉜 수량이 나와요. 장부 배분 없이 낸 주문은 기본 장부 몫이에요.
+summary: 체결을 장부 배분대로 장부에 나눈 결과와 요청 줄별 진행을 봐요.
+guide:
+  - target: conditions
+    title: 체결일
+    text: 고른 날의 체결과 그날 주문한 요청 줄이 나와요.
+  - target: grid.fills
+    title: 체결의 장부별 몫
+    text: 체결 하나가 장부 여러 줄로 나뉘어요. 가격은 같고, 수수료·세금은 수량 비율로 나눠요. 매도면 그 장부의 원가와 실현손익도 나와요.
+    rule: R-120
+  - target: grid.progress
+    title: 요청 줄의 배분 진행
+    text: 배분 수량 가운데 지금까지 체결돼 그 장부에 들어간 수량이에요. 부분 체결이어도 비율이 유지되고, 다 체결되면 배분 수량과 정확히 같아요.
+conditions:
+  - {name: date, type: date, label: 체결일, default: today}
+grids:
+  - id: fills
+    title: 체결의 장부별 몫
+    live: true
+    tx: STP1220R01
+    load: open
+    weight: 3
+    totals: [qty, gross, commission, taxes, realized]
+    meta: {fills: 체결, books: 장부 몫}
+    columns:
+      - {name: exec_id, source: execution_allocations.exec_id, format: code}
+      - {name: trade_date, label: 체결일, format: date, hidden: true}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: side, source: order_request_lines.side, format: code, color: side}
+      - {name: book_id, source: ledger_books.book_id, format: code}
+      - {name: book_name, source: ledger_books.name}
+      - {name: purpose, source: ledger_books.purpose, format: code}
+      - {name: qty, source: execution_allocations.qty, format: number}
+      - {name: price, label: 체결가, format: money}
+      - {name: gross, label: 체결금액, format: money}
+      - {name: commission, source: execution_allocations.commission, format: money}
+      - {name: taxes, source: execution_allocations.taxes, format: money}
+      - {name: cost_of_sale, label: 매도 원가, format: money}
+      - {name: realized, label: 실현손익, format: money}
+      - {name: request, label: 요청 줄, format: code}
+      - {name: basis, label: 배분 근거}
+  - id: progress
+    title: 요청 줄의 배분 진행
+    tx: STP1220R02
+    load: open
+    weight: 2
+    columns:
+      - {name: request, label: 요청 줄, format: code}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: side, source: order_request_lines.side, format: code, color: side}
+      - {name: book_id, source: ledger_books.book_id, format: code}
+      - {name: book_name, source: ledger_books.name}
+      - {name: spec_qty, source: order_request_allocations.qty, format: number}
+      - {name: filled_qty, label: 체결 배분 수량, format: number}
+      - {name: progress, label: 진행, format: rate, display: meter}
+      - {name: basis, label: 배분 근거}

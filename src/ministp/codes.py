@@ -343,7 +343,7 @@ SEED: tuple[CodeGroup, ...] = (
               "institution_load_ends.outcome", (
         ("APPLIED", "적용", "차이를 DB에 넣음"),
         ("DISCARDED", "버림", "넣지 않고 끝냄"))),
-    CodeGroup("BOOK_PURPOSE", "장부 보유 목적", "배분 장부의 금융자산 분류 (R-118). 장부를 만들 때 정하고 바꾸지 않아요.",
+    CodeGroup("BOOK_PURPOSE", "장부 보유 목적", "배분 장부의 금융자산 분류 (R-120). 장부를 만들 때 정하고 바꾸지 않아요.",
               "ledger_books.purpose", (
         ("FVPL", "당기손익-공정가치", "평가손익과 처분손익을 당기손익으로 (기본 장부)"),
         ("FVOCI", "기타포괄손익-공정가치", "평가손익은 기타포괄손익, 처분 때 이익잉여금으로 옮김 (최초 지정, 취소 불가)"))),

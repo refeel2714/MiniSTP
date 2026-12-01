@@ -318,8 +318,9 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | 뷰 | 주요 컬럼 | 비고 |
 |---|---|---|
 | institution_loads_v | load_id, source, as_of, status, new_count, change_count, unmatched_count, … | 상태는 끝 행이 없으면 PREVIEW |
-| ledger_books | book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by, created_at | R-118. 배분 장부(법인 × 보유 목적 FVPL·FVOCI × 자금 출처). 장부 법인 = 계좌 법인(트리거), 계좌마다 기본 장부 하나(FVPL). 수정·삭제 금지 |
-| order_request_allocations | trade_date, request_no, line_no, book_id, qty | R-118. 사전 배분명세(요청 줄마다 장부별 수량). 요청 계좌의 장부만, 결재 요청 때 합계 = 줄 수량, 요청 뒤에는 더하지 못함. 수정·삭제 금지. 뷰 `order_line_books_v`는 명세가 없으면 기본 장부에 전부 |
+| ledger_books | book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by, created_at | R-120. 배분 장부(법인 × 보유 목적 FVPL·FVOCI × 자금 출처). 장부 법인 = 계좌 법인(트리거), 계좌마다 기본 장부 하나(FVPL). 수정·삭제 금지 |
+| order_request_allocations | trade_date, request_no, line_no, book_id, qty | R-120. 장부 배분(요청 줄마다 장부별 수량). 요청 계좌의 장부만, 결재 요청 때 합계 = 줄 수량, 요청 뒤에는 더하지 못함. 수정·삭제 금지. 뷰 `order_line_books_v`는 장부 배분이 없으면 기본 장부에 전부 |
+| execution_allocations | event_seq, account_id, exec_id, book_id, qty, commission, taxes, trade_date, request_no, line_no | R-120. 체결 배분(체결 × 장부). 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로. 요청 없이 낸 주문은 요청 줄이 비고 기본 장부. 수정·삭제 금지 |
 
 ## 원장 무결성 점검 (v1.11)
 

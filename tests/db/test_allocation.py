@@ -1,4 +1,4 @@
-"""배분 장부와 사전 배분명세 (R-118, ERD v2.24): 장부는 계좌 법인 소속, 요청 줄마다 장부별 수량, 요청 뒤에는 고정."""
+"""배분 장부와 주문 줄 배분 (R-120, ERD v2.24): 장부는 계좌 법인 소속, 요청 줄마다 장부별 수량, 요청 뒤에는 고정."""
 import pytest
 
 from db.test_approval import DAY, NOW, as_, team  # noqa: F401
@@ -7,6 +7,7 @@ from ministp import accounts, allocation, approval
 from ministp.allocation import AllocationError
 from ministp.approval import ApprovalError, Line
 from ministp.ledger import Side
+SELL = Side.SELL
 
 psycopg = pytest.importorskip("psycopg")
 BUY = Side.BUY
@@ -51,7 +52,7 @@ def test_a_request_carries_its_allocation_and_it_is_fixed_once_requested(team):
                                    basket=True, now=NOW, allocations=[{"B0001": 2, "B0002": 1}, None])
     assert allocation.line_books(team, bk.trade_date, bk.request_no) == {1: {"B0001": 2, "B0002": 1}, 2: {"B0001": 1}}
     k = (bk.trade_date, bk.request_no)
-    with pytest.raises(psycopg.errors.CheckViolation, match="lines are fixed"):     # 사후 배분 금지
+    with pytest.raises(psycopg.errors.CheckViolation, match="lines are fixed"):     # 체결 뒤 몰아주기 금지
         team.execute("insert into order_request_allocations (trade_date, request_no, line_no, book_id, qty)"
                      " values (%s, %s, 2, 'B0002', 1)", k)
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -117,3 +118,116 @@ def test_an_order_without_allocation_stays_in_the_default_book(team):
     with pytest.raises(ApprovalError):          # 결재 흐름은 그대로
         with as_("lee"):
             approval.approve(books(team), DAY, [rid], now=NOW)
+
+
+def _partial(broker, order_no, filled, price):
+    from ministp.broker import BrokerOrder
+    o = broker.orders[broker.today][order_no]
+    broker.orders[broker.today][order_no] = BrokerOrder(o.order_no, o.symbol, o.side, o.qty, filled, filled * price, 0, 0)
+
+
+def test_fills_are_split_by_the_cumulative_target_and_each_book_keeps_its_own_cost(team, broker):
+    from ministp.ops import session_for
+    allocation.add_book(team, "A0001", "FVOCI", "전략적 지분", opened_on=DAY)            # B0002
+    with as_("kim"):
+        (k,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 10, 80_000)], self_approve=True,
+                                  now=NOW, allocations=[{"B0001": 6, "B0002": 4}])
+    session = session_for(books(team), broker, DAY)
+    (sent,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sent.client_id,)).fetchone()[0]
+    _partial(broker, no, 3, 80_000)
+    session.sync(DAY)
+    _partial(broker, no, 10, 80_000)
+    session.sync(DAY)
+    rows = team.execute("select exec_id, book_id, qty, commission, request_no, line_no from execution_allocations"
+                        " order by exec_id, book_id").fetchall()
+    first, second = sorted({r[0] for r in rows})
+    assert [(r[1], r[2]) for r in rows if r[0] == first] == [("B0001", 2), ("B0002", 1)]     # 3 x 60% = 1.8 → 2
+    assert [(r[1], r[2]) for r in rows if r[0] == second] == [("B0001", 4), ("B0002", 3)]    # 누적 10 → 6 : 4
+    assert {(r[4], r[5]) for r in rows} == {(k.request_no, 1)}
+    led = books(team).ledger
+    for exec_id in (first, second):        # 수수료는 장부 몫을 더하면 체결 수수료와 같아요
+        assert sum(r[3] for r in rows if r[0] == exec_id) == led.execution_result(exec_id).commission
+    bl = allocation.book_ledger(team, led, "A0001")
+    a, b = bl.positions["B0001"]["069500"], bl.positions["B0002"]["069500"]
+    assert (a.qty, a.cost) == (7, 80_540 + 480_000)               # 기초 1주 + 6주, FVPL: 수수료는 비용
+    fee_b = sum(r[3] for r in rows if r[1] == "B0002")
+    assert (b.qty, b.cost) == (4, 320_000 + fee_b)                # FVOCI: 수수료를 원가에
+    acct = led.position("069500")
+    assert acct.qty == a.qty + b.qty
+    fvoci = [e for e in bl.entries if e.book_id == "B0002" and e.kind == "EXECUTION"]
+    assert all(ln.code in ("1120", "2010") for e in fvoci for ln in e.lines)
+    for e in bl.entries:                                           # 장부 분개도 대차가 맞아요
+        assert sum(ln.debit for ln in e.lines) == sum(ln.credit for ln in e.lines)
+
+
+def test_a_sell_names_its_book_when_more_than_one_book_holds_the_symbol(team, broker):
+    from ministp.ops import session_for
+    allocation.add_book(team, "A0001", "FVPL", "신사업부", opened_on=DAY)                  # B0002
+    with as_("kim"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], self_approve=True, now=NOW,
+                        allocations=[{"B0002": 2}])
+    session = session_for(books(team), broker, DAY)
+    (sent,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sent.client_id,)).fetchone()[0]
+    broker.fill(no, 80_000)
+    session.sync(DAY)
+    with as_("kim"):
+        with pytest.raises(AllocationError, match="가진 장부가 2개"):      # 기초 보유(B0001)와 B0002가 둘 다 가짐
+            approval.submit(books(team), DAY, DAY, [Line("069500", SELL, 1, 80_000)], now=NOW)
+        with pytest.raises(AllocationError, match="장부 B0002에서 팔 수 있는 수량은 2주"):
+            approval.submit(books(team), DAY, DAY, [Line("069500", SELL, 3, 80_000)], now=NOW,
+                            allocations=[{"B0002": 3}])
+        (s,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", SELL, 1, 80_000)], now=NOW,
+                                  allocations=[{"B0002": 1}])
+    assert allocation.line_books(team, s.trade_date, s.request_no) == {1: {"B0002": 1}}
+
+
+def test_cumulative_split_never_overshoots_and_ends_on_the_spec():
+    import itertools
+    spec = {"B0001": 7, "B0002": 2, "B0003": 1}
+    for cut in itertools.combinations(range(1, 10), 3):
+        done, last = {}, 0
+        for c in (*cut, 10):
+            got = allocation.cumulative_split(spec, done, c - last)
+            assert sum(got.values()) == c - last
+            for b, q in got.items():
+                done[b] = done.get(b, 0) + q
+                assert done[b] <= spec[b]
+            last = c
+        assert done == spec
+
+
+def test_screens_show_the_split_the_books_and_their_journal(team, broker):
+    from ministp.ops import session_for
+    from ministp.ui.actions import ActionContext, run_action
+    from ministp.ui.transactions import TxContext, parse_lines, run_tx
+    from db.test_ops import CAL, FEES
+    with as_("kim"):
+        msg = run_action("STP1410U01", ActionContext(team, CAL, FEES, DAY), {"purpose": "FVOCI", "name": "전략적 지분"})
+    assert "B0002 전략적 지분" in msg
+    (d,) = parse_lines("N1:069500:BUY:10:80000:B0001=6/B0002=4")
+    assert d.alloc == {"B0001": 6, "B0002": 4} and parse_lines("N2:069500:BUY:1:80000::BK")[0].group == "BK"
+    with as_("kim"):
+        approval.submit(books(team), DAY, DAY, [d.line], self_approve=True, now=NOW, allocations=[d.alloc])
+    session = session_for(books(team), broker, DAY)
+    (sent,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sent.client_id,)).fetchone()[0]
+    _partial(broker, no, 5, 80_000)
+    session.sync(DAY)
+    ctx = TxContext(team, CAL, FEES, DAY)
+    fills = run_tx("STP1220R01", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
+    assert [(r["book_id"], r["qty"], r["basis"]) for r in fills] == [("B0001", 3, "장부 배분"), ("B0002", 2, "장부 배분")]
+    prog = run_tx("STP1220R02", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
+    assert [(r["book_id"], r["spec_qty"], r["filled_qty"]) for r in prog] == [("B0001", 6, 3), ("B0002", 4, 2)]
+    bks = {r["book_id"]: r for r in run_tx("STP1410R01", ctx, {}).datasets["main"].records()}
+    assert bks["B0002"]["purpose"] == "FVOCI" and bks["B0001"]["is_default"]
+    pos = run_tx("STP1410R02", ctx, {"book_id": "B0002"}).datasets["main"].records()
+    assert pos[0]["qty"] == 2 and pos[0]["where"] == "기타포괄손익"
+    recon = run_tx("STP1410R03", ctx, {})
+    assert recon.meta["verdict"] == "계좌 = 장부 합"
+    assert recon.datasets["main"].records()[0]["result"] == "일치 (FVOCI 수수료 원가 포함)"
+    j = run_tx("STP3210R01", ctx, {"book_id": "B0002"})
+    assert j.meta["balanced"] and {r["account_code"] for r in j.datasets["main"].records()} == {"1120", "2010"}
+    lines = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:4:80000:B0001=4"}).datasets["main"].records()
+    assert lines[0]["alloc"] == "B0001=4" and any(r["alloc"] == "B0001=6 B0002=4" for r in lines[1:])
