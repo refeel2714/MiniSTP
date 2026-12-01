@@ -77,3 +77,43 @@ def test_no_key_or_bad_period_is_refused_before_any_call(tmp_path):
     with pytest.raises(dart.DartError, match="90"):
         dart.watch([("005930", "", "STOCK")], "K", tmp_path, D(2026, 1, 1), D(2026, 10, 2), D(2026, 10, 2), fake)
     assert fake.calls == []
+
+
+# ---------- R-118 STP-7200 기업개황·재무 요약 ----------
+
+def test_company_profile_reads_the_fields_a_back_office_checks():
+    got = dart.company("00126380", "K", FakeDart())
+    assert (got["corp_name"], got["corp_cls"], got["acc_mt"], got["est_dt"]) == ("삼성전자(주)", "유가증권", "12", "1969-01-13")
+    assert got["hm_url"] == "https://www.samsung.com/sec"      # DART gives it without a scheme
+    assert dart.company("00000000", "K", FakeDart())["corp_name"] == ""    # 013: nothing, not an error
+
+
+def test_financials_take_the_latest_annual_report_consolidated_first():
+    fake = FakeDart()
+    got = dart.financials("00126380", "K", D(2027, 2, 1), fake)   # 2026 report not out yet: falls back to 2025
+    assert (got.year, got.fs_div, got.fs_name) == (2025, "CFS", "연결")
+    assert any("bsns_year=2026" in u for u in fake.calls) and any("bsns_year=2025" in u for u in fake.calls)
+    by = {r["item"]: r for r in got.rows}
+    assert list(by) == ["매출액", "영업이익", "당기순이익", "부채총계", "자본총계"]   # "당기순이익(손실)" is the same line
+    assert by["매출액"]["this"] == 300_000_000_000_000 and by["매출액"]["change_rate"] == pytest.approx(0.2)
+    assert by["영업이익"]["change_rate"] == pytest.approx(4.0)
+    assert got.debt_ratio == pytest.approx(0.25)
+    assert dart.financials("00126380", "K", D(2030, 1, 1), FakeDart()) is None    # no report in the last two years
+
+
+def test_corp_code_of_says_why_a_symbol_has_no_filings(tmp_path):
+    assert dart.corp_code_of("005930", "K", tmp_path, D(2026, 10, 26), FakeDart()) == ("00126380", "삼성전자")
+    with pytest.raises(dart.DartError, match="고유번호 목록에 없어요"):
+        dart.corp_code_of("069500", "K", tmp_path, D(2026, 10, 26), FakeDart())
+    with pytest.raises(dart.DartError, match="인증키가 없어요"):
+        dart.corp_code_of("005930", "", tmp_path, D(2026, 10, 26), FakeDart())
+
+
+def test_a_kept_corp_code_list_is_parsed_once(tmp_path):
+    fake = FakeDart()
+    dart.load_corp_codes(tmp_path, "K", D(2026, 10, 26), fake)
+    dart._parse_kept.cache_clear()
+    for _ in range(3):
+        codes, _ = dart.load_corp_codes(tmp_path, "K", D(2026, 10, 27), fake)
+        codes.pop("005930")                       # a caller changing its copy does not change the cache
+    assert dart._parse_kept.cache_info().hits == 2 and len(fake.calls) == 1

@@ -670,7 +670,8 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
         env = "sample" if sample else trading_env(environ)
         app = create_app(dsn, calendar=calendar, fees=fees, today=sample_today(dsn) if sample else None,
                          label="샘플" if sample else "", write_dsn=write_dsn, env=env,
-                         master_dir=None if sample else _master_dir(environ))
+                         master_dir=None if sample else _master_dir(environ),
+                         dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ))
     except KisError:
         print("오류: MINISTP_KIS_ENV는 paper(모의)나 live(실전)여야 해요.")
         return 1
@@ -687,6 +688,11 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
                                      timeout_graceful_shutdown=1)  # live screens keep a stream open
     serve(app)
     return 0
+
+
+def _dart_dir(environ):
+    from . import dart
+    return dart.default_dir(environ)
 
 
 def _dart(url: str, environ, connect, calendar, fees, args, today: dt.date, download=None) -> int:

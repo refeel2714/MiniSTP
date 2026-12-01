@@ -1,4 +1,5 @@
-"""A stand-in for DART OpenAPI (corpCode.xml, list.json) used by the R-117 tests: no network, no key."""
+"""A stand-in for DART OpenAPI (corpCode.xml, list.json, company.json, fnlttSinglAcnt.json) used by the R-117·R-118
+tests: no network, no key."""
 import io
 import json
 import urllib.parse
@@ -20,6 +21,31 @@ FILINGS = {
 }
 
 
+COMPANIES = {
+    "00126380": {"status": "000", "message": "정상", "corp_code": "00126380", "corp_name": "삼성전자(주)",
+                 "corp_name_eng": "SAMSUNG ELECTRONICS CO,.LTD", "stock_code": "005930", "ceo_nm": "대표이사",
+                 "corp_cls": "Y", "jurir_no": "1301110006246", "bizr_no": "1248100998", "adres": "경기도 수원시 영통구",
+                 "hm_url": "www.samsung.com/sec", "induty_code": "264", "est_dt": "19690113", "acc_mt": "12"},
+}
+
+
+def _acnt(fs, name, this, last, before):
+    return {"fs_div": fs, "account_nm": name, "thstrm_amount": this, "frmtrm_amount": last, "bfefrmtrm_amount": before}
+
+
+# 2025 사업보고서 only: a today in 2026 reads it at once, a today in 2027 falls back to it
+FINANCIALS = {
+    ("00126380", "2025"): [
+        _acnt("CFS", "매출액", "300,000,000,000,000", "250,000,000,000,000", "260,000,000,000,000"),
+        _acnt("CFS", "영업이익", "30,000,000,000,000", "6,000,000,000,000", "40,000,000,000,000"),
+        _acnt("CFS", "당기순이익(손실)", "34,000,000,000,000", "15,000,000,000,000", "55,000,000,000,000"),
+        _acnt("CFS", "부채총계", "100,000,000,000,000", "90,000,000,000,000", "95,000,000,000,000"),
+        _acnt("CFS", "자본총계", "400,000,000,000,000", "360,000,000,000,000", "350,000,000,000,000"),
+        _acnt("OFS", "매출액", "1", "1", "1"),
+    ],
+}
+
+
 def corp_zip(corps=CORPS) -> bytes:
     rows = "".join(f"<list><corp_code>{c}</corp_code><corp_name>{n}</corp_name><stock_code>{s}</stock_code>"
                    f"<modify_date>20260101</modify_date></list>" for s, (c, n) in corps.items())
@@ -32,8 +58,9 @@ def corp_zip(corps=CORPS) -> bytes:
 
 
 class FakeDart:
-    def __init__(self, filings=FILINGS, page_count=None):
+    def __init__(self, filings=FILINGS, page_count=None, companies=COMPANIES, financials=FINANCIALS):
         self.filings, self.calls, self.page_count = filings, [], page_count
+        self.companies, self.financials = companies, financials
 
     def __call__(self, url: str) -> bytes:
         self.calls.append(url)
@@ -41,6 +68,14 @@ class FakeDart:
         q = dict(urllib.parse.parse_qsl(query))
         if path.endswith("corpCode.xml"):
             return corp_zip()
+        none = json.dumps({"status": "013", "message": "조회된 데이타가 없습니다."}).encode()
+        if path.endswith("company.json"):
+            got = self.companies.get(q["corp_code"])
+            return json.dumps(got, ensure_ascii=False).encode() if got else none
+        if path.endswith("fnlttSinglAcnt.json"):
+            got = self.financials.get((q["corp_code"], q["bsns_year"]))
+            return json.dumps({"status": "000", "message": "정상", "list": got}, ensure_ascii=False).encode() \
+                if got and q["reprt_code"] == "11011" else none
         rows = [r for r in self.filings.get(q["corp_code"], []) if q["bgn_de"] <= r["rcept_dt"] <= q["end_de"]]
         if not rows:
             return json.dumps({"status": "013", "message": "조회된 데이타가 없습니다."}).encode()

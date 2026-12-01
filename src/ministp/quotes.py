@@ -61,3 +61,31 @@ def latest_quotes(conn: psycopg.Connection, day: dt.date) -> dict[str, Quote]:
         " where s.kind = %s and s.date = %s"
         " order by p.key, s.snapshot_id desc", (KIND, day)).fetchall()
     return {sym: Quote(sym, int(price), dt.datetime.fromisoformat(at)) for sym, price, at in rows}
+
+
+# ---------- 업종지수 (R-119, STP-7300) ----------
+# `run`이 몇 분마다 받아 증권사 기록(`broker_snapshots`, kind `INDEX_QUOTE`)에 남겨요. 평가·분개·대사·주문
+# 검증 어디에도 쓰지 않는 시장 데이터예요. 화면은 이 기록만 읽어서 화면 서버는 증권사 키를 갖지 않아요.
+INDEX_KIND = "INDEX_QUOTE"
+INDICES = {"0001": "코스피", "1001": "코스닥", "2001": "코스피200"}
+
+
+def index_day(conn: psycopg.Connection, day: dt.date) -> dt.date | None:
+    """그날 또는 그 전에 지수를 받은 가장 최근 날 (장 전·휴일에는 직전 거래일 것을 보여 줘요)."""
+    row = conn.execute("select max(date) from broker_snapshots where kind = %s and date <= %s",
+                       (INDEX_KIND, day)).fetchone()
+    return row[0] if row else None
+
+
+def index_snapshots(conn: psycopg.Connection, day: dt.date) -> list[tuple[dt.datetime, dict, dict]]:
+    """그날 받은 지수 기록들, 오래된 것부터: (받은 시각, {코드: {value, change, rate}}, {코드: 실패 이유})."""
+    rows = conn.execute("select payload from broker_snapshots where kind = %s and date = %s order by snapshot_id",
+                        (INDEX_KIND, day)).fetchall()
+    return [(dt.datetime.fromisoformat(p["at"]), p.get("indices") or {}, p.get("failed") or {}) for (p,) in rows]
+
+
+def quote_snapshots(conn: psycopg.Connection, day: dt.date) -> list[tuple[dt.datetime, dict]]:
+    """그날 `run`이 받은 현재가 기록들, 오래된 것부터: (받은 시각, {종목: 가격})."""
+    rows = conn.execute("select payload from broker_snapshots where kind = %s and date = %s order by snapshot_id",
+                        (KIND, day)).fetchall()
+    return [(dt.datetime.fromisoformat(p["at"]), p.get("prices") or {}) for (p,) in rows]
