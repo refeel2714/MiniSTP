@@ -346,9 +346,9 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
         _lock(conn, books.account_id)
         require(conn, user, "ORDER_WRITE", books.account_id, today)
         expire(conn, books.account_id, today)
-        register_from_master(books, [ln.symbol for ln in lines])   # R-115: 원장에 없는 종목은 마스터에서
-        for ln in lines:
+        for ln in lines:                    # R-115: 거래정지는 원장에 넣기 전에 막고, 원장에 없는 종목은 마스터에서
             refuse_halted(books, ln.symbol)
+        register_from_master(books, [ln.symbol for ln in lines])
         live = requests(conn, account_id=books.account_id, from_date=today, statuses=LIVE)
         state = account_state(books, today, now, prices)
         selected = [_proposed(state, ln.symbol, ln.side, ln.qty, ln.limit_price, f"#{i}", "new" if basket else "")
