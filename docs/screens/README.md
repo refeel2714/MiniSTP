@@ -20,10 +20,12 @@
 |  | 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |
 |  | 33 시산표 | [STP-3300](STP-3300.md) 시산표, [STP-3301](STP-3301.md) 종목별 보조원장 |
 |  | 34 계좌 현황 | [STP-3400](STP-3400.md) 예수금·결제 현황 |
-| **4 기준정보**<br>위 세 단계가 함께 쓰는, 계좌와 무관한 종목, 거래 기준, 분개 모형 | 41 종목 | [STP-4100](STP-4100.md) 종목정보 |
-|  | 43 거래 기준 | [STP-4300](STP-4300.md) 거래 기준 |
+| **4 기준정보**<br>위 세 단계가 함께 쓰는, 내가 정해 코드로 둔 거래 기준과 분개 모형 | 43 거래 기준 | [STP-4300](STP-4300.md) 거래 기준 |
 |  | 44 계좌 관리 | [STP-4400](STP-4400.md) 계좌 목록 |
 |  | 45 회계 기준 | [STP-4500](STP-4500.md) 분개 모형 |
+| **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 |
+|  | 72 공시·기업 | [STP-7200](STP-7200.md) 공시·기업 |
+|  | 73 시세·지수 | [STP-7300](STP-7300.md) 시세·지수 |
 | **6 성과**<br>원장과 순자산에서 나온 결과. 입출금은 수익률에 섞이지 않아요 | 61 수익률 | [STP-6100](STP-6100.md) 수익률 |
 
 ## 화면
@@ -46,11 +48,13 @@
 | [STP-3300](STP-3300.md) | 시산표 | 1 | `STP3300R01` |
 | [STP-3301](STP-3301.md) | 종목별 보조원장 | 2 | `STP3301R01`, `STP3301R02` |
 | [STP-3400](STP-3400.md) | 예수금·결제 현황 | 3 | `STP3400R01`, `STP3400R02`, `STP3400R03` |
-| [STP-4100](STP-4100.md) | 종목정보 | 2 | `STP4100R01`, `STP4100R02` |
 | [STP-4300](STP-4300.md) | 거래 기준 | 5 | `STP4300R01`, `STP4300R02`, `STP4300R03`, `STP4300R04`, `STP4300R05` |
 | [STP-4400](STP-4400.md) | 계좌 목록 | 2 | `STP4400R01`, `STP4400R02` |
 | [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
 | [STP-6100](STP-6100.md) | 수익률 | 2 | `STP6100R01`, `STP6100R02` |
+| [STP-7100](STP-7100.md) | 종목정보 | 2 | `STP7100R01`, `STP7100R02` |
+| [STP-7200](STP-7200.md) | 공시·기업 | 4 | `STP7200R01`, `STP7200R03`, `STP7200R02`, `STP7200R04` |
+| [STP-7300](STP-7300.md) | 시세·지수 | 2 | `STP7300R01`, `STP7300R02` |
 
 ## 바로 가기 창 (Ctrl+K)
 
@@ -58,7 +62,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 21개 모두 |
+| 화면 | - | 화면 23개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -84,10 +88,10 @@
 | `customer_positions_v.symbol` | 종목코드 | STP-1400 positions |
 | `customers.alias` | 고객 별칭 | STP-1400 customers, STP-4400 accounts |
 | `customers.customer_id` | 고객 ID | STP-1400 customers |
-| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1200 orders, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4100 instruments, STP-4300 fees, STP-4300 ticks |
-| `instruments.market` | 시장 | STP-4100 instruments, STP-4300 fees |
-| `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4100 instruments |
-| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-4100 instruments |
+| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1200 orders, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-7100 instruments, STP-7200 issuers, STP-7300 quotes |
+| `instruments.market` | 시장 | STP-4300 fees, STP-7100 instruments, STP-7200 issuers |
+| `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-7100 instruments, STP-7200 issuers, STP-7300 quotes |
+| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7100 instruments, STP-7200 issuers, STP-7300 quotes |
 | `journal_entries.date` | 회계일 | STP-3200 journal |
 | `journal_entries.entry_id` | 전표 번호 | STP-3200 journal |
 | `journal_entries.kind` | 전표 유형 | STP-4500 templates |
