@@ -207,6 +207,21 @@ def test_get_price(cfg):
     assert KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None).get_price("069500") == 40_125
 
 
+def test_get_index_keeps_the_numbers_as_text_with_the_sign(cfg):
+    fake = FakeKisRoutes({"/uapi/domestic-stock/v1/quotations/inquire-index-price": [
+        ok({"bstp_nmix_prpr": "2650.12", "bstp_nmix_prdy_vrss": "3.21", "prdy_vrss_sign": "5",
+            "bstp_nmix_prdy_ctrt": "0.12"}),
+        ok({"bstp_nmix_prpr": "350.40", "bstp_nmix_prdy_vrss": "1.10", "prdy_vrss_sign": "2",
+            "bstp_nmix_prdy_ctrt": "0.31"})]})
+    c = KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None)
+    down, up = c.get_index("0001"), c.get_index("1001")
+    assert (down.value, down.change, down.rate) == ("2650.12", "-3.21", "-0.12")    # 5 하락
+    assert (up.code, up.value, up.change, up.rate) == ("1001", "350.40", "1.10", "0.31")
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(fake.calls[-1][1]).query)
+    assert q == {"FID_COND_MRKT_DIV_CODE": ["U"], "FID_INPUT_ISCD": ["1001"]}
+    assert fake.calls[-1][2]["tr_id"] == "FHPUP02100000"
+
+
 def test_rate_limited_query_is_paced_and_retried(cfg):
     limited = (500, {}, {"rt_cd": "1", "msg_cd": "EGW00201", "msg1": "초당 거래건수를 초과하였습니다."})
     fake = FakeKisRoutes({"/uapi/domestic-stock/v1/quotations/inquire-price": [

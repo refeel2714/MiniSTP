@@ -60,9 +60,8 @@ class SimBroker:
             pos[1] += gross
             signed = -(gross + fee.commission)
         else:
-            cost = pos[1] * o.qty // pos[0]
+            pos[1] = pos[1] * (pos[0] - o.qty) // pos[0]   # KIS: 매입평균가 그대로, 잔여 매입금액 절사
             pos[0] -= o.qty
-            pos[1] -= cost
             signed = gross - fee.commission - fee.taxes
         self.pending.append((CAL.settlement_date(self.today, _cycle()), signed))
         self.orders[self.today][order_no] = BrokerOrder(o.order_no, o.symbol, o.side, o.qty,
@@ -345,3 +344,45 @@ def test_gate_needs_a_sell_traded_and_settled_inside_the_streak(conn, broker):
     g = gate_status(conn, CAL, books(conn).ledger, D("2026-11-25"))
     assert g.streak == 4 and g.sell_settled == g.sell_traded and not g.passed   # still 4 / 10
     assert g.line() == "무오류 연속 영업일 4 / 10 · 매도 체결 O · 매도 결제 O"
+
+
+def test_v1_sell_cost_leaves_one_won_then_cost_fix_closes_it(conn, broker, capsys):
+    """2026-12-01 실제 사례: 2주 중 1주 매도 뒤 장부금액 1원 차이(옛 R-32), cost-fix로 정정 (R-32 v2, v1.62)."""
+    from ministp.ops import gate_status
+    env = {"MINISTP_DATABASE_URL": URL, "MINISTP_KIS_APP_KEY": "k", "MINISTP_KIS_APP_SECRET": "s",
+           "MINISTP_KIS_ACCOUNT": "12345678-01"}
+    kw = dict(environ=env, client_factory=lambda cfg: broker, sleep=lambda s: None)
+    day = D("2026-11-20")
+    broker.set_day(day)
+    open_books(books(conn), broker, day)
+    buy_day = D("2026-11-23")
+    broker.set_day(buy_day)
+    broker.orders[buy_day] = {}
+    place_order(books(conn), broker, buy_day, "069500", Side.BUY, 1, limit_price=80_545)
+    broker.fill("0000000001", 80_545)                   # 2주 161,085 → 평균 80,542.5
+    assert daily_close(books(conn), broker, buy_day).clean
+
+    sell_day = D("2026-12-01")
+    broker.set_day(sell_day)
+    broker.orders[sell_day] = {}
+    place_order(books(conn), broker, sell_day, "069500", Side.SELL, 1, limit_price=83_370)
+    broker.fill("0000000001", 83_370)
+    rep = daily_close(books(conn), broker, sell_day)
+    (brk,) = [r for r in rep.results if r.status is Status.BREAK]
+    assert (brk.item, brk.internal, brk.broker, brk.cause) == ("BOOK_COST", 80_543, 80_542, Cause.ROUNDING)
+    g = gate_status(conn, CAL, books(conn).ledger, sell_day)
+    assert g.streak == 0 and g.sell_uncounted and "세지 않았어요" in g.line()
+
+    at = lambda: dt.datetime(2026, 12, 2, 8, 0)  # noqa: E731
+    assert cli.run(["cost-fix"], now=at, **kw) == 0
+    assert "069500: 장부금액 80,543 → 80,542 (-1원)" in capsys.readouterr().out
+    assert books(conn).ledger.position("069500").book_cost == 80_543      # 보기만 했어요
+    assert cli.run(["cost-fix", "--apply"], now=at, **kw) == 2              # 사유 없으면 안 해요
+    assert cli.run(["cost-fix", "--apply", "--note", "R-32 v2 정정"], now=at, **kw) == 0
+    led = books(conn).ledger                                                # 다시 읽어도 검증 통과
+    assert led.position("069500").book_cost == 80_542 and led.cost_gaps() == {}
+    assert led.journal[-1].kind == "COST_CORRECTION"
+
+    nxt = D("2026-12-02")
+    broker.set_day(nxt)
+    assert daily_close(books(conn), broker, nxt).clean                     # 다음 날부터 일치

@@ -48,8 +48,11 @@ def test_shipped_definitions_match_the_schema(conn):
     assert validate(load_screens(), erd.read_catalog(conn, "public")) == []
 
 
-def test_every_grid_column_comes_from_its_transaction(conn, sample):
-    assert output_problems(load_screens(), TxContext(conn, CAL, FEES, sample.last_day)) == []
+def test_every_grid_column_comes_from_its_transaction(conn, sample, tmp_path):
+    from fake_dart import FakeDart, filings_near
+    ctx = TxContext(conn, CAL, FEES, sample.last_day, dart_key="K", dart_dir=tmp_path,
+                    dart_download=FakeDart(filings_near(sample.last_day)))
+    assert output_problems(load_screens(), ctx) == []
 
 
 def test_committed_screen_docs_are_current(conn):
@@ -382,9 +385,20 @@ def test_notices_after_a_cursor_are_only_what_was_recorded_since(sample, conn):
         assert [n["title"] for n in turned] == ["장중 대사 불일치 1건"] and turned[0]["level"] == "warn"
         assert again == []
         assert [n["title"] for n in back] == ["장중 대사 다시 일치"]
+        # 시세 (R-121): `run`이 남긴 급등락 기록이 알림이 되고, 누르면 실시간 잔고의 그 종목 줄로 가요
+        conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'PRICE_MOVE', %s)",
+                     (far, psycopg.types.json.Jsonb({"at": f"{far}T10:05:00", "symbol": "069500", "price": 76_000,
+                                                     "ref": 80_540, "ref_source": "전일 종가", "change_pct": -5.64,
+                                                     "threshold": 5.0, "band": -1})))
+        moved, cursor = notices.since(ro, cursor)
+        assert [(n["kind"], n["level"], n["screen"], n["params"]) for n in moved] == \
+            [("시세", "warn", "STP-1100", {"row": "069500"})]
+        assert moved[0]["title"].endswith("급락 -5.64%") and "전일 종가 80,540원 대비" in moved[0]["detail"]
+        assert notices.since(ro, cursor)[0] == []
+        assert moved[0] in notices.recent(ro, 10_000)
 
 
-# ---------- STP-4100 종목정보·STP-4300 거래 기준, STP-3400 예수금·결제 현황 ----------
+# ---------- STP-7100 종목정보·STP-4300 거래 기준, STP-3400 예수금·결제 현황 ----------
 
 def _rows(client, tx, params=None, dataset="main"):
     body = client.post(f"/api/tx/{tx}", json={"params": params or {}}).json()
@@ -393,22 +407,85 @@ def _rows(client, tx, params=None, dataset="main"):
 
 
 def test_instrument_master_holds_nothing_of_the_account_and_shows_the_rules_the_system_uses(client):
-    rows, _ = _rows(client, "STP4100R01")
+    rows, _ = _rows(client, "STP7100R01")
     # reference data is the same whichever account is looked at: no holdings, no closes the books took
     assert set(rows[0]) == {"symbol", "instrument_name", "market", "asset_type", "sell_tax"}
     kospi_stock = next(r for r in rows if r["market"] == "KOSPI" and r["asset_type"] == "STOCK")
     assert kospi_stock["sell_tax"] == "0.2%"          # 0.05% 거래세 + 0.15% 농특세
-    rules, _ = _rows(client, "STP4100R02", {"symbol": kospi_stock["symbol"]})
+    rules, _ = _rows(client, "STP7100R02", {"symbol": kospi_stock["symbol"]})
     by_item = {r["item"]: r["value"] for r in rules}
     assert (by_item["위탁수수료율"], by_item["증권거래세율"], by_item["농어촌특별세율"]) == ("0.015%", "0.05%", "0.15%")
     assert by_item["결제주기"] == "T+2" and by_item["2,000원 미만"] == "1원" and by_item["500,000원 이상"] == "1,000원"
     etf = next(r for r in rows if r["asset_type"] == "ETF")
-    etf_rules, _ = _rows(client, "STP4100R02", {"symbol": etf["symbol"]})
+    etf_rules, _ = _rows(client, "STP7100R02", {"symbol": etf["symbol"]})
     assert [(r["item"], r["value"]) for r in etf_rules if r["kind"] == "호가단위"] == [("2,000원 미만", "1원"), ("2,000원 이상", "5원")]
     assert {r["item"]: r["value"] for r in etf_rules}["증권거래세율"] == "0%"
-    assert client.post("/api/tx/STP4100R02", json={"params": {"symbol": "999999"}}).status_code == 400
-    screen = client.get("/api/screen/STP-4100").json()
+    assert client.post("/api/tx/STP7100R02", json={"params": {"symbol": "999999"}}).status_code == 400
+    screen = client.get("/api/screen/STP-7100").json()
     assert not any(c["name"] in ("qty", "book_cost", "last_close") for g in screen["grids"] for c in g["columns"])
+
+
+# ---------- STP-7300 시세·지수 (R-119) ----------
+
+def test_index_screen_reads_only_what_run_recorded(client, conn, sample):
+    _, meta = _rows(client, "STP7300R01")
+    assert "받은 지수 없음" in meta["day"]                  # 샘플에는 run 기록이 없어요
+    # broker_snapshots is append-only: write on a day no other test reads, and open the screen on that day
+    day = sample.last_day + dt.timedelta(days=3650)
+    for at, kospi, prices in (("09:05", "2640.00", {"005930": 61_000}), ("09:10", "2650.12", {"005930": 61_500})):
+        conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'INDEX_QUOTE', %s),"
+                     " (%s, 'INTRADAY_PRICE', %s)",
+                     (day, psycopg.types.json.Jsonb({"at": f"{day}T{at}:00", "failed": {"1001": "응답 없음"},
+                                                     "indices": {"0001": {"value": kospi, "change": "-3.21",
+                                                                          "rate": "-0.12"}}}),
+                      day, psycopg.types.json.Jsonb({"at": f"{day}T{at}:00", "prices": prices, "failed": {}})))
+    later = TestClient(ui_app.create_app(URL, calendar=CAL, fees=FEES, today=day, allowed_hosts=["testserver"]))
+    rows, meta = _rows(later, "STP7300R01")
+    assert meta["day"] == day.isoformat()
+    by = {r["index_name"]: r for r in rows}
+    assert (by["코스피"]["value"], by["코스피"]["change"], by["코스피"]["trend"]) == (2650.12, -3.21, [2640.0, 2650.12])
+    assert by["코스피"]["state"] == "받는 중"                # 그날 15분 안에 받은 값
+    assert by["코스닥"]["state"] == "못 받음" and by["코스닥"]["note"] == "응답 없음"
+    (q,), _ = _rows(later, "STP7300R02")
+    assert (q["symbol"], q["price"], q["trend"]) == ("005930", 61_500, [61_000, 61_500])
+    assert q["change"] == q["price"] - q["close"] and q["close_day"] is not None
+    _, before = _rows(client, "STP7300R01")                 # 그 전 날의 화면에는 여전히 없어요
+    assert "받은 지수 없음" in before["day"]
+
+
+# ---------- STP-7200 공시·기업 (R-118) ----------
+
+def test_disclosure_screen_shows_dart_filings_company_and_financials_without_writing(sample, tmp_path):
+    from fake_dart import FakeDart, filings_near
+    fake = FakeDart(filings_near(sample.last_day))
+    app = ui_app.create_app(URL, calendar=CAL, fees=FEES, today=sample.last_day, allowed_hosts=["testserver"],
+                            dart_key="SECRET", dart_dir=tmp_path, dart_download=fake)
+    client = TestClient(app)
+    issuers, meta = _rows(client, "STP7200R01")
+    assert all(r["asset_type"] != "ETF" for r in issuers) and "ETF" not in {r["symbol"] for r in issuers}
+    assert issuers[0]["qty"] > 0 and meta["key"] == "있음" and "발행회사 공시 없음" in meta["etfs"]   # 보유 종목 먼저
+    filings, meta = _rows(client, "STP7200R03", {"symbol": "005930"})
+    assert [f["priority"] for f in filings] == ["보통", "낮음"]          # 배당 before 분기보고서
+    assert filings[0]["category_name"] == "배당" and filings[0]["url"].startswith("https://dart.fss.or.kr/")
+    assert filings[1]["correction"] == "기재정정"
+    assert meta["hidden"].startswith("1건")                            # 대량보유 보고는 세기만
+    every, _ = _rows(client, "STP7200R03", {"symbol": "005930", "all": True})
+    assert len(every) == 3
+    (corp,), _ = _rows(client, "STP7200R02", {"symbol": "005930"})
+    assert corp["corp_cls"] == "유가증권" and corp["hm_url"].startswith("https://")
+    fin, meta = _rows(client, "STP7200R04", {"symbol": "005930"})
+    assert (fin[0]["item"], fin[0]["this"], fin[0]["change_rate"]) == ("매출액", 300_000_000, 20.0)   # 백만원, %
+    assert meta["debt_ratio"] == "25.0%" and "연결" in meta["basis"]
+    assert all("SECRET" not in u or "crtfc_key=SECRET" in u for u in fake.calls)
+    bad = client.post("/api/tx/STP7200R03", json={"params": {"symbol": "069500"}})    # ETF: why, not a crash
+    assert bad.status_code == 400 and "고유번호 목록에 없어요" in bad.text and "SECRET" not in bad.text
+
+
+def test_disclosure_screen_without_a_key_says_why_and_the_rest_works(client):
+    _, meta = _rows(client, "STP7200R01")
+    assert meta["key"].startswith("없음")
+    r = client.post("/api/tx/STP7200R02", json={"params": {"symbol": "005930"}})
+    assert r.status_code == 400 and "MINISTP_DART_KEY" in r.text
 
 
 def test_account_ladder_ends_at_the_cash_after_every_settlement(client):
@@ -533,7 +610,7 @@ def test_holdings_screen_draws_the_badge_meter_and_the_lines_under_prices(client
     # 평가 열 셋을 보이게 한 대신 최근 종가 추세 열을 뺐어요 (UI-02, UI-12)
     assert "trend" not in cols
     shown = [c["name"] for c in grid["columns"] if not c["inside"] and not c["hidden"]]
-    assert shown == ["instrument_name", "qty", "price", "market_value", "unrealized_pnl", "book_cost", "weight", "today_qty"]
+    assert shown == ["instrument_name", "qty", "price", "day_change", "market_value", "unrealized_pnl", "book_cost", "weight", "today_qty"]
     assert grid["meta"] == {"basis": "평가 기준"} and grid["totals"] == ["market_value", "unrealized_pnl", "book_cost"]
     assert grid["map"] is None      # 구성 지도는 뺐어요(11/26): 자산 유형별 줄과 비중 막대로 봐요
     mix = next(g for g in screen["grids"] if g["id"] == "mix")
