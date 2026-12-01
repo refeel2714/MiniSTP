@@ -121,7 +121,7 @@ TEMPLATES: tuple[JournalTemplate, ...] = (
 TEMPLATES += tuple(
     JournalTemplate(code, "LateExecutionEvent", "LATE_EXECUTION", f"{t.case}, 마감한 날의 체결", t.lines,
                     f"줄은 {t.code}와 같고 회계일만 다음 영업일이에요 (R-78)")
-    for code, t in zip(("JT-11", "JT-12", "JT-13"), (t for t in TEMPLATES if t.kind == "EXECUTION")))
+    for code, t in zip(("JT-13", "JT-14", "JT-15"), (t for t in TEMPLATES if t.kind == "EXECUTION")))
 
 
 def template_of(e: JournalEntry) -> JournalTemplate | None:
