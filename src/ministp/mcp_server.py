@@ -2,7 +2,7 @@
 
 The MCP SDK is an optional dependency (`uv sync --extra mcp`); the rest of MiniSTP never imports it.
 """
-from .agent_tools import INSTRUCTIONS, PROMPTS, TITLES, TOOL_NAMES, ReadTools
+from .agent_tools import INSTRUCTIONS, OPEN_WORLD, PROMPTS, TITLES, TOOL_NAMES, ReadTools
 
 SERVER_NAME = "ministp"
 
@@ -12,9 +12,10 @@ def build_server(tools: ReadTools):
     from mcp.types import ToolAnnotations
 
     server = MCPServer(SERVER_NAME, title="MiniSTP 원장 (읽기 전용)", instructions=INSTRUCTIONS)
-    read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
     for name in TOOL_NAMES:
-        server.add_tool(getattr(tools, name), name=name, title=TITLES[name], annotations=read_only)
+        server.add_tool(getattr(tools, name), name=name, title=TITLES[name],
+                        annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                                                    openWorldHint=name in OPEN_WORLD))
 
     title, text = PROMPTS["daily_close_review"]
 
@@ -36,6 +37,13 @@ def build_server(tools: ReadTools):
     def erp_pre_send_review(date_from: str, date_to: str) -> str:
         """ERP에 올리기 전에 기간 전표의 차대·계정별 합계·마감 여부를 검토해요."""
         return text3.format(date_from=date_from, date_to=date_to)
+
+    title4, text4 = PROMPTS["disclosure_review"]
+
+    @server.prompt(name="disclosure_review", title=title4)
+    def disclosure_review(days: str = "14") -> str:
+        """보유 종목 최근 공시를 우선순위별로 보고 권리처리·대사·결재로 사람이 할 일을 정리해요."""
+        return text4.format(days=days)
 
     return server
 
