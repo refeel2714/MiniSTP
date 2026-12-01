@@ -414,6 +414,34 @@ def test_instrument_master_holds_nothing_of_the_account_and_shows_the_rules_the_
     assert not any(c["name"] in ("qty", "book_cost", "last_close") for g in screen["grids"] for c in g["columns"])
 
 
+# ---------- STP-7300 시세·지수 (R-119) ----------
+
+def test_index_screen_reads_only_what_run_recorded(client, conn, sample):
+    _, meta = _rows(client, "STP7300R01")
+    assert "받은 지수 없음" in meta["day"]                  # 샘플에는 run 기록이 없어요
+    # broker_snapshots is append-only: write on a day no other test reads, and open the screen on that day
+    day = sample.last_day + dt.timedelta(days=3650)
+    for at, kospi, prices in (("09:05", "2640.00", {"005930": 61_000}), ("09:10", "2650.12", {"005930": 61_500})):
+        conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'INDEX_QUOTE', %s),"
+                     " (%s, 'INTRADAY_PRICE', %s)",
+                     (day, psycopg.types.json.Jsonb({"at": f"{day}T{at}:00", "failed": {"1001": "응답 없음"},
+                                                     "indices": {"0001": {"value": kospi, "change": "-3.21",
+                                                                          "rate": "-0.12"}}}),
+                      day, psycopg.types.json.Jsonb({"at": f"{day}T{at}:00", "prices": prices, "failed": {}})))
+    later = TestClient(ui_app.create_app(URL, calendar=CAL, fees=FEES, today=day, allowed_hosts=["testserver"]))
+    rows, meta = _rows(later, "STP7300R01")
+    assert meta["day"] == day.isoformat()
+    by = {r["index_name"]: r for r in rows}
+    assert (by["코스피"]["value"], by["코스피"]["change"], by["코스피"]["trend"]) == (2650.12, -3.21, [2640.0, 2650.12])
+    assert by["코스피"]["state"] == "받는 중"                # 그날 15분 안에 받은 값
+    assert by["코스닥"]["state"] == "못 받음" and by["코스닥"]["note"] == "응답 없음"
+    (q,), _ = _rows(later, "STP7300R02")
+    assert (q["symbol"], q["price"], q["trend"]) == ("005930", 61_500, [61_000, 61_500])
+    assert q["change"] == q["price"] - q["close"] and q["close_day"] is not None
+    _, before = _rows(client, "STP7300R01")                 # 그 전 날의 화면에는 여전히 없어요
+    assert "받은 지수 없음" in before["day"]
+
+
 # ---------- STP-7200 공시·기업 (R-118) ----------
 
 def test_disclosure_screen_shows_dart_filings_company_and_financials_without_writing(sample, tmp_path):

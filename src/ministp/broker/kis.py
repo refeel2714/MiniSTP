@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .base import BrokerBalance, BrokerOrder, BrokerPosition, OrderAck
+from .base import BrokerBalance, BrokerOrder, BrokerPosition, IndexQuote, OrderAck
 
 PAPER_URL = "https://openapivts.koreainvestment.com:29443"
 LIVE_URL = "https://openapi.koreainvestment.com:9443"
@@ -33,6 +33,8 @@ DAILY_PATH = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
 TR_DAILY = {"paper": "VTTC0081R", "live": "TTTC0081R"}
 PRICE_PATH = "/uapi/domestic-stock/v1/quotations/inquire-price"
 TR_PRICE = "FHKST01010100"
+INDEX_PATH = "/uapi/domestic-stock/v1/quotations/inquire-index-price"   # 국내업종 현재지수 (R-119)
+TR_INDEX = "FHPUP02100000"
 MAX_PAGES = 20
 # Client-side pacing. KIS answers EGW00201 ("초당 거래건수를 초과") when calls come
 # too fast; paper accounts allow far fewer calls per second than live ones.
@@ -259,6 +261,18 @@ class KisClient:
         _, body = self._get(PRICE_PATH, TR_PRICE,
                             {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": symbol})
         return _int(body["output"]["stck_prpr"])
+
+    def get_index(self, code: str) -> IndexQuote:
+        """업종 현재지수: 0001 코스피, 1001 코스닥, 2001 코스피200. 조회만 해요."""
+        _, body = self._get(INDEX_PATH, TR_INDEX, {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": code})
+        out = body.get("output") or {}
+        sign = "-" if out.get("prdy_vrss_sign") in ("4", "5") else ""   # 4 하한, 5 하락
+
+        def signed(v):
+            v = str(v or "").strip()
+            return v if v.startswith("-") or not sign else sign + v
+        return IndexQuote(code, str(out.get("bstp_nmix_prpr", "")).strip(), signed(out.get("bstp_nmix_prdy_vrss")),
+                          signed(out.get("bstp_nmix_prdy_ctrt")))
 
     def place_order(self, symbol: str, side: str, qty: int, limit_price: int | None) -> OrderAck:
         """현금 주문. limit_price=None means a market order (시장가)."""

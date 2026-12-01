@@ -487,6 +487,7 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     assert menu_path(menu, "STP-3200") == ["원장·회계", "분개"]
     assert menu_path(menu, "STP-7100") == ["시장 데이터", "종목"]          # 종목은 시장에서 받는 값 (12/1)
     assert menu_path(menu, "STP-7200") == ["시장 데이터", "공시·기업"]
+    assert menu_path(menu, "STP-7300") == ["시장 데이터", "시세·지수"]
     assert menu_path(menu, "STP-9900") == []
 
 

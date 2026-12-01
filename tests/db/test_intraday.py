@@ -187,6 +187,38 @@ def test_a_failing_quote_does_not_stop_the_runner(opened):
     assert r.quotes["069500"].price == 80_540 and any("현재가 다시 받는 중" in line for line in out)
 
 
+def test_indices_are_recorded_every_five_minutes_and_never_stop_the_runner(opened):
+    """R-119: 업종지수는 화면용 시장 데이터. 증권사 기록에만 남고 원장·평가와 무관해요."""
+    from ministp.broker.base import IndexQuote
+    from ministp.quotes import index_day, index_snapshots
+    conn, broker = opened
+    clock, out = Clock(), []
+    r = runner(conn, broker, clock, out)
+    clock.t = 299
+    r.step(timeout=0)
+    assert r.stats.indices == 0                       # 지수를 못 주는 연결이면 아무것도 안 해요
+    clock.t = 300
+    r.step(timeout=0)
+    assert r.stats.indices == 0 and index_day(conn, DAY) is None
+    events = conn.execute("select count(*) from ledger_events").fetchone()[0]
+
+    def index(code):
+        if code == "1001":
+            raise TimeoutError("지수 응답 없음")
+        return IndexQuote(code, "2650.12" if code == "0001" else "350.40", "-3.21", "-0.12")
+    broker.get_index = index
+    clock.t = 600
+    assert r.step(timeout=0) is True
+    clock.t = 900
+    r.step(timeout=0)
+    assert r.stats.indices == 2 and r.stats.index_failures == 2
+    assert sum("지수를 받지 못했어요 (코스닥)" in line for line in out) == 1          # 한 번만 알려요
+    (at, got, failed), _ = index_snapshots(conn, DAY)
+    assert got["0001"] == {"value": "2650.12", "change": "-3.21", "rate": "-0.12"}   # 받은 글자 그대로
+    assert failed == {"1001": "지수 응답 없음"} and at == dt.datetime(2026, 11, 23, 10, 0)
+    assert conn.execute("select count(*) from ledger_events").fetchone()[0] == events   # 원장에는 없음
+
+
 def test_cancel_in_the_runner(opened):
     """R-45: cancel asks the broker first, then waits for the broker's confirmed quantity."""
     conn, broker = opened

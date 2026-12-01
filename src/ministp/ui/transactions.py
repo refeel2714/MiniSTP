@@ -328,6 +328,66 @@ def _instrument_rules(c: TxContext, p) -> TxResult:
         raise TxError(e.args[0]) from e
 
 
+# ---------- STP-7300 시세·지수 (R-119): `run`이 남긴 증권사 기록만 읽어요. 화면 서버는 증권사 키가 없어요 ----------
+
+INDEX_STALE = dt.timedelta(minutes=15)
+
+
+def _num(v):
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _indices(c: TxContext, p) -> TxResult:
+    from ..quotes import INDICES, index_day, index_snapshots
+    cols = ("code", "index_name", "value", "change", "rate", "trend", "at", "state", "note")
+    day = index_day(c.conn, c.today)
+    if day is None:
+        return TxResult({"main": Dataset(cols, ())}, {"day": "받은 지수 없음 (`run`이 장중에 5분마다 받아요)"})
+    snaps = index_snapshots(c.conn, day)
+    now = dt.datetime.now()
+    rows = []
+    for code, name in INDICES.items():
+        seen = [(at, got[code]) for at, got, _ in snaps if code in got]
+        if not seen:
+            last_fail = next((f[code] for _, _, f in reversed(snaps) if code in f), "받은 값 없음")
+            rows.append((code, name, None, None, None, [], None, "못 받음", last_fail))
+            continue
+        at, last = seen[-1]
+        if day != c.today:
+            state = "직전 거래일"
+        else:
+            state = "갱신 멈춤" if now - at > INDEX_STALE else "받는 중"
+        rows.append((code, name, _num(last["value"]), _num(last["change"]), _num(last["rate"]),
+                     [_num(v["value"]) for _, v in seen], f"{at:%H:%M}", state, None))
+    return TxResult({"main": Dataset(cols, tuple(rows))}, {"day": day.isoformat()})
+
+
+def _symbol_quotes(c: TxContext, p) -> TxResult:
+    """`run`이 받은 종목 현재가(보유·미체결 종목)와 원장이 아는 최근 종가의 차이."""
+    from ..quotes import quote_snapshots
+    cols = ("symbol", "instrument_name", "asset_type", "price", "trend", "at", "close", "close_day", "change", "rate")
+    row = c.conn.execute("select max(date) from broker_snapshots where kind = 'INTRADAY_PRICE' and date <= %s",
+                         (c.today,)).fetchone()
+    day = row[0] if row else None
+    if day is None:
+        return TxResult({"main": Dataset(cols, ())}, {"day": "받은 현재가 없음 (`run`이 장중에 1분마다 받아요)"})
+    snaps = quote_snapshots(c.conn, day)
+    close_day, closes = q.last_closes(c.books.ledger)
+    rows = []
+    for sym in sorted({s for _, prices in snaps for s in prices}):
+        seen = [(at, int(prices[sym])) for at, prices in snaps if sym in prices]
+        at, price = seen[-1]
+        inst = c.books.instruments.get(sym)
+        close = closes.get(sym)
+        rows.append((sym, inst.name if inst else sym, inst.asset_type.value if inst else None, price,
+                     [v for _, v in seen], f"{at:%H:%M}", close, close_day.isoformat() if close and close_day else None,
+                     price - close if close else None, round((price - close) / close * 100, 2) if close else None))
+    return TxResult({"main": Dataset(cols, tuple(rows))}, {"day": day.isoformat()})
+
+
 # ---------- STP-7200 공시·기업 (R-118): DART에서 받아 보여만 줘요. DB에 쓰지 않아요 ----------
 
 def _dart_call(c: TxContext, fn):
@@ -577,6 +637,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP7100R01", "종목정보", {}, _instruments),
     Tx("STP7100R02", "종목에 적용되는 거래 기준", {"symbol": "text"}, _instrument_rules),
     Tx("STP7200R01", "공시를 내는 등록 종목", {}, _issuers),
+    Tx("STP7300R01", "업종지수 (run이 받은 값)", {}, _indices),
+    Tx("STP7300R02", "종목 현재가 대 최근 종가", {}, _symbol_quotes),
     Tx("STP7200R02", "기업개황 (DART)", {"symbol": "text"}, _company),
     Tx("STP7200R03", "최근 공시 (DART)", {"symbol": "text", "days": "int", "all": "bool"}, _filings),
     Tx("STP7200R04", "재무 요약 (DART 사업보고서)", {"symbol": "text"}, _financials),
