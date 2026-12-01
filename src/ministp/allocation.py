@@ -13,6 +13,7 @@
 import datetime as dt
 import re
 from dataclasses import dataclass, field
+from fractions import Fraction
 from decimal import Decimal
 
 import psycopg
@@ -533,6 +534,27 @@ ACCOUNTS = {   # 장부 분개에 쓰는 계정. FVOCI 넷(1120·1130·3110·312
 class BookPosition:
     qty: int = 0
     cost: int = 0
+    exact: Fraction | None = None    # 원 미만까지의 취득원가 (R-32 v2), None이면 cost
+
+    @property
+    def exact_cost(self) -> Fraction:
+        return Fraction(self.cost) if self.exact is None else self.exact
+
+    def sell(self, q: int, trade_date: dt.date, v2_from: dt.date) -> int:
+        """계좌 원장과 같은 매도원가 규칙(R-32): 다 팔면 장부금액 전부(R-33), v2 날부터는 평균단가를 그대로 두고
+        잔여 매입금액을 절사, 그 전은 매도원가 절사(v1). 매도원가를 돌려주고 보유를 줄여요."""
+        from .money import truncate_won
+        left = self.qty - q
+        if left == 0:
+            cos, exact = self.cost, Fraction(0)
+        elif trade_date >= v2_from:
+            exact = self.exact_cost * left / self.qty
+            cos = self.cost - int(exact)
+        else:
+            cos = truncate_won(Decimal(self.cost) * q / self.qty) if self.qty else 0
+            exact = Fraction(self.cost - cos)
+        self.qty, self.cost, self.exact = left, self.cost - cos, exact
+        return cos
 
 
 @dataclass(frozen=True)
@@ -546,7 +568,7 @@ class BookLine:
 class BookEntry:
     book_id: str
     date: dt.date
-    kind: str            # OPENING / EXECUTION / SETTLEMENT / VALUATION_REVERSAL / VALUATION
+    kind: str            # OPENING / EXECUTION / SETTLEMENT / COST_CORRECTION / VALUATION_REVERSAL / VALUATION
     source_id: str
     symbol: str
     lines: tuple[BookLine, ...]
@@ -610,9 +632,8 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str) -> BookLedger
     """계좌 원장(`ledger`)의 이벤트를 차례로 읽어 장부별 보유·평단·실현손익·분개를 만들어요.
     기초 보유와 배분 기록이 없는 체결은 기본 장부 몫이에요. FVPL은 수수료를 비용으로, FVOCI는 원가에 넣고
     처분손익을 기타포괄손익에서 이익잉여금으로 옮겨요(재순환 없음)."""
-    from .ledger import ExecutionEvent, OpeningPositionEvent, RevaluationEvent, SettlementEvent, Side
-    from decimal import Decimal
-    from .money import truncate_won
+    from .ledger import (CostCorrectionEvent, ExecutionEvent, OpeningPositionEvent, RevaluationEvent,
+                         SettlementEvent, Side)
     bks = {b.book_id: b for b in books(conn, account_id=account_id)}
     default = next((b.book_id for b in bks.values() if b.is_default), None)
     stored: dict[str, list[tuple]] = {}
@@ -632,6 +653,7 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str) -> BookLedger
     for ev in ledger.events:
         if isinstance(ev, OpeningPositionEvent) and default:
             p = pos(default, ev.symbol)
+            p.exact = p.exact_cost + ev.book_cost
             p.qty += ev.qty
             p.cost += ev.book_cost
             asset = "1120" if bks[default].purpose == "FVOCI" else "1100"
@@ -650,14 +672,13 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str) -> BookLedger
                 cos = real = None
                 if not sell:
                     cost = gross + (comm if fvoci else 0)
+                    p.exact = p.exact_cost + cost
                     p.qty += q
                     p.cost += cost
                     net = gross + comm
                     lines = _lines(_dr(asset, cost), _dr("5030", 0 if fvoci else comm), _cr("2010", net))
                 else:
-                    cos = p.cost if q == p.qty else truncate_won(Decimal(p.cost) * q / p.qty) if p.qty else 0
-                    p.qty -= q
-                    p.cost -= cos
+                    cos = p.sell(q, ev.trade_date, ledger.sell_cost_v2_from)
                     net = gross - comm - tax
                     if fvoci:   # 처분 대가(순액)와 장부금액의 차이는 기타포괄손익, 곧바로 이익잉여금으로
                         real = net - cos
@@ -678,6 +699,23 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str) -> BookLedger
                 lines = (_lines(_dr("2010", net), _cr("1010", net)) if side_buy
                          else _lines(_dr("1010", net), _cr("1020", net)))
                 bl.entries.append(BookEntry(book, ev.date, "SETTLEMENT", ev.exec_id, "", lines))
+        elif isinstance(ev, CostCorrectionEvent):
+            # R-32 v2 정정(cost-fix)은 계좌의 종목 하나에 대한 금액이라, 그 종목을 가진 기본 장부에, 기본 장부가
+            # 없으면 가장 많이 가진 장부에 반영해요. 장부금액을 고치고 차이는 처분손익(FVOCI는 이익잉여금)으로.
+            holders = [(b, x) for b, held in bl.positions.items() for sym, x in held.items()
+                       if sym == ev.symbol and x.qty]
+            if not holders:
+                continue
+            book, p = max(holders, key=lambda h: (h[0] == default, h[1].qty, h[0]))
+            p.cost += ev.amount
+            p.exact = None
+            fvoci = bks[book].purpose == "FVOCI"
+            asset, gain, loss = ("1120", "3120", "3120") if fvoci else ("1100", "4010", "5010")
+            amt = ev.amount
+            bl.entries.append(BookEntry(book, ev.date, "COST_CORRECTION", ev.symbol, ev.symbol,
+                                        _lines(_dr(asset, max(amt, 0)), _cr(gain, max(amt, 0)),
+                                               _dr(loss, max(-amt, 0)), _cr(asset, max(-amt, 0)))))
+            bl.realized[book] = bl.realized.get(book, 0) + amt
         elif isinstance(ev, RevaluationEvent):
             bl.closes = dict(ev.closes)
             _revalue_books(bl, ev.date, bl.closes)
