@@ -671,3 +671,54 @@ def test_a_table_can_group_its_headers_under_bands():
 def test_band_problems(grid, problem):
     errs = validate(screen(BAND_COLUMNS, **grid), CATALOG)
     assert any(problem in e for e in errs), errs
+
+
+def test_guide_steps_point_at_what_the_screen_has():
+    """설명 보기: 단계가 가리키는 조건·그리드·열·버튼·상태 표시가 화면에 없으면 서버가 서지 않아요(설명과 화면이 어긋나지 않게)."""
+    from ministp.ui.definitions import GuideStep
+    cols = [Column("symbol", "instruments.symbol", format="code"), Column("name", "instruments.name", code="symbol", display="badge"),
+            Column("qty", "positions_v.qty", format="number"), Column("hid", "positions_v.qty", hidden=True)]
+
+    def guided(*targets, summary="한 줄 요약"):
+        s = screen(cols, [Condition("day", "date", label="기준일")], meta={"basis": "기준"})
+        s["STP-1100"].summary = summary
+        s["STP-1100"].guide = [GuideStep(t, "제목", "설명") for t in targets]
+        return validate(s, CATALOG)
+
+    assert guided("conditions", "cond.day", "grid.g", "grid.g.col.qty", "grid.g.col.name", "grid.g.meta.basis") == []
+    for target, problem in [("cond.nope", "없는 조회조건"), ("grid.x", "없는 그리드"), ("grid.g.col.nope", "없는 열"),
+                            ("grid.g.col.hid", "따로 보이지 않아요"), ("grid.g.col.symbol", "따로 보이지 않아요"),
+                            ("grid.g.tools", "버튼이 없어요"), ("grid.g.meta.zero", "없는 키"),
+                            ("grid.g.sum", "대상 형식"), ("button", "대상 형식")]:
+        assert any(problem in e for e in guided(target)), target
+    assert any("summary" in e for e in guided("grid.g", summary=""))
+    assert any("80자" in e for e in guided(summary="가" * 81))
+
+
+def test_shipped_guide_is_in_the_spec_and_the_page():
+    """한 정의에서 화면(요약·설명 단계)과 화면정의서가 함께 나와요."""
+    from ministp.ui.spec import screen_markdown
+    s = load_screens()["STP-1310"]
+    assert s.summary and len(s.guide) >= 5
+    page = resolve(s, {})
+    assert page["summary"] == s.summary and page["guide"][0]["target"] == "conditions"
+    doc = screen_markdown(s, {})
+    assert "## 설명 단계" in doc and "`grid.basket.col.target_weight`" in doc
+
+
+def test_every_shipped_screen_has_a_summary_and_a_guide():
+    """화면 위에는 한 줄만 두고 설명은 설명 보기로: 새 화면도 요약과 설명 단계를 함께 적어요."""
+    lacking = [s.id for s in load_screens().values() if not (s.summary and s.guide)]
+    assert lacking == []
+
+
+def test_column_help_reaches_the_page_and_the_spec():
+    """열 머리 도움말: 화면 계산 값은 help로, DB 컬럼은 DB 주석으로. 화면정의서에도 같은 설명이 적혀요."""
+    from ministp.ui.spec import screen_markdown
+    s = load_screens()["STP-1310"]
+    page = resolve(s, CATALOG)
+    plan = next(g for g in page["grids"] if g["id"] == "plan")
+    cols = {c["name"]: c for c in plan["columns"]}
+    assert cols["actual_weight"]["help"].startswith("주문금액 ÷ 총 주문금액") and cols["actual_weight"]["comment"] is None
+    assert cols["symbol"]["comment"] == "종목코드"
+    assert "설명: 주문금액 ÷ 총 주문금액" in screen_markdown(s, CATALOG)

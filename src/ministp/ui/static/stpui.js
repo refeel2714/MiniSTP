@@ -932,7 +932,7 @@
       el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); search(); } });
       condEls[c.name] = el;
       const lk = c.lookup ? def.lookups[c.lookup] : null;
-      return h("label", { class: "cond" + (c.type === "bool" ? " bool" : ""), for: id },
+      return h("label", { class: "cond" + (c.type === "bool" ? " bool" : ""), for: id, "data-cond": c.name },
         h("span", {}, c.label, c.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
         lk ? withLookup(el, lk, c.lookup_params) : el);
     }
@@ -1144,10 +1144,124 @@
       : [...app.querySelectorAll(".grids > .panel")].filter(p => !p.classList.contains("cards-panel")).pop();
     function fitLast() {
       const last = stacked(), body = last && last.querySelector(".gbody");
-      if (!body || window.innerWidth <= 900) { if (body) body.style.maxHeight = ""; return; }
+      if (!body || window.innerWidth <= 900) { if (body) body.style.maxHeight = body.style.minHeight = ""; return; }
       const below = last.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;   // a legend under the list
-      const room = window.innerHeight - body.getBoundingClientRect().top - window.scrollY - below - 56;
-      body.style.maxHeight = Math.max(360, Math.round(room)) + "px";
+      const room = Math.max(360, Math.round(window.innerHeight - body.getBoundingClientRect().top - window.scrollY - below - 56));
+      body.style.maxHeight = room + "px";
+      // 맨 아래 목록이면 행이 적어도 창 끝까지 그리드 자리로 써요(좌우 구성과 같게). 아래에 다른 패널이 있으면 밀어내지 않아요.
+      body.style.minHeight = last === app.querySelector(".grids > .panel:last-child") ? room + "px" : "";
+    }
+
+    // 설명 보기: 화면 정의의 guide 단계를 차례로, 화면의 한 곳을 밝히고 그 옆에 말풍선을 띄워요.
+    // 설명은 화면 YAML 한 곳에만 있고(화면정의서도 같은 곳에서 생성), 가리키는 곳이 없으면 서버가 서지 않아요.
+    function guideButton() {
+      if (!def.guide || !def.guide.length) return null;
+      const seen = prefs.get("guide." + def.id) === "1";
+      return h("button", { type: "button", class: "guidebtn" + (seen ? "" : " fresh"), onclick: e => { e.currentTarget.classList.remove("fresh"); startTour(0); },
+        title: seen ? "이 화면의 기능을 단계별로 보여 줘요" : "처음 여는 화면이에요. 단계별로 기능을 보여 줘요" },
+        h("i", { "aria-hidden": "true", text: "?" }), "설명 보기", h("small", { text: def.guide.length + "단계" }));
+    }
+    function richText(text) {   // **굵게**와 `코드`만, 나머지는 글자 그대로
+      return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean).map(t =>
+        t.startsWith("**") ? h("b", { text: t.slice(2, -2) }) : t.startsWith("`") ? h("code", { text: t.slice(1, -1) }) : t);
+    }
+    function guideTarget(target) {
+      const p = target.split("."), q = v => (window.CSS && CSS.escape ? CSS.escape(v) : v);
+      if (p[0] === "conditions") return { els: [app.querySelector(".conds")] };
+      if (p[0] === "cond") return { els: [app.querySelector(`.cond[data-cond="${q(p[1])}"]`)] };
+      const panel = app.querySelector(`.panel[data-g="${q(p[1])}"]`);
+      if (!panel || !p[2]) return { els: [panel] };
+      if (p[2] === "tools") return { els: [panel.querySelector(".acts")], panel };
+      if (p[2] === "meta") return { els: [panel.querySelector(`[data-meta="${q(p[3])}"]`)], panel };
+      const th = panel.querySelector(`th[data-c="${q(p[3])}"]`);
+      if (!th) return { els: [], panel };
+      return { els: [th], col: th, panel };
+    }
+    function guideRect(step) {
+      let t = guideTarget(step.target);
+      const pane = (t.panel || t.els[0])?.closest(".tabpane");
+      if (pane && pane.hidden) {   // 탭 화면: 가리키는 곳이 있는 탭을 먼저 열어요
+        document.getElementById(pane.getAttribute("aria-labelledby"))?.click();
+        t = guideTarget(step.target);
+      }
+      let els = t.els.filter(Boolean);
+      if (!els.length) els = [t.panel || app.querySelector(".screen")];   // 아직 그려지지 않은 표시(상태 칩 등)는 그리드 전체로
+      els[0].scrollIntoView({ block: "nearest" });
+      const rs = els.map(e => e.getBoundingClientRect());
+      let r = { l: Math.min(...rs.map(x => x.left)), t: Math.min(...rs.map(x => x.top)),
+                r: Math.max(...rs.map(x => x.right)), b: Math.max(...rs.map(x => x.bottom)) };
+      if (t.col) {   // 열: 머리부터 표 끝(보이는 데까지)
+        const table = t.col.closest("table"), body = t.col.closest(".gbody");
+        const end = Math.min(table.getBoundingClientRect().bottom, body ? body.getBoundingClientRect().bottom : Infinity);
+        r.b = Math.max(r.b, end);
+      }
+      return r;
+    }
+    let tour = null;
+    function closeTour() {
+      if (!tour) return;
+      tour.veil.remove(); tour.hole.remove(); tour.pop.remove();
+      window.removeEventListener("resize", tour.place); window.removeEventListener("scroll", tour.place, true);
+      document.removeEventListener("keydown", tour.keys, true);
+      const back = tour.from; tour = null;
+      prefs.set("guide." + def.id, "1");
+      if (back && back.focus) back.focus();
+    }
+    function startTour(i) {
+      const steps = def.guide;
+      if (!tour) {
+        const veil = h("div", { class: "tour-veil", "aria-hidden": "true" });
+        const hole = h("div", { class: "tour-hole", "aria-hidden": "true" });
+        const pop = h("div", { class: "tour-pop", role: "dialog", "aria-modal": "true", "aria-label": def.title + " 설명" });
+        const keys = e => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeTour(); }
+          else if (e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); go(tour.i + 1); }
+          else if (e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); go(tour.i - 1); }
+        };
+        tour = { veil, hole, pop, keys, i: 0, from: document.activeElement, place: () => place() };
+        document.body.append(veil, hole, pop);
+        window.addEventListener("resize", tour.place); window.addEventListener("scroll", tour.place, true);
+        document.addEventListener("keydown", keys, true);
+      }
+      const go = n => { if (n >= steps.length) closeTour(); else if (n >= 0) startTour(n); };
+      const place = () => {
+        if (!tour) return;
+        const st = steps[tour.i], pad = 6, r = guideRect(st), W = window.innerWidth, H = window.innerHeight;
+        Object.assign(tour.hole.style, { left: r.l - pad + "px", top: r.t - pad + "px", width: r.r - r.l + pad * 2 + "px", height: r.b - r.t + pad * 2 + "px" });
+        const pop = tour.pop, pw = pop.offsetWidth, ph = pop.offsetHeight, arrow = pop.querySelector(".arrow"), gap = pad + 14;
+        let x, y, side;
+        if (r.b + gap + ph < H - 8) { side = "below"; y = r.b + gap; }
+        else if (r.t - gap - ph > 8) { side = "above"; y = r.t - gap - ph; }
+        else if (r.l - gap - pw > 8) { side = "left"; x = r.l - gap - pw; }
+        else { side = "right"; x = Math.min(r.r + gap, W - pw - 8); }
+        if (side === "below" || side === "above") {
+          x = Math.min(Math.max(r.l, 8), W - pw - 8);
+          const mid = (Math.max(r.l, 8) + Math.min(r.r, W - 8)) / 2;
+          arrow.style.left = Math.min(Math.max(mid - x - 7, 18), pw - 32) + "px"; arrow.style.top = "";
+        } else {
+          y = Math.min(Math.max(r.t, 8), H - ph - 8);
+          arrow.style.top = Math.min(Math.max((r.t + r.b) / 2 - y - 7, 18), ph - 32) + "px"; arrow.style.left = "";
+        }
+        pop.dataset.side = side;
+        Object.assign(pop.style, { left: x + "px", top: y + "px" });
+      };
+      tour.i = i;
+      const st = steps[i], last = i === steps.length - 1;
+      const next = h("button", { type: "button", class: "primary", onclick: () => go(i + 1) }, last ? "마치기" : "다음");
+      tour.pop.replaceChildren(
+        h("div", { class: "thd" }, h("span", { class: "tno", text: i + 1 }), h("b", { class: "ttl", text: st.title }),
+          st.rule ? h("span", { class: "trule", title: "근거 요건", text: st.rule }) : null),
+        h("p", { class: "tbody" }, richText(st.text)),
+        h("div", { class: "tft" },
+          h("span", { class: "tdots", "aria-label": `${steps.length}단계 중 ${i + 1}단계` },
+            steps.map((_, k) => h("button", { type: "button", class: k === i ? "on" : null, title: steps[k].title,
+              "aria-label": `${k + 1}단계 ${steps[k].title}`, onclick: () => go(k) }))),
+          h("button", { type: "button", class: "tskip", onclick: closeTour }, "닫기"),
+          i ? h("button", { type: "button", onclick: () => go(i - 1) }, "이전") : null, next),
+        h("p", { class: "tkeys", text: `← → 로 넘기고 Esc로 닫아요 · ${i + 1}/${steps.length}` }),
+        h("span", { class: "arrow", "aria-hidden": "true" }));
+      place();
+      next.focus({ preventScroll: true });
     }
 
     // 화면 분류, and for a 딸린 화면 the screen it is opened from with a way back to it
@@ -1171,7 +1285,8 @@
       h("div", { class: "title" },
         h("h1", {}, h("span", { class: "sid", text: def.id }), " " + def.title),
         h("a", { class: "spec", href: "/spec/" + def.id, title: "정의 파일과 DB 주석에서 생성한 화면정의서" }, "화면정의서")),
-      h("p", { class: "purpose", text: def.purpose }),
+      def.summary ? h("p", { class: "purpose oneline" }, h("span", { text: def.summary }), guideButton())
+        : h("p", { class: "purpose", text: def.purpose }),
       conds,
       h("div", { class: "grids" }, def.tabs && def.tabs.length ? tabbed() : def.layout === "split" ? splitView() : panels),
       status));
@@ -1213,8 +1328,144 @@
   }
 
   // ---------- grid ----------
+  // ---------- 그리드 도구: 떠 있는 메뉴, 머무름 도움말, 엑셀 파일 ----------
+  // 메뉴 하나만 떠 있어요. 바깥을 누르거나 Esc, 스크롤, 창 크기 바꿈에 닫혀요. 화살표 키로 항목 사이를 옮겨요.
+  let openPop = null;
+  function closePop() {
+    if (!openPop) return;
+    const { box, back, off } = openPop; openPop = null;
+    off(); box.remove();
+    if (back && back.isConnected) back.focus({ preventScroll: true });
+  }
+  // items: { label, icon, on, disabled, hint } | "sep" | { section } | Element
+  function popMenu(x, y, items, opts = {}) {
+    closePop();
+    const box = h("div", { class: "pop" + (opts.wide ? " wide" : ""), role: "menu", "aria-label": opts.label || "메뉴" });
+    const pick = it => () => { if (!it.keep) closePop(); it.on(); };
+    for (const it of items) {
+      if (!it) continue;
+      if (it === "sep") box.append(h("hr", {}));
+      else if (it instanceof Element) box.append(it);
+      else if (it.section) box.append(h("div", { class: "psec", text: it.section }));
+      else box.append(h("button", { type: "button", role: "menuitem", class: "pit", disabled: it.disabled || null, onclick: pick(it) },
+        h("span", { class: "pic", "aria-hidden": "true", text: it.icon || "" }), h("span", { class: "plb", text: it.label }),
+        it.hint ? h("span", { class: "phn", text: it.hint }) : null));
+    }
+    document.body.append(box);
+    const W = window.innerWidth, H = window.innerHeight, bw = box.offsetWidth, bh = box.offsetHeight;
+    box.style.left = Math.max(8, Math.min(x, W - bw - 8)) + "px";
+    box.style.top = (y + bh > H - 8 ? Math.max(8, y - bh - (opts.above || 0)) : y) + "px";
+    const outside = e => { if (!box.contains(e.target)) closePop(); };
+    const keys = e => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePop(); return; }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const all = [...box.querySelectorAll("button.pit:not(:disabled), input, button:not(.pit)")];
+      const i = all.indexOf(document.activeElement);
+      e.preventDefault();
+      (all[(i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length] || all[0]).focus();
+    };
+    const born = Date.now();
+    const away = e => { if (Date.now() - born > 200 && !box.contains(e.target)) closePop(); };   // 여는 순간의 스크롤(행 고르기)은 넘겨요
+    setTimeout(() => { document.addEventListener("mousedown", outside, true); document.addEventListener("contextmenu", outside, true); });
+    document.addEventListener("keydown", keys, true);
+    window.addEventListener("resize", closePop); document.addEventListener("scroll", away, true);
+    openPop = { box, back: opts.back || document.activeElement, off: () => {
+      document.removeEventListener("mousedown", outside, true); document.removeEventListener("contextmenu", outside, true);
+      document.removeEventListener("keydown", keys, true);
+      window.removeEventListener("resize", closePop); document.removeEventListener("scroll", away, true);
+    } };
+    const first = box.querySelector("input, button.pit:not(:disabled)");
+    if (first) first.focus({ preventScroll: true });
+    return box;
+  }
+
+  // 열 머리 도움말: 머리 위에 잠깐 머물러야 떠요. 그리드를 가로질러 지나갈 때는 뜨지 않아요.
+  const TIP_WAIT = 600;
+  let tipTimer = null, tipEl = null;
+  function hideTip() { clearTimeout(tipTimer); tipTimer = null; if (tipEl) { tipEl.remove(); tipEl = null; } }
+  function dwellTip(th, content) {
+    th.addEventListener("mouseenter", () => {
+      hideTip();
+      tipTimer = setTimeout(() => {
+        if (openPop || !th.isConnected) return;
+        tipEl = h("div", { class: "ctip", role: "tooltip" }, content());
+        document.body.append(tipEl);
+        const r = th.getBoundingClientRect(), W = window.innerWidth;
+        tipEl.style.left = Math.max(8, Math.min(r.left, W - tipEl.offsetWidth - 8)) + "px";
+        tipEl.style.top = r.bottom + 6 + "px";
+      }, TIP_WAIT);
+    });
+    th.addEventListener("mouseleave", hideTip);
+    th.addEventListener("mousedown", hideTip);
+  }
+  document.addEventListener("scroll", hideTip, true);
+
+  // 엑셀(.xlsx): 라이브러리 없이 시트 하나짜리 파일을 만들어요(압축하지 않은 zip). 머리 줄은 굵게, 틀 고정.
+  // cells: 줄마다 [값...], 숫자는 숫자로, 나머지는 글자로.
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  function zip(files) {   // [{ name, text }] → Blob, stored (no compression)
+    const enc = new TextEncoder(), parts = [], dir = [];
+    let at = 0;
+    const u16 = v => [v & 255, (v >>> 8) & 255], u32 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+    for (const f of files) {
+      const name = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+      const common = [...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0)];
+      const local = new Uint8Array([...u32(0x04034b50), ...common]);
+      parts.push(local, name, data);
+      dir.push(new Uint8Array([...u32(0x02014b50), ...u16(20), ...common, ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(at)]), name);
+      at += local.length + name.length + data.length;
+    }
+    const size = dir.reduce((s, p) => s + p.length, 0);
+    const end = new Uint8Array([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(size), ...u32(at), ...u16(0)]);
+    return new Blob([...parts, ...dir, end], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+  function xlsx(sheetName, head, cells) {
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+    const col = i => { let s = ""; for (i++; i; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
+    const cell = (v, r, c, bold) => {
+      const ref = col(c) + r;
+      if (v == null || v === "") return "";
+      if (typeof v === "number" && isFinite(v)) return `<c r="${ref}"${bold ? ' s="1"' : ""}><v>${v}</v></c>`;
+      return `<c r="${ref}" t="inlineStr"${bold ? ' s="1"' : ""}><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
+    };
+    const rowsXml = [head, ...cells].map((row, i) => `<row r="${i + 1}">${row.map((v, c) => cell(v, i + 1, c, i === 0)).join("")}</row>`).join("");
+    const widths = head.map((t, c) => Math.min(60, Math.max(8, ...[t, ...cells.slice(0, 500).map(r => r[c])].map(v => String(v ?? "").length * 1.6 + 2))));
+    const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+      + `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+      + `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join("")}</cols>`
+      + `<sheetData>${rowsXml}</sheetData></worksheet>`;
+    const name = esc(sheetName.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet1");
+    return zip([
+      { name: "[Content_Types].xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+      { name: "_rels/.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+      { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets></workbook>` },
+      { name: "xl/_rels/workbook.xml.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+      { name: "xl/styles.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` },
+      { name: "xl/worksheets/sheet1.xml", text: sheet },
+    ]);
+  }
+  function download(blob, name) {
+    const a = h("a", { href: URL.createObjectURL(blob), download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); toast("복사했어요"); }
+    catch (e) { toast("복사하지 못했어요. 브라우저가 클립보드를 막았어요"); }
+  }
+
   function Grid(g, { onSelect, onDrill, leads, onAction, onEdit, onDraft, lookups }) {
     let rows = [], view = [], sel = -1, sortCol = null, sortDir = 1;
+    // 그리드 도구(표 보기): 값으로 거르기(화면을 다시 열면 풀림), 내가 숨긴 열·틀 고정(화면·그리드마다 브라우저가 기억)
+    const screenId = DATA.screen ? DATA.screen.id : "";
+    const prefKey = `grid.${screenId}.${g.id}`;
+    const filters = new Map();   // 열 이름 -> Set(보이는 값의 글자), 그 값들만 남겨요
+    const readPref = k => { try { return JSON.parse(prefs.get(prefKey + "." + k) || "null"); } catch (e) { return null; } };
+    let gone = new Set((readPref("hide") || []).filter(n => g.columns.some(c => c.name === n)));
+    let frozen = g.columns.some(c => c.name === readPref("freeze")) ? readPref("freeze") : null;
+    const tools = g.view === "grid" && !g.bands.length;   // 시산표처럼 묶음 머리가 있는 표는 제 순서대로 읽어요
     let changed = new Map();   // row key -> Set of changed columns ("*" = new row), shown once
     let previous = new Map();  // row key -> the row before this fill (numbers roll from here)
     let loaded = false;
@@ -1324,7 +1575,8 @@
         onclick: () => openLookup(lookups[ed.add], {}, "", addRow) }, "＋ 추가") : null,
       ed.reset ? h("button", { type: "button", class: "act", title: "고친 값을 모두 처음 값으로 되돌려요", onclick: resetEdits }, ed.reset) : null,
     ].filter(Boolean) : [];
-    const el = h("section", { class: "panel" + (g.view === "cards" ? " cards-panel" : ""), "aria-label": g.title },
+    const chips = h("div", { class: "gchips", hidden: true });
+    const el = h("section", { class: "panel" + (g.view === "cards" ? " cards-panel" : ""), "aria-label": g.title, "data-g": g.id },
       h("div", { class: "phead" }, h("h2", { text: g.title }), aboutBox,
         g.live ? h("span", { class: "livechip", title: "DB가 바뀌면 자동으로 다시 조회해요" }, "실시간") : null,
         metaBox, count, finder,
@@ -1332,7 +1584,7 @@
         h("span", { class: "txid", title: "조회 트랜잭션", text: g.tx }),
         acts.length || editBtns.length || draftBtns.length || handBtn
           ? h("div", { class: "acts" }, editBtns, draftBtns, acts.map(a => a.btn), handBtn) : null),
-      chartBox, body);
+      chips, chartBox, body);
 
     // A button is off, and says why, until it has what it works on.
     function syncActions() {
@@ -1510,12 +1762,12 @@
         const v = meta[k];
         const cls = typeof v === "boolean" ? (v ? "badge ok" : "badge bad") : "badge";
         const text = typeof v === "boolean" ? (v ? "예" : "아니오") : typeof v === "string" ? v : fmt(v, "number");
-        return h("span", { class: cls }, label + " ", h("b", { text }));
+        return h("span", { class: cls, "data-meta": k }, label + " ", h("b", { text }));
       }));
     }
 
     function apply() {
-      view = q ? rows.filter(hit) : rows.slice();
+      view = rows.filter(r => (!q || hit(r)) && passes(r));
       if (sortCol) {
         const c = g.columns.find(c => c.name === sortCol);
         const num = NUMERIC.has(c.format);
@@ -1525,8 +1777,10 @@
           return (num ? x - y : String(x).localeCompare(String(y), "ko")) * sortDir;
         });
       }
+      const narrowed = q || filters.size;
       count.textContent = g.view === "grid" || g.view === "taccount"
-        ? (q ? `${nf.format(view.length)} / ${nf.format(rows.length)}건` : `${nf.format(rows.length)}건`) : "";
+        ? (narrowed ? `${nf.format(view.length)} / ${nf.format(rows.length)}건` : `${nf.format(rows.length)}건`) : "";
+      renderChips();
       mode === "cards" ? renderCards() : mode === "calendar" ? renderCalendar() : mode === "taccount" ? renderTAccounts() : mode === "voucher" ? renderVouchers()
         : mode === "map" ? renderMap() : renderTable();
     }
@@ -1799,7 +2053,7 @@
     function renderTable() {
       if (!rows.length) return body.replaceChildren(h("div", { class: "empty",
         text: dr ? `${dr.label} 버튼으로 주문을 한 줄씩 써요` : "조회된 내역이 없어요" }));
-      const cols = g.columns.filter(c => !c.inside && !c.hidden);   // drawn inside another cell, or only there to name the row
+      const cols = g.columns.filter(c => !c.inside && !c.hidden && !gone.has(c.name));   // drawn inside another cell, only there to name the row, or put away
       // 셀 안 막대, 비중 막대: each bar is the value against the largest one in its column
       const scaled = c => c.display === "bar" || (c.display === "meter" && !c.of);
       const peak = Object.fromEntries(cols.filter(scaled).map(c =>
@@ -1808,16 +2062,27 @@
       g.bands.reduce((at, b) => { if (at) edges.add(at); return at + b.span; }, 0);
       allBox = pk ? h("input", { type: "checkbox", class: "pkbox", "aria-label": "보이는 행 중 체크할 수 있는 행 모두",
         onclick: e => { e.stopPropagation(); const on = e.target.checked; view.filter(pickable).forEach(r => on ? picked.add(rowKey(r)) : picked.delete(rowKey(r))); pickChanged(); } }) : null;
-      const head = h("tr", {}, h("th", { class: "rn", scope: "col", text: "#" }),
-        pk ? h("th", { class: "pk", scope: "col" }, allBox) : null, cols.map((c, ci) => {
+      // 표 왼쪽 위 모서리(#)는 그리드 메뉴: 보일 열 고르기, 엑셀로 내보내기, 거르기·틀 고정 풀기
+      const corner = tools ? h("th", { class: "rn gcorner", scope: "col" }, h("button", { type: "button", title: "그리드 메뉴: 열 고르기, 엑셀로 내보내기",
+        "aria-label": "그리드 메뉴", "aria-haspopup": "menu", onclick: e => gridMenu(e.currentTarget) }, "☰"))
+        : h("th", { class: "rn", scope: "col", text: "#" });
+      const head = h("tr", {}, corner, pk ? h("th", { class: "pk", scope: "col" }, allBox) : null, cols.map((c, ci) => {
         const on = sortCol === c.name;
-        const th = h("th", { scope: "col", class: [c.align === "right" ? "r" : "", edges.has(ci) ? "edge" : ""].join(" ").trim() || null,
+        const th = h("th", { scope: "col", "data-c": c.name, class: [c.align === "right" ? "r" : "", edges.has(ci) ? "edge" : ""].join(" ").trim() || null,
           "aria-sort": on ? (sortDir > 0 ? "ascending" : "descending") : null,
-          title: (c.source || "화면 계산 값") + (c.display === "meter" && !c.of && peak[c.name] ? ` · 막대 끝은 이 목록에서 가장 큰 값(${pf.format(peak[c.name])})` : "") },
+          oncontextmenu: tools ? e => { e.preventDefault(); columnMenu(c, e.clientX, e.clientY); } : null },
           c.display === "spark" ? c.label   // a run of numbers has no order to sort by
             : c.display === "steps" ? h("div", { class: "steps head" }, c.steps.map(n => h("span", { text: n })))   // each name over its dot
             : g.bands.length ? c.label   // a banded table (시산표) is read in its own order
-            : h("button", { type: "button", onclick: () => sortBy(c.name) }, c.label, on ? (sortDir > 0 ? " ▲" : " ▼") : ""));
+            : h("button", { type: "button", onclick: () => sortBy(c.name) }, c.label, on ? (sortDir > 0 ? " ▲" : " ▼") : "",
+                filters.has(c.name) ? h("span", { class: "hfil", title: "이 열로 거르고 있어요", text: " ⏷" }) : null,
+                frozen === c.name ? h("span", { class: "hpin", title: "여기까지 틀 고정", text: " 📌" }) : null));
+        if (tools) {
+          th.classList.add("hasmenu");
+          th.append(h("button", { type: "button", class: "hmenu", title: "열 메뉴", "aria-label": `${c.label} 열 메뉴`, "aria-haspopup": "menu",
+            onclick: e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); columnMenu(c, r.right - 270, r.bottom + 4, e.currentTarget); } }, "⋯"));
+        }
+        dwellTip(th, () => columnHelp(c, peak[c.name]));
         if (c.width) th.style.width = c.width + "px";
         return th;
       }));
@@ -1828,6 +2093,8 @@
           g.emphasis && LEVELS.has(r[g.emphasis]) ? "lv-" + r[g.emphasis] : ""].join(" ").trim() || null,
         "aria-selected": i === sel ? "true" : "false",
         onclick: () => select(i), ondblclick: () => onDrill(view[i]),
+        oncontextmenu: e => { const td = e.target.closest("td"); const ci = td ? [...td.parentNode.children].indexOf(td) - (pk ? 2 : 1) : -1;
+          e.preventDefault(); if (sel !== i) { sel = i; mark(false); onSelect(view[i]); } cellMenu(view[i], cols[ci], e.clientX, e.clientY); },
       }, h("td", { class: "rn", text: i + 1 }), pk ? h("td", { class: "pk" }, pickable(r)
           ? h("input", { type: "checkbox", class: "pkbox", checked: picked.has(rowKey(r)), "aria-label": `${rowKey(r)} 체크`,
               onclick: e => { e.stopPropagation(); togglePick(r, e.target.checked); }, ondblclick: e => e.stopPropagation() })
@@ -1857,11 +2124,11 @@
         return td;
       }))));
       editTotal = null;
-      const foot = g.totals.length ? h("tfoot", {}, h("tr", {}, h("td", { class: "rn", text: q ? "찾은 행 합계" : "합계" }), pk ? h("td", {}) : null, cols.map(c =>
+      const foot = g.totals.length ? h("tfoot", {}, h("tr", {}, h("td", { class: "rn", text: q || filters.size ? "보이는 행 합계" : "합계" }), pk ? h("td", {}) : null, cols.map(c =>
         ed && c.name === ed.column ? (editTotal = h("td", { class: "r" }))
         : g.totals.includes(c.name)
           ? (sum => h("td", { class: ("r " + (c.color === "sign" ? tone(sum, "sign") : "")).trim(), text: fmt(sum, c.format) }))(
-              (q ? view : rows).reduce((s, r) => s + (Number(r[c.name]) || 0), 0))
+              (q || filters.size ? view : rows).reduce((s, r) => s + (Number(r[c.name]) || 0), 0))
           : h("td", {})))) : null;
       const table = h("table", { tabindex: "0", role: "grid", "aria-rowcount": rows.length,
         onkeydown: key, class: g.bands.length ? "grid banded" : "grid" },
@@ -1871,9 +2138,180 @@
       body.replaceChildren(table, h("div", { class: "selbar", "aria-hidden": "true" }));
       if (pk) { body.querySelectorAll("tbody tr").forEach(tr => tr.classList.toggle("picked", picked.has(tr.dataset.k))); syncAll(); }
       showEditTotal();
+      freeze(table, cols);
       rolls.forEach(a => roll(...a));
       if (g.drill) el.classList.add("drillable");
       placeBar(true);
+    }
+
+    // ---------- 그리드 도구 ----------
+    const valueText = (r, c) => { const t = fmt(r[c.name], c.format); return t === "" ? "(빈 값)" : t; };
+    const passes = r => { for (const [n, keep] of filters) { const c = g.columns.find(x => x.name === n); if (c && !keep.has(valueText(r, c))) return false; } return true; };
+    const filterable = c => !["series", "json"].includes(c.format) && c.display !== "spark";
+    function refilter() {
+      const keep = view[sel];
+      apply(); sel = keep ? view.indexOf(keep) : -1; mark(false);
+    }
+    function setFilter(name, keep) { if (keep) filters.set(name, keep); else filters.delete(name); refilter(); }
+    function keepPrefs() {
+      prefs.set(prefKey + ".hide", JSON.stringify([...gone]));
+      prefs.set(prefKey + ".freeze", JSON.stringify(frozen));
+    }
+    function setGone(next) {
+      gone = next;
+      if (frozen && gone.has(frozen)) frozen = null;
+      keepPrefs(); if (loaded) refilter();
+    }
+    function setFreeze(name) { frozen = name; keepPrefs(); if (loaded) refilter(); }
+    // 틀 고정: # 열부터 고른 열까지 가로로 스크롤해도 왼쪽에 남아요
+    function freeze(table, cols) {
+      const found = frozen ? cols.findIndex(c => c.name === frozen) : -1;
+      if (found < 0) return;
+      const upto = found + (pk ? 1 : 0);   // the 체크 column sits between # and the first column
+      const head = table.tHead.rows[table.tHead.rows.length - 1];
+      let left = 0;
+      const lefts = [...head.cells].slice(0, upto + 2).map(th => { const at = left; left += th.offsetWidth; return at; });
+      for (const tr of table.rows) {
+        if (tr.classList.contains("band")) continue;
+        [...tr.cells].slice(0, upto + 2).forEach((td, i) => {
+          td.classList.add("frz"); td.style.left = lefts[i] + "px";
+          if (i === upto + 1) td.classList.add("frz-end");
+        });
+      }
+    }
+    function columnHelp(c, peakValue) {
+      const said = c.help || (c.comment && c.comment !== c.label ? c.comment : "");
+      return [h("b", { text: c.label }), said ? h("p", { text: said }) : null,
+        c.display === "meter" && !c.of && peakValue ? h("p", { text: `막대 끝은 이 목록에서 가장 큰 값(${pf.format(peakValue)})이에요.` }) : null,
+        h("hr", {}), h("span", { class: "k", text: c.source || "화면 계산 값" }),
+        tools ? h("span", { class: "hint", text: "누르면 정렬 · ⋯ 또는 우클릭은 열 메뉴" }) : null];
+    }
+    // 열 메뉴(머리의 ⋯, 머리 우클릭): 정렬, 값으로 거르기, 틀 고정, 숨기기
+    function columnMenu(c, x, y, back) {
+      hideTip();
+      const counts = new Map();
+      for (const r of rows) { const t = valueText(r, c); counts.set(t, (counts.get(t) || 0) + 1); }
+      const vals = [...counts.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), "ko"));
+      const now = filters.get(c.name);
+      const ticked = new Set(now ? [...now] : vals.map(v => v[0]));
+      const SHOW = 200;
+      const list = h("div", { class: "pchk" });
+      const find = h("input", { type: "search", placeholder: "값 찾기", "aria-label": "값 찾기", oninput: () => draw() });
+      function draw() {
+        const f = find.value.trim().toLowerCase();
+        const shown = vals.filter(([v]) => !f || String(v).toLowerCase().includes(f));
+        list.replaceChildren(...[...shown.slice(0, SHOW).map(([v, n]) => h("label", {},
+          h("input", { type: "checkbox", checked: ticked.has(v) || null, onchange: e => { e.target.checked ? ticked.add(v) : ticked.delete(v); } }),
+          h("span", { class: "pv", text: v }), h("span", { class: "pn", text: nf.format(n) }))),
+          shown.length > SHOW ? h("p", { class: "pmore", text: `값이 많아 ${SHOW}개만 보여요. 찾기로 좁혀 주세요` }) : null].filter(Boolean));
+      }
+      draw();
+      const dir = sortCol === c.name ? sortDir : 0;
+      const seg = (label, d) => h("button", { type: "button", "aria-pressed": dir === d ? "true" : "false", onclick: () => { closePop(); sortTo(c.name, d); } }, label);
+      const sortRow = h("div", { class: "pseg", role: "group", "aria-label": "정렬" }, seg("▲ 오름차순", 1), seg("▼ 내림차순", -1), seg("원래 순서", 0));
+      const filterBox = filterable(c) ? h("div", { class: "pfil" }, find, list,
+        h("div", { class: "prow" },
+          h("button", { type: "button", onclick: () => { vals.forEach(([v]) => ticked.add(v)); draw(); } }, "모두 선택"),
+          h("button", { type: "button", onclick: () => { ticked.clear(); draw(); } }, "모두 해제"),
+          h("button", { type: "button", class: "primary", onclick: () => {
+            closePop(); setFilter(c.name, ticked.size === vals.length ? null : new Set(ticked)); } }, "적용"))) : null;
+      popMenu(x, y, [
+        { section: "정렬" }, sortRow, "sep",
+        filterBox ? { section: "값으로 거르기" } : null, filterBox,
+        now ? { label: "이 열 거르기 풀기", icon: "✕", on: () => setFilter(c.name, null) } : null,
+        filterBox || now ? "sep" : null,
+        { section: "보기" },
+        frozen === c.name ? { label: "틀 고정 풀기", icon: "📌", on: () => setFreeze(null) } : { label: "여기까지 틀 고정", icon: "📌", on: () => setFreeze(c.name) },
+        frozen && frozen !== c.name ? { label: "틀 고정 풀기", icon: "📌", on: () => setFreeze(null) } : null,
+        { label: "이 열 숨기기", icon: "⊘", on: () => setGone(new Set([...gone, c.name])),
+          disabled: g.columns.filter(x => !x.inside && !x.hidden && !gone.has(x.name)).length <= 1 },
+      ], { wide: true, label: `${c.label} 열 메뉴`, back });
+    }
+    // 열 고르기: 보일 열을 체크로 고르고, 바로 반영돼요
+    function chooseColumns(btn) {
+      hideTip();
+      const all = g.columns.filter(c => !c.inside && !c.hidden);
+      const list = h("div", { class: "pchk" }, all.map(c => h("label", {},
+        h("input", { type: "checkbox", checked: !gone.has(c.name) || null, onchange: e => {
+          const next = new Set(gone);
+          if (e.target.checked) next.delete(c.name);
+          else if (all.length - next.size > 1) next.add(c.name);
+          else { e.target.checked = true; toast("열은 하나 이상 보여야 해요"); return; }
+          setGone(next);
+        } }), h("span", { class: "pv", text: c.label }))));
+      const r = btn.getBoundingClientRect();
+      popMenu(r.left, r.bottom + 4, [{ section: "보일 열" }, list, "sep",
+        { label: "모든 열 보이기", icon: "↺", on: () => setGone(new Set()), disabled: !gone.size }], { label: "열 고르기", back: btn });
+    }
+    function gridMenu(btn) {
+      hideTip();
+      const r = btn.getBoundingClientRect();
+      popMenu(r.left, r.bottom + 4, [
+        { label: "보일 열 고르기…", icon: "▥", on: () => setTimeout(() => chooseColumns(btn)) },
+        "sep",
+        { label: `엑셀로 내보내기 (보이는 ${nf.format(view.length)}행)`, icon: "⤓", on: () => exportXlsx(view) },
+        view.length !== rows.length ? { label: `전체 ${nf.format(rows.length)}행 내보내기`, icon: "⤓", on: () => exportXlsx(rows) } : null,
+        filters.size || frozen || gone.size ? "sep" : null,
+        filters.size ? { label: "거르기 모두 풀기", icon: "✕", on: () => { filters.clear(); refilter(); } } : null,
+        frozen ? { label: "틀 고정 풀기", icon: "📌", on: () => setFreeze(null) } : null,
+        gone.size ? { label: "숨긴 열 모두 보이기", icon: "↺", on: () => setGone(new Set()) } : null,
+      ], { label: "그리드 메뉴", back: btn });
+    }
+    // 셀 우클릭: 이 값만/빼고 보기, 복사, 엑셀
+    function cellMenu(r, c, x, y) {
+      hideTip();
+      const v = c ? valueText(r, c) : null;
+      const short = v && v.length > 18 ? v.slice(0, 17) + "…" : v;
+      const can = c && tools && filterable(c);
+      const only = () => setFilter(c.name, new Set([v]));
+      const without = () => {
+        const base = filters.get(c.name) || new Set(rows.map(x => valueText(x, c)));
+        const next = new Set(base); next.delete(v); setFilter(c.name, next);
+      };
+      const cols = exportCols();
+      popMenu(x, y, [
+        can ? { label: `‘${short}’만 보기`, icon: "⏷", on: only } : null,
+        can ? { label: `‘${short}’ 빼고 보기`, icon: "⊖", on: without } : null,
+        can ? "sep" : null,
+        c ? { label: "셀 복사", icon: "⧉", on: () => copyText(fmt(r[c.name], c.format)) } : null,
+        { label: "행 복사", icon: "≡", hint: "머리 포함", on: () => copyText(cols.map(x => x.label).join("\t") + "\n" + cols.map(x => fmt(r[x.name], x.format)).join("\t")) },
+        "sep",
+        { label: `엑셀로 내보내기 (보이는 ${nf.format(view.length)}행)`, icon: "⤓", on: () => exportXlsx(view) },
+        view.length !== rows.length ? { label: `전체 ${nf.format(rows.length)}행 내보내기`, icon: "⤓", on: () => exportXlsx(rows) } : null,
+      ], { label: "셀 메뉴" });
+    }
+    // 엑셀: 보이는 열(배지 안의 종목코드 같은 열도 따로), 보이는 순서, 숫자는 숫자로
+    function exportCols() {
+      return g.columns.filter(c => !c.hidden && !gone.has(c.inside || c.name) && c.display !== "steps");
+    }
+    function exportXlsx(list) {
+      if (!list.length) { toast("내보낼 행이 없어요"); return; }
+      const cols = exportCols();
+      const cells = list.map(r => cols.map(c => {
+        const v = r[c.name];
+        return NUMERIC.has(c.format) && v != null && v !== "" && isFinite(Number(v)) ? Number(v) : fmt(v, c.format);
+      }));
+      const day = (DATA.today || new Date().toISOString().slice(0, 10)).replaceAll("-", "");
+      download(xlsx(g.title, cols.map(c => c.label), cells), `${screenId}_${g.title}_${day}.xlsx`.replace(/[\\/:*?"<>|]/g, " "));
+      toast(`${nf.format(list.length)}행을 엑셀로 내보냈어요`);
+    }
+    // 거르고 숨긴 것은 그리드 위 한 줄에 칩으로: 하나씩 ×, 모두 풀기, N건 중 M건
+    function renderChips() {
+      if (!tools) return;
+      const items = [...filters].map(([n, keep]) => {
+        const c = g.columns.find(x => x.name === n);
+        const vs = [...keep];
+        const text = vs.length === 0 ? "아무 값도 없음" : vs.length <= 2 ? vs.join(", ") : `${vs.slice(0, 2).join(", ")} 외 ${vs.length - 2}개`;
+        return h("span", { class: "chip" }, (c ? c.label : n) + " ", h("b", { text }),
+          h("button", { type: "button", title: "이 거르기 풀기", "aria-label": `${c ? c.label : n} 거르기 풀기`, onclick: () => setFilter(n, null) }, "✕"));
+      });
+      const hid = [...gone].map(n => g.columns.find(c => c.name === n)).filter(Boolean);
+      if (hid.length) items.push(h("span", { class: "chip quiet" }, "숨긴 열 ", h("b", { text: hid.map(c => c.label).join(", ") }),
+        h("button", { type: "button", title: "모두 다시 보이기", "aria-label": "숨긴 열 다시 보이기", onclick: () => setGone(new Set()) }, "✕")));
+      chips.hidden = !items.length;
+      chips.replaceChildren(...[...items,
+        filters.size > 1 ? h("button", { type: "button", class: "clr", onclick: () => { filters.clear(); refilter(); } }, "거르기 모두 풀기") : null,
+        filters.size ? h("span", { class: "cnt", text: `${nf.format(rows.length)}건 중 ${nf.format(view.length)}건` }) : null].filter(Boolean));
     }
 
     function hit(r) {
@@ -1884,8 +2322,14 @@
       const keep = view[sel];
       apply(); sel = keep ? view.indexOf(keep) : -1; mark(false);
     }
+    function sortTo(name, dir) {
+      sortCol = dir ? name : null; sortDir = dir || 1;
+      const keep = view[sel];
+      flip(body, () => { apply(); sel = keep ? view.indexOf(keep) : -1; mark(false); });
+    }
     function sortBy(name) {
-      if (sortCol === name) sortDir = -sortDir; else { sortCol = name; sortDir = 1; }
+      // 한 번 누를 때마다 오름차순 → 내림차순 → 원래 순서
+      if (sortCol !== name) { sortCol = name; sortDir = 1; } else if (sortDir > 0) sortDir = -1; else sortCol = null;
       const keep = view[sel];
       flip(body, () => { apply(); sel = keep ? view.indexOf(keep) : -1; mark(false); });   // the bar slides with its row
     }
