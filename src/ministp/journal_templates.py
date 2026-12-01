@@ -46,6 +46,7 @@ KIND_NAMES = {
     "DEPOSIT": "입금", "OPENING": "기초 잔고", "EXECUTION": "체결", "LATE_EXECUTION": "지연 체결", "SETTLEMENT": "결제",
     "VALUATION": "평가", "VALUATION_REVERSAL": "평가 역분개", "DIVIDEND_ACCRUAL": "배당 미수", "DIVIDEND": "배당 입금",
     "DIVIDEND_CANCEL": "배당 취소", "ADJUSTMENT": "수동 조정", "ADJUSTMENT_CANCEL": "조정 취소",
+    "COST_CORRECTION": "원가 정정",
 }
 SIDE_NAMES = {"D": "차변", "C": "대변"}
 
@@ -105,6 +106,14 @@ TEMPLATES: tuple[JournalTemplate, ...] = (
         D(A.VALUATION_LOSS, "Σ(장부금액 − 보유수량 × 종가)"),
         C(A.FVPL_VALUATION, "Σ(장부금액 − 보유수량 × 종가)")),
         "종목별이 아니라 계좌 합계로 한 전표"),
+    JournalTemplate("JT-11", "CostCorrectionEvent", "COST_CORRECTION", "장부금액을 올릴 때", (
+        D(A.FVPL_STOCK, "정정 금액", "R-32"),
+        C(A.TRADING_GAIN, "정정 금액", "R-32")),
+        "옛 규칙(v1)으로 잡은 매도원가가 새 규칙(v2)보다 컸던 만큼"),
+    JournalTemplate("JT-12", "CostCorrectionEvent", "COST_CORRECTION", "장부금액을 내릴 때", (
+        D(A.TRADING_LOSS, "정정 금액", "R-32"),
+        C(A.FVPL_STOCK, "정정 금액", "R-32")),
+        "옛 규칙(v1)으로 잡은 매도원가가 새 규칙(v2)보다 작았던 만큼 (예: 12/1 069500 1원)"),
 )
 
 
@@ -112,7 +121,7 @@ TEMPLATES: tuple[JournalTemplate, ...] = (
 TEMPLATES += tuple(
     JournalTemplate(code, "LateExecutionEvent", "LATE_EXECUTION", f"{t.case}, 마감한 날의 체결", t.lines,
                     f"줄은 {t.code}와 같고 회계일만 다음 영업일이에요 (R-78)")
-    for code, t in zip(("JT-11", "JT-12", "JT-13"), (t for t in TEMPLATES if t.kind == "EXECUTION")))
+    for code, t in zip(("JT-13", "JT-14", "JT-15"), (t for t in TEMPLATES if t.kind == "EXECUTION")))
 
 
 def template_of(e: JournalEntry) -> JournalTemplate | None:

@@ -111,7 +111,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("INTRADAY_RECON", "장중 대사", "장중에 체결을 맞춰 본 응답"),
         ("FILL_NOTICE", "체결통보", "실시간 체결통보 원본"),
         ("INTRADAY_PRICE", "장중 현재가", "보유·미체결 종목의 장중 현재가 (R-68)"),
-        ("CANCEL_REQUEST", "취소 요청", "증권사가 받아들인 주문 취소 요청 (R-45)"))),
+        ("CANCEL_REQUEST", "취소 요청", "증권사가 받아들인 주문 취소 요청 (R-45)"),
+        ("INDEX_QUOTE", "업종지수", "코스피·코스닥·코스피200 현재지수 (R-119, 화면용)"),
+        ("PRICE_MOVE", "급등락", "전일 대비 기준선을 새로 넘은 현재가 (R-121, 알림용)"))),
     CodeGroup("EVENT_TYPE", "원장 이벤트 유형", "원장에 쌓이는 이벤트의 종류. 모든 기록의 원천이에요.",
               "ledger_events.event_type", (
                   ("DepositEvent", "입금", "투자원금 입금"),
@@ -120,6 +122,7 @@ SEED: tuple[CodeGroup, ...] = (
                   ("SettlementEvent", "결제", "체결 대금이 예수금에 반영되는 날"),
                   ("RevaluationEvent", "평가", "종가로 다시 평가"),
                   ("NavEvent", "순자산", "하루의 순자산 산출"),
+                  ("CostCorrectionEvent", "장부금액 정정", "옛 매도원가 규칙이 남긴 끝전 정정 (R-32 v2)"),
                   ("LateExecutionEvent", "마감 후 체결", "마감한 날의 체결을 열린 날에 정정으로 기록"),
                   ("DayClosedEvent", "일 마감", "이 날짜까지 장부를 마감"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
@@ -129,6 +132,7 @@ SEED: tuple[CodeGroup, ...] = (
         ("SETTLEMENT", "결제", "결제일에 예수금으로 정리"),
         ("VALUATION", "평가", "종가 평가손익"),
         ("VALUATION_REVERSAL", "평가 환입", "전일 평가분을 되돌림"),
+        ("COST_CORRECTION", "장부금액 정정", "매도원가 규칙 v2로 남은 끝전 정정 (R-32)"),
         ("LATE_EXECUTION", "마감 후 체결", "마감한 날의 체결을 열린 날 전표로 인식 (정정)"))),
     CodeGroup("CASH_REASON", "예수금 변동 사유", "예수금이 움직인 이유. 예수금은 결제일에만 변해요 (R-13).",
               "cash_ledger.reason", (
