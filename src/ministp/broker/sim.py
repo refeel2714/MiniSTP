@@ -4,6 +4,7 @@ Behaves like the KIS paper account as measured in Phase 2: positions move on the
 trade date, cash on the settlement date, commission truncated to 10 won.
 """
 import datetime as dt
+from fractions import Fraction
 
 from ..calendar import BusinessCalendar, SettlementCycle
 from ..fees import FeeSchedule
@@ -19,6 +20,7 @@ class SimBroker:
         self.cash = cash
         self.pending: list[tuple[dt.date, int]] = []  # (settle date, signed cash)
         self.positions: dict[str, list[int]] = {}      # symbol -> [qty, purchase amount]
+        self._exact: dict[str, Fraction] = {}           # 원 미만까지의 매입금액 (매입평균가 × 수량)
         self.orders: dict[dt.date, dict[str, BrokerOrder]] = {}
         self.prices = dict(prices)
         self.today = today
@@ -46,14 +48,23 @@ class SimBroker:
         gross = qty * price
         costs = self.fees.costs(self.instruments[o.symbol], o.side == "SELL", gross)
         pos = self.positions.setdefault(o.symbol, [0, 0])
+        exact = self._exact.get(o.symbol, Fraction(pos[1]))
         if o.side == "BUY":
             pos[0] += qty
             pos[1] += gross
+            self._exact[o.symbol] = exact + gross
             signed = -(gross + costs.commission)
         else:
-            cost = pos[1] * qty // pos[0]
-            pos[0] -= qty
-            pos[1] -= cost
+            from ..ledger import SELL_COST_V2_FROM
+            left = pos[0] - qty
+            if self.today >= SELL_COST_V2_FROM:     # R-32 v2: 매입평균가 그대로, 잔여 매입금액 절사 (KIS)
+                exact = exact * left / pos[0] if pos[0] else Fraction(0)
+                pos[1] = int(exact)
+            else:                                   # R-32 v1: 매도원가 절사, 잔여가 끝전을 흡수
+                pos[1] -= pos[1] * qty // pos[0]
+                exact = Fraction(pos[1])
+            pos[0] = left
+            self._exact[o.symbol] = exact
             signed = gross - costs.commission - costs.taxes
         self.pending.append((self.calendar.settlement_date(self.today, self.cycle), signed))
         self.orders[self.today][order_no] = BrokerOrder(o.order_no, o.symbol, o.side, o.qty,
