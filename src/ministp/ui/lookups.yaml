@@ -5,7 +5,7 @@
 # 화면 정의에서는 조회조건이나 입력 항목에 `lookup: <이름>`으로 붙여요.
 symbol:
   title: 종목 찾기
-  tx: STP4100R01
+  tx: STP1300R03
   value: symbol
   shows: instrument_name
   columns:
@@ -13,3 +13,6 @@ symbol:
     - {name: instrument_name, source: instruments.name}
     - {name: market, source: instruments.market, format: code}
     - {name: asset_type, source: instruments.asset_type, format: code}
+    - {name: base_price, label: 마스터 기준가, format: money}
+    - {name: found_in, label: 출처}
+    - {name: note, label: 비고}
