@@ -440,3 +440,79 @@ def test_turning_books_off_needs_empty_books_and_no_pending_split(team, broker):
     with pytest.raises(AllocationError, match="보유가 있어 N으로 바꿀 수 없어요: B0002"):
         off()
     assert [u for (u,) in team.execute("select uses_books from account_allocation_history order by id")] == [True, False, True]
+
+
+def test_each_book_values_its_holdings_fvpl_to_profit_and_fvoci_to_oci(team, broker):
+    """장부별 평가 분개 (R-120): 계좌와 같이 매일 직전 평가를 되돌리고 종가로 다시 잡아요.
+    FVPL은 1110·4020/5020, FVOCI는 1130·3110. FVOCI 처분손익은 3120에 남고 판 주식의 평가분은 환입으로 빠져요."""
+    from ministp.ops import session_for
+    from ministp.ui.transactions import TxContext, run_tx
+    from db.test_ops import CAL, FEES
+    books_on(team)
+    allocation.add_book(team, "A0001", "FVOCI", "전략적 지분", opened_on=DAY)            # B0002
+    with as_("kim"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 10, 80_000)], self_approve=True, now=NOW,
+                        allocations=[{"B0001": 6, "B0002": 4}])
+    session = session_for(books(team), broker, DAY)
+    (sent,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sent.client_id,)).fetchone()[0]
+    broker.fill(no, 80_000)
+    session.sync(DAY)
+    with as_("kim"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", SELL, 1, 83_000)], self_approve=True, now=NOW,
+                        allocations=[{"B0002": 1}])
+    (sold,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sold.client_id,)).fetchone()[0]
+    broker.fill(no, 83_000)
+    session.sync(DAY)
+
+    bl = allocation.book_ledger(team, books(team).ledger, "A0001")
+    a, b = bl.positions["B0001"]["069500"], bl.positions["B0002"]["069500"]
+    assert (a.qty, b.qty) == (7, 3)
+    (sale,) = [f for f in bl.fills if f.side == "SELL"]
+    assert sale.book_id == "B0002" and sale.realized > 0
+
+    day2 = DAY + __import__("datetime").timedelta(days=3)          # 11-23 월
+    led = books(team).ledger
+    led.revalue(DAY, {"069500": 81_000})
+    led.revalue(day2, {"069500": 79_000})
+    bl = allocation.book_ledger(team, books(team).ledger, "A0001")
+    val = [(e.book_id, e.date, e.kind, e.lines) for e in bl.entries if e.kind.startswith("VALUATION")]
+    d1a, d1b = 7 * 81_000 - a.cost, 3 * 81_000 - b.cost
+    d2a, d2b = 7 * 79_000 - a.cost, 3 * 79_000 - b.cost
+    assert d1a > 0 and d1b > 0 and d2a < 0 and d2b < 0
+    assert val == [
+        ("B0001", DAY, "VALUATION", (allocation.BookLine("1110", debit=d1a), allocation.BookLine("4020", credit=d1a))),
+        ("B0002", DAY, "VALUATION", (allocation.BookLine("1130", debit=d1b), allocation.BookLine("3110", credit=d1b))),
+        ("B0001", day2, "VALUATION_REVERSAL", (allocation.BookLine("1110", credit=d1a),
+                                              allocation.BookLine("4020", debit=d1a))),
+        ("B0001", day2, "VALUATION", (allocation.BookLine("5020", debit=-d2a), allocation.BookLine("1110", credit=-d2a))),
+        ("B0002", day2, "VALUATION_REVERSAL", (allocation.BookLine("1130", credit=d1b),
+                                              allocation.BookLine("3110", debit=d1b))),
+        ("B0002", day2, "VALUATION", (allocation.BookLine("3110", debit=-d2b), allocation.BookLine("1130", credit=-d2b))),
+    ]
+    for e in bl.entries:
+        assert sum(ln.debit for ln in e.lines) == sum(ln.credit for ln in e.lines)
+    bal = bl.balances(day2, "B0002")
+    # 평가조정 잔액 = 그날 보유의 평가손익, 3110 = 같은 금액의 기타포괄손익, 처분손익은 3120에
+    assert bal[("B0002", "1130")] == d2b and bal[("B0002", "3110")] == -d2b
+    assert bal[("B0002", "3120")] == -sale.realized and ("B0002", "4020") not in bal
+    # 계좌 평가조정(1110) = 장부 평가조정 합 + FVOCI 수수료를 원가에 넣은 차이
+    from ministp.accounting import Account
+    acct = books(team).ledger.account_balance(Account.FVPL_VALUATION)
+    fee_in_cost = (a.cost + b.cost) - books(team).ledger.position("069500").book_cost
+    assert acct == bal_sum(bl, day2) + fee_in_cost
+
+    ctx = TxContext(team, CAL, FEES, day2)
+    j = run_tx("STP3210R01", ctx, {"from": day2.isoformat(), "to": day2.isoformat()}).datasets["main"].records()
+    assert {r["kind"] for r in j} == {"평가", "평가 환입"} and {r["source_id"] for r in j} == {DAY.isoformat(),
+                                                                                         day2.isoformat()}
+    res = run_tx("STP3210R02", ctx, {"to": day2.isoformat()})
+    rows = {(r["book_id"], r["account_code"]): r for r in res.datasets["main"].records()}
+    assert rows[("B0002", "1130")]["credit"] == -d2b and rows[("B0002", "3110")]["where"] == "기타포괄손익 누계"
+    assert rows[("B0001", "1110")]["credit"] == -d2a
+    assert res.meta["balanced"] and res.meta["valued"] == day2 and res.meta["oci"] == f"{d2b:+,}원"
+
+
+def bal_sum(bl, day):
+    return sum(v for (_, code), v in bl.balances(day).items() if code in ("1110", "1130"))
