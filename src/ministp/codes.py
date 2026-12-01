@@ -117,14 +117,16 @@ SEED: tuple[CodeGroup, ...] = (
                   ("ExecutionEvent", "체결", "매수·매도 체결"),
                   ("SettlementEvent", "결제", "체결 대금이 예수금에 반영되는 날"),
                   ("RevaluationEvent", "평가", "종가로 다시 평가"),
-                  ("NavEvent", "순자산", "하루의 순자산 산출"))),
+                  ("NavEvent", "순자산", "하루의 순자산 산출"),
+                  ("CostCorrectionEvent", "장부금액 정정", "옛 매도원가 규칙이 남긴 끝전 정정 (R-32 v2)"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
         ("DEPOSIT", "입금", ""),
         ("OPENING", "시작 보유", ""),
         ("EXECUTION", "체결", "체결일에 미수금·미지급금으로 인식"),
         ("SETTLEMENT", "결제", "결제일에 예수금으로 정리"),
         ("VALUATION", "평가", "종가 평가손익"),
-        ("VALUATION_REVERSAL", "평가 환입", "전일 평가분을 되돌림"))),
+        ("VALUATION_REVERSAL", "평가 환입", "전일 평가분을 되돌림"),
+        ("COST_CORRECTION", "장부금액 정정", "매도원가 규칙 v2로 남은 끝전 정정 (R-32)"))),
     CodeGroup("CASH_REASON", "예수금 변동 사유", "예수금이 움직인 이유. 예수금은 결제일에만 변해요 (R-13).",
               "cash_ledger.reason", (
                   ("DEPOSIT", "입금", ""),
