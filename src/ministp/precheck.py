@@ -90,6 +90,7 @@ class AccountState:
     company_held: dict[str, int] = field(default_factory=dict)     # 같은 법인 다른 계좌의 보유수량 (지분율용)
     bought_qty_today: dict[str, int] = field(default_factory=dict)   # 오늘 체결된 매수 수량 (거래량 비율용)
     sold_qty_today: dict[str, int] = field(default_factory=dict)     # 오늘 체결된 매도 수량 (거래량 비율용)
+    watch: object | None = None         # 그날 공시 기준선 (disclosures.Watch, R-113): 막지 않고 '보고 대상'만 표시
 
     @property
     def available_cash(self) -> int:
@@ -119,6 +120,7 @@ class LineCheck:
     post_weight: Decimal | None         # 앞 줄까지 반영한 주문 후 비중(%)
     post_ownership: Decimal | None = None   # 주문 후 지분율(%): 주식 매수이고 상장주식수를 알 때만
     post_volume: Decimal | None = None      # 오늘 같은 방향 수량 ÷ 전일 거래량(%): 전일 거래량을 알 때만
+    marks: tuple[str, ...] = ()             # 공시 '보고 대상' (R-113): 체결되면 생기는 보고 사유. 막지 않아요
 
     @property
     def blocked(self) -> bool:
@@ -199,6 +201,22 @@ def _ownership(state: AccountState, p: Proposed, run: _Running) -> Decimal | Non
     qty = (state.company_held.get(s, 0) + state.held_qty.get(s, 0) + state.open_buy_qty.get(s, 0)
            + run.buy_qty.get(s, 0) + p.qty)
     return (Decimal(qty) * HUNDRED / facts.listed_shares).quantize(Decimal("0.0001"))
+
+
+def _disclose(state: AccountState, p: Proposed, run: _Running) -> tuple[str, ...]:
+    """공시 기준선에 대한 '보고 대상' 표시 (R-113): 같은 법인 모든 계좌 + 특별관계자 + 미체결·앞 줄을 반영한
+    이 줄 전후 수량으로. 주식만, 막지 않아요."""
+    inst = state.instruments.get(p.symbol)
+    facts = state.market.get(p.symbol)
+    if state.watch is None or inst is None or inst.asset_type is not AssetType.STOCK or facts is None or p.qty <= 0:
+        return ()
+    from .disclosures import marks
+    s = p.symbol
+    before = (state.company_held.get(s, 0) + state.held_qty.get(s, 0) + state.watch.related.get(s, 0)
+              + state.open_buy_qty.get(s, 0) - state.open_sell_qty.get(s, 0)
+              + run.buy_qty.get(s, 0) - run.sell_qty.get(s, 0))
+    after = before + (p.qty if p.side is Side.BUY else -p.qty)
+    return marks(state.watch, s, facts.listed_shares, before, after)
 
 
 def _volume_share(state: AccountState, p: Proposed, run: _Running) -> Decimal | None:
@@ -296,7 +314,7 @@ def check_set(state: AccountState, selected: list[Proposed], committed: list[Pro
     for p in selected:
         alone, *_ = _check(state, p, base, limits, weight_limit)
         together, post, owned, volume = _check(state, p, run, limits, weight_limit)
-        lines.append(LineCheck(p, alone, together, post, owned, volume))
+        lines.append(LineCheck(p, alone, together, post, owned, volume, _disclose(state, p, run)))
         run.add(p)
     blocked_groups = {ln.item.group for ln in lines if ln.item.group and ln.blocked}
     lines = [replace(ln, together=("GROUP_BLOCKED",))

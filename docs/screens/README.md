@@ -25,9 +25,10 @@
 |  | 44 계좌 관리 | [STP-4400](STP-4400.md) 계좌 관리 |
 |  | 45 회계 기준 | [STP-4500](STP-4500.md) 분개 모형 |
 |  | 46 공통코드 | [STP-4600](STP-4600.md) 코드 관리 |
-| **5 운용 통제**<br>주문이 나가기 전의 결재와 그 권한, 주문 전 검증이 읽는 투자 지침 한도. 승인 없는 주문은 나가지 않아요 (D9, R-99~101, R-107) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 요청의 줄) |
+| **5 운용 통제**<br>주문이 나가기 전의 결재와 그 권한, 주문 전 검증이 읽는 투자 지침 한도, 지분 공시 보고 일정. 승인 없는 주문은 나가지 않아요 (D9, R-99~101, R-107, R-113) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 요청의 줄) |
 |  | 52 결재 권한 | [STP-5200](STP-5200.md) 결재 권한 |
 |  | 53 투자 지침 | [STP-5300](STP-5300.md) 투자 지침 |
+|  | 54 제도 보고 | [STP-5400](STP-5400.md) 공시 보고 일정 |
 | **6 성과**<br>원장과 순자산에서 나온 결과. 입출금은 수익률에 섞이지 않아요 | 61 수익률 | [STP-6100](STP-6100.md) 수익률 |
 
 ## 화면
@@ -62,6 +63,7 @@
 | [STP-5101](STP-5101.md) | 요청의 줄 | 3 | `STP5101R01`, `STP5101R02` |
 | [STP-5200](STP-5200.md) | 결재 권한 | 2 | `STP5200R01`, `STP5200R02`, `STP5200U01`, `STP5200U02`, `STP5200U03` |
 | [STP-5300](STP-5300.md) | 투자 지침 | 7 | `STP5300R01`, `STP5300R02`, `STP5300R03`, `STP5300R04`, `STP5300R07`, `STP5300R05`, `STP5300R06`, `STP5300U01`, `STP5300U02`, `STP5300U04`, `STP5300U05`, `STP5300U03` |
+| [STP-5400](STP-5400.md) | 공시 보고 일정 | 8 | `STP5400R01`, `STP5400R02`, `STP5400R03`, `STP5400R04`, `STP5400R06`, `STP5400R05`, `STP5400R07`, `STP5400R08`, `STP5400U01`, `STP5400U02`, `STP5400U03`, `STP5400U04`, `STP5400U05`, `STP5400U06`, `STP5400U07`, `STP5400U08` |
 | [STP-6100](STP-6100.md) | 수익률 | 2 | `STP6100R01`, `STP6100R02` |
 
 ## 바로 가기 창 (Ctrl+K)
@@ -70,7 +72,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 29개 모두 |
+| 화면 | - | 화면 30개 모두 |
 | 종목 | `STP4100R05` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -116,6 +118,12 @@
 | `company_erp_codes.effective_from` | 적용 시작일 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.erp_company_code` | ERP 회사코드 | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.reason` | 사유 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
+| `company_hold_purposes.company_id` | 법인 ID | STP-5400 purposes, STP-5400 purposes 버튼 purpose |
+| `company_hold_purposes.effective_from` | 적용시작일 | STP-5400 purposes, STP-5400 purposes 버튼 purpose |
+| `company_hold_purposes.purpose` | 보유 목적 | STP-5400 purposes, STP-5400 purposes 버튼 purpose |
+| `company_hold_purposes.reason` | 사유 | STP-5400 purposes, STP-5400 purposes 버튼 purpose |
+| `company_hold_purposes.set_by` | 바꾼 사람 | STP-5400 purposes |
+| `company_hold_purposes.symbol` | 종목코드 | STP-5400 purposes, STP-5400 purposes 버튼 purpose |
 | `company_positions_v.book_cost` | 장부금액 | STP-1400 positions |
 | `company_positions_v.qty` | 보유수량 | STP-1400 positions |
 | `company_positions_v.symbol` | 종목코드 | STP-1400 positions |
@@ -125,6 +133,32 @@
 | `company_profiles.fiscal_end_month` | 결산월 | STP-1400 companies, STP-1400 companies 버튼 profile, STP-1401 profiles |
 | `company_profiles.legal_name` | 법인명 | STP-1400 companies, STP-1400 companies 버튼 profile, STP-1401 profiles |
 | `company_profiles.reason` | 사유 | STP-1400 companies 버튼 profile, STP-1401 profiles |
+| `disclosure_dues.due_kind` | 기한 방식 | STP-5400 rules 버튼 add, STP-5400 dues, STP-5400 dues 버튼 due |
+| `disclosure_dues.due_n` | 기한 숫자 N | STP-5400 rules 버튼 add, STP-5400 dues, STP-5400 dues 버튼 due |
+| `disclosure_dues.effective_from` | 적용시작일 | STP-5400 dues, STP-5400 dues 버튼 due |
+| `disclosure_dues.purpose` | 보유 목적 | STP-5400 dues, STP-5400 dues 버튼 due |
+| `disclosure_dues.reason` | 사유 | STP-5400 dues, STP-5400 dues 버튼 due |
+| `disclosure_dues.rule_code` | 기준선 코드 | STP-5400 dues, STP-5400 dues 버튼 due |
+| `disclosure_dues.set_by` | 바꾼 사람 | STP-5400 dues |
+| `disclosure_events.company_id` | 법인 ID | STP-5400 events |
+| `disclosure_events.due_date` | 보고 기한 | STP-5400 events |
+| `disclosure_events.event_date` | 사건일 | STP-5400 events |
+| `disclosure_events.symbol` | 종목코드 | STP-5400 events |
+| `disclosure_filings.dart_no` | DART 접수번호 | STP-5400 events, STP-5400 events 버튼 file |
+| `disclosure_filings.filed_on` | 제출일 | STP-5400 events, STP-5400 events 버튼 file |
+| `disclosure_filings.note` | 메모 | STP-5400 events 버튼 file |
+| `disclosure_rule_versions.basis` | 근거 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rule_history |
+| `disclosure_rule_versions.created_at` | 기록 시각 | STP-5400 rule_history |
+| `disclosure_rule_versions.effective_from` | 적용시작일 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rule_history |
+| `disclosure_rule_versions.id` | 행 번호 | STP-5400 rule_history |
+| `disclosure_rule_versions.in_use` | 사용 여부 | STP-5400 rules, STP-5400 rules 버튼 edit, STP-5400 rule_history |
+| `disclosure_rule_versions.name` | 보고 이름 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rule_history |
+| `disclosure_rule_versions.reason` | 사유 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rule_history |
+| `disclosure_rule_versions.set_by` | 바꾼 사람 | STP-5400 rules, STP-5400 rule_history |
+| `disclosure_rule_versions.step_pct` | 다시 보고하는 변동폭 | STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit |
+| `disclosure_rule_versions.threshold_pct` | 기준선 | STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit |
+| `disclosure_rules.method` | 계산 방식 | STP-5400 rules, STP-5400 rules 버튼 add |
+| `disclosure_rules.rule_code` | 기준선 코드 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit |
 | `guide_limits.created_at` | 기록 시각 | STP-5300 history |
 | `guide_limits.effective_from` | 적용 시작일 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
 | `guide_limits.guide_id` | 지침 ID | STP-5300 limits 버튼 set |
@@ -138,9 +172,9 @@
 | `instrument_master.sec_group` | 증권그룹 구분 | STP-4100 instruments, STP-4100 조회조건, STP-4101 changes |
 | `instrument_master.symbol` | 단축코드 | STP-4100 instruments, STP-4101 changes |
 | `instrument_master_match_v.status` | 대조 결과 | STP-4100 instruments |
-| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-5100 requests, STP-5100 lines, STP-5101 lines |
+| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-5100 requests, STP-5100 lines, STP-5101 lines, STP-5400 events, STP-5400 related |
 | `instruments.market` | 시장 | STP-4100 조회조건, STP-4300 fees |
-| `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-5100 requests, STP-5100 lines, STP-5101 lines |
+| `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-5100 requests, STP-5100 lines, STP-5101 lines, STP-5400 events, STP-5400 related |
 | `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements |
 | `investment_guides.created_at` | 등록 시각 | STP-5300 guides |
 | `investment_guides.created_by` | 만든 사람 | STP-5300 guides |
@@ -222,6 +256,13 @@
 | `recon_results.key` | 항목 키 | STP-2100 results |
 | `recon_results.note` | 판단 메모 | STP-2100 results 버튼 resolve |
 | `recon_results.status` | 상태 | STP-2100 results |
+| `related_holdings.company_id` | 법인 ID | STP-5400 related, STP-5400 related 버튼 related |
+| `related_holdings.effective_from` | 적용시작일 | STP-5400 related, STP-5400 related 버튼 related |
+| `related_holdings.holder` | 관계자 | STP-5400 related, STP-5400 related 버튼 related |
+| `related_holdings.qty` | 보유 수량 | STP-5400 related, STP-5400 related 버튼 related |
+| `related_holdings.reason` | 사유 | STP-5400 related, STP-5400 related 버튼 related |
+| `related_holdings.set_by` | 입력한 사람 | STP-5400 related |
+| `related_holdings.symbol` | 종목코드 | STP-5400 related, STP-5400 related 버튼 related |
 | `trading_accounts.account_id` | 계좌 ID | STP-1400 accounts, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status |
 | `trading_accounts.account_type` | 계좌 유형 | STP-4400 accounts |
 | `trading_accounts.alias` | 계좌 별칭 | STP-1400 accounts, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-5300 accounts, STP-5300 mapping |

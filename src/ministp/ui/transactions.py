@@ -694,6 +694,12 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
                      f"한도 {g.ownership_pct}% (법인 전체 보유 + 미체결·앞 줄 매수 ÷ 상장주식수)",
                      check_short(bad) if bad else ("통과" if owned else "없음"),
                      False if bad else (True if owned else None)))
+    if state.watch is not None:      # 공시 기준선 (R-113): 막지 않고 알려 줘요
+        marked = [ln for ln in lines if ln.marks]
+        due = [ln for ln in marked if any("경계" not in m for m in ln.marks)]
+        rows.append(("공시 기준선", "; ".join(f"{ln.item.symbol} {m}" for ln in marked for m in ln.marks) or "없음",
+                     "막지 않아요. 체결되면 보고 기한이 생겨요 (법인 전체 + 특별관계자 + 미체결·앞 줄, STP-5400)",
+                     f"보고 대상 {len(due)}줄" if due else ("경계" if marked else "없음"), None))
     if g.price_dev_pct is not None:
         bad = "PRICE_DEVIATION" in together
         priced = any(ln.item.limit_price for ln in lines)
@@ -783,7 +789,12 @@ def _line_status(r, ln) -> str:
 
 ORDER_LINE_COLUMNS = ("key", "pickable", "symbol", "instrument_name", "asset_type", "side", "kind", "qty",
                       "limit_price", "amount", "alone", "together", "status", "request_no", "order_type", "line_no",
-                      "request_key", "group")
+                      "request_key", "group", "disclose")
+
+
+def _mark_short(marks) -> str | None:
+    """공시 표시를 열에 맞게: 대량보유 5% 넘음 (4.5% → 5.5%) -> 대량보유 5% 넘음."""
+    return ", ".join(m.split(" (")[0] for m in marks) or None
 
 
 def _order_lines(c: TxContext, p) -> TxResult:
@@ -799,7 +810,8 @@ def _order_lines(c: TxContext, p) -> TxResult:
                      d.line.side.value, "지정가" if d.line.limit_price else "시장가", d.line.qty, d.line.limit_price,
                      a.item.amount if a.item.ref_price else None, check_short(a.alone),
                      check_short(t.together) if t else NOT_PICKED, DRAFT, None,
-                     "BASKET" if d.group else "SINGLE", None, None, d.group or None))
+                     "BASKET" if d.group else "SINGLE", None, None, d.group or None,
+                     _mark_short(t.marks if t else a.marks)))
     for r in sorted(approval.requests(c.conn, account_id=c.account_id, from_date=c.today),
                     key=lambda r: r.key, reverse=True):
         for ln in r.lines:
@@ -808,7 +820,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
             rows.append((f"{r.key}:{ln.line_no}", False, ln.symbol, inst.name if inst else "",
                          inst.asset_type.value if inst else "", ln.side.value, "지정가" if ln.limit_price else "시장가",
                          ln.qty, ln.limit_price, ln.qty * price if price else None, "", "보낸 요청",
-                         _line_status(r, ln), r.request_no, r.order_type, ln.line_no, str(r.key), None))
+                         _line_status(r, ln), r.request_no, r.order_type, ln.line_no, str(r.key), None, None))
     user, rights = _who(c)
     lock = _write_lock(c, user, rights)
     if not lock and not chosen:
@@ -1328,6 +1340,145 @@ def _limit_status(c: TxContext, p) -> TxResult:
                      "day": str(c.today)})
 
 
+
+# ---------- 공시 보고 일정 (STP-5400, R-113) ----------
+DUE_SOON = 3   # 남은 영업일이 이 이하이면 '기한 임박'
+OPEN_STATES = ("보고 대기", "기한 임박", "기한 지남")
+
+
+def _disclose_state(c: TxContext, e) -> tuple[str, int | None]:
+    """(상태, 남은 영업일): 보고함 / 보고 불필요 / 기한 지남 / 기한 임박 / 보고 대기."""
+    from .. import disclosures as ds
+    if e.status:
+        return ds.FILING_TEXT[e.status], None
+    left = ds.business_days_left(c.calendar, c.today, e.due_date) if e.due_date else None
+    if left is None:
+        return "보고 대기", None
+    return ("기한 지남" if left < 0 else "기한 임박" if left <= DUE_SOON else "보고 대기"), left
+
+
+def _disclosure_events(c: TxContext, p) -> TxResult:
+    """STP-5400 보고 일정: 대체되지 않은 사유 있는 사건, 늦은 사건일부터. 처리 버튼은 누구나 (이름은 감사 로그에)."""
+    from .. import disclosures as ds
+    names = dict(c.conn.execute("select symbol, name from instruments").fetchall())
+    rows = []
+    for e in ds.events(c.conn):
+        state, left = _disclose_state(c, e)
+        rows.append((e.no, e.symbol, names.get(e.symbol, e.symbol), "STOCK", e.title, e.event_date, e.due_date, left,
+                     state, f"{ds.fmt_pct(e.before_pct)}% → {ds.fmt_pct(e.after_pct)}%", e.company_id,
+                     e.dart_no or "", e.filed_on, ds.PURPOSE_TEXT[e.purpose] if e.purpose else "정하지 않음",
+                     ds.due_text(e.due_kind, e.due_n) if e.due_kind else ""))
+    return TxResult({"main": Dataset(("event_no", "symbol", "instrument_name", "asset_type", "title", "event_date",
+                                      "due_date", "days_left", "state", "pct_text", "company_id", "dart_no",
+                                      "filed_on", "purpose", "due_text"), tuple(rows))},
+                    {"day": str(c.today), "open": f"{sum(1 for r in rows if r[8] in OPEN_STATES)}건"})
+
+
+def _disclosure_event(c: TxContext, p):
+    from .. import disclosures as ds
+    if not p.get("event_no"):
+        raise TxError("사건 번호가 필요해요")
+    try:
+        return ds.event(c.conn, ds.parse_event_no(p["event_no"]))
+    except ds.DisclosureError as e:
+        raise TxError(str(e)) from None
+
+
+def _disclosure_basis(c: TxContext, p) -> TxResult:
+    """STP-5400 오른쪽: 사건의 계산 근거 (전날까지 → 그날 계좌별 체결 → 특별관계자 변경)."""
+    from .. import disclosures as ds
+    e = _disclosure_event(c, p)
+    rows = tuple((d, what, delta, own, rel, total, ds.fmt_pct(pct) + "%")
+                 for d, what, delta, own, rel, total, pct in ds.basis_rows(c.conn, e))
+    note = (f"상장주식수 {e.listed_shares:,}주 (종목 마스터, 천 주 단위) · 기준선 {ds.fmt_pct(e.threshold)}%"
+            + (f" · 마지막 보고 {ds.fmt_pct(e.base_pct)}%" if e.base_pct is not None else ""))
+    return TxResult({"main": Dataset(("date", "change", "qty_delta", "own_qty", "related_qty", "total_qty", "pct"),
+                                     rows)}, {"basis": note})
+
+
+def _disclosure_history(c: TxContext, p) -> TxResult:
+    """STP-5400 오른쪽: 처리 이력 (찾음, 대체한 사건, 보고함·보고 불필요), 오래된 것부터."""
+    from .. import disclosures as ds
+    e = _disclosure_event(c, p)
+    rows = [(e.detected_at, "찾음" if not e.supersedes_id else f"다시 찾음 ({ds.event_no(e.supersedes_id)} 대체)",
+             e.detected_by, f"{e.title}, 보고 기한 {e.due_date}")]
+    for _, status, filed_on, dart_no, note, by, at in ds.filings(c.conn, e.event_id):
+        memo = f"DART {dart_no}, 제출일 {filed_on}" if status == "FILED" else ""
+        rows.append((at, ds.FILING_TEXT[status], by, " · ".join(x for x in (memo, note) if x)))
+    return TxResult({"main": Dataset(("at", "action", "actor", "memo"), tuple(rows))}, {})
+
+
+def _disclosure_rules(c: TxContext, p) -> TxResult:
+    """STP-5400 기준선: 오늘 적용 중인 행. 계산 방식 이름은 공통코드 DISCLOSE_METHOD에서."""
+    from .. import codes, disclosures as ds
+    method = {k: n for k, n, _, _ in codes.list_codes(c.conn, "DISCLOSE_METHOD")}
+    rows = []
+    for r in ds.rules_on(c.conn, c.today, in_use_only=False):
+        dues = ds.dues_on(c.conn, r.code, c.today)
+        due = ", ".join(f"{ds.PURPOSE_TEXT[k]} {d.text}" for k, d in sorted(dues.items(), key=lambda kv: kv[0] != "ANY"))
+        rows.append((r.code, r.name, ds.fmt_pct(r.threshold) + "%", "" if r.step is None else ds.fmt_pct(r.step) + "%p",
+                     method.get(r.method, r.method), due, "사용" if r.in_use else "사용 안 함", r.effective_from, r.basis,
+                     r.reason, r.set_by, r.method, ds.fmt_pct(r.threshold), "" if r.step is None else ds.fmt_pct(r.step)))
+    return TxResult({"main": Dataset(("rule_code", "name", "threshold_text", "step_text", "method_name", "dues",
+                                      "in_use", "effective_from", "basis", "reason", "set_by", "method",
+                                      "threshold_pct", "step_pct"), tuple(rows))},
+                    {"rule_lock": _guide_lock(c), "day": str(c.today)})
+
+
+def _since_state(c: TxContext, since, current: bool) -> str:
+    return "적용 중" if current else ("예정" if since > c.today else "지난 행")
+
+
+def _disclosure_rule_history(c: TxContext, p) -> TxResult:
+    """STP-5400 기준선 오른쪽: 기준선 이력 (적용시작일이 늦은 행부터)."""
+    from .. import disclosures as ds
+    code = p.get("rule_code") or ""
+    hist = ds.rule_history(c.conn, code) if code else []
+    now = next((h[0] for h in hist if h[1] <= c.today), None)
+    rows = tuple((i, since, name, ds.fmt_pct(t) + "%", "" if st is None else ds.fmt_pct(st) + "%p",
+                  "사용" if use else "사용 안 함", _since_state(c, since, i == now), basis, reason, by, at)
+                 for i, since, name, t, st, basis, use, reason, by, at in hist)
+    return TxResult({"main": Dataset(("id", "effective_from", "name", "threshold_text", "step_text", "in_use", "state",
+                                      "basis", "reason", "set_by", "created_at"), rows)}, {"rule_lock": _guide_lock(c)})
+
+
+def _disclosure_dues(c: TxContext, p) -> TxResult:
+    """STP-5400 기준선 오른쪽: 보유 목적별 기한 이력."""
+    from .. import disclosures as ds
+    code = p.get("rule_code") or ""
+    hist = ds.due_history(c.conn, code) if code else []
+    now = {d.id for d in ds.dues_on(c.conn, code, c.today).values()} if code else set()
+    rows = tuple((code, purpose, ds.PURPOSE_TEXT[purpose], ds.due_text(kind, n), since, _since_state(c, since, i in now),
+                  reason, by, at, kind, n)
+                 for i, purpose, since, kind, n, reason, by, at in hist)
+    return TxResult({"main": Dataset(("rule_code", "purpose", "purpose_name", "due_text", "effective_from", "state",
+                                      "reason", "set_by", "created_at", "due_kind", "due_n"), rows)},
+                    {"rule_lock": _guide_lock(c)})
+
+
+def _hold_purposes(c: TxContext, p) -> TxResult:
+    """STP-5400 보유 목적: 법인(·종목)마다 오늘 행. 행이 없는 법인은 목적 미지정(가장 짧은 기한)."""
+    from .. import disclosures as ds
+    rows = [(comp, sym or "", ds.PURPOSE_TEXT[purpose], since, reason, by, purpose)
+            for comp, sym, purpose, since, reason, by in ds.purposes_on(c.conn, c.today)]
+    named = {r[0] for r in rows}
+    rows += [(comp, "", "정하지 않음 (가장 짧은 기한)", None, "", "", "")
+             for (comp,) in c.conn.execute("select company_id from companies order by company_id") if comp not in named]
+    rows.sort(key=lambda r: (r[0], r[1]))
+    return TxResult({"main": Dataset(("company_id", "symbol", "purpose_name", "effective_from", "reason", "set_by",
+                                      "purpose"), tuple(rows))}, {})
+
+
+def _related_holdings(c: TxContext, p) -> TxResult:
+    """STP-5400 특별관계자 보유: 관계자마다 오늘 행 (0주 행은 빼요)."""
+    from .. import disclosures as ds
+    names = dict(c.conn.execute("select symbol, name from instruments").fetchall())
+    rows = tuple((comp, sym, names.get(sym, sym), "STOCK", holder, qty, since, reason, by)
+                 for comp, sym, holder, qty, since, reason, by in ds.related_rows(c.conn, c.today) if qty)
+    return TxResult({"main": Dataset(("company_id", "symbol", "instrument_name", "asset_type", "holder", "qty",
+                                      "effective_from", "reason", "set_by"), rows)}, {})
+
+
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),
     Tx("STP1100R02", "예수금·주문가능금액", {}, _cash),
@@ -1397,6 +1548,14 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5300R05", "계좌별 지침 매핑", {}, _account_guides),
     Tx("STP5300R06", "계좌의 한도 사용", {"account_id": "text"}, _limit_status),
     Tx("STP5300R07", "한도 종류", {}, _limit_kinds),
+    Tx("STP5400R01", "공시 보고 사건", {}, _disclosure_events),
+    Tx("STP5400R02", "사건의 계산 근거", {"event_no": "text"}, _disclosure_basis),
+    Tx("STP5400R03", "사건의 처리 이력", {"event_no": "text"}, _disclosure_history),
+    Tx("STP5400R04", "공시 기준선", {}, _disclosure_rules),
+    Tx("STP5400R05", "기준선 이력", {"rule_code": "text"}, _disclosure_rule_history),
+    Tx("STP5400R06", "보유 목적별 기한", {"rule_code": "text"}, _disclosure_dues),
+    Tx("STP5400R07", "법인 보유 목적", {}, _hold_purposes),
+    Tx("STP5400R08", "특별관계자 보유", {}, _related_holdings),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines),

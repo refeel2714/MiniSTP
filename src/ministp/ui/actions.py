@@ -280,6 +280,73 @@ def _revoke(c: ActionContext, p) -> str:
             f" {p.get('effective_from') or c.today}부터)")
 
 
+
+# ---------- 공시 보고 일정 (STP-5400, R-113) ----------
+def _disclose_file(c: ActionContext, p) -> str:
+    from .. import disclosures as ds
+    e = ds.file(c.conn, ds.parse_event_no(p["event_no"]), p["filed_on"], p["dart_no"], c.today, p.get("note") or "")
+    late = " 기한이 지나서 제출했어요." if e.due_date and e.filed_on > e.due_date else ""
+    return f"{e.no} {e.title}: 보고함으로 닫았어요 (DART {e.dart_no}, 제출일 {e.filed_on}).{late}"
+
+
+def _disclose_skip(c: ActionContext, p) -> str:
+    from .. import disclosures as ds
+    e = ds.skip(c.conn, ds.parse_event_no(p["event_no"]), p["note"], c.today)
+    return f"{e.no} {e.title}: 보고 불필요로 닫았어요. 까닭은 처리 이력에 남아요."
+
+
+def _disclose_scan(c: ActionContext, p) -> str:
+    from .. import disclosures as ds
+    start = p.get("date_from") or c.today
+    found = ds.scan_range(c.conn, c.calendar, start, p.get("date_to") or start, by="화면")
+    lines = ds.summary(found.found) + found.notes
+    return (f"{len(found.found)}건을 찾았어요. " + " / ".join(lines)) if found.found else (
+        "새로 찾은 사건이 없어요." + (" " + " / ".join(found.notes) if found.notes else ""))
+
+
+def _disclose_rule_add(c: ActionContext, p) -> str:
+    from .. import disclosures as ds
+    r = ds.add_rule(c.conn, p["rule_code"], p["method"], p["name"], p["threshold_pct"], c.today,
+                    step=p.get("step_pct"), basis=p["basis"], due_kind=p["due_kind"], due_n=p["due_n"],
+                    effective_from=p.get("effective_from"), reason=p.get("reason"))
+    return (f"공시 기준선 {r.code} {r.name} {ds.fmt_pct(r.threshold)}%를 만들었어요 ({r.effective_from}부터)."
+            " 보유 목적별 기한은 오른쪽 '기한 변경'으로 더해요.")
+
+
+def _disclose_rule_set(c: ActionContext, p) -> str:
+    from .. import disclosures as ds
+    if p.get("in_use") not in (None, "", *IN_USE):
+        raise ActionError(f"사용 여부는 {' 또는 '.join(IN_USE)}예요.")
+    r = ds.set_rule(c.conn, p["rule_code"], c.today, reason=p["reason"], effective_from=p.get("effective_from"),
+                    name=p.get("name") or None, threshold=p.get("threshold_pct"),
+                    **({"step": p["step_pct"]} if p.get("step_pct") else {}), basis=p.get("basis") or None,
+                    in_use=IN_USE[p["in_use"]] if p.get("in_use") else None)
+    return (f"공시 기준선 {r.code}를 바꿨어요: {r.name} {ds.fmt_pct(r.threshold)}% ({r.effective_from}부터)."
+            " 지난 사건은 그때 행으로 남아요.")
+
+
+def _disclose_due(c: ActionContext, p) -> str:
+    from .. import disclosures as ds
+    d = ds.set_due(c.conn, p["rule_code"], p["purpose"], p["due_kind"], p["due_n"], c.today, reason=p["reason"],
+                   effective_from=p.get("effective_from"))
+    return f"{d.rule_code} {ds.PURPOSE_TEXT[d.purpose]} 기한을 {d.text}로 정했어요 ({d.effective_from}부터)."
+
+
+def _hold_purpose(c: ActionContext, p) -> str:
+    from .. import disclosures as ds
+    ds.set_purpose(c.conn, p["company_id"], p["purpose"], c.today, reason=p["reason"], symbol=p.get("symbol"),
+                   effective_from=p.get("effective_from"))
+    return (f"{p['company_id']}{' ' + p['symbol'] if p.get('symbol') else ''} 보유 목적을 "
+            f"{ds.PURPOSE_TEXT[p['purpose'].strip().upper()]}으로 정했어요 ({p.get('effective_from') or c.today}부터).")
+
+
+def _related_holding(c: ActionContext, p) -> str:
+    from .. import disclosures as ds
+    ds.set_related(c.conn, p["company_id"], p["symbol"], p["holder"], p["qty"], c.today, reason=p["reason"],
+                   effective_from=p.get("effective_from"))
+    return (f"{p['company_id']} {p['symbol']} 특별관계자 {p['holder']} {int(p['qty']):,}주를 넣었어요"
+            f" ({p.get('effective_from') or c.today}부터). 지난 날이면 '지금 다시 찾기'로 그날을 다시 찾아요.")
+
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP2100U01", "불일치 원인 판단", {"result_id": "int", "cause": "text", "note": "text"}, _resolve,
            audit="RESOLVE", target=("result_id",)),
@@ -341,6 +408,32 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                        "description": "text"}, _kind_set,
            optional=("name", "breach_value", "breach_basis", "in_use", "sort_order", "description"),
            audit="LIMIT_KIND_SET", target=("kind_code",), writer=False),
+    Action("STP5400U01", "보고함 기록", {"event_no": "text", "filed_on": "date", "dart_no": "text", "note": "text"},
+           _disclose_file, optional=("note",), audit="DISCLOSE_FILE", target=("event_no",), writer=False),
+    Action("STP5400U02", "보고 불필요 기록", {"event_no": "text", "note": "text"}, _disclose_skip,
+           audit="DISCLOSE_SKIP", target=("event_no",), writer=False),
+    Action("STP5400U03", "지금 다시 찾기", {"date_from": "date", "date_to": "date"}, _disclose_scan,
+           optional=("date_from", "date_to"), audit="DISCLOSE_SCAN", writer=False),
+    Action("STP5400U04", "기준선 추가", {"rule_code": "text", "method": "text", "name": "text", "threshold_pct": "text",
+                                     "step_pct": "text", "basis": "text", "due_kind": "text", "due_n": "int",
+                                     "effective_from": "date", "reason": "text"}, _disclose_rule_add,
+           optional=("step_pct", "effective_from", "reason"), audit="DISCLOSE_RULE_ADD", target=("rule_code",),
+           writer=False),
+    Action("STP5400U05", "기준선 변경", {"rule_code": "text", "name": "text", "threshold_pct": "text",
+                                     "step_pct": "text", "basis": "text", "in_use": "text", "effective_from": "date",
+                                     "reason": "text"}, _disclose_rule_set,
+           optional=("name", "threshold_pct", "step_pct", "basis", "in_use", "effective_from"),
+           audit="DISCLOSE_RULE_SET", target=("rule_code",), writer=False),
+    Action("STP5400U06", "기한 변경", {"rule_code": "text", "purpose": "text", "due_kind": "text", "due_n": "int",
+                                   "effective_from": "date", "reason": "text"}, _disclose_due,
+           optional=("effective_from",), audit="DISCLOSE_DUE_SET", target=("rule_code", "purpose"), writer=False),
+    Action("STP5400U07", "보유 목적 변경", {"company_id": "text", "symbol": "text", "purpose": "text",
+                                      "effective_from": "date", "reason": "text"}, _hold_purpose,
+           optional=("symbol", "effective_from"), audit="HOLD_PURPOSE_SET", target=("company_id", "symbol"),
+           writer=False),
+    Action("STP5400U08", "특별관계자 보유 입력", {"company_id": "text", "symbol": "text", "holder": "text", "qty": "int",
+                                         "effective_from": "date", "reason": "text"}, _related_holding,
+           optional=("effective_from",), audit="RELATED_HOLDING_SET", target=("company_id", "symbol"), writer=False),
     Action("STP5300U03", "계좌 매핑", {"account_id": "text", "guide_id": "text", "effective_from": "date",
                                     "reason": "text"}, _guide_assign,
            optional=("guide_id", "effective_from"), audit="GUIDE_ASSIGN", target=("account_id",),

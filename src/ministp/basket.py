@@ -72,6 +72,7 @@ class Portfolio:
     company_held: dict[str, int] = field(default_factory=dict)     # 같은 법인 다른 계좌의 보유 (지분율용)
     bought_qty_today: dict[str, int] = field(default_factory=dict)  # 오늘 체결된 매수 수량 (거래량 비율용)
     sold_qty_today: dict[str, int] = field(default_factory=dict)    # 오늘 체결된 매도 수량 (거래량 비율용)
+    watch: object | None = None     # 그날 공시 기준선과 특별관계자 보유 (disclosures.Watch, R-113)
 
     @property
     def pending_buy_value(self) -> int:
@@ -99,7 +100,8 @@ class Portfolio:
                             open_sell_qty={s: q - self.sellable_qty.get(s, 0) for s, q in self.held_qty.items()},
                             business_day=self.business_day, guide=self.guide, bought_today=self.bought_today,
                             market=self.market, open_buy_qty=self.open_buy_qty, company_held=self.company_held,
-                            bought_qty_today=self.bought_qty_today, sold_qty_today=self.sold_qty_today)
+                            bought_qty_today=self.bought_qty_today, sold_qty_today=self.sold_qty_today,
+                            watch=self.watch)
 
 
 @dataclass(frozen=True)
@@ -396,12 +398,16 @@ def load_portfolio(books, conn, today: dt.date, now: dt.datetime | None = None) 
     for e in today_fills:
         traded[e.side][e.symbol] = traded[e.side].get(e.symbol, 0) + e.qty
     guide = guide_on(conn, books.account_id, today)
-    external = guide.ownership_pct is not None or guide.block_flagged or guide.volume_pct is not None
-    return Portfolio(guide=guide, bought_today=bought, bought_qty_today=traded[Side.BUY],
+    from .disclosures import company_of, watch_on
+    watch = watch_on(conn, company_of(conn, books.account_id), today)
+    external = (guide.ownership_pct is not None or guide.block_flagged or guide.volume_pct is not None
+                or watch is not None)
+    owners = guide.ownership_pct is not None or watch is not None
+    return Portfolio(guide=guide, watch=watch, bought_today=bought, bought_qty_today=traded[Side.BUY],
                      sold_qty_today=traded[Side.SELL], business_day=books.ledger.calendar.is_business_day(today),
                      open_buy_value=buying, open_buy_qty=buying_qty,
                      market=market_facts(conn, books.instruments, today) if external else {},
-                     company_held=company_held(conn, books.account_id) if guide.ownership_pct is not None else {},
+                     company_held=company_held(conn, books.account_id) if owners else {},
                      instruments=dict(books.instruments), prices=prices, held_qty=held,
                      sellable_qty={s: max(q - selling.get(s, 0), 0) for s, q in held.items()},
                      available_cash=projected - reserved, projected_cash=projected,

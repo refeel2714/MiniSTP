@@ -395,7 +395,7 @@ def basis_rows(conn, ev: Event) -> list[tuple]:
     그날 계좌별 체결 줄들 (체결 순서대로 누적)."""
     own = ev.before_qty - _related_before(conn, ev)
     rel_before = ev.before_qty - own
-    rows = [(ev.event_date - dt.timedelta(days=1), "전날까지" + (f" (마지막 보고 {fmt_pct(ev.base_pct)}%)"
+    rows = [(ev.event_date, "전날까지" + (f" (마지막 보고 {fmt_pct(ev.base_pct)}%)"
                                                               if ev.base_pct is not None else ""),
              None, own, rel_before, ev.before_qty, ev.before_pct)]
     for acct, delta, exec_id in conn.execute(
