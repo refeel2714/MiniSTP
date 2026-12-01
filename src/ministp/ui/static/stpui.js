@@ -1012,10 +1012,12 @@
       : [...app.querySelectorAll(".grids > .panel")].filter(p => !p.classList.contains("cards-panel")).pop();
     function fitLast() {
       const last = stacked(), body = last && last.querySelector(".gbody");
-      if (!body || window.innerWidth <= 900) { if (body) body.style.maxHeight = ""; return; }
+      if (!body || window.innerWidth <= 900) { if (body) body.style.maxHeight = body.style.minHeight = ""; return; }
       const below = last.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;   // a legend under the list
-      const room = window.innerHeight - body.getBoundingClientRect().top - window.scrollY - below - 56;
-      body.style.maxHeight = Math.max(360, Math.round(room)) + "px";
+      const room = Math.max(360, Math.round(window.innerHeight - body.getBoundingClientRect().top - window.scrollY - below - 56));
+      body.style.maxHeight = room + "px";
+      // 맨 아래 목록이면 행이 적어도 창 끝까지 그리드 자리로 써요(좌우 구성과 같게). 아래에 다른 패널이 있으면 밀어내지 않아요.
+      body.style.minHeight = last === app.querySelector(".grids > .panel:last-child") ? room + "px" : "";
     }
 
     // 설명 보기: 화면 정의의 guide 단계를 차례로, 화면의 한 곳을 밝히고 그 옆에 말풍선을 띄워요.
