@@ -106,7 +106,7 @@ def test_the_history_cannot_be_changed_and_a_forged_row_is_found(conn, env):  # 
 
 def test_the_match_view_names_what_differs(conn, env):  # noqa: F811
     assert master_db.matches(conn) == [("069500", "KODEX 200", None, "MISSING")]   # nothing loaded yet
-    listed, meta = queries.market_instruments(conn)          # STP-4100 lists the booked code all the same
+    listed, meta = queries.market_instruments(conn)          # STP-7100 lists the booked code all the same
     assert [r[:2] + r[3:8] for r in listed.rows] == [("069500", "KODEX 200", "EF", None, "등록", "MISSING", "STP-1300")]
     assert meta["base_date"] == "적재 전"
     fetch(env, D1, [line(Market.KOSPI, "069500", "KODEX200", group="ST")])

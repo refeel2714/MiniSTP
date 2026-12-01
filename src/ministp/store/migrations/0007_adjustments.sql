@@ -51,10 +51,10 @@ comment on column adjustments_v.cancel_reason is '취소 사유';
 insert into code_groups (group_id, name, description, used_by, fixed) values
     ('ADJUSTMENT_REASON', '수동 조정 사유', '조정하는 이유. 사유가 상대 계정을 정해요 (R-66).', 'adjustments_v.reason', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
-    ('EVENT_TYPE', 'AdjustmentEvent', '수동 조정', '원장이 계산할 수 없는 예수금 변동을 사유와 함께 기록', 15),
-    ('EVENT_TYPE', 'AdjustmentCancelEvent', '수동 조정 취소', '조정을 반대 전표로 되돌림', 16),
-    ('JOURNAL_KIND', 'ADJUSTMENT', '수동 조정', '사유 코드가 정한 계정으로 기록', 14),
-    ('JOURNAL_KIND', 'ADJUSTMENT_CANCEL', '수동 조정 취소', '조정 전표의 반대 전표', 15),
+    ('EVENT_TYPE', 'AdjustmentEvent', '수동 조정', '원장이 계산할 수 없는 예수금 변동을 사유와 함께 기록', 16),
+    ('EVENT_TYPE', 'AdjustmentCancelEvent', '수동 조정 취소', '조정을 반대 전표로 되돌림', 17),
+    ('JOURNAL_KIND', 'ADJUSTMENT', '수동 조정', '사유 코드가 정한 계정으로 기록', 15),
+    ('JOURNAL_KIND', 'ADJUSTMENT_CANCEL', '수동 조정 취소', '조정 전표의 반대 전표', 16),
     ('CASH_REASON', 'ADJUSTMENT', '수동 조정', '예탁금 이용료, 수수료·세금·배당 차이', 7),
     ('CASH_REASON', 'ADJUSTMENT_CANCEL', '수동 조정 취소', '조정을 되돌림', 8),
     ('AUDIT_ACTION', 'ADJUSTMENT_ADD', '수동 조정', '예탁금 이용료나 증권사와의 차이를 사유와 함께 기록', 22),
