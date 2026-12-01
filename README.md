@@ -216,7 +216,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 
 ```bat
 .venv\Scripts\python -m ministp db-init                       :: 처음 한 번
-.venv\Scripts\python -m ministp instrument 069500 "KODEX 200" --etf
+.venv\Scripts\python -m ministp master fetch                  :: 매 영업일 장 전: 종목 마스터 받기 (종목은 여기서 읽어요, 등록 명령 없음)
 .venv\Scripts\python -m ministp open                          :: 처음 한 번, 미결제 거래가 없을 때
 .venv\Scripts\python -m ministp run                           :: 장중 상시 실행 (실시간 체결 반영 + 주문 콘솔)
 .venv\Scripts\python -m ministp order 069500 buy 1            :: run 없이 주문 1건만, --limit 가격 으로 지정가

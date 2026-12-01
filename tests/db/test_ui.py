@@ -261,9 +261,25 @@ def test_order_capacity_says_no_on_a_closed_day(sample):
 
 def test_order_capacity_needs_a_known_symbol(client):
     r = client.post("/api/tx/STP1300R02", json={"params": {"symbol": "999999", "side": "BUY", "qty": 1}})
-    assert r.status_code == 400 and "등록되지 않은 종목" in r.json()["error"]
+    assert r.status_code == 400 and "종목 마스터가 없어요" in r.json()["error"]
     r = client.post("/api/tx/STP1300R02", json={"params": {"qty": 1}})
     assert r.status_code == 400 and "종목코드" in r.json()["error"]
+
+
+def test_order_capacity_reads_symbols_not_held_from_the_market_master(sample, tmp_path):
+    """R-115: 주문가능 판단은 원장에 없는 종목도 종목 마스터의 기준가로 판단해요 (DB에는 쓰지 않아요)."""
+    from ministp import master
+    from ministp.instruments import Market
+    from unit.test_master import KOSDAQ, downloads, line
+    master.fetch(tmp_path, sample.last_day, dt.datetime.combine(sample.last_day, dt.time(8)),
+                 downloads(kospi=[line(Market.KOSPI, "000660", "SK하이닉스", base_price=180_000)], kosdaq=KOSDAQ))
+    app = ui_app.create_app(URL, calendar=CAL, fees=FEES, today=sample.last_day, allowed_hosts=["testserver"],
+                            master_dir=tmp_path)
+    r = TestClient(app).post("/api/tx/STP1300R02", json={"params": {"symbol": "000660", "side": "BUY", "qty": 1}})
+    assert r.status_code == 200, r.text
+    ds = r.json()["datasets"]["main"]
+    row = dict(zip(ds["columns"], ds["rows"][0]))
+    assert row["instrument_name"] == "SK하이닉스" and row["ref_price"] == 180_000 and row["ref_source"] == "마스터 기준가"
 
 
 def test_db_head_moves_when_the_writer_records(sample, conn):
