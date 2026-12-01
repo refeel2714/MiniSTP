@@ -434,8 +434,8 @@ def test_index_screen_reads_only_what_run_recorded(client, conn, sample):
     # broker_snapshots is append-only: write on a day no other test reads, and open the screen on that day
     day = sample.last_day + dt.timedelta(days=3650)
     for at, kospi, prices in (("09:05", "2640.00", {"005930": 61_000}), ("09:10", "2650.12", {"005930": 61_500})):
-        conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'INDEX_QUOTE', %s),"
-                     " (%s, 'INTRADAY_PRICE', %s)",
+        conn.execute("insert into broker_snapshots (date, kind, payload, account_id) values (%s, 'INDEX_QUOTE', %s, 'A0001'),"
+                     " (%s, 'INTRADAY_PRICE', %s, 'A0001')",
                      (day, psycopg.types.json.Jsonb({"at": f"{day}T{at}:00", "failed": {"1001": "응답 없음"},
                                                      "indices": {"0001": {"value": kospi, "change": "-3.21",
                                                                           "rate": "-0.12"}}}),
