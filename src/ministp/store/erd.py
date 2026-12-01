@@ -195,6 +195,11 @@ GROUPS = [
      "이 표는 그 이벤트 범위를 적어 ERP 내보내기가 기초 전표를 빼게 해요.", ["account_openings"]),
     ("계좌 수수료율", "계좌마다 적용시작일이 있는 위탁수수료율·절사 단위. 원장은 체결일에 적용 중인 행으로 수수료를 계산하고, "
      "행이 없는 계좌는 시스템 기본값을 써요. 세율은 법정이라 시스템 공통이에요.", ["account_fee_rates"]),
+    ("공시 보고", "지분율 공시 기준선(대량보유 5%·주요주주 10% 등)과 기준선·보유 목적별 기한은 사용자가 적용시작일 이력으로 "
+     "관리해요. 일 마감이 체결일 기준으로 법인 전체 보유 + 특별관계자 보유를 상장주식수로 나눠 넘은 날을 사건으로 남기고, "
+     "DART 접수번호를 적으면 닫혀요. 주문은 막지 않아요(막는 한도는 투자 지침).",
+     ["disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
+      "related_holdings", "disclosure_events", "disclosure_filings"]),
 ]
 
 
@@ -220,6 +225,8 @@ LAYOUT = [
     ("일괄 업로드", [["upload_batches"], ["upload_rows"], [], []]),
     ("법인 계정 매핑", [["company_accounts"], ["company_account_maps"], ["company_template_maps"], ["company_erp_settings"]]),
     ("기초 잔고 · 계좌 수수료율", [["account_openings"], ["account_fee_rates"], [], []]),
+    ("공시 보고", [["disclosure_rules"], ["disclosure_rule_versions", "disclosure_dues"],
+                ["disclosure_events", "company_hold_purposes"], ["disclosure_filings", "related_holdings"]]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22

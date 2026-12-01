@@ -77,6 +77,14 @@ ACTIONS = {
     "UPLOAD": "일괄 업로드",
     "COMPANY_MAPPING": "법인 계정 매핑 변경",
     "FEE_RATE": "계좌 수수료율 변경",
+    "DISCLOSE_RULE_ADD": "공시 기준선 등록",
+    "DISCLOSE_RULE_SET": "공시 기준선 변경",
+    "DISCLOSE_DUE_SET": "보고 기한 변경",
+    "HOLD_PURPOSE_SET": "보유 목적 변경",
+    "RELATED_HOLDING_SET": "특별관계자 보유 입력",
+    "DISCLOSE_SCAN": "공시 사건 찾기",
+    "DISCLOSE_FILE": "공시 보고 기록",
+    "DISCLOSE_SKIP": "공시 보고 불필요 기록",
 }
 MESSAGE_MAX = 500
 
