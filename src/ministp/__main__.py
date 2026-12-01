@@ -20,6 +20,7 @@
     python -m ministp master load                 # 받은 종목정보를 DB 이력에 넣기: 바뀐 종목만 (ERD v2.7)
     python -m ministp erp export --from 2026-11-18  # 분개를 ERP 일반전표 업로드 CSV로 (읽기 전용)
     python -m ministp basket simulate --amount 10000000  # 바스켓 주문 시뮬레이션 (계산만, 주문 안 함)
+    python -m ministp mcp                         # AI 에이전트용 읽기 전용 MCP 서버 (stdio, 주문·결재 도구 없음)
 
 Paper (모의투자) only until Phase 4. Keys are asked for and never saved.
 """
@@ -579,12 +580,18 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로 열기. 연습용이라 처리 버튼도 켜져요")
     p.add_argument("--write", action="store_true", help="운영 DB에서 화면의 처리 버튼을 켜기 (없으면 조회 전용)")
     p.add_argument("--port", type=int, default=8765)
+    p = sub.add_parser("mcp", help="AI 에이전트(Claude 등)용 읽기 전용 MCP 서버 (stdio). 주문·결재·마감 도구 없음")
+    p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
+    p.add_argument("--mapping", help="ERP 계정 매핑 파일 (erp_preview에 씀, 없으면 MiniSTP 계정 그대로)")
+    p.add_argument("--list", action="store_true", help="도구 목록만 보여 주고 끝내기")
     args = ap.parse_args(argv)
 
     started = now()
     today = started.date()
     calendar = krx_calendar()
     fees = FeeSchedule.kis_paper()
+    if args.cmd == "mcp":
+        return _mcp(environ, calendar, fees, args)
     if args.cmd == "master" and (args.action == "fetch" or (args.no_db and args.action == "check")):
         return _master(args, environ, None, connect, calendar, fees, started, master_download)
     url = database_url(environ)
@@ -1363,6 +1370,47 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
         serve = lambda a: uvicorn.run(a, host="127.0.0.1", port=port, log_level="warning",  # noqa: E731
                                      timeout_graceful_shutdown=1)  # live screens keep a stream open
     serve(app)
+    return 0
+
+
+def mcp_database_url(environ, sample: bool) -> str | None:
+    """R-116: the MCP server talks over stdin/stdout, so it cannot ask for a password; the URL comes from the
+    environment. MINISTP_MCP_DATABASE_URL first (a read-only DB role is recommended), then the screens' URL."""
+    if sample:
+        base = environ.get("MINISTP_MCP_DATABASE_URL") or environ.get("MINISTP_DATABASE_URL")
+        return environ.get("MINISTP_SAMPLE_DATABASE_URL") or (
+            psycopg.conninfo.make_conninfo(base, dbname=SAMPLE_DB) if base else None)
+    return (environ.get("MINISTP_MCP_DATABASE_URL") or environ.get("MINISTP_UI_DATABASE_URL")
+            or environ.get("MINISTP_DATABASE_URL"))
+
+
+def _mcp(environ, calendar, fees, args, serve=None) -> int:
+    """stdout belongs to the MCP protocol: every message for the person goes to stderr."""
+    from pathlib import Path
+
+    from .agent_tools import ReadTools, describe
+    if args.list:
+        print(describe())
+        return 0
+    dsn = mcp_database_url(environ, args.sample)
+    if not dsn:
+        print("오류: MCP 서버는 비밀번호를 물을 수 없어요. MINISTP_MCP_DATABASE_URL"
+              "(또는 MINISTP_DATABASE_URL) 환경변수에 DB 주소를 넣어 주세요.", file=sys.stderr)
+        return 1
+    from .ui.app import sample_today
+    tools = ReadTools(dsn, calendar, fees, today=sample_today(dsn) if args.sample else dt.date.today,
+                      master_dir=None if args.sample else _master_dir(environ),
+                      mapping_path=Path(args.mapping) if args.mapping else None)
+    if serve is None:
+        try:
+            import mcp  # noqa: F401  (optional: uv sync --extra mcp)
+        except ImportError:
+            print("오류: MCP SDK가 없어요. uv sync --extra mcp 로 설치해 주세요.", file=sys.stderr)
+            return 1
+        from .mcp_server import serve
+    print("MiniSTP MCP 서버 (읽기 전용, " + ("샘플 DB" if args.sample else "운영 DB") + "). 끝낼 때 Ctrl+C",
+          file=sys.stderr)
+    serve(tools)
     return 0
 
 
