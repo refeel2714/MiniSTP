@@ -120,11 +120,13 @@ def same_origin(request: Request) -> bool:
 
 def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today=None,
                connect=psycopg.connect, allowed_hosts=LOCAL_HOSTS, label: str = "",
-               write_dsn: str | None = None, env: str = "paper", master_dir=None) -> FastAPI:
+               write_dsn: str | None = None, env: str = "paper", master_dir=None,
+               dart_key: str = "", dart_dir=None, dart_download=None) -> FastAPI:
     """`today`: a date, or a callable giving one (the sample DB passes its last business day).
     `write_dsn`: where 처리 buttons write. Without it the server is read only and the buttons are off.
     `env`: sample, paper or live (ENVS). Every page of a live server wears the 실전 frame.
-    `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet)."""
+    `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet).
+    `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works."""
     if env not in ENVS:
         raise ValueError(f"env는 {sorted(ENVS)} 중 하나")
     screens = load_screens()
@@ -203,7 +205,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         started = time.perf_counter()
         try:
             with connect_read_only(dsn, connect) as conn:
-                result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), master_dir), params)
+                result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), master_dir, dart_key, dart_dir, dart_download), params)
         except (TxError, OpsError, CalendarNotLoadedError) as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except psycopg.Error as e:

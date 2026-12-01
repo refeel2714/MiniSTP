@@ -34,6 +34,8 @@
     "일치": "ok", "불일치(판단함)": "warn", "불일치": "bad", "대사 없음": "miss",   // miss: something owed is not there
     "결제 완료": "ok", "결제 대기": "info", "체결 대기": "info", "부분 체결": "warn",   // info: on its way, nothing to do
     "접수 거부": "bad", "결제 지연": "bad", "접수 기록 없음": "miss",
+    "높음": "bad", "보통": "warn", "낮음": "info", "철회": "warn",   // 공시 우선순위 (R-117)
+    "받는 중": "ok", "갱신 멈춤": "warn", "직전 거래일": "info", "못 받음": "bad",   // 지수 (R-119)
     "정상": "ok", "주의": "warn", "확인 필요": "bad", "평가 전": "info",
     "완료": "ok", "대기": "info", "누락": "miss", "점검 완료": "ok", "진행 중": "info",
   };
@@ -150,6 +152,13 @@
       case "json": return typeof v === "string" ? v : JSON.stringify(v);
       default: return String(v);
     }
+  }
+  // 바깥 링크: http(s) 주소만 새 창으로, 이 화면 정보를 넘기지 않게(noopener noreferrer). 다른 값은 글자로
+  function outLink(v, text) {
+    const s = v == null ? "" : String(v);
+    if (!/^https?:\/\//i.test(s)) return document.createTextNode(s || "-");
+    return h("a", { class: "olink", href: s, target: "_blank", rel: "noopener noreferrer", text: (text || s.replace(/^https?:\/\//i, "")) + " ↗",
+      onclick: e => e.stopPropagation() });
   }
   function tone(v, rule, row) {
     if (rule === "verdict") return row && row.ok === true ? "st-ok" : row && row.ok === false ? "st-bad" : "";
@@ -601,8 +610,8 @@
   // (a refused order, a reconciliation break) stays until closed. Fills of one order update one card.
   // Only a tab that is in view shows cards; with 창 밖 알림 on, a hidden page asks the system to say it (one per notice).
   const Notices = (() => {
-    const KINDS = ["체결", "주문", "결제", "마감", "대사", "입출금"];
-    const TABS = [["전체", null], ["체결", ["체결", "결제"]], ["주문", ["주문"]], ["마감", ["마감", "입출금"]], ["대사·오류", null, true]];
+    const KINDS = ["체결", "주문", "시세", "결제", "마감", "대사", "입출금"];
+    const TABS = [["전체", null], ["체결", ["체결", "결제"]], ["주문", ["주문"]], ["시세", ["시세"]], ["마감", ["마감", "입출금"]], ["대사·오류", null, true]];
     const GO = { "STP-1200": "블로터에서 보기", "STP-2100": "대사 결과 보기", "STP-2400": "마감 점검 보기", "STP-3400": "예수금 보기" };
     const MAX_CARDS = 4, LIFE_MS = 6000;
     const at = k => "notice." + DATA.db + "." + k;   // read marks are per DB: the sample and 모의 are not the same list
@@ -1744,7 +1753,8 @@
       const r = rows[0];
       if (!r) return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" }));
       const old = previous.get("card");
-      const values = g.columns.map(c => h("div", { class: ["cv", c.format === "datetime" ? "dt" : "", tone(r[c.name], c.color, r)].filter(Boolean).join(" "),
+      const values = g.columns.map(c => c.display === "link" ? h("div", { class: "cv" }, outLink(r[c.name])) :
+        h("div", { class: ["cv", c.format === "datetime" ? "dt" : "", tone(r[c.name], c.color, r)].filter(Boolean).join(" "),
         // a card has room for the minute, not the second: the full time is in the tooltip
         text: (c.format === "datetime" ? fmt(r[c.name], c.format).slice(0, 16) : fmt(r[c.name], c.format)) || "-",
         title: fmt(r[c.name], c.format) || null }));
@@ -1876,6 +1886,7 @@
         else if (c.display === "steps") td.append(steps(v, c.steps));
         else if (c.display === "spark") td.append(spark(v));
         else if (c.display === "pill" && text) td.append(h("span", { class: ("pill " + tone(v, c.color, r)).trim(), text }));
+        else if (c.display === "link") td.append(outLink(v, "원문"));
         else if (c.display === "bar" && peak[c.name]) td.style.setProperty("--p", (Math.abs(Number(v) || 0) / peak[c.name] * 100).toFixed(1) + "%");
         if (NUMERIC.has(c.format) && !drawn && !c.sub && flashed(r, c.name)) {
           const was = previous.get(rowKey(r));
