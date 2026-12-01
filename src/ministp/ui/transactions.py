@@ -78,6 +78,10 @@ def _capacities(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.capacity_by_symbol(c.books, c.today)})
 
 
+def _listed_symbols(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.listed_symbols(c.books)})
+
+
 def _order_check(c: TxContext, p) -> TxResult:
     if not p.get("symbol"):
         raise TxError("종목코드를 넣어 주세요")
@@ -1284,7 +1288,7 @@ def _limit_status(c: TxContext, p) -> TxResult:
     if acct and acct != c.account_id:
         if c.conn.execute("select 1 from trading_accounts where account_id = %s", (acct,)).fetchone() is None:
             return TxResult({"main": Dataset(USAGE_COLUMNS, ())}, {"account": acct, "guide": "등록되지 않은 계좌"})
-        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct)
+        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct, c.master_dir)
     state = approval.account_state(c.books, c.today)
     g = state.guide
     usage = _limit_usage(state)
@@ -1333,6 +1337,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1300R01", "종목별 주문가능", {}, _capacities),
     Tx("STP1300R02", "주문가능 판단", {"symbol": "text", "side": "text", "qty": "int", "limit_price": "int"},
        _order_check),
+    Tx("STP1300R03", "종목 찾기 (원장 + 종목 마스터)", {}, _listed_symbols),
     Tx("STP1310R01", "바스켓 (처음 구성)", {"start": "text"}, _basket_current),
     Tx("STP1310R02", "종목별 주문안", {"amount": "int", "side": "text", "basis": "text", "limit": "int",
                                    "basket": "text", "start": "text"}, _basket_plan),
