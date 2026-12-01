@@ -7,6 +7,7 @@ is DART's 고유번호 list (종목코드 -> corp_code). The key (MINISTP_DART_K
 Who must report the corporation's own stake (대량보유 5% 등) is R-113, not this.
 """
 import datetime as dt
+import functools
 import io
 import json
 import re
@@ -125,6 +126,12 @@ def _check(body: bytes) -> None:
         raise DartError(f"DART 오류 {m.group(1)}: {m.group(2)}")
 
 
+@functools.lru_cache(maxsize=2)
+def _parse_kept(path: str, mtime_ns: int) -> dict[str, tuple[str, str]]:
+    """The list is ~3MB: a screen asks for it on every row, so a kept file is parsed once per change."""
+    return parse_corp_codes(Path(path).read_bytes())
+
+
 def load_corp_codes(root: Path, key: str, today: dt.date, download: Download = urllib_download,
                     refresh: bool = False) -> tuple[dict[str, tuple[str, str]], dt.date]:
     """The newest kept list if it is younger than a week, else a fresh download kept as root/<day>/CORPCODE.xml."""
@@ -132,7 +139,7 @@ def load_corp_codes(root: Path, key: str, today: dt.date, download: Download = u
     if kept and not refresh:
         day = dt.date.fromisoformat(kept[-1].parent.name)
         if (today - day).days < CORP_MAX_AGE_DAYS:
-            return parse_corp_codes(kept[-1].read_bytes()), day
+            return dict(_parse_kept(str(kept[-1]), kept[-1].stat().st_mtime_ns)), day
     body = download(BASE_URL + "corpCode.xml?" + urllib.parse.urlencode({"crtfc_key": key}))
     if not body.startswith(b"PK"):
         _check(body)
@@ -251,6 +258,112 @@ def watch(holdings: list[tuple[str, str, str]], key: str, root: Path, date_from:
                                          nm, r.get("rcept_no", ""), r.get("flr_nm", ""), classify(nm),
                                          correction(nm), "철" in (r.get("rm") or "")))
     return result
+
+
+def corp_code_of(symbol: str, key: str, root: Path, today: dt.date,
+                 download: Download = urllib_download) -> tuple[str, str]:
+    """종목코드 -> (고유번호, 회사명)."""
+    if not key:
+        raise DartError(f"DART 인증키가 없어요. {KEY_ENV} 환경변수에 넣어 주세요(opendart.fss.or.kr에서 무료 발급).")
+    codes, _ = load_corp_codes(root, key, today, download)
+    if symbol not in codes:
+        raise DartError(f"{symbol}: DART 고유번호 목록에 없어요(ETF·비상장은 발행회사 공시가 없어요).")
+    return codes[symbol]
+
+
+def get_json(endpoint: str, params: dict, key: str, download: Download = urllib_download) -> dict | None:
+    """One DART JSON call. 013(조회된 데이터 없음) is None; any other non-000 status is an error."""
+    try:
+        body = json.loads(download(BASE_URL + endpoint + "?" + urllib.parse.urlencode({"crtfc_key": key, **params})))
+    except ValueError as e:
+        raise DartError(f"{endpoint} 응답이 JSON이 아니에요.") from e
+    status = body.get("status")
+    if status == "013":
+        return None
+    if status != "000":
+        raise DartError(f"DART 오류 {status}: {body.get('message', '')}")
+    return body
+
+
+# ---------- 기업개황·재무 요약 (R-118, STP-7200) ----------
+
+CORP_CLS = {"Y": "유가증권", "K": "코스닥", "N": "코넥스", "E": "기타"}
+
+
+def company(corp_code: str, key: str, download: Download = urllib_download) -> dict:
+    """기업개황 company.json: the fields a back office checks against its own instrument record."""
+    b = get_json("company.json", {"corp_code": corp_code}, key, download) or {}
+    url = (b.get("hm_url") or "").strip()
+    if url and not url.lower().startswith(("http://", "https://")):
+        url = "https://" + url
+    return {"corp_code": corp_code, "corp_name": b.get("corp_name", ""), "corp_name_eng": b.get("corp_name_eng", ""),
+            "stock_code": (b.get("stock_code") or "").strip(), "corp_cls": CORP_CLS.get(b.get("corp_cls", ""), ""),
+            "ceo_nm": b.get("ceo_nm", ""), "jurir_no": b.get("jurir_no", ""), "bizr_no": b.get("bizr_no", ""),
+            "induty_code": b.get("induty_code", ""), "est_dt": _day(b.get("est_dt")), "acc_mt": b.get("acc_mt", ""),
+            "adres": b.get("adres", ""), "hm_url": url}
+
+
+# 단일회사 주요계정(fnlttSinglAcnt): what a holder reads first. 부채비율 is computed from the two totals.
+ACCOUNTS = (("revenue", "매출액", ("매출액", "수익(매출액)", "영업수익")),
+            ("operating_income", "영업이익", ("영업이익", "영업이익(손실)")),
+            ("net_income", "당기순이익", ("당기순이익", "당기순이익(손실)")),
+            ("liabilities", "부채총계", ("부채총계",)),
+            ("equity", "자본총계", ("자본총계",)))
+ANNUAL = "11011"   # 사업보고서
+
+
+@dataclass(frozen=True)
+class Financials:
+    year: int
+    fs_div: str                    # CFS 연결 | OFS 별도
+    rows: list[dict]               # code, item, this, last, before (원), change_rate
+
+    @property
+    def fs_name(self) -> str:
+        return "연결" if self.fs_div == "CFS" else "별도"
+
+    @property
+    def debt_ratio(self) -> float | None:
+        """부채총계 / 자본총계 of the latest year."""
+        by = {r["code"]: r["this"] for r in self.rows}
+        eq, li = by.get("equity"), by.get("liabilities")
+        return li / eq if eq and li is not None and eq > 0 else None
+
+
+def _amount(s) -> int | None:
+    s = (s or "").replace(",", "").strip()
+    try:
+        return int(s)
+    except ValueError:
+        return None
+
+
+def financials(corp_code: str, key: str, today: dt.date, download: Download = urllib_download) -> Financials | None:
+    """The newest 사업보고서 (last year, else the year before), 연결 if there is one, else 별도."""
+    for year in (today.year - 1, today.year - 2):
+        b = get_json("fnlttSinglAcnt.json", {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": ANNUAL},
+                     key, download)
+        if not b or not b.get("list"):
+            continue
+        lines = b["list"]
+        fs = "CFS" if any(r.get("fs_div") == "CFS" for r in lines) else "OFS"
+        lines = [r for r in lines if r.get("fs_div") == fs]
+        rows = []
+        for code, item, names in ACCOUNTS:
+            r = next((r for r in lines if r.get("account_nm", "").replace(" ", "") in names), None)
+            if r is None:
+                continue
+            this, last = _amount(r.get("thstrm_amount")), _amount(r.get("frmtrm_amount"))
+            rows.append({"code": code, "item": item, "this": this, "last": last,
+                         "before": _amount(r.get("bfefrmtrm_amount")),
+                         "change_rate": (this - last) / abs(last) if this is not None and last else None})
+        return Financials(year, fs, rows)
+    return None
+
+
+def _day(s) -> str | None:
+    s = (s or "").strip()
+    return f"{s[:4]}-{s[4:6]}-{s[6:8]}" if len(s) == 8 and s.isdigit() else None
 
 
 def safe_message(e: Exception, key: str) -> str:

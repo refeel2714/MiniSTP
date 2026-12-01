@@ -912,7 +912,7 @@ def order_check(books, day: dt.date, symbol: str, side: str, qty: int, limit_pri
                               cap.max_buy_qty, cap.held_qty, cap.pending_sell_qty, cap.sellable_qty,
                               reason == "", reason, REASON_TEXT.get(reason, reason)),))
 
-# ---------- STP-4100 종목정보 · STP-4300 거래 기준 (기준정보, 조회 전용) ----------
+# ---------- STP-7100 종목정보(시장 데이터) · STP-4300 거래 기준(기준정보), 조회 전용 ----------
 # Reference data as the system really uses it: instruments from the DB, fee rates,
 # settlement rules, tick sizes and the holiday calendar from the objects the
 # ledger is built with. Nothing here is a second copy that could drift.
@@ -1121,8 +1121,8 @@ TRANSACTIONS = {
     "STP2400R02": close_steps,
     "STP6100R01": return_months,
     "STP6100R02": return_month_days,
-    "STP4100R01": instrument_master,
-    "STP4100R02": instrument_rules,
+    "STP7100R01": instrument_master,
+    "STP7100R02": instrument_rules,
     "STP4300R01": fee_rules,
     "STP4300R02": settlement_rules,
     "STP4300R03": tick_rules,
