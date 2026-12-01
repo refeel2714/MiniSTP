@@ -579,3 +579,36 @@ def test_a_table_can_group_its_headers_under_bands():
 def test_band_problems(grid, problem):
     errs = validate(screen(BAND_COLUMNS, **grid), CATALOG)
     assert any(problem in e for e in errs), errs
+
+
+def test_guide_steps_point_at_what_the_screen_has():
+    """설명 보기: 단계가 가리키는 조건·그리드·열·버튼·상태 표시가 화면에 없으면 서버가 서지 않아요(설명과 화면이 어긋나지 않게)."""
+    from ministp.ui.definitions import GuideStep
+    cols = [Column("symbol", "instruments.symbol", format="code"), Column("name", "instruments.name", code="symbol", display="badge"),
+            Column("qty", "positions_v.qty", format="number"), Column("hid", "positions_v.qty", hidden=True)]
+
+    def guided(*targets, summary="한 줄 요약"):
+        s = screen(cols, [Condition("day", "date", label="기준일")], meta={"basis": "기준"})
+        s["STP-1100"].summary = summary
+        s["STP-1100"].guide = [GuideStep(t, "제목", "설명") for t in targets]
+        return validate(s, CATALOG)
+
+    assert guided("conditions", "cond.day", "grid.g", "grid.g.col.qty", "grid.g.col.name", "grid.g.meta.basis") == []
+    for target, problem in [("cond.nope", "없는 조회조건"), ("grid.x", "없는 그리드"), ("grid.g.col.nope", "없는 열"),
+                            ("grid.g.col.hid", "따로 보이지 않아요"), ("grid.g.col.symbol", "따로 보이지 않아요"),
+                            ("grid.g.tools", "버튼이 없어요"), ("grid.g.meta.zero", "없는 키"),
+                            ("grid.g.sum", "대상 형식"), ("button", "대상 형식")]:
+        assert any(problem in e for e in guided(target)), target
+    assert any("summary" in e for e in guided("grid.g", summary=""))
+    assert any("80자" in e for e in guided(summary="가" * 81))
+
+
+def test_shipped_guide_is_in_the_spec_and_the_page():
+    """한 정의에서 화면(요약·설명 단계)과 화면정의서가 함께 나와요."""
+    from ministp.ui.spec import screen_markdown
+    s = load_screens()["STP-1310"]
+    assert s.summary and len(s.guide) >= 5
+    page = resolve(s, {})
+    assert page["summary"] == s.summary and page["guide"][0]["target"] == "conditions"
+    doc = screen_markdown(s, {})
+    assert "## 설명 단계" in doc and "`grid.basket.col.target_weight`" in doc

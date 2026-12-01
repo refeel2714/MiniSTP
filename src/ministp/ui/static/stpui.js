@@ -855,7 +855,7 @@
       el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); search(); } });
       condEls[c.name] = el;
       const lk = c.lookup ? def.lookups[c.lookup] : null;
-      return h("label", { class: "cond" + (c.type === "bool" ? " bool" : ""), for: id },
+      return h("label", { class: "cond" + (c.type === "bool" ? " bool" : ""), for: id, "data-cond": c.name },
         h("span", {}, c.label, c.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
         lk ? withLookup(el, lk, c.lookup_params) : el);
     }
@@ -1018,12 +1018,120 @@
       body.style.maxHeight = Math.max(360, Math.round(room)) + "px";
     }
 
+    // 설명 보기: 화면 정의의 guide 단계를 차례로, 화면의 한 곳을 밝히고 그 옆에 말풍선을 띄워요.
+    // 설명은 화면 YAML 한 곳에만 있고(화면정의서도 같은 곳에서 생성), 가리키는 곳이 없으면 서버가 서지 않아요.
+    function guideButton() {
+      if (!def.guide || !def.guide.length) return null;
+      const seen = prefs.get("guide." + def.id) === "1";
+      return h("button", { type: "button", class: "guidebtn" + (seen ? "" : " fresh"), onclick: e => { e.currentTarget.classList.remove("fresh"); startTour(0); },
+        title: seen ? "이 화면의 기능을 단계별로 보여 줘요" : "처음 여는 화면이에요. 단계별로 기능을 보여 줘요" },
+        h("i", { "aria-hidden": "true", text: "?" }), "설명 보기", h("small", { text: def.guide.length + "단계" }));
+    }
+    function richText(text) {   // **굵게**와 `코드`만, 나머지는 글자 그대로
+      return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean).map(t =>
+        t.startsWith("**") ? h("b", { text: t.slice(2, -2) }) : t.startsWith("`") ? h("code", { text: t.slice(1, -1) }) : t);
+    }
+    function guideTarget(target) {
+      const p = target.split("."), q = v => (window.CSS && CSS.escape ? CSS.escape(v) : v);
+      if (p[0] === "conditions") return { els: [app.querySelector(".conds")] };
+      if (p[0] === "cond") return { els: [app.querySelector(`.cond[data-cond="${q(p[1])}"]`)] };
+      const panel = app.querySelector(`.panel[data-g="${q(p[1])}"]`);
+      if (!panel || !p[2]) return { els: [panel] };
+      if (p[2] === "tools") return { els: [panel.querySelector(".acts")], panel };
+      if (p[2] === "meta") return { els: [panel.querySelector(`[data-meta="${q(p[3])}"]`)], panel };
+      const th = panel.querySelector(`th[data-c="${q(p[3])}"]`);
+      if (!th) return { els: [], panel };
+      return { els: [th], col: th, panel };
+    }
+    function guideRect(step) {
+      const t = guideTarget(step.target);
+      let els = t.els.filter(Boolean);
+      if (!els.length) els = [t.panel || app.querySelector(".screen")];   // 아직 그려지지 않은 표시(상태 칩 등)는 그리드 전체로
+      els[0].scrollIntoView({ block: "nearest" });
+      const rs = els.map(e => e.getBoundingClientRect());
+      let r = { l: Math.min(...rs.map(x => x.left)), t: Math.min(...rs.map(x => x.top)),
+                r: Math.max(...rs.map(x => x.right)), b: Math.max(...rs.map(x => x.bottom)) };
+      if (t.col) {   // 열: 머리부터 표 끝(보이는 데까지)
+        const table = t.col.closest("table"), body = t.col.closest(".gbody");
+        const end = Math.min(table.getBoundingClientRect().bottom, body ? body.getBoundingClientRect().bottom : Infinity);
+        r.b = Math.max(r.b, end);
+      }
+      return r;
+    }
+    let tour = null;
+    function closeTour() {
+      if (!tour) return;
+      tour.veil.remove(); tour.hole.remove(); tour.pop.remove();
+      window.removeEventListener("resize", tour.place); window.removeEventListener("scroll", tour.place, true);
+      document.removeEventListener("keydown", tour.keys, true);
+      const back = tour.from; tour = null;
+      prefs.set("guide." + def.id, "1");
+      if (back && back.focus) back.focus();
+    }
+    function startTour(i) {
+      const steps = def.guide;
+      if (!tour) {
+        const veil = h("div", { class: "tour-veil", "aria-hidden": "true" });
+        const hole = h("div", { class: "tour-hole", "aria-hidden": "true" });
+        const pop = h("div", { class: "tour-pop", role: "dialog", "aria-modal": "true", "aria-label": def.title + " 설명" });
+        const keys = e => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeTour(); }
+          else if (e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); go(tour.i + 1); }
+          else if (e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); go(tour.i - 1); }
+        };
+        tour = { veil, hole, pop, keys, i: 0, from: document.activeElement, place: () => place() };
+        document.body.append(veil, hole, pop);
+        window.addEventListener("resize", tour.place); window.addEventListener("scroll", tour.place, true);
+        document.addEventListener("keydown", keys, true);
+      }
+      const go = n => { if (n >= steps.length) closeTour(); else if (n >= 0) startTour(n); };
+      const place = () => {
+        if (!tour) return;
+        const st = steps[tour.i], pad = 6, r = guideRect(st), W = window.innerWidth, H = window.innerHeight;
+        Object.assign(tour.hole.style, { left: r.l - pad + "px", top: r.t - pad + "px", width: r.r - r.l + pad * 2 + "px", height: r.b - r.t + pad * 2 + "px" });
+        const pop = tour.pop, pw = pop.offsetWidth, ph = pop.offsetHeight, arrow = pop.querySelector(".arrow"), gap = pad + 14;
+        let x, y, side;
+        if (r.b + gap + ph < H - 8) { side = "below"; y = r.b + gap; }
+        else if (r.t - gap - ph > 8) { side = "above"; y = r.t - gap - ph; }
+        else if (r.l - gap - pw > 8) { side = "left"; x = r.l - gap - pw; }
+        else { side = "right"; x = Math.min(r.r + gap, W - pw - 8); }
+        if (side === "below" || side === "above") {
+          x = Math.min(Math.max(r.l, 8), W - pw - 8);
+          const mid = (Math.max(r.l, 8) + Math.min(r.r, W - 8)) / 2;
+          arrow.style.left = Math.min(Math.max(mid - x - 7, 18), pw - 32) + "px"; arrow.style.top = "";
+        } else {
+          y = Math.min(Math.max(r.t, 8), H - ph - 8);
+          arrow.style.top = Math.min(Math.max((r.t + r.b) / 2 - y - 7, 18), ph - 32) + "px"; arrow.style.left = "";
+        }
+        pop.dataset.side = side;
+        Object.assign(pop.style, { left: x + "px", top: y + "px" });
+      };
+      tour.i = i;
+      const st = steps[i], last = i === steps.length - 1;
+      const next = h("button", { type: "button", class: "primary", onclick: () => go(i + 1) }, last ? "마치기" : "다음");
+      tour.pop.replaceChildren(
+        h("div", { class: "thd" }, h("span", { class: "tno", text: i + 1 }), h("b", { class: "ttl", text: st.title }),
+          st.rule ? h("span", { class: "trule", title: "근거 요건", text: st.rule }) : null),
+        h("p", { class: "tbody" }, richText(st.text)),
+        h("div", { class: "tft" },
+          h("span", { class: "tdots", "aria-label": `${steps.length}단계 중 ${i + 1}단계` },
+            steps.map((_, k) => h("button", { type: "button", class: k === i ? "on" : null, title: steps[k].title,
+              "aria-label": `${k + 1}단계 ${steps[k].title}`, onclick: () => go(k) }))),
+          h("button", { type: "button", class: "tskip", onclick: closeTour }, "닫기"),
+          i ? h("button", { type: "button", onclick: () => go(i - 1) }, "이전") : null, next),
+        h("p", { class: "tkeys", text: `← → 로 넘기고 Esc로 닫아요 · ${i + 1}/${steps.length}` }),
+        h("span", { class: "arrow", "aria-hidden": "true" }));
+      place();
+      next.focus({ preventScroll: true });
+    }
+
     frame(def, h("main", { class: "screen" },
       DATA.path.length ? h("p", { class: "crumb", "aria-label": "화면 분류", text: DATA.path.join(" › ") }) : null,
       h("div", { class: "title" },
         h("h1", {}, h("span", { class: "sid", text: def.id }), " " + def.title),
         h("a", { class: "spec", href: "/spec/" + def.id, title: "정의 파일과 DB 주석에서 생성한 화면정의서" }, "화면정의서")),
-      h("p", { class: "purpose", text: def.purpose }),
+      def.summary ? h("p", { class: "purpose oneline" }, h("span", { text: def.summary }), guideButton())
+        : h("p", { class: "purpose", text: def.purpose }),
       conds,
       h("div", { class: "grids" }, def.layout === "split" ? splitView() : panels),
       status));
@@ -1108,7 +1216,7 @@
         onclick: () => openLookup(lookups[ed.add], {}, "", addRow) }, "＋ 추가") : null,
       ed.reset ? h("button", { type: "button", class: "act", title: "고친 값을 모두 처음 값으로 되돌려요", onclick: resetEdits }, ed.reset) : null,
     ].filter(Boolean) : [];
-    const el = h("section", { class: "panel" + (g.view === "cards" ? " cards-panel" : ""), "aria-label": g.title },
+    const el = h("section", { class: "panel" + (g.view === "cards" ? " cards-panel" : ""), "aria-label": g.title, "data-g": g.id },
       h("div", { class: "phead" }, h("h2", { text: g.title }), aboutBox,
         g.live ? h("span", { class: "livechip", title: "DB가 바뀌면 자동으로 다시 조회해요" }, "실시간") : null,
         metaBox, count, finder,
@@ -1283,7 +1391,7 @@
         const v = meta[k];
         const cls = typeof v === "boolean" ? (v ? "badge ok" : "badge bad") : "badge";
         const text = typeof v === "boolean" ? (v ? "예" : "아니오") : typeof v === "string" ? v : fmt(v, "number");
-        return h("span", { class: cls }, label + " ", h("b", { text }));
+        return h("span", { class: cls, "data-meta": k }, label + " ", h("b", { text }));
       }));
     }
 
@@ -1579,7 +1687,7 @@
       g.bands.reduce((at, b) => { if (at) edges.add(at); return at + b.span; }, 0);
       const head = h("tr", {}, h("th", { class: "rn", scope: "col", text: "#" }), cols.map((c, ci) => {
         const on = sortCol === c.name;
-        const th = h("th", { scope: "col", class: [c.align === "right" ? "r" : "", edges.has(ci) ? "edge" : ""].join(" ").trim() || null,
+        const th = h("th", { scope: "col", "data-c": c.name, class: [c.align === "right" ? "r" : "", edges.has(ci) ? "edge" : ""].join(" ").trim() || null,
           "aria-sort": on ? (sortDir > 0 ? "ascending" : "descending") : null,
           title: (c.source || "화면 계산 값") + (c.display === "meter" && !c.of && peak[c.name] ? ` · 막대 끝은 이 목록에서 가장 큰 값(${pf.format(peak[c.name])})` : "") },
           c.display === "spark" ? c.label   // a run of numbers has no order to sort by

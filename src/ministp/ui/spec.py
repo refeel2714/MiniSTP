@@ -44,7 +44,15 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
            " 직접 고치지 말고 화면 정의를 고친 뒤 `python scripts/gen_screen_docs.py`를 실행하세요.", ""]
     if path:
         out += [f"분류: {' > '.join(path)}", ""]
+    if screen.summary:
+        out += [f"한 줄 요약: {screen.summary}", ""]
     out += ["## 목적", "", screen.purpose, ""]
+    if screen.guide:
+        out += ["## 설명 단계", "", "화면의 `설명 보기` 버튼을 누르면 이 순서로 화면의 한 곳씩 밝히며 말풍선을 띄워요.", "",
+                "| 단계 | 가리키는 곳 | 제목 | 설명 | 근거 |", "|---|---|---|---|---|"]
+        for i, st in enumerate(screen.guide, 1):
+            out.append(f"| {i} | `{st.target}` | {_cell(st.title)} | {_cell(st.text)} | {_cell(st.rule)} |")
+        out.append("")
     if screen.layout == "split":
         left, right, below = split_sides(screen)
         intro = ("좌우 구성이에요. 왼쪽에 입력하면 오른쪽이 그 값으로 다시 계산돼요." if any(g.edit for g in left)

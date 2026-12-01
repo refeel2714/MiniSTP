@@ -100,6 +100,46 @@ h1 .sid { font-size: 13px; color: var(--muted); }
 .spec { font-size: 12px; margin-left: auto; }
 .purpose { color: var(--muted); margin: 4px 0 12px; max-width: 900px; }
 
+/* 설명 보기: 한 줄 요약 옆 버튼, 화면의 한 곳만 밝히는 구멍, 말풍선 */
+.purpose.oneline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; max-width: none; margin: 2px 0 10px; }
+.guidebtn { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  color: var(--accent); background: var(--sel); border: 1px solid transparent; border-radius: 999px; padding: 2px 11px 2px 4px; }
+.guidebtn:hover { border-color: var(--sel-line); }
+.guidebtn i { font-style: normal; display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink); font-size: 11px; }
+.guidebtn small { font-size: 11px; font-weight: 500; color: var(--muted); }
+.guidebtn.fresh i { box-shadow: 0 0 0 0 var(--sel-line); animation: guide-hint 1.6s ease-out 3; }
+@keyframes guide-hint { 0% { box-shadow: 0 0 0 0 var(--sel-line); } 100% { box-shadow: 0 0 0 7px transparent; } }
+.tour-veil { position: fixed; inset: 0; z-index: 60; }
+.tour-hole { position: fixed; z-index: 61; pointer-events: none; border-radius: 8px; outline: 2px solid var(--sel-line); outline-offset: 2px;
+  box-shadow: 0 0 0 9999px rgba(10, 15, 25, .55); transition: left .3s cubic-bezier(.2, .8, .2, 1), top .3s cubic-bezier(.2, .8, .2, 1),
+  width .3s cubic-bezier(.2, .8, .2, 1), height .3s cubic-bezier(.2, .8, .2, 1); }
+.tour-pop { position: fixed; z-index: 62; width: min(340px, calc(100vw - 16px)); box-sizing: border-box; background: var(--panel); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, .3); font-size: 13px; line-height: 1.6; }
+.tour-pop .thd { display: flex; align-items: center; gap: 8px; }
+.tour-pop .tno { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; }
+.tour-pop .ttl { font-size: 14px; }
+.tour-pop .trule { margin-left: auto; font-family: var(--mono, ui-monospace, monospace); font-size: 11px; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+.tour-pop .tbody { margin: 6px 0 0; }
+.tour-pop code { background: var(--head); border-radius: 3px; padding: 0 4px; font-size: 12px; }
+.tour-pop .tft { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.tour-pop .tft > button { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); }
+.tour-pop .tft > button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.tour-pop .tft > button.tskip { border-color: transparent; color: var(--muted); }
+.tour-pop .tdots { display: flex; align-items: center; gap: 4px; margin-right: auto; }
+.tour-pop .tdots button { width: 7px; height: 7px; padding: 0; border: 0; border-radius: 4px; background: var(--line-strong); cursor: pointer; }
+.tour-pop .tdots button.on { width: 18px; background: var(--accent); }
+.tour-pop .tkeys { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
+.tour-pop .arrow { position: absolute; width: 12px; height: 12px; background: var(--panel); border: 1px solid var(--line); transform: rotate(45deg); }
+.tour-pop[data-side="below"] .arrow { top: -7px; border-right: 0; border-bottom: 0; }
+.tour-pop[data-side="above"] .arrow { bottom: -7px; border-left: 0; border-top: 0; }
+.tour-pop[data-side="left"] .arrow { right: -7px; border-left: 0; border-bottom: 0; }
+.tour-pop[data-side="right"] .arrow { left: -7px; border-right: 0; border-top: 0; }
+@media (prefers-reduced-motion: reduce) { .tour-hole { transition: none; } .guidebtn.fresh i { animation: none; } }
+
 .conds { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
 .cond { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
 .cond.bool { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 6px; }
