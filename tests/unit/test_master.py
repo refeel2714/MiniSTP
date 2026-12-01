@@ -218,3 +218,43 @@ def test_cli_fetch_reports_a_network_failure(tmp_path, capsys):
     env = {"MINISTP_MASTER_DIR": str(tmp_path)}
     assert cli.run(["master", "fetch"], environ=env, now=lambda: dt.datetime(2026, 11, 24, 8), master_download=down) == 1
     assert "오류:" in capsys.readouterr().out and master.kept_days(tmp_path) == []
+
+
+# ---------- R-115: the master as the source of instruments ----------
+
+def kept(tmp_path, day, kospi=KOSPI, kosdaq=KOSDAQ):
+    master.fetch(tmp_path, day, dt.datetime.combine(day, dt.time(8, 30)), downloads(kospi, kosdaq))
+
+
+def test_unknown_symbols_come_from_the_latest_master_kept(tmp_path):
+    kept(tmp_path, DAY)
+    later = [line(Market.KOSPI, "005930", "삼성전자", base_price=56_000), *KOSPI[1:],
+             line(Market.KOSPI, "580001", "어느 ETN", group="EN", base_price=10_000)]
+    kept(tmp_path, DAY + dt.timedelta(days=1), kospi=later)
+
+    first = master.latest_listing(tmp_path, DAY)               # a later file is not read before its day
+    assert first.day == DAY and first.base_price("005930") == 55_000
+    lst = master.latest_listing(tmp_path, DAY + dt.timedelta(days=3))
+    assert lst.day == DAY + dt.timedelta(days=1) and lst.base_price("005930") == 56_000
+    assert lst.instrument("069500") == Instrument("069500", "KODEX 200", Market.KOSPI, AssetType.ETF)
+    assert lst.instrument("247540") == Instrument("247540", "에코프로비엠", Market.KOSDAQ, AssetType.STOCK)
+    with pytest.raises(master.NotTradable, match="ETN은\\(는\\) 아직 다루지 않아요"):
+        lst.instrument("580001")
+    with pytest.raises(master.NotTradable, match="종목 마스터에 없는 종목코드"):
+        lst.instrument("999999")
+    assert lst.halted("0088M0") and not lst.halted("005930") and not lst.halted("999999")
+    assert lst.base_price("999999") is None
+
+
+def test_without_a_master_kept_every_unknown_symbol_is_refused(tmp_path):
+    lst = master.latest_listing(tmp_path, DAY)
+    assert lst.day is None and lst.base_price("005930") is None
+    with pytest.raises(master.NotTradable, match="master fetch"):
+        lst.instrument("005930")
+
+
+def test_a_master_fetched_again_the_same_day_is_read_again(tmp_path):
+    kept(tmp_path, DAY)
+    assert master.latest_listing(tmp_path, DAY).base_price("005930") == 55_000
+    kept(tmp_path, DAY, kospi=[line(Market.KOSPI, "005930", "삼성전자", base_price=55_100), *KOSPI[1:]])
+    assert master.latest_listing(tmp_path, DAY).base_price("005930") == 55_100
