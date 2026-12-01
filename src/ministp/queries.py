@@ -983,20 +983,34 @@ def last_closes(ledger: Ledger) -> tuple[dt.date | None, dict[str, int]]:
     return None, {}
 
 
+MASTER_PRICE = "마스터 기준가"
+
+
+def ref_price(books, symbol: str, closes: dict[str, int], close_day: dt.date | None):
+    """R-115: 기준 단가 = 원장의 최근 종가, 원장에 종가가 없으면(보유하지 않은 종목) 종목 마스터의 기준가.
+    Returns (price, source, date) or (None, None, None)."""
+    if symbol in closes:
+        return closes[symbol], "최근 종가", close_day
+    base = books.listing.base_price(symbol)
+    if base is not None:
+        return base, MASTER_PRICE, books.listing.day
+    return None, None, None
+
+
 def capacity_by_symbol(books, day: dt.date) -> Dataset:
-    """종목별 주문가능: 최근 종가 기준 최대 매수수량과 매도가능수량 (R-37과 같은 계산)."""
+    """종목별 주문가능: 최근 종가(없으면 마스터 기준가, R-115) 기준 최대 매수수량과 매도가능수량 (R-37과 같은 계산)."""
     from .ops import order_capacity
     close_day, closes = last_closes(books.ledger)
     rows = []
     for sym, inst in sorted(books.instruments.items()):
-        price = closes.get(sym)
+        price, source, price_day = ref_price(books, sym, closes, close_day)
         if price is None:
             continue
         cap = order_capacity(books, day, sym, price, closes)
-        rows.append((sym, inst.name, price, close_day, cap.available_cash, cap.max_buy_qty, cap.held_qty,
+        rows.append((sym, inst.name, price, source, price_day, cap.available_cash, cap.max_buy_qty, cap.held_qty,
                      cap.pending_sell_qty, cap.sellable_qty, inst.asset_type.value))
-    return Dataset(("symbol", "instrument_name", "ref_price", "price_date", "available_cash", "max_buy_qty",
-                    "held_qty", "pending_sell_qty", "sellable_qty", "asset_type"), tuple(rows))
+    return Dataset(("symbol", "instrument_name", "ref_price", "ref_source", "price_date", "available_cash",
+                    "max_buy_qty", "held_qty", "pending_sell_qty", "sellable_qty", "asset_type"), tuple(rows))
 
 
 def order_check(books, day: dt.date, symbol: str, side: str, qty: int, limit_price: int | None,
@@ -1006,11 +1020,16 @@ def order_check(books, day: dt.date, symbol: str, side: str, qty: int, limit_pri
     from .ledger import Side
     from .ops import order_capacity
     from .risk import RiskLimits
-    if symbol not in books.instruments:
-        raise KeyError(f"등록되지 않은 종목이에요: {symbol}")
-    inst = books.instruments[symbol]
-    _, closes = last_closes(books.ledger)
-    ref = limit_price or closes.get(symbol)
+    from .master import NotTradable
+    inst = books.instruments.get(symbol)
+    if inst is None:   # R-115: 원장에 아직 없는 종목은 종목 마스터에서 (주문할 때 원장에 들어가요)
+        try:
+            inst = books.listing.instrument(symbol)
+        except NotTradable as e:
+            raise KeyError(str(e)) from e
+    close_day, closes = last_closes(books.ledger)
+    price, source, _ = ref_price(books, symbol, closes, close_day)
+    ref = limit_price or price
     s = Side(side)
     columns = ("symbol", "instrument_name", "side", "qty", "ref_price", "ref_source", "order_value",
                "required_cash", "cash_d0", "projected_cash", "pending_buy_value", "available_cash",
@@ -1022,9 +1041,11 @@ def order_check(books, day: dt.date, symbol: str, side: str, qty: int, limit_pri
     reason = check(cap, s, qty, halted=halted, limit_price=limit_price, asset_type=inst.asset_type,
                    business_day=books.ledger.calendar.is_business_day(day),
                    account_open=books.status == "OPEN").reason
+    if not reason and books.listing.halted(symbol):
+        reason = "SYMBOL_HALTED"
     value = qty * ref
     required = int(value * (1 + RiskLimits().cash_buffer_rate)) if s is Side.BUY else 0
-    return Dataset(columns, ((symbol, inst.name, side, qty, ref, "지정가" if limit_price else "최근 종가", value,
+    return Dataset(columns, ((symbol, inst.name, side, qty, ref, "지정가" if limit_price else source, value,
                               required, cap.cash_d0, cap.projected_cash, cap.pending_buy_value, cap.available_cash,
                               cap.max_buy_qty, cap.held_qty, cap.pending_sell_qty, cap.sellable_qty,
                               reason == "", reason, REASON_TEXT.get(reason, reason)),))

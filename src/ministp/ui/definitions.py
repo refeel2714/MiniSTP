@@ -86,6 +86,7 @@ class Column:
     # 코드명: the 공통코드 group whose names this column is shown with. A column whose source is the column a group
     # is stored in (code_groups.used_by) gets it by itself; write it only for a value that has no such source.
     codes: str | None = None
+    help: str | None = None     # 열 머리에 머물면 뜨는 설명. 없으면 DB 주석을 써요(화면 계산 값은 여기에 적어요)
 
     @property
     def align(self) -> str:
@@ -199,6 +200,19 @@ class Condition:
 
 
 @dataclass
+class GuideStep:
+    """설명 보기(화면 투어)의 한 단계: 화면의 한 곳을 밝히고 그 옆에 말풍선을 띄워요.
+
+    target  conditions | cond.<조건> | grid.<그리드> | grid.<그리드>.col.<열> | grid.<그리드>.tools | grid.<그리드>.meta.<키>
+    text    **굵게**와 `코드`만 써요(그 밖은 글자 그대로).
+    """
+    target: str
+    title: str
+    text: str
+    rule: str | None = None     # 근거 요건 번호 (R-97 등), 말풍선 오른쪽 위에 작게
+
+
+@dataclass
 class Screen:
     id: str
     title: str
@@ -210,6 +224,8 @@ class Screen:
     left: int = 45              # split: width of the left side in percent
     # 탭: [{id, title}]. Each grid names its tab; each tab is laid out on its own (split: its list left, details right)
     tabs: list[dict] = field(default_factory=list)
+    summary: str = ""           # 제목 아래 한 줄. 있으면 purpose 대신 보이고, purpose는 화면정의서 본문으로 남아요
+    guide: list[GuideStep] = field(default_factory=list)   # 설명 보기 단계
 
 
 def _build(raw: dict, file: str) -> Screen:
@@ -220,8 +236,10 @@ def _build(raw: dict, file: str) -> Screen:
                          "draft": {**g["draft"], "fields": [Field(**f) for f in g["draft"].get("fields", [])]}
                          if g.get("draft") else None}) for g in raw["grids"]]
         conds = [Condition(**c) for c in raw.get("conditions", [])]
+        guide = [GuideStep(**x) for x in raw.get("guide", [])]
         return Screen(raw["id"], raw["title"], raw.get("purpose", ""), conds, grids, file,
-                      raw.get("layout", "stack"), raw.get("left", 45), raw.get("tabs", []))
+                      raw.get("layout", "stack"), raw.get("left", 45), raw.get("tabs", []),
+                      raw.get("summary", ""), guide)
     except (KeyError, TypeError) as e:
         raise DefinitionError(f"{file}: 형식 오류 {e}") from e
 
@@ -442,6 +460,63 @@ def _layout_problems(s: Screen, where: str) -> list[str]:
             errs.append(f"{at}: 좌우 구성의 상세 그리드는 {MAX_DETAILS}개까지예요 (지금 {len(right)}개). 화면을 나눠 주세요")
     if not isinstance(s.left, int) or not 25 <= s.left <= 75:
         errs.append(f"{where}: left(왼쪽 너비 %)는 25~75 사이 정수")
+    return errs
+
+
+SUMMARY_MAX = 80
+
+
+def visible_columns(g: Grid) -> list[str]:
+    """The columns drawn as their own column: not hidden, not drawn inside another (code, shape, sub)."""
+    inside = {x for c in g.columns for x in (c.code, c.shape, c.of, c.sub) if x}
+    return [c.name for c in g.columns if not c.hidden and c.name not in inside]
+
+
+def _guide_problems(s: Screen, where: str) -> list[str]:
+    """설명 보기의 단계마다 가리키는 곳이 이 화면에 실제로 있어야 해요. 열이나 버튼이 없어지면 서버가 서지 않아서
+    설명이 화면과 어긋난 채로 남지 않아요."""
+    errs = []
+    if len(s.summary) > SUMMARY_MAX:
+        errs.append(f"{where} summary: 한 줄 요약은 {SUMMARY_MAX}자까지 ({len(s.summary)}자)")
+    if s.guide and not s.summary:
+        errs.append(f"{where} guide: 설명 단계가 있으면 summary(한 줄 요약)도 있어야 해요")
+    grids = {g.id: g for g in s.grids}
+    conds = {c.name for c in s.conditions}
+    for i, st in enumerate(s.guide, 1):
+        sw = f"{where} guide {i}단계 ({st.target})"
+        if not st.title.strip() or not st.text.strip():
+            errs.append(f"{sw}: 제목과 설명이 필요해요")
+        parts = st.target.split(".")
+        if parts == ["conditions"]:
+            if not conds:
+                errs.append(f"{sw}: 이 화면에는 조회조건이 없어요")
+        elif parts[0] == "cond" and len(parts) == 2:
+            if parts[1] not in conds:
+                errs.append(f"{sw}: 없는 조회조건 {parts[1]}")
+        elif parts[0] == "grid" and len(parts) >= 2:
+            g = grids.get(parts[1])
+            rest = parts[2:]
+            if g is None:
+                errs.append(f"{sw}: 없는 그리드 {parts[1]}")
+            elif rest == []:
+                pass
+            elif rest[0] == "col" and len(rest) == 2:
+                if rest[1] not in [c.name for c in g.columns]:
+                    errs.append(f"{sw}: 그리드 {g.id}에 없는 열 {rest[1]}")
+                elif rest[1] not in visible_columns(g):
+                    errs.append(f"{sw}: 열 {rest[1]}은 화면에 따로 보이지 않아요(숨김이거나 다른 열 안에 표시)")
+                elif g.view and g.view != "grid":
+                    errs.append(f"{sw}: 그리드 {g.id}는 표가 아니라 {g.view} 보기라 열을 가리킬 수 없어요")
+            elif rest == ["tools"]:
+                if not (g.actions or (g.edit and (g.edit.get("add") or g.edit.get("reset")))):
+                    errs.append(f"{sw}: 그리드 {g.id}에 버튼이 없어요")
+            elif rest[0] == "meta" and len(rest) == 2:
+                if rest[1] not in (g.meta or {}):
+                    errs.append(f"{sw}: 그리드 {g.id}의 상태 표시(meta)에 없는 키 {rest[1]}")
+            else:
+                errs.append(f"{sw}: 대상 형식은 grid.<그리드>[.col.<열> | .tools | .meta.<키>]")
+        else:
+            errs.append(f"{sw}: 대상 형식은 conditions, cond.<조건>, grid.<그리드>[.col.<열> | .tools | .meta.<키>]")
     return errs
 
 
@@ -790,6 +865,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
         search_params: set[str] = set()
         errs += _tab_problems(s, where)
         errs += _layout_problems(s, where)
+        errs += _guide_problems(s, where)
         for g in s.grids:
             gw = f"{where} 그리드 {g.id}"
             tx = TRANSACTIONS.get(g.tx)
@@ -904,6 +980,7 @@ def resolve(screen: Screen, catalog: dict, lookups: dict[str, Lookup] | None = N
             cd["label"] = label(c)
             cd["align"] = c.align
             cd["codes"] = code_group(c)
+            cd["comment"] = column_comment(catalog, c.source) if c.source else None
             cd["inside"] = next((x.name for x in g.columns if c.name in (x.code, x.shape, x.of, x.sub)), None)
         for b, bd in zip(g.actions, gd["actions"]):
             bd["title"] = ACTIONS[b.tx].title
