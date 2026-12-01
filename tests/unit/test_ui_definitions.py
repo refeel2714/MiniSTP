@@ -618,3 +618,15 @@ def test_every_shipped_screen_has_a_summary_and_a_guide():
     """화면 위에는 한 줄만 두고 설명은 설명 보기로: 새 화면도 요약과 설명 단계를 함께 적어요."""
     lacking = [s.id for s in load_screens().values() if not (s.summary and s.guide)]
     assert lacking == []
+
+
+def test_column_help_reaches_the_page_and_the_spec():
+    """열 머리 도움말: 화면 계산 값은 help로, DB 컬럼은 DB 주석으로. 화면정의서에도 같은 설명이 적혀요."""
+    from ministp.ui.spec import screen_markdown
+    s = load_screens()["STP-1310"]
+    page = resolve(s, CATALOG)
+    plan = next(g for g in page["grids"] if g["id"] == "plan")
+    cols = {c["name"]: c for c in plan["columns"]}
+    assert cols["actual_weight"]["help"].startswith("주문금액 ÷ 총 주문금액") and cols["actual_weight"]["comment"] is None
+    assert cols["symbol"]["comment"] == "종목코드"
+    assert "설명: 주문금액 ÷ 총 주문금액" in screen_markdown(s, CATALOG)

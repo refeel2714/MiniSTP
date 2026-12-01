@@ -47,8 +47,8 @@ grids:
       - {name: symbol, source: instruments.symbol, format: code}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: asset_type, source: instruments.asset_type, format: code}
-      - {name: current_weight, label: 현재 편입비(%), format: rate}
-      - {name: target_weight, label: 배분 비율(%), format: rate}
+      - {name: current_weight, label: 현재 편입비(%), format: rate, help: 보유 평가금액 가운데 이 종목의 비중이에요(예수금 제외).}
+      - {name: target_weight, label: 배분 비율(%), format: rate, help: 이번 주문금액을 종목에 나누는 비율이에요(합계 100%). 계좌 목표 편입비가 아니에요.}
       - {name: price, label: 현재가, format: money, hidden: true}
       - {name: start_weight, label: 처음 배분 비율(%), format: rate, hidden: true}
   - id: plan
@@ -65,14 +65,14 @@ grids:
       - {name: asset_type, source: instruments.asset_type, format: code}
       - {name: order_price, label: 주문가, format: money, sub: tick_text}
       - {name: tick_text, label: 호가단위}
-      - {name: target_amount, label: 배분 금액, format: money}
+      - {name: target_amount, label: 배분 금액, format: money, help: 총 주문금액 × 배분 비율이에요.}
       - {name: qty, label: 수량, format: number}
       - {name: amount, label: 주문금액, format: money}
-      - {name: actual_weight, label: 실제 배분 비율(%), format: rate, sub: weight_gap}
+      - {name: actual_weight, label: 실제 배분 비율(%), format: rate, sub: weight_gap, help: "주문금액 ÷ 총 주문금액이에요. 1주 단위로 내려서 배분 비율보다 조금 작고, 아래 작은 숫자가 그 차이(%p)예요."}
       - {name: weight_gap, label: 배분 차이(%p), format: rate}
-      - {name: costs, label: 예상 비용, format: money}
-      - {name: post_weight, label: 주문 후 비중(%), format: rate}
-      - {name: check_text, label: 검사, display: pill, color: verdict}
+      - {name: costs, label: 예상 비용, format: money, help: 이 주문의 수수료와 매도 세금 예상액이에요.}
+      - {name: post_weight, label: 주문 후 비중(%), format: rate, help: 이 주문이 모두 체결된 뒤 계좌 평가금액 가운데 이 종목의 비중이에요.}
+      - {name: check_text, label: 검사, display: pill, color: verdict, help: 묶음 검증 결과예요. 앞 줄을 보냈다고 친 채 주문 전 검증과 같은 기준으로 봐요.}
   - id: summary
     title: 요약
     tx: STP1310R02
