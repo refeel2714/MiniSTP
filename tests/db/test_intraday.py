@@ -190,6 +190,93 @@ def test_a_failing_quote_does_not_stop_the_runner(opened):
     assert r.quotes["069500"].price == 80_540 and any("현재가 다시 받는 중" in line for line in out)
 
 
+@pytest.fixture
+def closed_before(conn, broker):  # noqa: F811
+    """전일(11/20) 마감까지 한 장부: 원장이 전일 종가를 알아요."""
+    broker.set_day(D("2026-11-20"))
+    open_books(books(conn), broker, D("2026-11-20"))
+    daily_close(books(conn), broker, D("2026-11-20"))
+    broker.set_day(DAY)
+    broker.orders[DAY] = {}
+    return conn, broker
+
+
+def test_a_price_move_past_a_new_step_is_recorded_once_and_survives_a_restart(closed_before):
+    """R-121: 전일 대비가 기준선(5%)의 새 구간에 들어설 때만 남기고 알려요. 원장·평가와 무관해요."""
+    conn, broker = closed_before
+    clock, out = Clock(), []
+    r = runner(conn, broker, clock, out)
+    events = conn.execute("select count(*) from ledger_events").fetchone()[0]
+
+    def tick(price):
+        broker.prices["069500"] = price
+        clock.t += 60
+        r.step(timeout=0)
+
+    def moves():
+        return [p for p, in conn.execute("select payload from broker_snapshots where kind = 'PRICE_MOVE'"
+                                          " order by snapshot_id")]
+    tick(80_000)                     # -0.67%: 조용
+    tick(76_000)                     # -5.64%: 첫 급락
+    tick(77_000)                     # 기준선 안쪽으로 돌아왔다가
+    tick(76_100)                     # 다시 넘어도 같은 구간이라 한 번만
+    assert [(m["change_pct"], m["band"], m["ref"], m["ref_source"]) for m in moves()] == [(-5.64, -1, 80_540, "전일 종가")]
+    assert sum("급락 069500 -5.64%" in line for line in out) == 1
+    tick(72_000)                     # -10.60%: 다음 구간
+    assert [m["band"] for m in moves()] == [-1, -2]
+    # 다시 띄워도 오늘 알린 구간은 다시 알리지 않아요
+    out2 = []
+    r = runner(conn, broker, clock, out2)
+    tick(75_000)
+    tick(85_000)                     # +5.54%: 오르는 쪽은 처음
+    assert [m["band"] for m in moves()] == [-1, -2, 1]
+    assert [line for line in out2 if "급" in line] == ["[10:00:00] 급등 069500 +5.54% (현재가 85,000원, 전일 종가 80,540원)"]
+    assert conn.execute("select count(*) from ledger_events").fetchone()[0] == events   # 원장에는 없음
+
+
+def test_the_move_alert_can_be_turned_off(opened):
+    conn, broker = opened
+    clock, out = Clock(), []
+    r = IntradayRunner(books(conn), broker, DAY, queue.Queue(), monotonic=clock, out=out.append,
+                       settle_wait=lambda: None, now=lambda: dt.datetime(2026, 11, 23, 10, 0), move_alert=0)
+    broker.prices["069500"] = 60_000
+    clock.t = 60
+    r.step(timeout=0)
+    assert conn.execute("select count(*) from broker_snapshots where kind = 'PRICE_MOVE'").fetchone()[0] == 0
+
+
+def test_indices_are_recorded_every_five_minutes_and_never_stop_the_runner(opened):
+    """R-119: 업종지수는 화면용 시장 데이터. 증권사 기록에만 남고 원장·평가와 무관해요."""
+    from ministp.broker.base import IndexQuote
+    from ministp.quotes import index_day, index_snapshots
+    conn, broker = opened
+    clock, out = Clock(), []
+    r = runner(conn, broker, clock, out)
+    clock.t = 299
+    r.step(timeout=0)
+    assert r.stats.indices == 0                       # 지수를 못 주는 연결이면 아무것도 안 해요
+    clock.t = 300
+    r.step(timeout=0)
+    assert r.stats.indices == 0 and index_day(conn, DAY) is None
+    events = conn.execute("select count(*) from ledger_events").fetchone()[0]
+
+    def index(code):
+        if code == "1001":
+            raise TimeoutError("지수 응답 없음")
+        return IndexQuote(code, "2650.12" if code == "0001" else "350.40", "-3.21", "-0.12")
+    broker.get_index = index
+    clock.t = 600
+    assert r.step(timeout=0) is True
+    clock.t = 900
+    r.step(timeout=0)
+    assert r.stats.indices == 2 and r.stats.index_failures == 2
+    assert sum("지수를 받지 못했어요 (코스닥)" in line for line in out) == 1          # 한 번만 알려요
+    (at, got, failed), _ = index_snapshots(conn, DAY)
+    assert got["0001"] == {"value": "2650.12", "change": "-3.21", "rate": "-0.12"}   # 받은 글자 그대로
+    assert failed == {"1001": "지수 응답 없음"} and at == dt.datetime(2026, 11, 23, 10, 0)
+    assert conn.execute("select count(*) from ledger_events").fetchone()[0] == events   # 원장에는 없음
+
+
 def test_cancel_in_the_runner(opened):
     """R-45: cancel asks the broker first, then waits for the broker's confirmed quantity."""
     conn, broker = opened

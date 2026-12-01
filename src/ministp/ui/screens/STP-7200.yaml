@@ -1,0 +1,83 @@
+id: STP-7200
+title: 공시·기업
+layout: split
+left: 34
+purpose: 등록 종목 발행회사의 최근 공시(90일), 기업개황, 최근 사업보고서의 재무 요약을 DART 전자공시 OpenAPI에서 받아 보여줘요(R-118). 공시는 원장이 따라가야 할 권리 사건(분할·병합, 합병, 감자, 배당, 증자 등)으로 나누고 우선순위 높은 것부터, 할 일과 원문 링크를 함께 적어요. 임원·주요주주·대량보유자의 지분 보고는 건수만 세고 목록에서 빼요. 보여 주기만 하고 DB에는 쓰지 않아요. 인증키는 이 PC의 MINISTP_DART_KEY 환경변수에서 읽고 저장하지 않아요. ETF는 발행회사 공시가 없어 목록에 없어요. 같은 분류는 `dart watch` 명령과 AI 에이전트 도구 `disclosures`도 써요.
+summary: 발행회사의 최근 공시를 권리 사건별로, 기업개황과 재무 요약을 DART에서 받아 봐요.
+guide:
+  - target: grid.issuers
+    title: 공시를 내는 종목
+    text: 등록 종목 가운데 발행회사가 있는 주식이에요. 보유 종목이 먼저 나와요. 고르면 오른쪽이 DART에서 그 회사를 받아 와요.
+  - target: grid.filings
+    title: 최근 공시
+    text: 90일 안 공시를 권리 사건으로 나눠 우선순위 높은 것부터 보여줘요. '원문'을 누르면 DART 원문이 새 창에서 열려요.
+  - target: grid.company
+    title: 기업개황
+    text: DART에 등록된 회사 정보예요. 결산월과 법인등록번호를 우리 종목 기록과 맞춰 볼 때 써요.
+  - target: grid.financials
+    title: 재무 요약
+    text: 가장 최근 사업보고서의 주요 계정이에요. 연결재무제표가 있으면 연결, 없으면 별도예요.
+grids:
+  - id: issuers
+    title: 공시를 내는 종목
+    tx: STP7200R01
+    load: open
+    key: symbol
+    meta: {etfs: 뺀 ETF, key: DART 인증키}
+    columns:
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: symbol, source: instruments.symbol, format: code}
+      - {name: market, source: instruments.market, format: code}
+      - {name: asset_type, source: instruments.asset_type, format: code, hidden: true}
+      - {name: qty, label: 보유수량, format: number}
+  - id: filings
+    title: 최근 공시 (DART, 90일)
+    tx: STP7200R03
+    load: master
+    master: issuers
+    link: {symbol: symbol}
+    key: rcept_no
+    meta: {period: 기간, hidden: 숨긴 지분 보고}
+    columns:
+      - {name: rcept_dt, label: 접수일, format: date}
+      - {name: priority, label: 우선순위, display: pill, color: status}
+      - {name: category_name, label: 권리 사건}
+      - {name: report_nm, label: 보고서명, sub: correction}
+      - {name: correction, label: 정정, hidden: true}
+      - {name: withdrawn, label: 철회, display: pill, color: status}
+      - {name: url, label: 원문, display: link}
+      - {name: action, label: MiniSTP에서 할 일}
+      - {name: filer, label: 제출인}
+      - {name: rcept_no, label: 접수번호, format: code, hidden: true}
+  - id: company
+    title: 기업개황 (DART)
+    tx: STP7200R02
+    load: master
+    master: issuers
+    link: {symbol: symbol}
+    view: cards
+    columns:
+      - {name: corp_name, label: 회사명}
+      - {name: corp_cls, label: 법인구분}
+      - {name: ceo_nm, label: 대표자}
+      - {name: induty_code, label: 업종코드, format: code}
+      - {name: est_dt, label: 설립일, format: date}
+      - {name: acc_mt, label: 결산월, format: code}
+      - {name: jurir_no, label: 법인등록번호, format: code}
+      - {name: bizr_no, label: 사업자등록번호, format: code}
+      - {name: corp_code, label: DART 고유번호, format: code}
+      - {name: adres, label: 주소}
+      - {name: hm_url, label: 홈페이지, display: link}
+  - id: financials
+    title: 재무 요약 (최근 사업보고서, 백만원)
+    tx: STP7200R04
+    load: master
+    master: issuers
+    link: {symbol: symbol}
+    meta: {basis: 기준, debt_ratio: 부채비율}
+    columns:
+      - {name: item, label: 계정}
+      - {name: this, label: 당기, format: number}
+      - {name: last, label: 전기, format: number}
+      - {name: before, label: 전전기, format: number}
+      - {name: change_rate, label: 전기 대비(%), format: rate, color: sign}
