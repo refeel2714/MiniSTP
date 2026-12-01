@@ -66,13 +66,13 @@ def test_every_checked_column_and_program_enum_has_its_group(conn):
 
 
 def test_every_snapshot_kind_the_program_writes_has_a_name():
-    """A kind added to broker_snapshots later (현재가 R-68, 취소 R-45) must get its code name too."""
+    """A kind added to broker_snapshots later (현재가 R-68, 취소 R-45, 지수 R-119, 급등락 R-121) must get its code name too."""
     import pathlib
     import re
     from ministp import ops, quotes
     src = (pathlib.Path(ops.__file__)).read_text(encoding="utf-8")
     literal = set(re.findall(r'_snapshot\([^,]+,[^,]+,\s*"([A-Z_]+)"', src))
-    written = literal | {ops.CANCEL_KIND, quotes.KIND, "INTRADAY_RECON"}
+    written = literal | {ops.CANCEL_KIND, quotes.KIND, quotes.INDEX_KIND, quotes.MOVE_KIND, "INTRADAY_RECON"}
     named = {c for c, *_ in next(g for g in codes.SEED if g.group_id == "SNAPSHOT_KIND").codes}
     assert literal and written <= named, sorted(written - named)
 
