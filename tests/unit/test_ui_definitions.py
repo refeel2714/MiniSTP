@@ -155,7 +155,7 @@ def test_split_layout_is_one_list_on_the_left_and_a_few_details_on_the_right():
     shipped = load_screens()
     for sid, on_left, on_right, under in [("STP-3100", ["events"], ["positions", "cash"], []),
                                           ("STP-3200", ["events"], ["journal"], []),   # the journal has the right side to itself
-                                          ("STP-4100", ["instruments"], ["rules"], [])]:
+                                          ("STP-7100", ["instruments"], ["rules"], [])]:
         assert shipped[sid].layout == "split"
         left, right, below = split_sides(shipped[sid])
         assert ([g.id for g in left], [g.id for g in right], [g.id for g in below]) == (on_left, on_right, under)
@@ -209,7 +209,7 @@ def test_a_button_names_a_real_action_and_feeds_every_required_input():
 
 def test_a_lookup_popup_is_checked_like_a_grid():
     from ministp.ui.definitions import Lookup, load_lookups, lookup_problems
-    good = Lookup("symbol", "종목 찾기", "STP4100R01", "symbol", [Column("symbol", "instruments.symbol", format="code"),
+    good = Lookup("symbol", "종목 찾기", "STP7100R01", "symbol", [Column("symbol", "instruments.symbol", format="code"),
                                                                 Column("name", "instruments.name")], shows="name")
     assert lookup_problems({"symbol": good}, CATALOG) == []
     bad = Lookup("x", "찾기", "STP0000R01", "code", [Column("name", "instruments.gone"), Column("free")], shows="label")
@@ -218,7 +218,7 @@ def test_a_lookup_popup_is_checked_like_a_grid():
         assert any(problem in e for e in errs), (problem, errs)
     cond = Condition("day", "date", label="기준일", lookup="symbol", lookup_params={"group": "X"})
     errs = validate(screen([], [cond]), CATALOG, {"symbol": good})
-    assert any("STP4100R01에 없는 조건 group" in e for e in errs)
+    assert any("STP7100R01에 없는 조건 group" in e for e in errs)
     assert "symbol" in load_lookups() and load_screens()["STP-1300"].conditions[0].lookup == "symbol"
 
 
@@ -443,7 +443,7 @@ def test_an_instrument_looks_the_same_on_every_screen():
 def test_the_jump_box_offers_a_code_for_every_screen_that_takes_it():
     """바로 가기 창: 조회조건이 찾기 팝업으로 받는 코드는 그 화면을 여는 열쇠가 돼요. 따로 적어 두는 목록이 없어요."""
     from ministp.ui.definitions import Lookup, jump_targets, load_lookups
-    lk = Lookup("symbol", "종목 찾기", "STP4100R01", "symbol", [Column("symbol", "instruments.symbol", format="code"),
+    lk = Lookup("symbol", "종목 찾기", "STP7100R01", "symbol", [Column("symbol", "instruments.symbol", format="code"),
                                                               Column("name", "instruments.name")], shows="name")
     screens = {
         **screen([], [Condition("symbol", source="instruments.symbol", lookup="symbol")], sid="STP-1300"),
@@ -453,7 +453,7 @@ def test_the_jump_box_offers_a_code_for_every_screen_that_takes_it():
         **screen([], [Condition("item", source="instruments.symbol", lookup="symbol")], sid="STP-3100"),
     }
     (jump,) = jump_targets(screens, CATALOG, {"symbol": lk})
-    assert (jump["name"], jump["tx"], jump["value"], jump["shows"]) == ("symbol", "STP4100R01", "symbol", "name")
+    assert (jump["name"], jump["tx"], jump["value"], jump["shows"]) == ("symbol", "STP7100R01", "symbol", "name")
     assert [c["label"] for c in jump["columns"]] == ["종목코드", "종목명"]
     assert jump["into"] == [{"id": "STP-1300", "title": "잔고", "param": "symbol"},
                             {"id": "STP-3100", "title": "잔고", "param": "item"}]
@@ -475,7 +475,8 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     assert menu_problems(menu, screens) == []
     tree = menu_tree(menu, screens)
     assert [(a["id"], a["name"]) for a in tree] == [("1", "주문·잔고"), ("2", "대사·평가"), ("3", "원장·회계"),
-                                                    ("4", "기준정보"), ("6", "성과")]  # the order a trade flows in
+                                                    ("4", "기준정보"), ("7", "시장 데이터"), ("6", "성과")]
+    # the order a trade flows in; 7 sits next to 4: what I set (4) and what the market sets (7) are both inputs
     placed = [s["id"] for a in tree for g in a["groups"] for s in g["screens"]]
     assert sorted(placed) == sorted(screens) and len(placed) == len(set(placed))   # every screen once
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
@@ -484,6 +485,9 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
         for g in a["groups"]:                                                    # the number says where a screen is
             assert g["id"].startswith(a["id"]) and all(s["id"][4:6] == g["id"] for s in g["screens"])
     assert menu_path(menu, "STP-3200") == ["원장·회계", "분개"]
+    assert menu_path(menu, "STP-7100") == ["시장 데이터", "종목"]          # 종목은 시장에서 받는 값 (12/1)
+    assert menu_path(menu, "STP-7200") == ["시장 데이터", "공시·기업"]
+    assert menu_path(menu, "STP-7300") == ["시장 데이터", "시세·지수"]
     assert menu_path(menu, "STP-9900") == []
 
 

@@ -24,9 +24,10 @@ COLORS = {None, "sign", "side", "status", "verdict"}  # verdict: the row's ok fi
 #   spark  추세선: 숫자열(오래된 값부터)
 #   pill   상태 표시: 색 규칙이 고른 색의 둥근 표시
 #   steps  진행 단계: 단계마다 점 하나 (끝 · 진행 중 · 멈춤 · 전), 값은 단계별 상태의 목록
-DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps"}
+#   link   바깥 원문 링크: http(s) 주소만 새 창으로 열어요 (공시 원문, 회사 홈페이지). 다른 값은 글자 그대로
+DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps", "link"}
 DISPLAY_FORMATS = {"badge": {"text"}, "bar": {"number", "money"}, "meter": {"rate", "number"}, "spark": {"series"},
-                   "pill": {"text", "code"}, "steps": {"steps"}}
+                   "pill": {"text", "code"}, "steps": {"steps"}, "link": {"text"}}
 DRAWN_ONLY = {"series": "spark", "steps": "steps"}   # formats that have no text form: they are always drawn
 STEP_STATES = {"done", "now", "stop", "wait"}
 MAX_STEPS = 6
@@ -716,7 +717,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             ids.add(g.id)
             for c in g.columns:
                 errs += _column_problems(c, gw, catalog)
-                if c.display and g.view in VIEW_NAMES:
+                if c.display and g.view in VIEW_NAMES and not (c.display == "link" and g.view == "cards"):   # 카드의 링크는 링크
                     errs.append(f"{gw}.{c.name}: {VIEW_NAMES[g.view]} 보기에는 표시 유형을 쓰지 않아요")
                 for inside in (c.code, c.shape):
                     if inside and (inside == c.name or inside not in {x.name for x in g.columns}):
