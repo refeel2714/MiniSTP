@@ -1,7 +1,6 @@
 """MiniSTP command line, run on the owner's PC.
 
     python -m ministp db-init                     # 처음 한 번: DB와 테이블 만들기
-    python -m ministp instrument 069500 "KODEX 200" --etf
     python -m ministp open                        # 처음 한 번: 증권사 잔고를 원장 시작값으로
     python -m ministp run                         # 장중: 실시간 체결 반영 + 주문 콘솔 (IBOR)
     python -m ministp order 069500 buy 1          # 장중: 시장가 주문 1건 (--limit 가격)
@@ -32,10 +31,9 @@ from .broker import KisClient, KisConfig, KisError, trading_env
 from .calendar import CalendarNotLoadedError
 from .cli import ask_missing, krx_calendar
 from .fees import FeeSchedule
-from .instruments import AssetType, Instrument, Market
 from .ledger import INITIAL_NAV, Side
 from .oms import OrderStatus
-from .ops import (IntradayRunner, OpsError, acquire_writer, add_instrument, cancel_order, daily_close, gate_status, load_books, open_books,
+from .ops import (IntradayRunner, OpsError, acquire_writer, cancel_order, daily_close, gate_status, load_books, open_books,
                   place_order, resolve_break)
 from .recon import Cause, Status
 from .session import failure_text
@@ -100,13 +98,28 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
     return 0
 
 
-def _basket(url: str, connect, calendar, fees, args, now: dt.datetime) -> int:
+def _master_dir(environ):
+    from . import master
+    return master.default_dir(environ)
+
+
+def _listing(environ, today: dt.date):
+    """R-115: the latest market master kept by `master fetch`, where unknown symbols are looked up."""
+    from . import master
+    try:
+        return master.latest_listing(master.default_dir(environ), today)
+    except (master.MasterError, OSError, ValueError) as e:
+        print(f"주의: 종목 마스터를 읽지 못했어요 ({e}). 원장에 없는 종목은 주문할 수 없어요.")
+        return master.Listing()
+
+
+def _basket(url: str, connect, calendar, fees, args, now: dt.datetime, listing=None) -> int:
     from decimal import Decimal
 
     from . import basket
     try:
         with connect(url) as conn:
-            books = load_books(conn, calendar, fees)
+            books = load_books(conn, calendar, fees, listing=listing)
             pf = basket.load_portfolio(books, conn, now.date(), now)
             conn.rollback()
         if args.file:
@@ -147,11 +160,6 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
     ap = argparse.ArgumentParser(prog="python -m ministp")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("db-init")
-    p = sub.add_parser("instrument")
-    p.add_argument("symbol"), p.add_argument("name")
-    kind = p.add_mutually_exclusive_group(required=True)
-    kind.add_argument("--etf", action="store_true"), kind.add_argument("--stock", action="store_true")
-    p.add_argument("--kosdaq", action="store_true")
     sub.add_parser("open")
     sub.add_parser("run")
     p = sub.add_parser("order")
@@ -256,7 +264,8 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
             if args.sample:
                 target = (environ.get("MINISTP_SAMPLE_DATABASE_URL")
                           or psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB))
-            return _basket(target, connect, calendar, fees, args, started)
+            return _basket(target, connect, calendar, fees, args, started,
+                           None if args.sample else _listing(environ, started.date()))
 
         if args.cmd == "verify":
             target = url
@@ -266,13 +275,6 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
             return _verify(target, connect, calendar, fees)
 
         with connect(url, autocommit=True) as conn:
-            if args.cmd == "instrument":
-                market = Market.KOSDAQ if args.kosdaq else Market.KOSPI
-                asset = AssetType.ETF if args.etf else AssetType.STOCK
-                add_instrument(conn, Instrument(args.symbol, args.name, market, asset))
-                print(f"등록: {args.symbol} {args.name} ({market.value} {asset.value})")
-                return 0
-
             if args.cmd in ("open", "order", "cancel", "daily", "run", "resolve"):
                 acquire_writer(conn)
 
@@ -281,7 +283,7 @@ def run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.c
                 print(f"판단 기록 완료 (행 {rid}).")
                 return 0
 
-            books = load_books(conn, calendar, fees)
+            books = load_books(conn, calendar, fees, listing=_listing(environ, today))
 
             if args.cmd == "status":
                 led = books.ledger
@@ -649,7 +651,8 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
         # environment variable the commands read, so a shell set up for 실전 opens 실전 screens.
         env = "sample" if sample else trading_env(environ)
         app = create_app(dsn, calendar=calendar, fees=fees, today=sample_today(dsn) if sample else None,
-                         label="샘플" if sample else "", write_dsn=write_dsn, env=env)
+                         label="샘플" if sample else "", write_dsn=write_dsn, env=env,
+                         master_dir=None if sample else _master_dir(environ))
     except KisError:
         print("오류: MINISTP_KIS_ENV는 paper(모의)나 live(실전)여야 해요.")
         return 1
