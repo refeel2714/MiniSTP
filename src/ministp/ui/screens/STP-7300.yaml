@@ -1,0 +1,47 @@
+id: STP-7300
+title: 시세·지수
+purpose: 오늘 시장이 어디에 있는지 봐요(R-119). 위는 코스피·코스닥·코스피200 업종지수의 현재값, 전일 대비, 등락률과 오늘 추이예요. 아래는 보유·미체결 종목의 현재가와, 원장이 평가에 쓴 최근 종가와의 차이예요. 둘 다 장중 실행(`run`)이 증권사에서 받아 증권사 기록에 남긴 값을 읽기만 해요. 그래서 화면 서버는 증권사 키를 갖지 않고, `run`이 돌지 않는 날에는 직전에 받은 날의 값을 보여 줘요. 지수는 5분마다, 현재가는 1분마다 받아요. 지수는 평가·분개·대사·주문 검증 어디에도 쓰지 않는 참고 값이에요. 원장이 평가에 쓴 종가의 기간 추이는 시세 추이(STP-2300)에 있어요.
+summary: 업종지수와 보유 종목 현재가를 run이 받은 기록에서 봐요.
+guide:
+  - target: grid.indices
+    title: 업종지수
+    text: 코스피·코스닥·코스피200의 현재값, 전일 대비, 등락률, 오늘 추이예요. `run`이 5분마다 받아요. 15분 넘게 새 값이 없으면 '갱신 멈춤'이에요.
+  - target: grid.quotes
+    title: 종목 현재가
+    text: '`run`이 1분마다 받은 보유·미체결 종목의 현재가와, 원장이 평가에 쓴 최근 종가와의 차이예요. 평가 화면(STP-1100)이 쓰는 값과 같아요.'
+grids:
+  - id: indices
+    title: 업종지수
+    live: true
+    tx: STP7300R01
+    load: open
+    key: code
+    meta: {day: 받은 날}
+    columns:
+      - {name: code, label: 업종코드, format: code, hidden: true}
+      - {name: index_name, label: 지수}
+      - {name: value, label: 현재, format: number}
+      - {name: change, label: 전일 대비, format: number, color: sign}
+      - {name: rate, label: 등락률(%), format: rate, color: sign}
+      - {name: trend, label: 오늘 추이, format: series, display: spark}
+      - {name: at, label: 받은 시각, format: code, help: '`run`이 도는 PC의 시각이에요.'}
+      - {name: state, label: 상태, color: status, display: pill}
+      - {name: note, label: 못 받은 이유}
+  - id: quotes
+    title: 종목 현재가 (보유·미체결 종목)
+    live: true
+    tx: STP7300R02
+    load: open
+    key: symbol
+    meta: {day: 받은 날}
+    columns:
+      - {name: symbol, source: instruments.symbol, format: code}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: price, label: 현재가, format: money}
+      - {name: trend, label: 오늘 추이, format: series, display: spark}
+      - {name: at, label: 받은 시각, format: code, help: '`run`이 도는 PC의 시각이에요.'}
+      - {name: close, label: 최근 종가(원장), format: money}
+      - {name: close_day, label: 종가 날짜, format: date}
+      - {name: change, label: 종가 대비, format: money, color: sign}
+      - {name: rate, label: 종가 대비(%), format: rate, color: sign}
