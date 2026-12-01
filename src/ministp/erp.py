@@ -26,7 +26,8 @@ BY = ("entry", "day")
 HEADER = ["회사코드", "전표유형", "증빙번호", "전표일자", "통화", "줄번호", "계정코드", "계정명", "차변", "대변", "적요",
           "MiniSTP계정", "원장이벤트", "반대전표대상"]
 KIND_NAMES = {"DEPOSIT": "투자원금 입금", "OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제",
-              "VALUATION": "공정가치 평가", "VALUATION_REVERSAL": "전일 평가 역분개"}
+              "VALUATION": "공정가치 평가", "VALUATION_REVERSAL": "전일 평가 역분개",
+              "COST_CORRECTION": "매입원가 정정"}
 SIDE_NAMES = {"BUY": "매수", "SELL": "매도"}
 MINISTP_NAMES = {a.code: a.value[1] for a in Account}
 
@@ -147,6 +148,8 @@ def _memos(conn: psycopg.Connection, seqs: set[int]) -> dict[int, str]:
             out[seq] = "투자원금 입금"
         elif t == "OpeningPositionEvent":
             out[seq] = f"기초 보유 {stock(p['symbol'])} {p['qty']:,}주"
+        elif t == "CostCorrectionEvent":
+            out[seq] = f"매입원가 정정 {stock(p['symbol'])} {p['amount']:+,}원 ({p['note']})"
         elif t in ("NavEvent", "RevaluationEvent"):
             out[seq] = f"{p['date']} 종가 공정가치 평가"
     return out

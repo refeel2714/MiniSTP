@@ -41,6 +41,15 @@ class BrokerOrder:
     rejected_qty: int
 
 
+@dataclass(frozen=True)
+class IndexQuote:
+    """업종지수 현재값 (R-119). 지수는 소수라 받은 글자 그대로 둬요(부동소수로 바꾸지 않음)."""
+    code: str
+    value: str           # 현재지수
+    change: str          # 전일 대비 (부호 포함)
+    rate: str            # 등락률 % (부호 포함)
+
+
 class BrokerGateway(Protocol):
     def get_balance(self) -> BrokerBalance: ...
     def get_price(self, symbol: str) -> int: ...
