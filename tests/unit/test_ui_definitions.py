@@ -612,3 +612,9 @@ def test_shipped_guide_is_in_the_spec_and_the_page():
     assert page["summary"] == s.summary and page["guide"][0]["target"] == "conditions"
     doc = screen_markdown(s, {})
     assert "## 설명 단계" in doc and "`grid.basket.col.target_weight`" in doc
+
+
+def test_every_shipped_screen_has_a_summary_and_a_guide():
+    """화면 위에는 한 줄만 두고 설명은 설명 보기로: 새 화면도 요약과 설명 단계를 함께 적어요."""
+    lacking = [s.id for s in load_screens().values() if not (s.summary and s.guide)]
+    assert lacking == []
