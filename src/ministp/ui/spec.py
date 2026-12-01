@@ -136,6 +136,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
         out += facts + ["", "| 열 | 한글명 | DB 컬럼 | DB 주석 | 형식 | 정렬 | 색 | 표시 |", "|---|---|---|---|---|---|---|---|"]
         for c, cd in zip(g.columns, gd["columns"]):
             comment = column_comment(catalog, c.source) if c.source else "(화면 계산·집계 값)"
+            if c.help:
+                comment = f"{comment} · 설명: {c.help}"
             shown = DISPLAY_TEXT[c.display]
             if cd["inside"]:
                 host = next(x for x in g.columns if x.name == cd["inside"])

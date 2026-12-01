@@ -72,6 +72,7 @@ class Column:
     steps: list[str] = field(default_factory=list)   # steps: the name of each step, in order
     sub: str | None = None      # another column written small under this value (its time, its rate); drawn here
     hidden: bool = False        # in the rows (row key, link, button values) but not drawn as a column
+    help: str | None = None     # 열 머리에 머물면 뜨는 설명. 없으면 DB 주석을 써요(화면 계산 값은 여기에 적어요)
 
     @property
     def align(self) -> str:
@@ -778,6 +779,7 @@ def resolve(screen: Screen, catalog: dict, lookups: dict[str, Lookup] | None = N
         for c, cd in zip(g.columns, gd["columns"]):
             cd["label"] = label(c)
             cd["align"] = c.align
+            cd["comment"] = column_comment(catalog, c.source) if c.source else None
             cd["inside"] = next((x.name for x in g.columns if c.name in (x.code, x.shape, x.of, x.sub)), None)
         for b, bd in zip(g.actions, gd["actions"]):
             bd["title"] = ACTIONS[b.tx].title
