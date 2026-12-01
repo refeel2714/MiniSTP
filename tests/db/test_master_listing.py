@@ -132,6 +132,8 @@ def test_a_holding_bought_today_is_valued_at_the_master_price_until_a_price_come
     live = {r["symbol"]: r for r in queries.holdings_view(base, b.ledger, quote, dt.datetime(2026, 11, 23, 10),
                                                          b.listing).records()}
     assert (live["000660"]["price"], live["000660"]["price_at"]) == (182_500, "09:58")   # a quote comes first
+    assert live["000660"]["day_change"] == 1.39           # 전일 대비 (R-121): 182,500 ÷ 마스터 기준가 180,000
+    assert hynix["day_change"] is None                         # 현재가가 아니면 오늘 움직임을 몰라요
     basis = queries.valuation_basis(b.ledger, ["000660", "069500"], quote, dt.datetime(2026, 11, 23, 10), b.listing)
     assert basis == "현재가 09:58 · 1종목은 마스터 기준가"
     bare = {r["symbol"]: r for r in queries.holdings_view(base, b.ledger, {}).records()}

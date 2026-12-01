@@ -751,12 +751,20 @@ def holdings_view(base: Dataset, ledger: Ledger, quotes=None, now: dt.datetime |
     평가 가격은 원장이 아는 가장 최근 종가와 오늘 `run`이 받은 현재가(`quotes`) 가운데 더 늦은 것이에요.
     오늘 처음 산 종목처럼 둘 다 없으면 종목 마스터의 기준가(전일 종가)로 평가하고 `마스터 기준가`로 적어요(`listing`).
     마스터에도 없으면 추측하지 않고 비워 둬요. 비중은 평가금액 ÷ 평가금액 합계예요."""
-    from .quotes import marks, with_master
+    from .quotes import change_pct, marks, prev_close, with_master
     cost = base.columns.index("book_cost")
     symbol = base.columns.index("symbol")
     qty = base.columns.index("qty")
-    prices = with_master(marks(*last_closes(ledger), quotes or {}, now or dt.datetime.now()),
-                         [r[symbol] for r in base.rows], listing)
+    now = now or dt.datetime.now()
+    close_day, closes = last_closes(ledger)
+    prices = with_master(marks(close_day, closes, quotes or {}, now), [r[symbol] for r in base.rows], listing)
+
+    def moved(sym, m):
+        """전일 대비 (R-121): 현재가로 평가할 때만. 종가·마스터 기준가로 평가하면 오늘 움직임을 몰라요."""
+        if m is None or m.source != "현재가":
+            return None
+        ref, _ = prev_close(closes, close_day, listing, now.date(), sym)
+        return change_pct(m.price, ref) if ref else None
 
     def valued(r) -> tuple:
         m = prices.get(r[symbol])
@@ -768,10 +776,11 @@ def holdings_view(base: Dataset, ledger: Ledger, quotes=None, now: dt.datetime |
 
     extra = [valued(r) for r in base.rows]
     total = sum(x[2] for x in extra if x[2] is not None)
-    rows = tuple((*r, *x, round(x[2] / total, 4) if total and x[2] is not None else None)
+    rows = tuple((*r, *x, round(x[2] / total, 4) if total and x[2] is not None else None,
+                  moved(r[symbol], prices.get(r[symbol])))
                  for r, x in zip(base.rows, extra))
-    return Dataset((*base.columns, "price", "price_at", "market_value", "unrealized_pnl", "pnl_rate", "weight"),
-                   rows)
+    return Dataset((*base.columns, "price", "price_at", "market_value", "unrealized_pnl", "pnl_rate", "weight",
+                    "day_change"), rows)
 
 
 ASSET_TYPE_NAMES = {"STOCK": "주식", "ETF": "ETF"}

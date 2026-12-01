@@ -27,7 +27,8 @@ from .instruments import AssetType, Instrument, Market
 from .ledger import ExecutionEvent, Ledger, NavEvent, SettlementEvent, Side
 from .master import Listing, NotTradable
 from .oms import InvalidTransition, OrderStatus
-from .quotes import INDEX_KIND, INDICES, KIND as QUOTE_KIND, Quote, latest_quotes, marks, valid_price
+from .quotes import (DEFAULT_MOVE_ALERT, INDEX_KIND, INDICES, KIND as QUOTE_KIND, MOVE_KIND, MoveWatch, Quote,
+                     change_pct, latest_quotes, marks, moves_today, prev_close, valid_price)
 from .recon import Cause, ReconResult, Status
 from .session import Anomaly, TradingSession, failure_text
 from .store import PostgresLedgerStore
@@ -449,7 +450,7 @@ class IntradayRunner:
     def __init__(self, books: Books, broker: BrokerGateway, day: dt.date, events, *,
                  now=dt.datetime.now, monotonic=None, out=print,
                  poll_every: float = 60.0, recon_every: float = 300.0, quote_every: float = 60.0,
-                 index_every: float = 300.0, settle_wait=None):
+                 index_every: float = 300.0, settle_wait=None, move_alert: float = DEFAULT_MOVE_ALERT):
         import time as _time
         self.books, self.broker, self.day, self.events = books, broker, day, events
         self.now, self.out = now, out
@@ -462,6 +463,7 @@ class IntradayRunner:
         self.feed_up = False
         self.quotes: dict[str, Quote] = latest_quotes(books.conn, day)   # 다시 띄워도 오늘 받은 가격부터
         self._quote_failing: set[str] = set()
+        self.moves = MoveWatch(move_alert, moves_today(books.conn, day))   # R-121: 오늘 이미 알린 구간은 다시 알리지 않아요
         self._last_poll = self._last_recon = self._last_quote = self._last_index = self.monotonic()
         self._index_failing = False
 
@@ -570,7 +572,29 @@ class IntradayRunner:
         for sym in sorted(self._quote_failing & set(prices)):
             self.out(f"[{at:%H:%M:%S}] 현재가 다시 받는 중: {sym}")
         self._quote_failing = set(failed)
+        self.watch_moves(prices, at)
         return prices
+
+    def watch_moves(self, prices: dict[str, int], at: dt.datetime) -> None:
+        """급등락 (R-121): 전일 대비가 기준선(기본 5%)의 새 구간에 들어서면 기록을 남기고 창에 알려요.
+        화면은 그 기록을 알림으로 보여 줘요. 주문을 막거나 평가를 바꾸지 않아요."""
+        if self.moves.threshold <= 0 or not prices:
+            return
+        from .queries import last_closes
+        close_day, closes = last_closes(self.books.ledger)
+        for sym, price in sorted(prices.items()):
+            ref, source = prev_close(closes, close_day, self.books.listing, self.day, sym)
+            if not ref:
+                continue
+            pct = change_pct(price, ref)
+            band = self.moves.check(sym, pct)
+            if not band:
+                continue
+            _snapshot(self.books.conn, self.day, MOVE_KIND,
+                      {"at": at.isoformat(), "symbol": sym, "price": price, "ref": ref, "ref_source": source,
+                       "change_pct": pct, "threshold": self.moves.threshold, "band": band})
+            word = "급등" if band > 0 else "급락"
+            self.out(f"[{at:%H:%M:%S}] {word} {sym} {pct:+.2f}% (현재가 {price:,}원, {source} {ref:,}원)")
 
     def index(self) -> dict[str, dict]:
         """업종지수 (R-119): 코스피·코스닥·코스피200을 받아 증권사 기록에 남겨요. 화면(STP-7300)만 읽어요.

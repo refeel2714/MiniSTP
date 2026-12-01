@@ -13,6 +13,8 @@ from dataclasses import dataclass
 import psycopg
 
 KIND = "INTRADAY_PRICE"
+MOVE_KIND = "PRICE_MOVE"                # 전일 대비 기준선을 새로 넘은 때 (R-121): 알림만, 평가·주문과 무관
+DEFAULT_MOVE_ALERT = 5.0                # 전일 대비 몇 %마다 알릴지 (`run --move-alert`, 0이면 끔)
 STALE_AFTER = dt.timedelta(minutes=5)   # 마지막 현재가가 이보다 오래되면 "갱신 멈춤"
 
 
@@ -78,6 +80,54 @@ def latest_quotes(conn: psycopg.Connection, day: dt.date) -> dict[str, Quote]:
         " where s.kind = %s and s.date = %s"
         " order by p.key, s.snapshot_id desc", (KIND, day)).fetchall()
     return {sym: Quote(sym, int(price), dt.datetime.fromisoformat(at)) for sym, price, at in rows}
+
+
+# ---------- 전일 대비와 급등락 알림 (R-121) ----------
+
+def prev_close(closes: dict[str, int], close_day: dt.date | None, listing, day: dt.date,
+               symbol: str) -> tuple[int | None, str]:
+    """전일 대비의 기준: 원장이 아는 `day` 전 종가, 없으면(오늘 처음 산 종목) 종목 마스터의 기준가."""
+    if close_day is not None and close_day < day and symbol in closes:
+        return closes[symbol], "전일 종가"
+    base = listing.base_price(symbol) if listing is not None and listing.day else None
+    return (base, MASTER) if base is not None else (None, "")
+
+
+def change_pct(price: int, ref: int) -> float:
+    return round((price - ref) / ref * 100, 2)
+
+
+class MoveWatch:
+    """종목마다 그날 넘은 가장 높은 구간과 가장 낮은 구간을 기억해요. 구간 = 전일 대비 % ÷ 기준선(0쪽으로 내림).
+    새 고점 구간이나 새 저점 구간에 들어설 때만 알려요: 기준선 근처에서 오르내려도 한 번만이에요."""
+
+    def __init__(self, threshold: float, seen=()):
+        self.threshold = float(threshold or 0)
+        self.up: dict[str, int] = {}
+        self.down: dict[str, int] = {}
+        for symbol, pct in seen:
+            self.check(symbol, pct)
+
+    def band(self, pct: float) -> int:
+        return int(pct / self.threshold) if self.threshold > 0 else 0
+
+    def check(self, symbol: str, pct: float) -> int:
+        """새로 들어선 구간(+2, -1 …), 아니면 0."""
+        b = self.band(pct)
+        if b > self.up.get(symbol, 0):
+            self.up[symbol] = b
+            return b
+        if b < self.down.get(symbol, 0):
+            self.down[symbol] = b
+            return b
+        return 0
+
+
+def moves_today(conn: psycopg.Connection, day: dt.date) -> list[tuple[str, float]]:
+    """오늘 남긴 급등락 기록: `run`을 다시 띄워도 이미 알린 구간은 다시 알리지 않아요."""
+    return [(s, float(p)) for s, p in conn.execute(
+        "select payload->>'symbol', payload->>'change_pct' from broker_snapshots"
+        " where kind = %s and date = %s order by snapshot_id", (MOVE_KIND, day))]
 
 
 # ---------- 업종지수 (R-119, STP-7300) ----------
