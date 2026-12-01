@@ -15,7 +15,8 @@ from pathlib import Path
 
 import psycopg
 
-from . import erp
+from . import dart, erp
+from . import queries as q
 from .calendar import BusinessCalendar, CalendarNotLoadedError
 from .fees import FeeSchedule
 from .ops import OpsError
@@ -84,6 +85,9 @@ class ReadTools:
     master_dir: Path | None = None
     mapping_path: Path | None = None
     connect: Callable = psycopg.connect
+    dart_key: str = ""                  # R-117: from MINISTP_DART_KEY, never saved or echoed
+    dart_dir: Path = Path("data") / "dart"
+    dart_download: Callable[[str], bytes] = dart.urllib_download
 
     # ---------- plumbing ----------
 
@@ -221,15 +225,49 @@ class ReadTools:
                 "same_as": "python -m ministp erp export"}
 
 
+    # ---------- D. 공시·권리 감시 ----------
+
+    def disclosures(self, days: int = 14, symbol: str | None = None, include_ownership: bool = False) -> dict:
+        """보유 종목 발행회사의 최근 공시(DART)를 권리 사건으로 나눠 보여 줘요: 상장폐지·거래정지 위험, 주식분할·병합,
+        합병·분할, 감자(높음), 배당, 증자, 자기주식, 주주총회(보통), 정기보고서·기타(낮음). 공시마다 MiniSTP에서
+        할 일(action)과 원문 링크(url)가 있어요. days는 오늘부터 거슬러 볼 날 수(최대 90), symbol을 주면 그 종목만
+        (보유하지 않은 종목도 됨). ETF는 건너뛰어요. 임원·주요주주·대량보유자의 지분 보고는 건수(ownership_reports)만
+        세고 목록에서 빼요(include_ownership=true면 포함). 원장에는 아무것도 쓰지 않아요. 법인 자신의 지분 보고는 이 도구가 아니에요."""
+        if not 1 <= days <= dart.MAX_DAYS:
+            raise ToolFailure(f"days는 1~{dart.MAX_DAYS}이어야 해요")
+        today = self.today()
+        base = {"as_of": today.isoformat(), "read_only": True, "source": "DART 전자공시 OpenAPI"}
+        try:
+            with connect_read_only(self.dsn, self.connect) as conn:
+                held = [(r["symbol"], r["instrument_name"], r["asset_type"])
+                        for r in q.holdings(conn, today).records()]
+                if symbol:
+                    held = [h for h in held if h[0] == symbol] or [
+                        (symbol, *(conn.execute("select name, asset_type from instruments where symbol = %s",
+                                                (symbol,)).fetchone() or ("", "STOCK")))]
+                conn.rollback()
+        except psycopg.Error as e:
+            raise ToolFailure(f"DB 오류: {e.diag.message_primary or type(e).__name__}") from e
+        try:
+            got = dart.watch(held, self.dart_key, self.dart_dir, today - dt.timedelta(days=days - 1), today, today,
+                             self.dart_download)
+        except (dart.DartError, *dart.NETWORK_ERRORS) as e:
+            return base | {"ok": False, "reason": dart.safe_message(e, self.dart_key)}
+        return base | {"ok": True, "holdings": len(held)} | got.record(include_ownership)
+
+
 TOOL_NAMES = ("holdings", "account_overview", "ledger_events", "explain_event", "trial_balance", "order_blotter",
-              "recon_status", "close_check", "integrity_check", "nav_change", "price_alerts", "erp_preview")
+              "recon_status", "close_check", "integrity_check", "nav_change", "price_alerts", "erp_preview",
+              "disclosures")
 
 TITLES = {
     "holdings": "보유 현황", "account_overview": "계좌 요약", "ledger_events": "원장 이벤트",
     "explain_event": "이벤트 근거 추적", "trial_balance": "시산표", "order_blotter": "주문·체결 블로터",
     "recon_status": "증권사 대사·게이트", "close_check": "마감 점검", "integrity_check": "원장 내부 대사",
     "nav_change": "순자산 변동 원인", "price_alerts": "시세 점검", "erp_preview": "ERP 전표 미리보기",
+    "disclosures": "보유 종목 공시·권리 감시",
 }
+OPEN_WORLD = {"disclosures"}     # asks DART on the internet; every other tool reads only the local DB
 
 INSTRUCTIONS = """MiniSTP: 법인 주식투자 원장("체결이 곧 전표다")의 읽기 전용 도구입니다.
 - 모든 도구는 읽기 전용 DB 세션에서 화면과 같은 조회를 실행해요. 결과마다 같은 숫자를 볼 수 있는 화면 번호(screen)가 있으니 답할 때 함께 적어 주세요.
@@ -258,6 +296,13 @@ PROMPTS = {
         "2) trial_balance(day={date_to})와 계정별 합계가 어떻게 이어지는지 설명해 주세요.\n"
         "3) 기간 안 close_check로 마감 안 된 날이 있는지 확인해 주세요.\n"
         "파일 생성(python -m ministp erp export)은 사람이 해요.")),
+    "disclosure_review": (
+        "보유 종목 공시 점검",
+        ("최근 {days}일 보유 종목 공시를 점검해 주세요.\n"
+         "1) disclosures(days={days})로 공시를 받고, ok=false면 이유(인증키·네트워크)를 알려 주세요.\n"
+         "2) 우선순위 높음부터 종목별로 무엇이 바뀌는지(수량·단가·현금·거래 가능 여부)와 기준일·효력일을 원문 링크와 함께 정리해 주세요.\n"
+         "3) holdings()로 해당 종목의 보유 수량과 장부금액을 확인해 영향 규모를 적어 주세요.\n"
+         "4) 마지막에 '사람이 할 일'(권리처리, 대사 때 확인할 점, 결재가 필요한 판단)로 정리해 주세요. 원장 기록은 하지 마세요.")),
 }
 
 

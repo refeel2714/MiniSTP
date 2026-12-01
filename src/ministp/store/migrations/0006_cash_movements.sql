@@ -49,12 +49,12 @@ comment on column transfers_v.in_seq is '받은 쪽 원장 이벤트 순번';
 
 -- 4. 새 코드 (ministp.codes.SEED와 같다. tests/db/test_codes.py가 확인) ----------------------
 insert into common_codes (group_id, code, name, description, sort_order) values
-    ('EVENT_TYPE', 'WithdrawalEvent', '출금', '투자원금 출금', 12),
-    ('EVENT_TYPE', 'TransferOutEvent', '대체 출금', '같은 고객의 다른 계좌로 보냄', 13),
-    ('EVENT_TYPE', 'TransferInEvent', '대체 입금', '같은 고객의 다른 계좌에서 받음', 14),
-    ('JOURNAL_KIND', 'WITHDRAWAL', '출금', null, 11),
-    ('JOURNAL_KIND', 'TRANSFER_OUT', '대체 출금', '다른 계좌로 보낸 돈', 12),
-    ('JOURNAL_KIND', 'TRANSFER_IN', '대체 입금', '다른 계좌에서 받은 돈', 13),
+    ('EVENT_TYPE', 'WithdrawalEvent', '출금', '투자원금 출금', 13),
+    ('EVENT_TYPE', 'TransferOutEvent', '대체 출금', '같은 고객의 다른 계좌로 보냄', 14),
+    ('EVENT_TYPE', 'TransferInEvent', '대체 입금', '같은 고객의 다른 계좌에서 받음', 15),
+    ('JOURNAL_KIND', 'WITHDRAWAL', '출금', null, 12),
+    ('JOURNAL_KIND', 'TRANSFER_OUT', '대체 출금', '다른 계좌로 보낸 돈', 13),
+    ('JOURNAL_KIND', 'TRANSFER_IN', '대체 입금', '다른 계좌에서 받은 돈', 14),
     ('CASH_REASON', 'WITHDRAWAL', '출금', null, 4),
     ('CASH_REASON', 'TRANSFER_OUT', '대체 출금', '다른 계좌로 보낸 돈', 5),
     ('CASH_REASON', 'TRANSFER_IN', '대체 입금', '다른 계좌에서 받은 돈', 6),
