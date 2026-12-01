@@ -12,7 +12,9 @@ Nothing here writes to the database. ``fetch`` keeps the zip files exactly as
 received in a folder per day, with their SHA-256 in ``manifest.json``, so a
 later check can always be re-run on the same bytes. ``check`` reads those
 files and compares them with the day before, with the instruments the books
-use, and with the closes the books were valued at.
+use, and with the closes the books were valued at. ``latest_listing`` is where
+the books look up a symbol they do not know yet (R-115): nobody registers
+instruments by hand.
 """
 from __future__ import annotations
 
@@ -22,7 +24,9 @@ import io
 import json
 import urllib.request
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
@@ -253,6 +257,57 @@ def load_day(root: Path, day: dt.date) -> dict[str, MasterRow]:
         for row in parse(read_zip(data, market), market).rows:
             out[row.symbol] = row
     return out
+
+
+# ---------- R-115: the master as the source of instruments ----------
+
+GROUP_ASSET = {g: a for a, g in ASSET_GROUP.items()}   # 다루는 구분: 주권(ST), ETF(EF)
+
+
+class NotTradable(Exception):
+    """The symbol cannot come from the master: no file kept, not listed, or a kind the books do not handle."""
+
+
+@dataclass(frozen=True)
+class Listing:
+    """최근 받은 종목 마스터 (R-115). 원장에 아직 없는 종목은 여기서 이름·시장·구분과 기준가를 읽어요."""
+    day: dt.date | None = None
+    rows: Mapping[str, MasterRow] = field(default_factory=dict)
+
+    def instrument(self, symbol: str) -> Instrument:
+        if self.day is None:
+            raise NotTradable("받아 둔 종목 마스터가 없어요. 먼저 python -m ministp master fetch")
+        r = self.rows.get(symbol)
+        if r is None:
+            raise NotTradable(f"{self.day} 종목 마스터에 없는 종목코드예요: {symbol}")
+        asset = GROUP_ASSET.get(r.group)
+        if asset is None:
+            raise NotTradable(f"{symbol} {r.name}: {r.group_name}은(는) 아직 다루지 않아요 (주권·ETF만)")
+        return Instrument(symbol, r.name, r.market, asset)
+
+    def base_price(self, symbol: str) -> int | None:
+        r = self.rows.get(symbol)
+        return r.base_price if r is not None and r.base_price > 0 else None
+
+    def halted(self, symbol: str) -> bool:
+        r = self.rows.get(symbol)
+        return r is not None and r.halted
+
+
+@lru_cache(maxsize=4)
+def _load_cached(root: str, day: dt.date, stamp: int) -> Mapping[str, MasterRow]:
+    return load_day(Path(root), day)
+
+
+def latest_listing(root: Path, today: dt.date) -> Listing:
+    """The newest master kept on or before `today` (screens call this on every input, so parsed files are cached
+    until the manifest changes). No file kept: an empty Listing, which refuses every unknown symbol."""
+    days = [d for d in kept_days(root) if d <= today]
+    if not days:
+        return Listing()
+    day = days[-1]
+    stamp = (root / day.isoformat() / "manifest.json").stat().st_mtime_ns
+    return Listing(day, _load_cached(str(root.resolve()), day, stamp))
 
 
 def write_csv(rows: dict[str, MasterRow], path: Path) -> None:
