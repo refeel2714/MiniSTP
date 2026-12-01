@@ -27,6 +27,7 @@ from .fees import FeeSchedule
 from .instruments import Instrument
 from .ledger import Side
 from .limits import Guide, MarketFacts
+from .master import GROUP_ASSET
 from .precheck import AccountState, Proposed, check_set
 from .precheck import ISSUE_TEXT as CHECK_TEXT
 from .risk import RiskLimits
@@ -70,6 +71,7 @@ class Portfolio:
     market: dict[str, MarketFacts] = field(default_factory=dict)   # 상장주식수·종목 상태 (외부 한도용)
     open_buy_qty: dict[str, int] = field(default_factory=dict)     # 종목별 미체결 매수 수량 (지분율용)
     company_held: dict[str, int] = field(default_factory=dict)     # 같은 법인 다른 계좌의 보유 (지분율용)
+    halted_symbols: frozenset[str] = frozenset()   # 종목 마스터의 거래정지 종목 (R-115)
 
     @property
     def pending_buy_value(self) -> int:
@@ -96,7 +98,8 @@ class Portfolio:
                             open_buy_value=self.open_buy_value,
                             open_sell_qty={s: q - self.sellable_qty.get(s, 0) for s, q in self.held_qty.items()},
                             business_day=self.business_day, guide=self.guide, bought_today=self.bought_today,
-                            market=self.market, open_buy_qty=self.open_buy_qty, company_held=self.company_held)
+                            market=self.market, open_buy_qty=self.open_buy_qty, company_held=self.company_held,
+                            halted_symbols=self.halted_symbols)
 
 
 @dataclass(frozen=True)
@@ -373,6 +376,13 @@ def load_portfolio(books, conn, today: dt.date, now: dt.datetime | None = None) 
     now = now or dt.datetime.now()
     quotes = latest_quotes(conn, today)
     prices = {s: m.price for s, m in marks(*last_closes(books.ledger), quotes, now).items()}
+    instruments = dict(books.instruments)
+    listing = books.listing
+    for sym, row in listing.rows.items():   # R-115: 원장에 없는 종목은 종목 마스터의 구분과 기준가로
+        if sym not in instruments and row.group in GROUP_ASSET:
+            instruments[sym] = listing.instrument(sym)
+        if sym not in prices and (base := listing.base_price(sym)) is not None:
+            prices[sym] = base
     open_orders = stored_open_orders(books, today)
     reserved, _ = pending_buy_value(open_orders, prices)
     held = {s: p.qty for s, p in books.ledger.positions().items() if p.qty > 0}
@@ -393,9 +403,11 @@ def load_portfolio(books, conn, today: dt.date, now: dt.datetime | None = None) 
     external = guide.ownership_pct is not None or guide.block_flagged
     return Portfolio(guide=guide, bought_today=bought, business_day=books.ledger.calendar.is_business_day(today),
                      open_buy_value=buying, open_buy_qty=buying_qty,
-                     market=market_facts(conn, books.instruments, today) if external else {},
+                     market=market_facts(conn, instruments, today) if external else {},
                      company_held=company_held(conn, books.account_id) if guide.ownership_pct is not None else {},
-                     instruments=dict(books.instruments), prices=prices, held_qty=held,
+                     instruments=instruments, prices=prices, held_qty=held,
+                     halted_symbols=frozenset(s for s, r in listing.rows.items() if r.halted),
                      sellable_qty={s: max(q - selling.get(s, 0), 0) for s, q in held.items()},
                      available_cash=projected - reserved, projected_cash=projected,
-                     price_basis=valuation_basis(books.ledger, list(held), quotes, now))
+                     price_basis=valuation_basis(books.ledger, list(held), quotes, now)
+                     + (f" · 그 밖의 종목은 {listing.day} 마스터 기준가" if listing.day else ""))
