@@ -51,7 +51,7 @@ grids:
     master: classes
     link: {class_code: class_code}
     totals: [market_value]
-    drill: {screen: STP-4100, params: {keyword: symbol}}
+    drill: {screen: STP-7100, params: {keyword: symbol}}
     columns:
       - {name: symbol, source: instruments.symbol, format: code, hidden: true}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
