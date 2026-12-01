@@ -62,7 +62,8 @@ def fsc_page(*rows, total=None) -> bytes:
 # ---------- what 0023 / a new database starts with ----------
 
 def test_a_new_database_has_our_company_and_the_broker_as_institutions(conn):
-    rows = {r.inst_id: r for r in inst.list_all(conn, DAY)}
+    # our company comes in on the day its row was made (a new test database: today), not on DAY
+    rows = {r.inst_id: r for r in inst.list_all(conn, max(DAY, dt.date.today()))}
     assert rows["BZ00001"].name == "기본 법인" and rows["BZ00001"].roles == ("OWN",)
     assert rows["FS00001"].name == "한국투자증권" and rows["FS00001"].roles == ("BROKER",)
     assert (rows["FS00001"].inst_type, rows["FS00001"].inst_class) == ("FIN", "FS")
