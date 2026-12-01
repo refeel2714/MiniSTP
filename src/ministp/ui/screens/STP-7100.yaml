@@ -1,8 +1,8 @@
-id: STP-4100
+id: STP-7100
 title: 종목정보
 layout: split
 left: 44
-purpose: 시장에 상장된 전 종목과 원장에 등록한 종목을 한 목록으로 보여줘요. 시장 종목은 KIS 마스터 파일을 master load로 적재한 이력에서 기준일 시점의 값을 꺼내요(가격은 담지 않아요. 종가는 시세 STP-2300). 등록 종목은 원장이 거래하는 종목이라 맨 위에 오고, 대조 결과는 등록한 이름·시장·자산 유형이 기준일의 마스터와 같은지예요. 왼쪽에서 종목을 고르면 그날의 속성이 오른쪽에 두 줄 양식으로 나와요. 주요 항목(종목명, 시장, 증권그룹, 거래 상태, 상장일)이 먼저 오고, 값 아래 작은 글씨는 그 값이 된 날이에요. 거래정지·정리매매·관리종목·시장경고·상장 여부는 '거래 상태' 한 줄로 모았어요. 언제 무엇이 바뀌었는지는 속성을 두 번 눌러 이 종목을 마지막으로 바꾼 적재 이력(STP-4101)에서 보고, 거래할 때 적용되는 기준(수수료, 매도 세금, 결제주기, 호가단위)은 거래 기준(STP-4300)에서 봐요. 등록 종목을 두 번 누르면 주문가능 조회로 가요. 목록은 한 번에 500행까지라 조회조건으로 좁혀요. 원장 종목은 손으로 등록하지 않고, 원장에 없는 종목을 주문하면 종목 마스터에서 읽어 넣어요(R-115).
+purpose: 시장에 상장된 전 종목과 원장에 등록한 종목을 한 목록으로 보여줘요. 종목은 사람이 정하는 값이 아니라 시장(종목 마스터)에서 받아 오는 값이라 시장 데이터(7)에 있어요. 시장 종목은 KIS 마스터 파일을 master load로 적재한 이력에서 기준일 시점의 값을 꺼내요(가격은 담지 않아요. 종가는 시세 STP-2300). 등록 종목은 원장이 거래하는 종목이라 맨 위에 오고, 대조 결과는 등록한 이름·시장·자산 유형이 기준일의 마스터와 같은지예요. 왼쪽에서 종목을 고르면 그날의 속성이 오른쪽에 두 줄 양식으로 나와요. 주요 항목(종목명, 시장, 증권그룹, 거래 상태, 상장일)이 먼저 오고, 값 아래 작은 글씨는 그 값이 된 날이에요. 거래정지·정리매매·관리종목·시장경고·상장 여부는 '거래 상태' 한 줄로 모았어요. 언제 무엇이 바뀌었는지는 속성을 두 번 눌러 이 종목을 마지막으로 바꾼 적재 이력(STP-7101)에서 보고, 거래할 때 적용되는 기준(수수료, 매도 세금, 결제주기, 호가단위)은 거래 기준(STP-4300)에서 봐요. 등록 종목을 두 번 누르면 주문가능 조회로 가요. 목록은 한 번에 500행까지라 조회조건으로 좁혀요. 원장 종목은 손으로 등록하지 않고, 원장에 없는 종목을 주문하면 종목 마스터에서 읽어 넣어요(R-115). 발행회사의 공시와 기업개황은 공시·기업(STP-7200)에 있어요.
 summary: 시장 전 종목과 원장 종목을 한 목록으로 보고, 기준일의 종목 속성을 봐요.
 guide:
   - target: conditions
@@ -18,7 +18,7 @@ guide:
     rule: R-115
   - target: grid.attrs
     title: 종목 속성
-    text: 고른 종목의 그날 속성이에요. 값 아래 작은 글씨는 그 값이 된 날이고, 속성을 두 번 누르면 그 값을 바꾼 적재 이력(STP-4101)으로 가요.
+    text: 고른 종목의 그날 속성이에요. 값 아래 작은 글씨는 그 값이 된 날이고, 속성을 두 번 누르면 그 값을 바꾼 적재 이력(STP-7101)으로 가요.
 conditions:
   - {name: date, type: date, label: 기준일}
   - {name: market, type: select, source: instruments.market, options: [KOSPI, KOSDAQ]}
@@ -30,7 +30,7 @@ conditions:
 grids:
   - id: instruments
     title: 종목
-    tx: STP4100R01
+    tx: STP7100R03
     load: open
     key: symbol
     meta: {base_date: 기준일, shown: 표시}
@@ -47,12 +47,12 @@ grids:
       - {name: master_match, source: instrument_master_match_v.status, format: code, color: status, display: pill}
   - id: attrs
     title: 기준일의 종목 속성
-    tx: STP4100R06
+    tx: STP7100R06
     load: master
     master: instruments
     link: {symbol: symbol, date: as_of}
     key: item_l
-    drill: {screen: STP-4101, params: {load_id: load_id}}
+    drill: {screen: STP-7101, params: {load_id: load_id}}
     columns:
       - {name: item_l, label: 항목}
       - {name: value_l, label: 값, sub: since_l}

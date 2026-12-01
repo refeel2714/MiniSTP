@@ -27,7 +27,8 @@ from .instruments import AssetType, Instrument, Market
 from .ledger import ExecutionEvent, LateExecutionEvent, Ledger, NavEvent, NavRow, SettlementEvent, Side, book_date
 from .master import Listing, NotTradable
 from .oms import InvalidTransition, OrderStatus
-from .quotes import KIND as QUOTE_KIND, Quote, latest_quotes, marks, valid_price
+from .quotes import (DEFAULT_MOVE_ALERT, INDEX_KIND, INDICES, KIND as QUOTE_KIND, MOVE_KIND, MoveWatch, Quote,
+                     change_pct, latest_quotes, marks, moves_today, prev_close, valid_price)
 from .recon import Cause, ReconResult, Status
 from . import audit
 from .session import Anomaly, TradingSession, failure_text
@@ -524,6 +525,7 @@ class GateStatus:
     since: dt.date | None        # first day of the streak (None when the streak is 0)
     sell_traded: str | None      # a sell executed on a streak day
     sell_settled: str | None     # a sell executed and settled on streak days
+    sell_uncounted: str | None = None   # a sell on `up_to` itself that the streak did not count (that day broke)
 
     @property
     def passed(self) -> bool:
@@ -538,8 +540,10 @@ class GateStatus:
         """The `daily`/`status` line, e.g. 무오류 연속 영업일 7 / 10 · 매도 체결 X · 매도 결제 X."""
         mark = lambda v: "O" if v else "X"
         tail = " · 게이트 통과" if self.passed else ""
+        why = (" (오늘 매도는 불일치가 남은 날이라 세지 않았어요. 불일치를 판단(resolve)하면 다시 세요)"
+               if self.sell_uncounted and not self.sell_traded else "")
         return (f"무오류 연속 영업일 {self.streak} / {GATE_DAYS} · 매도 체결 {mark(self.sell_traded)}"
-                f" · 매도 결제 {mark(self.sell_settled)}{tail}")
+                f" · 매도 결제 {mark(self.sell_settled)}{tail}{why}")
 
 
 def gate_status(conn: psycopg.Connection, calendar: BusinessCalendar, ledger: Ledger, up_to: dt.date,
@@ -548,7 +552,9 @@ def gate_status(conn: psycopg.Connection, calendar: BusinessCalendar, ledger: Le
     one sell executed and its settlement (T+2, T+1 after the cutover) booked. `ledger` is that account's books."""
     streak = clean_streak(conn, calendar, up_to, account_id)
     if streak == 0:
-        return GateStatus(0, None, None, None)
+        todays = sorted(ev.exec_id for ev in ledger.events
+                        if isinstance(ev, ExecutionEvent) and ev.side is Side.SELL and ev.trade_date == up_to)
+        return GateStatus(0, None, None, None, todays[0] if todays else None)
     since = up_to
     for _ in range(streak - 1):
         since = _prev(calendar, since)
@@ -612,6 +618,8 @@ class IntradayStats:
     feed_drops: int = 0
     quotes: int = 0            # 현재가를 받은 횟수 (R-68)
     quote_failures: int = 0
+    indices: int = 0           # 업종지수를 받은 횟수 (R-119)
+    index_failures: int = 0
 
 
 UNACKED_POLL = 10.0   # 답이 없는 주문이 있으면 이 간격으로 증권사 주문내역을 봐요 (R-103)
@@ -627,12 +635,14 @@ class IntradayRunner:
     def __init__(self, books: Books, broker: BrokerGateway, day: dt.date, events, *,
                  now=dt.datetime.now, monotonic=None, out=print,
                  poll_every: float = 60.0, recon_every: float = 300.0, quote_every: float = 60.0,
-                 send_every: float = 5.0, settle_wait=None):
+                 index_every: float = 300.0, send_every: float = 5.0, settle_wait=None,
+                 move_alert: float = DEFAULT_MOVE_ALERT):
         import time as _time
         self.books, self.broker, self.day, self.events = books, broker, day, events
         self.now, self.out = now, out
         self.monotonic = monotonic or _time.monotonic
         self.poll_every, self.recon_every, self.quote_every = poll_every, recon_every, quote_every
+        self.index_every = index_every      # 지수는 화면용 시장 데이터라 5분마다면 충분해요 (호출 한도 아끼기)
         self.send_every = send_every     # 승인된 주문 요청을 집어 보내는 간격 (R-101)
         self.settle_wait = settle_wait or (lambda: _time.sleep(3))
         self.session = session_for(books, broker, day)
@@ -640,7 +650,9 @@ class IntradayRunner:
         self.feed_up = False
         self.quotes: dict[str, Quote] = latest_quotes(books.conn, day)   # 다시 띄워도 오늘 받은 가격부터
         self._quote_failing: set[str] = set()
-        self._last_poll = self._last_recon = self._last_quote = self._last_send = self.monotonic()
+        self.moves = MoveWatch(move_alert, moves_today(books.conn, day))   # R-121: 오늘 이미 알린 구간은 다시 알리지 않아요
+        self._last_poll = self._last_recon = self._last_quote = self._last_index = self._last_send = self.monotonic()
+        self._index_failing = False
         self._paused_for: tuple[str, ...] = ()   # 답이 없는 주문 때문에 전송을 멈춘 주문들 (R-103)
 
     # --- handlers ---
@@ -748,7 +760,57 @@ class IntradayRunner:
         for sym in sorted(self._quote_failing & set(prices)):
             self.out(f"[{at:%H:%M:%S}] 현재가 다시 받는 중: {sym}")
         self._quote_failing = set(failed)
+        self.watch_moves(prices, at)
         return prices
+
+    def watch_moves(self, prices: dict[str, int], at: dt.datetime) -> None:
+        """급등락 (R-121): 전일 대비가 기준선(기본 5%)의 새 구간에 들어서면 기록을 남기고 창에 알려요.
+        화면은 그 기록을 알림으로 보여 줘요. 주문을 막거나 평가를 바꾸지 않아요."""
+        if self.moves.threshold <= 0 or not prices:
+            return
+        from .queries import last_closes
+        close_day, closes = last_closes(self.books.ledger)
+        for sym, price in sorted(prices.items()):
+            ref, source = prev_close(closes, close_day, self.books.listing, self.day, sym)
+            if not ref:
+                continue
+            pct = change_pct(price, ref)
+            band = self.moves.check(sym, pct)
+            if not band:
+                continue
+            _snapshot(self.books.conn, self.day, MOVE_KIND,
+                      {"at": at.isoformat(), "symbol": sym, "price": price, "ref": ref, "ref_source": source,
+                       "change_pct": pct, "threshold": self.moves.threshold, "band": band})
+            word = "급등" if band > 0 else "급락"
+            self.out(f"[{at:%H:%M:%S}] {word} {sym} {pct:+.2f}% (현재가 {price:,}원, {source} {ref:,}원)")
+
+    def index(self) -> dict[str, dict]:
+        """업종지수 (R-119): 코스피·코스닥·코스피200을 받아 증권사 기록에 남겨요. 화면(STP-7300)만 읽어요.
+
+        원장·평가·대사와 무관해서 무엇이 잘못돼도 원장 기록자를 멈추지 않고, 지수를 못 주는 증권사
+        연결(get_index 없음)이면 아무것도 하지 않아요."""
+        self._last_index = self.monotonic()
+        get = getattr(self.broker, "get_index", None)
+        if get is None:
+            return {}
+        at = self.now().replace(microsecond=0)
+        got, failed = {}, {}
+        for code in INDICES:
+            try:
+                q = get(code)
+                if not q.value:
+                    raise ValueError("빈 값")
+                got[code] = {"value": q.value, "change": q.change, "rate": q.rate}
+            except Exception as exc:    # market data must never stop the only ledger writer
+                failed[code] = str(exc) or type(exc).__name__
+        _snapshot(self.books.conn, self.day, INDEX_KIND, {"at": at.isoformat(), "indices": got, "failed": failed})
+        self.stats.indices += 1
+        self.stats.index_failures += len(failed)
+        if failed and not self._index_failing:
+            self.out(f"[{at:%H:%M:%S}] 지수를 받지 못했어요 ({', '.join(INDICES.get(c, c) for c in failed)}). "
+                     "원장과 무관해서 계속 진행해요.")
+        self._index_failing = bool(failed)
+        return got
 
     def on_command(self, line: str) -> bool:
         """Returns False to stop."""
@@ -904,7 +966,7 @@ class IntradayRunner:
         lat = f", 반영 지연 중앙값 {sorted(s.latencies_ms)[len(s.latencies_ms) // 2]}ms" if s.latencies_ms else ""
         self.out(f"통보 {s.notices}건, 통보로 반영 {s.fills_booked}건, 조회로 반영 {s.polls_booked}건, "
                  f"장중 대사 {s.recons}회(불일치 {s.recon_breaks}){lat}, 연결 끊김 {s.feed_drops}회, "
-                 f"현재가 {s.quotes}회(실패 {s.quote_failures}종목)")
+                 f"현재가 {s.quotes}회(실패 {s.quote_failures}종목), 지수 {s.indices}회(실패 {s.index_failures}건)")
 
     def _report_anomalies(self) -> None:
         seen = getattr(self, "_seen_anomalies", 0)
@@ -938,6 +1000,8 @@ class IntradayRunner:
             self.recon()
         if t - self._last_quote >= self.quote_every:
             self.quote()
+        if t - self._last_index >= self.index_every:
+            self.index()
         if t - self._last_send >= self.send_every:
             self.send_requests()
         return keep
@@ -947,6 +1011,7 @@ class IntradayRunner:
         self.poll("시작 시 확인")
         self.quote()
         self.send_requests()        # 장 전에 승인된 요청부터
+        self.index()
         while self.now().time() < until and self.step():
             pass
         from . import approval
