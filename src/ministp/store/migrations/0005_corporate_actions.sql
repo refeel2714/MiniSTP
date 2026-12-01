@@ -95,12 +95,12 @@ insert into code_groups (group_id, name, description, used_by, fixed) values
     ('CORPORATE_ACTION_TYPE', '권리 유형', '종목에 생긴 권리의 종류.', 'corporate_actions.action_type', true),
     ('DIVIDEND_STATUS', '배당 상태', '계좌에서 배당이 어디까지 진행됐는지.', 'dividends_v.status', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
-    ('EVENT_TYPE', 'DividendAccrualEvent', '배당 인식', '받을 배당을 미수배당금으로 인식', 9),
-    ('EVENT_TYPE', 'DividendPaymentEvent', '배당 입금', '배당금이 세금을 떼고 예수금으로 들어옴', 10),
-    ('EVENT_TYPE', 'DividendCancelEvent', '배당 인식 취소', '취소된 권리의 인식을 되돌림', 11),
-    ('JOURNAL_KIND', 'DIVIDEND_ACCRUAL', '배당 인식', '미수배당금과 배당수익으로 인식', 8),
-    ('JOURNAL_KIND', 'DIVIDEND', '배당 입금', '지급일에 예수금과 원천징수세액으로 정리', 9),
-    ('JOURNAL_KIND', 'DIVIDEND_CANCEL', '배당 인식 취소', '취소된 권리의 인식을 되돌림', 10),
+    ('EVENT_TYPE', 'DividendAccrualEvent', '배당 인식', '받을 배당을 미수배당금으로 인식', 10),
+    ('EVENT_TYPE', 'DividendPaymentEvent', '배당 입금', '배당금이 세금을 떼고 예수금으로 들어옴', 11),
+    ('EVENT_TYPE', 'DividendCancelEvent', '배당 인식 취소', '취소된 권리의 인식을 되돌림', 12),
+    ('JOURNAL_KIND', 'DIVIDEND_ACCRUAL', '배당 인식', '미수배당금과 배당수익으로 인식', 9),
+    ('JOURNAL_KIND', 'DIVIDEND', '배당 입금', '지급일에 예수금과 원천징수세액으로 정리', 10),
+    ('JOURNAL_KIND', 'DIVIDEND_CANCEL', '배당 인식 취소', '취소된 권리의 인식을 되돌림', 11),
     ('CASH_REASON', 'DIVIDEND', '배당 입금', '세금을 뗀 배당금 수령', 3),
     ('AUDIT_ACTION', 'CORPORATE_ACTION_ADD', '권리 등록', '현금배당 일정과 주당 배당금 등록', 16),
     ('AUDIT_ACTION', 'CORPORATE_ACTION_CANCEL', '권리 취소', '잘못 등록했거나 취소된 권리를 무효로', 17),
