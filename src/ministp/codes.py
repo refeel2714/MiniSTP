@@ -83,7 +83,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("MAX_ORDER_VALUE", "1회 주문 한도 초과", ""),
         ("SHORT_SELL", "매도가능수량 초과", "공매도 금지 (R-36)"),
         ("INSUFFICIENT_CASH", "주문가능금액 부족", ""),
-        ("NO_PRICE", "기준 단가 없음", "지정가도 최근 종가도 없어요"))),
+        ("NO_PRICE", "기준 단가 없음", "지정가·최근 종가·마스터 기준가가 모두 없어요"),
+        ("SYMBOL_HALTED", "거래정지 종목", "종목 마스터에 거래정지로 나와 있어요 (R-115)"))),
     CodeGroup("RECON_STATUS", "대사 결과", "원장 값과 증권사 값을 맞춰 본 결과.", "recon_results.status", (
         ("MATCH", "일치", ""),
         ("BREAK", "불일치", "원인을 판단해 해결 행을 남겨야 무오류일이 돼요 (R-74)"),
