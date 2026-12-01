@@ -162,7 +162,7 @@ def test_an_order_refused_before_the_broker_is_in_no_order_table_but_in_the_log(
                           "reason": row.detail["reason"]}
     assert row.message == session.anomalies[-1].detail.replace(f"risk: {row.detail['reason']}", row.message)
 
-    with pytest.raises(OpsError, match="종목 등록"):                    # refused by the command itself: the caller's row
+    with pytest.raises(OpsError, match="종목 마스터가 없어요"):                    # refused by the command itself: the caller's row
         with audit.refusals(conn, lambda: ("ORDER", "A0001", None, {"symbol": "999999"}), refused=(OpsError,)):
             place_order(books(conn), broker, DAY, "999999", Side.BUY, 1)
     assert (last(conn).outcome, last(conn).detail, last(conn).message) == (
