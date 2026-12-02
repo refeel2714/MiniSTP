@@ -1852,12 +1852,53 @@ def _fill_allocations(c: TxContext, p) -> TxResult:
         basis = ("미배분 · 확정 전" if f.book_id == UNALLOCATED else
                  f"확정 {assigned[f.exec_id][0]} · {assigned[f.exec_id][1]}" if f.exec_id in assigned else
                  "장부 배분" if f.specified else ("요청 없음" if not f.request else "기본 장부"))
+        if f.fixed:
+            basis += f" · 정정 {f.fixed}"
         rows.append((f.trade_date, numbers[f.exec_id], f.exec_id, f.symbol, *_inst(c, f.symbol), f.side,
                      "" if f.book_id == UNALLOCATED else f.book_id, b.name, b.purpose, b.fund_source, f.qty, f.price,
                      f.qty * f.price, f.commission, f.taxes, f.cost_of_sale, f.realized,
                      request_line_label(f.request)[1], basis, _order_id_of(ids, f.exec_id), exec_parts(f.exec_id)[0]))
     return TxResult({"main": Dataset(FILL_ALLOC_COLUMNS, tuple(rows))},
                     {"fills": f"체결 {len({r[1] for r in rows})}건", "books": f"장부 몫 {len(rows)}줄"})
+
+
+FIX_COLUMNS = ("fix_date", "fix_label", "fix_no", "status", "trade_date", "exec_no", "exec_id", "symbol", "instrument_name",
+               "asset_type", "side", "from_book", "from_name", "to_book", "to_name", "qty", "reason", "requested_by",
+               "decided_by", "decision_reason")
+
+
+def _fixes(c: TxContext, p) -> TxResult:
+    """STP-1220 배분 정정: 체결의 장부 몫을 다른 장부로 옮기는 요청과 결정. 요청 중인 것이 먼저, 그다음 최근 것부터."""
+    from ..allocation import books as list_books, fixes
+    from ..ledger import ExecutionEvent
+    from ..numbering import exec_numbers
+    mine = fixes(c.conn, c.account_id)
+    if not mine:
+        return TxResult({"main": Dataset(FIX_COLUMNS, ())}, {"waiting": "0건"})
+    evs = {e.exec_id: e for e in c.books.ledger.events if isinstance(e, ExecutionEvent)}
+    numbers = exec_numbers(((e.trade_date, x) for x, e in evs.items()), _order_seqs(_order_ids(c)))
+    names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
+    order = sorted(mine, key=lambda f: (f.status != "PENDING", -f.fix_date.toordinal(), -f.fix_no))
+    rows = []
+    for f in order:
+        e = evs.get(f.exec_id)
+        sym = e.symbol if e else ""
+        rows.append((f.fix_date, f.label, f.fix_no, f.status, f.trade_date, numbers.get(f.exec_id, f.exec_id), f.exec_id,
+                     sym, *_inst(c, sym), e.side.value if e else "", f.from_book, names.get(f.from_book, ""), f.to_book,
+                     names.get(f.to_book, ""), f.qty, f.reason, f.requested_by, f.decided_by, f.decision_reason))
+    waiting = sum(f.status == "PENDING" for f in mine)
+    return TxResult({"main": Dataset(FIX_COLUMNS, tuple(rows))}, {"waiting": f"{waiting}건 · 마감 전에 결정"})
+
+
+FIX_BOOK_COLUMNS = ("book_id", "name", "purpose", "fund_source")
+
+
+def _fix_books(c: TxContext, p) -> TxResult:
+    """배분 정정의 받는 장부 고르기: 계좌의 장부 가운데 FVOCI가 아닌 것 (FVOCI로는 정정으로 옮기지 못해요)."""
+    from ..allocation import books as list_books
+    rows = tuple((b.book_id, b.name, b.purpose, b.fund_source)
+                 for b in list_books(c.conn, account_id=c.account_id) if b.purpose != "FVOCI")
+    return TxResult({"main": Dataset(FIX_BOOK_COLUMNS, rows)}, {})
 
 
 UNALLOCATED_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument_name", "asset_type", "side", "qty",
@@ -1972,40 +2013,17 @@ def _book_positions(c: TxContext, p) -> TxResult:
 
 
 BOOK_RECON_COLUMNS = ("symbol", "instrument_name", "asset_type", "account_qty", "books_qty", "qty_diff", "account_cost",
-                      "books_cost", "cost_diff", "result", "ok")
+                      "books_cost", "cost_diff", "sold_diff", "fvoci_fee", "unexplained", "result", "ok")
 
 
 def _book_recon(c: TxContext, p) -> TxResult:
-    """STP-1410 계좌와 장부 합 대사: 수량은 반드시 같아야 하고, 장부금액 차이는 FVOCI 수수료(원가 포함)와
-    매도 원가의 원 단위 끝수만 허용해요."""
-    bl = _book_ledger(c)
-    led = c.books.ledger
-    acct = {s: (x.qty, x.book_cost) for s, x in led.positions().items()}
-    sums: dict[str, list[int]] = {}
-    for book, held in bl.positions.items():
-        for s, x in held.items():
-            t = sums.setdefault(s, [0, 0])
-            t[0] += x.qty
-            t[1] += x.cost
-    fvoci_fee = {}
-    for f in bl.fills:
-        if bl.books[f.book_id].purpose == "FVOCI" and f.side == "BUY":
-            fvoci_fee[f.symbol] = fvoci_fee.get(f.symbol, 0) + f.commission
-    rows = []
-    for s in sorted(set(acct) | {k for k, v in sums.items() if v[0]}):
-        aq, ac = acct.get(s, (0, 0))
-        bq, bc = sums.get(s, (0, 0))
-        if aq != bq:
-            result = "수량 불일치"
-        elif bc - ac == 0:
-            result = "일치"
-        elif fvoci_fee.get(s) and abs(bc - ac) <= fvoci_fee[s] + 10:
-            result = "일치 (FVOCI 수수료 원가 포함)"
-        elif abs(bc - ac) <= 10:
-            result = "일치 (원 단위 끝수)"
-        else:
-            result = "장부금액 차이"
-        rows.append((s, *_inst(c, s), aq, bq, bq - aq, ac, bc, bc - ac, result, result.startswith("일치")))
+    """STP-1410 계좌와 장부 합 대사 (allocation.book_tie, 일 마감도 같은 점검으로 막아요): 수량은 반드시 같아야 하고,
+    장부금액 차이는 장부별 평단 차이로 매도원가가 달라진 몫(장부 실현손익으로 감)과 FVOCI 수수료(원가 포함)로 모두 설명돼야 해요."""
+    from ..allocation import book_tie
+    rows = [(t.symbol, *_inst(c, t.symbol), t.account_qty, t.books_qty, t.books_qty - t.account_qty, t.account_cost,
+             t.books_cost, t.books_cost - t.account_cost, t.books_sold - t.account_sold, t.fvoci_fee, t.unexplained,
+             t.result, t.ok)
+            for t in book_tie(c.books.ledger, _book_ledger(c))]
     bad = sum(1 for r in rows if not r[-1])
     return TxResult({"main": Dataset(BOOK_RECON_COLUMNS, tuple(rows))},
                     {"verdict": "계좌 = 장부 합" if not bad else f"차이 {bad}종목"})
@@ -2303,6 +2321,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1220R01", "체결의 장부별 몫", {"date": "date"}, _fill_allocations),
     Tx("STP1220R02", "주문지 줄의 배분 진행", {"date": "date"}, _line_progress),
     Tx("STP1220R03", "미배분 체결", {}, _unallocated_fills),
+    Tx("STP1220R04", "배분 정정", {}, _fixes),
+    Tx("STP1220R05", "받을 장부 고르기", {}, _fix_books),
     Tx("STP1410R01", "장부 목록", {}, _book_list),
     Tx("STP1410R02", "장부의 보유", {"book_id": "text"}, _book_positions),
     Tx("STP1410R03", "계좌와 장부 합 대사", {}, _book_recon),

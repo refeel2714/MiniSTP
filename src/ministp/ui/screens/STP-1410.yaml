@@ -16,7 +16,7 @@ guide:
     rule: R-120
   - target: grid.recon
     title: 계좌와 장부 합 대사
-    text: 증권사 계좌 보유와 장부 합을 종목마다 맞춰요. 수량이 다르면 배분이 잘못된 거예요.
+    text: 증권사 계좌 보유와 장부 합을 종목마다 맞춰요. 수량은 반드시 같아야 해요. 장부금액은 장부마다 평단이 달라서 판 만큼 차이 날 수 있는데, 그 차이는 매도원가 차이(장부 실현손익)와 FVOCI 수수료로 모두 설명돼야 해요. **설명 안 된 차이**가 0이 아니거나 수량이 다르면 그날 마감이 막혀요(마감 점검의 장부 배분 단계).
 grids:
   - id: books
     title: 장부
@@ -85,7 +85,7 @@ grids:
       - {name: books, source: allocation_ratios_v.books}
       - {name: is_default, source: allocation_ratios_v.is_default}
       - {name: in_use, source: allocation_ratios_v.in_use}
-      - {name: used_lines, label: 나눈 요청 줄, format: number, help: 이 비율표로 나눠 결재 요청한 주문 줄 수}
+      - {name: used_lines, label: 나눈 요청 줄, format: number, help: "이 비율표로 나눠 결재 요청한 주문 줄 수"}
       - {name: created_by, source: allocation_ratios.created_by}
       - {name: created_at, source: allocation_ratios.created_at, format: datetime}
     actions:
@@ -135,5 +135,8 @@ grids:
       - {name: account_cost, label: 계좌 장부금액, format: money}
       - {name: books_cost, label: 장부 합 장부금액, format: money}
       - {name: cost_diff, label: 장부금액 차이, format: money}
+      - {name: sold_diff, label: 매도원가 차이, format: money, help: "장부 합 매도원가 − 계좌 매도원가. 장부마다 평단이 달라 생기고, 그만큼 장부금액 차이와 반대로 움직여요."}
+      - {name: fvoci_fee, label: FVOCI 수수료, format: money, help: "FVOCI 장부가 원가에 넣은 매수 수수료예요. 계좌는 비용으로 봐요."}
+      - {name: unexplained, label: 설명 안 된 차이, format: money, help: "장부금액 차이 + 매도원가 차이 − FVOCI 수수료. 0이어야 하고, 아니면 그날 마감이 막혀요."}
       - {name: result, label: 결과, display: pill, color: verdict}
       - {name: ok, label: 일치, hidden: true}

@@ -360,6 +360,12 @@ SEED: tuple[CodeGroup, ...] = (
         ("DEFAULT", "기본으로", "계좌의 기본 비율표로 정함 (장부를 정하지 않은 매수 줄에 자동 적용)"),
         ("NO_DEFAULT", "기본 없앰", "계좌에 기본 비율표를 두지 않음 (장부를 정하지 않은 매수 줄은 기본 장부)"),
         ("STOP", "사용 중지", "더는 쓰지 않음. 이미 나눈 요청 줄의 근거로는 남아요"))),
+    CodeGroup("ALLOC_FIX_STATUS", "배분 정정 상태",
+              "배분 정정의 진행 (R-120). 요청한 사람이 아닌 승인 권한자가 마감 전에 승인하거나 반려해요.",
+              "allocation_fixes_v.status", (
+        ("PENDING", "요청", "승인을 기다림. 그날 마감이 막혀요"),
+        ("APPROVED", "승인", "장부별 원장에 반영됨"),
+        ("REJECTED", "반려", "반영하지 않음"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -422,7 +428,10 @@ SEED: tuple[CodeGroup, ...] = (
         ("RATIO_DEFAULT", "기본 비율표 지정", "계좌의 기본 비율표를 정하거나 없앰"),
         ("RATIO_STOP", "배분 비율표 사용 중지", "비율표를 더는 쓰지 않음"),
         ("ACCOUNT_ALLOCATION", "계좌 배분 여부 변경", "계좌가 장부 배분을 쓰는지(Y/N)를 바꿈"),
-        ("FILL_ASSIGN", "미배분 체결 규칙 확정", "결재 요청 없이 나간 주문의 체결을 규칙대로 장부에 나눠 확정"))),
+        ("FILL_ASSIGN", "미배분 체결 규칙 확정", "결재 요청 없이 나간 주문의 체결을 규칙대로 장부에 나눠 확정"),
+        ("FIX_REQUEST", "배분 정정 요청", "체결의 장부 몫을 다른 장부로 옮기자고 사유와 함께 요청"),
+        ("FIX_APPROVE", "배분 정정 승인", "요청한 사람이 아닌 승인 권한자가 배분 정정을 승인해 장부에 반영"),
+        ("FIX_REJECT", "배분 정정 반려", "배분 정정을 반영하지 않고 사유와 함께 끝냄"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -534,6 +543,7 @@ def program_codes() -> dict[str, set[str]]:
         "UPLOAD_OUTCOME": set(upload.OUTCOMES),
         "BOOK_PURPOSE": set(allocation.PURPOSES),
         "RATIO_EVENT": set(allocation.RATIO_EVENTS),
+        "ALLOC_FIX_STATUS": set(allocation.FIX_STATUSES),
     }
 
 

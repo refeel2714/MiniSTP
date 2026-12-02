@@ -1,6 +1,6 @@
 id: STP-1220
 title: 체결 배분
-purpose: 체결이 장부(법인 × 보유 목적 × 자금 출처)에 어떻게 나뉘었는지 봐요(R-120). 결재 요청 때 적은 장부 배분대로, 체결이 들어올 때마다 누적 목표 방식(누적 체결 × 배분 비율, 끝수는 큰 몫부터)으로 나누고, 모든 장부가 같은 체결가를 받아요. 수수료·세금은 수량 비율로 나눠요. 배분은 원장이 체결을 기록하는 같은 순간에 남고 고치지 못해요. 배분 계좌에서 결재 요청 없이 나간 주문의 체결은 장부에 넣지 않고 맨 위 미배분 체결에 남아요. 사전배분이 원칙이라 체결 뒤에는 사람이 장부를 고르지 않고, 승인 권한자가 정해 둔 규칙(매수는 FVOCI 장부 없는 기본 비율표 또는 기본 장부, 매도는 FVOCI 아닌 장부의 보유 비율)대로 사유와 함께 확정해야 그날 마감할 수 있어요(12/2 사용자 결정). 체결 뒤에 FVOCI로 보내지 않아요. 그 아래에는 그날 체결마다 장부별 몫이, 아래에는 요청 줄마다 배분 수량 대비 지금까지 나뉜 수량이 나와요. 배분 여부 N 계좌는 모든 체결이 기본 장부 몫이에요.
+purpose: 체결이 장부(법인 × 보유 목적 × 자금 출처)에 어떻게 나뉘었는지 봐요(R-120). 결재 요청 때 적은 장부 배분대로, 체결이 들어올 때마다 누적 목표 방식(누적 체결 × 배분 비율, 끝수는 큰 몫부터)으로 나누고, 모든 장부가 같은 체결가를 받아요. 수수료·세금은 수량 비율로 나눠요. 배분은 원장이 체결을 기록하는 같은 순간에 남고 고치지 못해요. 배분 계좌에서 결재 요청 없이 나간 주문의 체결은 장부에 넣지 않고 맨 위 미배분 체결에 남아요. 사전배분이 원칙이라 체결 뒤에는 사람이 장부를 고르지 않고, 승인 권한자가 정해 둔 규칙(매수는 FVOCI 장부 없는 기본 비율표 또는 기본 장부, 매도는 FVOCI 아닌 장부의 보유 비율)대로 사유와 함께 확정해야 그날 마감할 수 있어요(12/2 사용자 결정). 체결 뒤에 FVOCI로 보내지 않아요. 그 아래에는 그날 체결마다 장부별 몫이, 아래에는 요청 줄마다 배분 수량 대비 지금까지 나뉜 수량이 나와요. 배분이 틀렸으면 체결의 장부별 몫에서 배분 정정을 요청하고, 요청한 사람이 아닌 승인 권한자가 그날 마감 전에 승인해야 장부에 반영돼요. FVOCI 장부로는 옮기지 못해요(12/2 사용자 '4번'). 배분 여부 N 계좌는 모든 체결이 기본 장부 몫이에요.
 summary: 체결을 장부 배분대로 장부에 나눈 결과와 주문지 줄별 진행을 봐요.
 guide:
   - target: conditions
@@ -13,6 +13,14 @@ guide:
   - target: grid.fills
     title: 체결의 장부별 몫
     text: 체결 하나가 장부 여러 줄로 나뉘어요. 가격은 같고, 수수료·세금은 수량 비율로 나눠요. 매도면 그 장부의 원가와 실현손익도 나와요. 체결번호는 체결일과 따로 보여요. E 다음 4자리는 체결이 나온 주문의 순번(주문 ID S0003 → E0003), 하이픈 뒤는 그 주문의 몇 번째 체결인지예요(E0003-02 = 그날 세 번째 주문의 두 번째 체결). 이 시스템이 보낸 주문이 아니면 X로 따로 세요. 오른쪽 끝은 주문지 번호 → 주문 ID → 증권사 주문번호 순서로, 이 체결이 어느 주문지의 어느 주문에서 나왔는지예요. 증권사와 맞출 때는 증권사 주문번호를 봐요. 자금 출처·사업부는 장부가 정해요. 체결 뒤에 고르는 게 아니라 주문 때 장부를 고르면 따라와요.
+    rule: R-120
+  - target: grid.fills.tools
+    title: 배분 정정 요청
+    text: 장부 몫 한 줄을 고르고 **배분 정정 요청**으로 그 몫의 일부나 전부를 다른 장부로 옮기자고 사유와 함께 요청해요. 그날 마감 전에만 되고, FVOCI 장부로는 옮기지 못해요(FVOCI는 취득 때 지정).
+    rule: R-120
+  - target: grid.fixes
+    title: 배분 정정
+    text: 요청한 정정과 결정이에요. 정정 번호는 요청일과 따로 보여요(F0001 = 그날 첫 정정). 요청한 사람이 아닌 승인 권한자가 **승인**해야 장부에 반영되고, 승인이나 반려 전에는 그날 마감이 막혀요. 체결 배분 행은 그대로 두고 정정이 그 위에 얹혀서, 체결의 장부별 몫의 배분 근거에 정정 번호가 붙어요.
     rule: R-120
   - target: grid.progress
     title: 주문지 줄의 배분 진행
@@ -88,6 +96,68 @@ grids:
       - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
       - {name: order_seq, label: 주문 ID, format: code}
       - {name: order_no, label: 증권사 주문번호, format: code}
+    actions:
+      - id: fix
+        label: 배분 정정 요청
+        tx: STP1220U02
+        needs_row: true
+        shows: [exec_no, instrument_name, side, book_name, qty]
+        note: 고른 장부 몫의 일부나 전부를 다른 장부로 옮겨요. 그날 마감 전에만 되고, 요청한 사람이 아닌 승인 권한자가 승인해야 장부에 반영돼요. FVOCI 장부로는 옮기지 못하고, 옮긴 뒤 어느 장부의 보유가 판 수량보다 모자라게 되는 정정도 안 돼요.
+        fields:
+          - {name: exec_id, source: allocation_fixes.exec_id, column: exec_id, readonly: true}
+          - {name: from_book, source: allocation_fixes.from_book, column: book_id, readonly: true}
+          - {name: to_book, source: allocation_fixes.to_book, lookup: fix_book}
+          - {name: qty, source: allocation_fixes.qty, type: number, column: qty}
+          - {name: reason, source: allocation_fixes.reason}
+  - id: fixes
+    title: 배분 정정
+    feature: allocation
+    tx: STP1220R04
+    load: open
+    weight: 1
+    meta: {waiting: 결정 대기}
+    columns:
+      - {name: fix_date, source: allocation_fixes.fix_date, format: date}
+      - {name: fix_label, label: 정정 번호, format: code}
+      - {name: fix_no, source: allocation_fixes.fix_no, format: number, hidden: true}
+      - {name: status, source: allocation_fixes_v.status, format: code, color: status}
+      - {name: trade_date, source: allocation_fixes.trade_date, format: date}
+      - {name: exec_no, label: 체결번호, format: code}
+      - {name: exec_id, source: allocation_fixes.exec_id, format: code, hidden: true}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: side, source: order_request_lines.side, format: code, color: side}
+      - {name: from_book, source: allocation_fixes.from_book, format: code}
+      - {name: from_name, label: 빼는 장부명}
+      - {name: to_book, source: allocation_fixes.to_book, format: code}
+      - {name: to_name, label: 받는 장부명}
+      - {name: qty, source: allocation_fixes.qty, format: number}
+      - {name: reason, source: allocation_fixes.reason}
+      - {name: requested_by, source: allocation_fixes.requested_by}
+      - {name: decided_by, source: allocation_fixes_v.decided_by}
+      - {name: decision_reason, source: allocation_fixes_v.decision_reason}
+    actions:
+      - id: approve
+        label: 승인
+        tx: STP1220U03
+        needs_row: true
+        shows: [fix_label, instrument_name, from_book, to_book, qty, reason, requested_by]
+        note: 요청한 사람이 아닌 승인 권한자만 승인해요. 승인하면 장부별 보유·평단·분개·ERP 장부 전표가 정정대로 다시 계산돼요. 승인은 되돌리지 못하고, 다시 옮기려면 새 정정을 요청해요.
+        fields:
+          - {name: fix_date, source: allocation_fixes.fix_date, type: date, column: fix_date, readonly: true}
+          - {name: fix_no, source: allocation_fixes.fix_no, type: number, column: fix_no, readonly: true}
+          - {name: reason, label: 승인 메모}
+      - id: reject
+        label: 반려
+        tx: STP1220U04
+        needs_row: true
+        shows: [fix_label, instrument_name, from_book, to_book, qty, reason, requested_by]
+        note: 반영하지 않고 끝내요. 사유가 남아요.
+        fields:
+          - {name: fix_date, source: allocation_fixes.fix_date, type: date, column: fix_date, readonly: true}
+          - {name: fix_no, source: allocation_fixes.fix_no, type: number, column: fix_no, readonly: true}
+          - {name: reason, label: 반려 사유}
   - id: progress
     title: 주문지 줄의 배분 진행
     tx: STP1220R02

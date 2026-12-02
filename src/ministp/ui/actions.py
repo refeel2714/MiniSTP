@@ -310,6 +310,25 @@ def _fill_assign(c: ActionContext, p) -> str:
             + ". 확정은 바꾸지 못하고, 확정한 사람과 사유가 체결 배분에 남아요.")
 
 
+def _fix_request(c: ActionContext, p) -> str:
+    from .. import allocation
+    f = allocation.request_fix(c.conn, _books(c).ledger, c.account_id, p["exec_id"], p["from_book"], p["to_book"],
+                               p["qty"], p["reason"], c.today)
+    return (f"배분 정정 {f.label}을 요청했어요: {f.from_book} → {f.to_book} {f.qty:,}주. 요청한 사람이 아닌 승인 권한자가 "
+            "승인해야 장부에 반영되고, 결정 전에는 그날 마감이 막혀요.")
+
+
+def _fix_decide(approve: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import allocation
+        f = allocation.decide_fix(c.conn, _books(c).ledger, c.account_id, p["fix_date"], p["fix_no"], approve,
+                                  p.get("reason"), c.today)
+        if approve:
+            return f"배분 정정 {f.label}을 승인했어요. {f.from_book} → {f.to_book} {f.qty:,}주가 장부별 원장에 반영됐어요."
+        return f"배분 정정 {f.label}을 반려했어요. 장부는 그대로예요."
+    return run
+
+
 def _picked_lines(p) -> tuple[list, bool]:
     drafts = {d.key: d for d in parse_lines(p["lines"])}
     keys = picked_keys(p["picked"])
@@ -421,6 +440,13 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP1410U04", "기본 비율표 없앰", {}, _ratio_no_default, audit="RATIO_DEFAULT", writer=False),
     Action("STP1220U01", "미배분 체결 규칙 확정", {"exec_id": "text", "reason": "text"}, _fill_assign,
            audit="FILL_ASSIGN", target=("exec_id",), writer=False),
+    Action("STP1220U02", "배분 정정 요청", {"exec_id": "text", "from_book": "text", "to_book": "text", "qty": "int",
+                                       "reason": "text"}, _fix_request,
+           audit="FIX_REQUEST", target=("exec_id",), writer=False),
+    Action("STP1220U03", "배분 정정 승인", {"fix_date": "date", "fix_no": "int", "reason": "text"}, _fix_decide(True),
+           optional=("reason",), audit="FIX_APPROVE", target=("fix_date", "fix_no"), writer=False),
+    Action("STP1220U04", "배분 정정 반려", {"fix_date": "date", "fix_no": "int", "reason": "text"}, _fix_decide(False),
+           audit="FIX_REJECT", target=("fix_date", "fix_no"), writer=False),
     Action("STP1410U05", "비율표 사용 중지", {"ratio_id": "text"}, _ratio_stop,
            audit="RATIO_STOP", target=("ratio_id",), writer=False),
     Action("STP1400U01", "법인 등록", {"company_id": "text", "alias": "text", "erp_code": "text"}, _company_add,

@@ -93,6 +93,9 @@ ACTIONS = {
     "RATIO_STOP": "배분 비율표 사용 중지",
     "ACCOUNT_ALLOCATION": "계좌 배분 여부 변경",
     "FILL_ASSIGN": "미배분 체결 규칙 확정",
+    "FIX_REQUEST": "배분 정정 요청",
+    "FIX_APPROVE": "배분 정정 승인",
+    "FIX_REJECT": "배분 정정 반려",
 }
 MESSAGE_MAX = 500
 

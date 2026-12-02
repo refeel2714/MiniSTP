@@ -366,13 +366,15 @@ CLOSE_BLOCKER_TEXT = {
     "NAV_NOT_LAST": "그날 기준가를 산출한 바로 뒤에만 마감해요. daily를 먼저 실행해 주세요",
     "UNSETTLED": "결제일이 지났는데 결제하지 않은 거래가 있어요. daily를 먼저 실행해 주세요",
     "UNALLOCATED": "장부를 정하지 않은 미배분 체결이 있어요. 체결 배분(STP-1220)이나 `book assign`으로 장부를 지정해 주세요",
+    "FIX_PENDING": "승인하거나 반려하지 않은 배분 정정이 있어요. 체결 배분(STP-1220)에서 결정해 주세요",
+    "BOOK_TIE": "계좌 보유와 장부 보유 합이 맞지 않아요. 장부별 보유·대사(STP-1410)에서 차이 난 종목을 확인해 주세요",
 }
 
 
 def _allocation_blocker(books: Books, day: dt.date) -> str | None:
-    """R-120 (12/2 사용자 결정): 배분 계좌의 미배분 체결은 그날 마감 전에 승인 권한자가 장부를 지정해야 해요."""
-    from .allocation import unallocated
-    return "UNALLOCATED" if unallocated(books.conn, books.account_id, upto=day) else None
+    """R-120 (12/2 사용자 결정): 배분 계좌는 미배분 체결을 그날 마감 전에 확정하고, 계좌 보유 = 장부 보유 합이어야 마감해요."""
+    from .allocation import close_blocker
+    return close_blocker(books.conn, books.ledger, books.account_id, day)
 
 
 def _nav_outdated(ledger: Ledger, day: dt.date) -> bool:

@@ -651,6 +651,170 @@ def test_a_fill_without_a_request_waits_unallocated_until_an_approver_assigns_it
         team.execute("delete from unallocated_executions")
 
 
+def test_the_day_close_checks_the_books_against_the_account(team, broker, monkeypatch):
+    """R-120 (12/2 사용자 '5번'): 배분 계좌는 미배분 체결 0건, 계좌 보유 = 장부 보유 합이어야 마감해요.
+    같은 점검이 마감 점검(STP-2400)의 '장부 배분' 단계와 STP-1410 대사에 보여요."""
+    from ministp import ops
+    from ministp.ops import session_for
+    from ministp.ui.transactions import TxContext, run_tx
+    from db.test_ops import CAL, FEES
+    _three_books(team)
+    ctx = TxContext(team, CAL, FEES, DAY)
+
+    def step():
+        rows = run_tx("STP2400R02", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
+        names = [r["step"] for r in rows]
+        assert names.index("장부 배분") == names.index("증권사 대사") + 1
+        return next(r for r in rows if r["step"] == "장부 배분")
+
+    session = session_for(books(team), broker, DAY)
+    cid = session.submit(DAY, "069500", BUY, 5, limit_price=80_000)       # 요청 없이 나간 주문 → 미배분
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (cid,)).fetchone()[0]
+    broker.fill(no, 80_000)
+    session.sync(DAY)
+    (u,) = allocation.unallocated(team, "A0001")
+    assert allocation.close_blocker(team, books(team).ledger, "A0001", DAY) == "UNALLOCATED"
+    assert step()["state"] == "대기" and "미배분 체결 1건" in step()["detail"]
+    with as_("kim"):
+        allocation.assign_execution(team, books(team).ledger, "A0001", u.exec_id, "요청 없음", DAY)
+    assert allocation.close_blocker(team, books(team).ledger, "A0001", DAY) is None
+    s = step()
+    assert s["state"] == "완료" and "1종목 모두 계좌 = 장부 합" in s["detail"] and "1건은 규칙대로 확정" in s["detail"]
+    (tie,) = allocation.book_tie(books(team).ledger, allocation.book_ledger(team, books(team).ledger, "A0001"))
+    assert tie.account_qty == tie.books_qty == books(team).ledger.position("069500").qty and tie.ok
+
+    real = allocation.book_ledger                                          # 장부 쪽이 1주 모자라면 (프로그램 오류를 흉내)
+    def short(*a, **k):
+        bl = real(*a, **k)
+        bl.positions["B0001"]["069500"].qty -= 1
+        return bl
+    monkeypatch.setattr(allocation, "book_ledger", short)
+    assert ops._allocation_blocker(books(team), DAY) == "BOOK_TIE"
+    assert "STP-1410" in ops.CLOSE_BLOCKER_TEXT["BOOK_TIE"]
+    s = step()
+    assert s["state"] == "확인 필요" and "1종목에서 맞지 않아요: 069500" in s["detail"]
+    (row,) = run_tx("STP1410R03", ctx, {}).datasets["main"].records()
+    assert (row["qty_diff"], row["result"], row["ok"]) == (-1, "수량 불일치", False)
+
+
+def _trade(team, broker, side, qty, price, alloc):
+    from ministp.ops import session_for
+    with as_("kim"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", side, qty, price)], self_approve=True, now=NOW,
+                        allocations=[alloc])
+    session = session_for(books(team), broker, DAY)
+    (sent,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sent.client_id,)).fetchone()[0]
+    broker.fill(no, price)
+    session.sync(DAY)
+    return next(e for e in reversed(books(team).ledger.events) if getattr(e, "exec_id", None)).exec_id
+
+
+def test_an_allocation_fix_moves_a_book_share_only_after_someone_else_approves_it(team, broker, capsys, monkeypatch):
+    """R-120 (12/2 사용자 '4번'): 배분 정정은 마감 전에만, 사유와 함께 요청하고 요청한 사람이 아닌 승인 권한자가 승인해야
+    장부에 반영돼요. FVOCI 장부로는 옮기지 못하고, 결정 전엔 그날 마감이 막혀요."""
+    from ministp import ops
+    from ministp.ui.actions import ActionContext, run_action
+    from ministp.ui.transactions import TxContext, run_tx
+    from db.test_ops import CAL, FEES
+    _three_books(team)
+    x = _trade(team, broker, BUY, 10, 80_000, {"B0001": 6, "B0003": 4})
+    led = lambda: books(team).ledger      # noqa: E731
+    bl0 = allocation.book_ledger(team, led(), "A0001")
+    held0 = {b: bl0.positions[b]["069500"].qty for b in ("B0001", "B0003")}
+
+    with as_("lee"):                                          # 작성 권한으로 요청
+        f = allocation.request_fix(team, led(), "A0001", x, "B0001", "B0003", 2, "자금 출처를 잘못 골랐음", DAY)
+    assert (f.label, f.status, f.requested_by) == ("F0001", "PENDING", "lee")
+    assert allocation.close_blocker(team, led(), "A0001", DAY) == "FIX_PENDING"
+    assert "STP-1220" in ops.CLOSE_BLOCKER_TEXT["FIX_PENDING"]
+    bl = allocation.book_ledger(team, led(), "A0001")
+    assert bl.positions["B0001"]["069500"].qty == held0["B0001"]        # 승인 전에는 그대로
+    with as_("lee"):
+        with pytest.raises(ApprovalError, match="승인 권한이 없어요"):
+            allocation.decide_fix(team, led(), "A0001", DAY, 1, True, None, DAY)
+    with as_("lee"):                                          # 이미 기다리는 2주를 빼면 4주까지만
+        with pytest.raises(AllocationError, match="승인을 기다리는 정정 2주 제외"):
+            allocation.request_fix(team, led(), "A0001", x, "B0001", "B0003", 5, "더", DAY)
+        with pytest.raises(AllocationError, match="FVOCI"):
+            allocation.request_fix(team, led(), "A0001", x, "B0001", "B0002", 1, "전략으로", DAY)
+        with pytest.raises(AllocationError, match="사유"):
+            allocation.request_fix(team, led(), "A0001", x, "B0001", "B0003", 1, " ", DAY)
+    with as_("kim"):
+        done = allocation.decide_fix(team, led(), "A0001", DAY, 1, True, "확인함", DAY)
+    assert (done.status, done.decided_by) == ("APPROVED", "kim")
+    bl = allocation.book_ledger(team, led(), "A0001")
+    assert {b: bl.positions[b]["069500"].qty for b in ("B0001", "B0003")} == {
+        "B0001": held0["B0001"] - 2, "B0003": held0["B0003"] + 2}
+    mine = [f for f in bl.fills if f.exec_id == x]
+    assert {f.book_id: f.qty for f in mine} == {"B0001": 4, "B0003": 6} and {f.fixed for f in mine} == {"F0001"}
+    r = led().execution_result(x)
+    assert sum(f.commission for f in mine) == r.commission                      # 수수료는 바뀐 수량 비율로 다시 나눠요
+    assert allocation.close_blocker(team, led(), "A0001", DAY) is None
+    ctx = TxContext(team, CAL, FEES, DAY)
+    fills = run_tx("STP1220R01", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
+    assert {r["basis"] for r in fills if r["exec_id"] == x} == {"장부 배분 · 정정 F0001"}
+
+    with as_("kim"):                                          # 요청한 사람은 승인하지 못해요 (반려는 할 수 있어요)
+        f2 = allocation.request_fix(team, led(), "A0001", x, "B0003", "B0001", 1, "되돌림", DAY)
+        with pytest.raises(AllocationError, match="요청한 사람이 아닌"):
+            allocation.decide_fix(team, led(), "A0001", DAY, f2.fix_no, True, None, DAY)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):               # DB도 막아요
+        with team.transaction():
+            team.execute("insert into allocation_fix_decisions (fix_date, fix_no, decision, decided_by)"
+                         " values (%s, %s, 'APPROVED', 'kim')", (DAY, f2.fix_no))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        with team.transaction():
+            team.execute("insert into allocation_fixes (fix_date, fix_no, account_id, exec_id, trade_date, from_book,"
+                         " to_book, qty, reason, requested_by) values (%s, 99, 'A0001', %s, %s, 'B0001', 'B0002', 1,"
+                         " '직접', 'kim')", (DAY, x, DAY))
+    with as_("park"):
+        with pytest.raises(AllocationError, match="반려 사유"):
+            allocation.decide_fix(team, led(), "A0001", DAY, f2.fix_no, False, "", DAY)
+        assert allocation.decide_fix(team, led(), "A0001", DAY, f2.fix_no, False, "필요 없음", DAY).status == "REJECTED"
+        with pytest.raises(AllocationError, match="이미 반려"):
+            allocation.decide_fix(team, led(), "A0001", DAY, f2.fix_no, True, None, DAY)
+
+    _trade(team, broker, SELL, 5, 81_000, {"B0003": 5})      # B0003이 6주 중 5주를 팔면, 산 몫을 3주 빼는 정정은 안 돼요
+    with as_("lee"):
+        with pytest.raises(AllocationError, match="판 수량보다 적게"):
+            allocation.request_fix(team, led(), "A0001", x, "B0003", "B0001", 3, "되돌림", DAY)
+        act = ActionContext(team, CAL, FEES, DAY)                # 화면: 요청 → 다른 사람이 승인
+        msg = run_action("STP1220U02", act, {"exec_id": x, "from_book": "B0003", "to_book": "B0001", "qty": 1,
+                                             "reason": "1주만"})
+        assert "F0003" in msg
+    rows = run_tx("STP1220R04", ctx, {}).datasets["main"].records()
+    assert [(r["fix_label"], r["status"]) for r in rows] == [("F0003", "PENDING"), ("F0002", "REJECTED"), ("F0001", "APPROVED")]
+    assert rows[0]["exec_no"].startswith("E") and rows[0]["from_name"] == "단기 운용"
+    assert [r["book_id"] for r in run_tx("STP1220R05", ctx, {}).datasets["main"].records()] == ["B0001", "B0003"]
+    with as_("park"):
+        assert "승인했어요" in run_action("STP1220U03", act, {"fix_date": DAY.isoformat(), "fix_no": 3})
+    assert team.execute("select action, count(*) from audit_log where action like 'FIX_%' group by 1 order by 1"
+                        ).fetchall() == [("FIX_APPROVE", 2), ("FIX_REJECT", 1), ("FIX_REQUEST", 3)]
+    (tie,) = allocation.book_tie(led(), allocation.book_ledger(team, led(), "A0001"))
+    assert tie.ok and tie.unexplained == 0
+    assert tie.books_cost != tie.account_cost and tie.result == "일치 (장부별 평단 차이는 실현손익으로)"
+
+    import datetime as dt
+    from ministp import __main__ as cli
+    env, noon = {"MINISTP_DATABASE_URL": URL}, (lambda: dt.datetime(2026, 11, 20, 12, 0))
+    from ministp import audit
+    capsys.readouterr()
+    monkeypatch.setattr(audit, "os_user", lambda: "lee")                    # 명령은 PC 로그인 이름으로
+    assert cli.run(["book", "fix", x, "B0001", "B0003", "1", "--reason", "명령으로"], environ=env, now=noon) == 0
+    assert "배분 정정 요청: 2026-11-20 F0004 B0001 → B0003 1주" in capsys.readouterr().out
+    monkeypatch.setattr(audit, "os_user", lambda: "park")
+    with pytest.raises(SystemExit):                                         # 반려는 사유 없이는 안 돼요
+        cli.run(["book", "fix-reject", DAY.isoformat(), "F0004"], environ=env, now=noon)
+    assert cli.run(["book", "fix-reject", DAY.isoformat(), "F0004", "--reason", "중복"], environ=env, now=noon) == 0
+    assert "배분 정정 F0004 반려" in capsys.readouterr().out
+    assert cli.run(["book", "fixes"], environ=env) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("2026-11-20 F0001 승인") and "park 중복" in out[-1]
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        team.execute("delete from allocation_fixes")
+
+
 def test_a_fill_without_a_request_on_an_account_without_books_still_goes_to_the_default_book(team, broker):
     from ministp.ops import session_for
     session = session_for(books(team), broker, DAY)
