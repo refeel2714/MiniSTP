@@ -234,7 +234,7 @@ def test_the_screens_sit_in_the_new_area_and_split_as_drawn():
     left, right, below = split_sides(screens["STP-1230"])           # 장부 배분 주문: 오른쪽 맨 위에 장부 배분
     assert [g.id for g in left] == ["lines"] and [g.id for g in right] == ["books", "set", "history"] and below == []
     left, right, _ = split_sides(screens["STP-5100"])
-    assert [g.id for g in left] == ["requests"] and [g.id for g in right] == ["set", "lines"]   # 결재·전송 이력은 STP-5101로
+    assert [g.id for g in left] == ["requests"] and [g.id for g in right] == ["set", "lines", "books"]   # 결재·전송 이력은 STP-5101로, 장부 배분(R-120)
     assert screens["STP-1310"].grids[1].handoff["screen"] == "STP-1210"
 
 

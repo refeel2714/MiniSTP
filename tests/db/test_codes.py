@@ -204,7 +204,7 @@ def test_the_code_screen_lists_the_chart_of_accounts_beside_the_common_codes(con
     groups, body = rows("STP4600R01")
     assert body["meta"]["consistent"] is True
     assert (groups[0]["group_id"], groups[0]["name"], groups[0]["store"], groups[0]["codes"]) == (
-        "accounts_chart", "계정과목", "전용 테이블", 20)
+        "accounts_chart", "계정과목", "전용 테이블", 24)
     assert [g["group_id"] for g in groups[1:]] == sorted(g.group_id for g in codes.SEED)
     assert {g["store"] for g in groups[1:]} == {"공통코드", "공통코드 (운영자 관리)"}   # FUND_SOURCE (R-120)
 

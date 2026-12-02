@@ -192,6 +192,46 @@ TEMPLATES += (
 )
 
 
+# FVOCI 장부(R-120, 12/2): 장부 배분 계좌의 FVOCI 장부 분개. 계좌 원장은 쓰지 않고 장부별 원장과 ERP 전표(장부 단위)만 써요.
+# 수수료는 취득원가에 넣고, 처분 대가(순액)와 장부금액의 차이는 기타포괄손익에 잡았다가 같은 전표에서 이익잉여금으로 옮겨요.
+TEMPLATES += (
+    JournalTemplate("JT-29", "ExecutionEvent", "EXECUTION", "FVOCI 장부 매수 체결", (
+        D(A.FVOCI_STOCK, "체결금액 + 수수료 (수수료는 원가)", "R-120"),
+        C(A.BUY_PAYABLE, "체결금액 + 수수료", "R-51")),
+        "장부 배분 계좌의 FVOCI 장부 몫. 결제는 JT-06"),
+    JournalTemplate("JT-30", "ExecutionEvent", "EXECUTION", "FVOCI 장부 매도 체결, 처분이익", (
+        D(A.SELL_RECEIVABLE, "체결금액 − 수수료 − 세금", "R-14"),
+        C(A.FVOCI_STOCK, "매도원가 (이동평균)", "R-32·33"),
+        C(A.FVOCI_OCI, "처분 대가 − 매도원가", "R-120"),
+        D(A.FVOCI_OCI, "처분 대가 − 매도원가 (이익잉여금으로)", "R-120"),
+        C(A.FVOCI_RETAINED, "처분 대가 − 매도원가", "R-120")),
+        "재순환 없음: 처분손익은 당기손익이 아니라 이익잉여금으로 가요"),
+    JournalTemplate("JT-31", "ExecutionEvent", "EXECUTION", "FVOCI 장부 매도 체결, 처분손실", (
+        D(A.SELL_RECEIVABLE, "체결금액 − 수수료 − 세금", "R-14"),
+        D(A.FVOCI_OCI, "매도원가 − 처분 대가", "R-120"),
+        C(A.FVOCI_STOCK, "매도원가 (이동평균)", "R-32·33"),
+        C(A.FVOCI_OCI, "매도원가 − 처분 대가 (이익잉여금으로)", "R-120"),
+        D(A.FVOCI_RETAINED, "매도원가 − 처분 대가", "R-120")),
+        "재순환 없음: 처분손익은 당기손익이 아니라 이익잉여금으로 가요"),
+    JournalTemplate("JT-32", "RevaluationEvent", "VALUATION", "FVOCI 장부 평가이익", (
+        D(A.FVOCI_VALUATION, "Σ(보유수량 × 종가 − 장부금액)", "R-120"),
+        C(A.FVOCI_OCI, "Σ(보유수량 × 종가 − 장부금액)", "R-120")),
+        "장부 합계로 한 전표. 되돌릴 때는 JT-08"),
+    JournalTemplate("JT-33", "RevaluationEvent", "VALUATION", "FVOCI 장부 평가손실", (
+        D(A.FVOCI_OCI, "Σ(장부금액 − 보유수량 × 종가)", "R-120"),
+        C(A.FVOCI_VALUATION, "Σ(장부금액 − 보유수량 × 종가)", "R-120")),
+        "장부 합계로 한 전표. 손상은 인식하지 않아요(지분상품)"),
+    JournalTemplate("JT-34", "CostCorrectionEvent", "COST_CORRECTION", "FVOCI 장부 장부금액을 올릴 때", (
+        D(A.FVOCI_STOCK, "정정 금액", "R-32"),
+        C(A.FVOCI_RETAINED, "정정 금액", "R-32")),
+        "정정을 받은 장부가 FVOCI일 때"),
+    JournalTemplate("JT-35", "CostCorrectionEvent", "COST_CORRECTION", "FVOCI 장부 장부금액을 내릴 때", (
+        D(A.FVOCI_RETAINED, "정정 금액", "R-32"),
+        C(A.FVOCI_STOCK, "정정 금액", "R-32")),
+        "정정을 받은 장부가 FVOCI일 때"),
+)
+
+
 def template_of(e: JournalEntry) -> JournalTemplate | None:
     """The template a journal entry fits, or None (the ledger made an entry this table does not describe)."""
     return next((t for t in TEMPLATES if t.fits(e)), None)
@@ -205,7 +245,7 @@ TEMPLATES_BY_CODE = {t.code: t for t in TEMPLATES}
 REVERSALS = frozenset(t.code for t in TEMPLATES if any(ln.account is None for ln in t.lines))
 # 손익이 0인 매도처럼 줄 하나가 빠지면 두 모형이 다 맞아요. 이 쌍의 공통 줄은 법인 계정도 같아야 해요.
 # 무작위 장부 시험(tests/unit/test_ledger_properties.py)이 이 쌍 밖에서는 두 모형이 함께 맞는 전표가 없는지 확인해요.
-CO_FIT: tuple[tuple[str, str], ...] = (("JT-04", "JT-05"), ("JT-14", "JT-15"))
+CO_FIT: tuple[tuple[str, str], ...] = (("JT-04", "JT-05"), ("JT-14", "JT-15"), ("JT-30", "JT-31"))
 
 
 def line_keys(t: JournalTemplate) -> list[tuple[str, str]]:

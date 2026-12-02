@@ -359,7 +359,14 @@ CLOSE_BLOCKER_TEXT = {
     "LATER_ENTRIES": "다음 날 장부가 이미 시작돼서 이 날만 따로 마감할 수 없어요. 다음 마감이 이 날까지 함께 닫아요",
     "NAV_NOT_LAST": "그날 기준가를 산출한 바로 뒤에만 마감해요. daily를 먼저 실행해 주세요",
     "UNSETTLED": "결제일이 지났는데 결제하지 않은 거래가 있어요. daily를 먼저 실행해 주세요",
+    "UNALLOCATED": "장부를 정하지 않은 미배분 체결이 있어요. 체결 배분(STP-1220)이나 `book assign`으로 장부를 지정해 주세요",
 }
+
+
+def _allocation_blocker(books: Books, day: dt.date) -> str | None:
+    """R-120 (12/2 사용자 결정): 배분 계좌의 미배분 체결은 그날 마감 전에 승인 권한자가 장부를 지정해야 해요."""
+    from .allocation import unallocated
+    return "UNALLOCATED" if unallocated(books.conn, books.account_id, upto=day) else None
 
 
 def _nav_outdated(ledger: Ledger, day: dt.date) -> bool:
@@ -382,7 +389,7 @@ def close_books(books: Books, day: dt.date) -> NavRow:
     if not days[day].clean:
         raise OpsError(f"{day} 대사에 판단하지 않은 불일치가 {days[day].open_breaks}건 있어요. "
                        "resolve로 원인을 판단한 뒤 마감해 주세요.")
-    reason = books.ledger.close_blocker(day)
+    reason = books.ledger.close_blocker(day) or _allocation_blocker(books, day)
     if reason:
         raise OpsError(f"{day} 장부를 마감할 수 없어요: {CLOSE_BLOCKER_TEXT[reason]}.")
     with books.conn.transaction():   # the close and its audit row together
@@ -448,7 +455,7 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyRepor
     # 5. close the day when the recon is clean (R-77). A day with a break waits for the owner's judgement.
     closed = False
     if not ledger.is_closed(day):
-        reason = ledger.close_blocker(day)
+        reason = ledger.close_blocker(day) or _allocation_blocker(books, day)
         if any(r.status is not Status.MATCH for r in results):
             notes.append("불일치가 있어 장부를 마감하지 않았어요. resolve로 원인을 판단한 뒤 close로 마감해 주세요.")
         elif reason:

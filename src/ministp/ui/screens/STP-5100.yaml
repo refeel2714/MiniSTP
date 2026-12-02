@@ -20,6 +20,10 @@ guide:
   - target: grid.lines
     title: 요청의 줄
     text: 고른 요청의 종목 줄이에요. 승인해도 장중 `run`이 보내기 직전에 같은 계산을 한 번 더 해요.
+  - target: grid.books
+    title: 장부 배분
+    text: 고른 요청의 줄마다 어느 장부에 몇 주씩 들어갈지예요. 결재 요청 때 고정돼 승인 뒤에도 바뀌지 않으니, **FVOCI 포함**이 Y인 줄은 보유 목적이 맞는지 보고 승인하세요.
+    rule: R-120
 layout: split
 left: 60
 conditions:
@@ -51,6 +55,7 @@ grids:
       - {name: alone, label: 단건, display: pill, color: check}
       - {name: together, label: 묶음, display: pill, color: check}
       - {name: status, source: order_requests_v.status, display: pill, color: status}
+      - {name: fvoci, label: FVOCI 포함, format: code, feature: allocation}
       - {name: created_by, source: order_requests.created_by, sub: approved_by}
       - {name: approved_by, source: order_requests_v.approved_by}
       - {name: last_reason, source: order_requests_v.last_reason, hidden: true}
@@ -104,3 +109,30 @@ grids:
       - {name: qty, source: order_request_lines.qty, format: number}
       - {name: amount, label: 주문금액, format: money, sub: send_outcome}
       - {name: send_outcome, source: order_sends.outcome, format: code}
+      - {name: books, label: 장부 배분, sub: alloc_basis, feature: allocation}
+      - {name: fvoci, label: FVOCI 포함, format: code, feature: allocation}
+      - {name: alloc_spec, label: 장부별 수량, hidden: true}
+      - {name: alloc_basis, label: 근거}
+  - id: books
+    title: 장부 배분
+    tx: STP5100R05
+    load: master
+    master: requests
+    link: {request_key: request_key}
+    about: [request_label]
+    weight: 2
+    feature: allocation
+    totals: [qty]
+    columns:
+      - {name: line_no, label: 줄, format: number}
+      - {name: symbol, source: order_request_lines.symbol, format: code, hidden: true}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: side, source: order_request_lines.side, format: code, color: side}
+      - {name: book_id, source: ledger_books.book_id, format: code, hidden: true}
+      - {name: book_name, source: ledger_books.name}
+      - {name: purpose, source: ledger_books.purpose, format: code}
+      - {name: fund_source, source: ledger_books.fund_source, format: code}
+      - {name: qty, label: 배분 수량, format: number}
+      - {name: ratio, label: "비율(%)", format: rate}
+      - {name: basis, label: 근거}

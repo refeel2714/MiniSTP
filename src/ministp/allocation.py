@@ -491,10 +491,18 @@ def line_of_execution(conn: psycopg.Connection, account_id: str, exec_id: str) -
 
 
 def allocate_execution(conn: psycopg.Connection, account_id: str, seq: int, exec_id: str, qty: int,
-                       commission: int, taxes: int) -> dict[str, int]:
+                       commission: int, taxes: int, *, symbol: str | None = None, side: str | None = None,
+                       trade_date: dt.date | None = None) -> dict[str, int]:
     """체결 하나를 장부에 나눠 `execution_allocations`에 남겨요(원장이 체결을 기록하는 트랜잭션 안에서).
-    요청 줄의 장부 배분이 있으면 누적 목표 방식, 없으면 기본 장부에 전부. 수수료·세금은 수량 비율로."""
+    요청 줄의 장부 배분이 있으면 누적 목표 방식, 없으면 기본 장부에 전부. 수수료·세금은 수량 비율로.
+    배분 여부 Y 계좌에서 결재 요청 줄을 찾지 못한 체결(HTS에서 직접 낸 주문 등)은 장부에 넣지 않고
+    미배분 체결로 남겨요(12/2 사용자 결정). 승인 권한자가 `assign_execution`으로 장부를 정할 때까지 그날 마감이 막혀요."""
     line = line_of_execution(conn, account_id, exec_id)
+    if line is None and symbol and _has_books(conn, account_id):
+        conn.execute("insert into unallocated_executions (event_seq, account_id, exec_id, trade_date, symbol, side, qty)"
+                     " values (%s, %s, %s, %s, %s, %s, %s)",
+                     (seq, account_id, exec_id, trade_date, symbol, side, qty))
+        return {}
     shares: dict[str, int] | None = None
     if line is not None:
         spec = {b: q for b, q in conn.execute(
@@ -518,6 +526,81 @@ def allocate_execution(conn: psycopg.Connection, account_id: str, seq: int, exec
             [(seq, account_id, exec_id, b, q, fees[b], tax[b], *(line or (None, None, None)))
              for b, q in shares.items()])
     return shares
+
+
+def _has_books(conn: psycopg.Connection, account_id: str) -> bool:
+    """배분 여부 Y이고 기본 장부 말고 장부가 있는 계좌: 요청 없는 체결을 어느 장부에 둘지 사람이 정해야 해요."""
+    return uses_allocation(conn, account_id) and any(not b.is_default for b in books(conn, account_id=account_id))
+
+
+UNALLOCATED = "UNALLOC"      # 장부별 원장에서 아직 장부를 정하지 않은 체결이 모이는 자리 (장부 아님)
+
+
+@dataclass(frozen=True)
+class Unallocated:
+    exec_id: str
+    trade_date: dt.date
+    symbol: str
+    side: str
+    qty: int
+    event_seq: int
+
+
+def unallocated(conn: psycopg.Connection, account_id: str, *, upto: dt.date | None = None) -> list[Unallocated]:
+    """장부를 아직 정하지 않은 미배분 체결 (지정되면 빠져요)."""
+    return [Unallocated(*r) for r in conn.execute(
+        "select u.exec_id, u.trade_date, u.symbol, u.side, u.qty, u.event_seq from unallocated_executions u"
+        " where u.account_id = %s and (%s::date is null or u.trade_date <= %s)"
+        " and not exists (select 1 from execution_allocations a where a.account_id = u.account_id"
+        "                 and a.exec_id = u.exec_id) order by u.event_seq", (account_id, upto, upto))]
+
+
+def assign_execution(conn: psycopg.Connection, ledger, account_id: str, exec_id: str, alloc: dict[str, int],
+                     reason: str, today: dt.date) -> dict[str, int]:
+    """미배분 체결 하나를 장부에 나눠요 (12/2 사용자 결정: 승인 권한자가 사유와 함께, 그날 마감 전에).
+    합계는 체결 수량과 같아야 하고, 매도는 장부마다 가진 수량 안에서만. 수수료·세금은 수량 비율로 나누고
+    지정한 사람과 사유를 체결 배분 행에 남겨요. 한 번 지정하면 바꾸지 못해요."""
+    from . import approval, audit
+    user = approval.actor()
+    if not (reason or "").strip():
+        raise AllocationError("지정 사유를 적어 주세요.")
+    with conn.transaction():
+        approval.require(conn, user, "ORDER_APPROVE", account_id, today)
+        row = conn.execute("select event_seq, trade_date, symbol, side, qty from unallocated_executions"
+                           " where account_id = %s and exec_id = %s", (account_id, exec_id)).fetchone()
+        if row is None:
+            raise AllocationError(f"미배분 체결이 아니에요: {exec_id}")
+        seq, trade_date, symbol, side, qty = row
+        if conn.execute("select 1 from execution_allocations where account_id = %s and exec_id = %s",
+                        (account_id, exec_id)).fetchone():
+            raise AllocationError(f"{exec_id}는 이미 장부를 지정했어요. 지정은 바꾸지 못해요.")
+        if conn.execute("select 1 from day_closes where account_id = %s and date >= %s",
+                        (account_id, trade_date)).fetchone():
+            raise AllocationError(f"{trade_date}은(는) 이미 마감했어요. 미배분 체결은 마감 전에 지정해요.")
+        mine = {b.book_id for b in books(conn, account_id=account_id)}
+        other = [b for b in alloc if b not in mine]
+        if other:
+            raise AllocationError(f"계좌 {account_id}의 장부가 아니에요: {', '.join(other)}")
+        if not alloc or any(q <= 0 for q in alloc.values()) or sum(alloc.values()) != qty:
+            raise AllocationError(f"장부별 수량 합계가 체결 수량 {qty:,}주와 같아야 해요 "
+                                  f"(적은 합계 {sum(alloc.values()):,}주).")
+        if side == "SELL":
+            held = book_ledger(conn, ledger, account_id).positions
+            for b, q in alloc.items():
+                have = held.get(b, {}).get(symbol)
+                if q > (have.qty if have else 0):
+                    raise AllocationError(f"장부 {b}가 가진 {symbol}은 {have.qty if have else 0:,}주라 "
+                                          f"{q:,}주를 팔 수 없어요.")
+        r = ledger.execution_result(exec_id)
+        fees, tax = split_by(r.commission, alloc), split_by(r.tx_tax + r.rural_tax, alloc)
+        with conn.cursor() as cur:
+            cur.executemany(
+                "insert into execution_allocations (event_seq, account_id, exec_id, book_id, qty, commission, taxes,"
+                " assigned_by, assign_reason) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [(seq, account_id, exec_id, b, q, fees[b], tax[b], user, reason.strip()) for b, q in alloc.items()])
+        audit.record(conn, "FILL_ASSIGN", account_id=account_id, target=exec_id,
+                     detail={"books": alloc, "reason": reason.strip()})
+    return dict(alloc)
 
 
 # ---------- 장부별 원장 (R-120): 계좌 원장 이벤트 + 체결 배분에서 다시 계산해요 ----------
@@ -657,6 +740,13 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.d
             "select exec_id, book_id, qty, commission, taxes, trade_date, request_no, line_no"
             " from execution_allocations where account_id = %s order by exec_id, book_id", (account_id,)):
         stored.setdefault(exec_id, []).append((book_id, qty, comm, tax, f"{td:%Y%m%d}-{rno}:{lno}" if td else None))
+    waiting = {x for (x,) in conn.execute("select exec_id from unallocated_executions where account_id = %s",
+                                          (account_id,))} - set(stored)
+    if waiting:
+        co = next(iter(bks.values())).company_id if bks else ""
+        bks[UNALLOCATED] = Book(UNALLOCATED, co, account_id, "FVPL", "", "미배분 (장부 지정 전)", False, dt.date.min)
+        for x in waiting:
+            stored[x] = [(UNALLOCATED, None, None, None, None)]
     specified = {(f"{td:%Y%m%d}-{rno}:{lno}") for td, rno, lno in conn.execute(
         "select distinct trade_date, request_no, line_no from order_request_allocations a join order_requests q"
         " using (trade_date, request_no) where q.account_id = %s", (account_id,))}
@@ -700,6 +790,8 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
         r = ledger.execution_result(ev.exec_id)
         parts = stored.get(ev.exec_id) or ([(default, ev.qty, r.commission, r.tx_tax + r.rural_tax, None)]
                                            if default else [])
+        if parts and parts[0][0] == UNALLOCATED:      # 미배분 체결: 체결 전부를 한 자리에, 계좌와 같은 금액으로
+            parts = [(UNALLOCATED, ev.qty, r.commission, r.tx_tax + r.rural_tax, None)]
         sell = ev.side is Side.SELL
         for book, q, comm, tax, req in parts:
             fvoci = bks[book].purpose == "FVOCI"
@@ -716,7 +808,11 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
                 net = gross + comm
                 lines = _lines(_dr(asset, cost), _dr("5030", 0 if fvoci else comm), _cr("2010", net))
             else:
-                cos = p.sell(q, ev.trade_date, ledger.sell_cost_v2_from)
+                if book == UNALLOCATED:     # 어느 장부의 주식인지 아직 몰라요: 계좌 매도원가로 자리만 맞춰요
+                    cos = r.cost_of_sale or 0
+                    p.qty, p.cost, p.exact = p.qty - q, p.cost - cos, p.exact_cost - cos
+                else:
+                    cos = p.sell(q, ev.trade_date, ledger.sell_cost_v2_from)
                 net = gross - comm - tax
                 if fvoci:   # 처분 대가(순액)와 장부금액의 차이는 기타포괄손익, 곧바로 이익잉여금으로
                     real = net - cos

@@ -169,6 +169,8 @@ def audited(args, today: dt.date):
         return "RATIO_DEFAULT", args.account, args.ratio_id, None
     if cmd == "book" and what == "ratio-stop":
         return "RATIO_STOP", args.account, args.ratio_id, None
+    if cmd == "book" and what == "assign":
+        return "FILL_ASSIGN", args.account, args.exec_id, {"books": args.alloc, "reason": args.reason}
     if cmd == "account" and what == "add":
         return "ACCOUNT_ADD", args.account_id, args.account_id, {"company_id": args.company_id, "alias": args.alias,
                                                                 "credential_ref": args.credential}
@@ -646,6 +648,11 @@ def _not_now(conn, args, today: dt.date, message: str) -> int:
     return 2
 
 
+def _ledger_of(conn):
+    """장부 배분 계좌의 ERP 전표(R-120)는 장부별 원장에서 만들어서 계좌 원장이 필요해요."""
+    return lambda account_id: load_books(conn, krx_calendar(), FeeSchedule.kis_paper(), account_id).ledger
+
+
 def _erp_export(url: str, connect, args, today: dt.date) -> int:
     from . import erp
     if args.action == "history":
@@ -687,7 +694,7 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
         mapping = erp.load_mapping(args.mapping) if args.mapping else None
         with connect(url) as conn:
             account_id = None if args.all_accounts else args.account
-            result = erp.export(conn, mapping, date_from, date_to, args.by, account_id)
+            result = erp.export(conn, mapping, date_from, date_to, args.by, account_id, ledger_of=_ledger_of(conn))
             conn.rollback()
             if not result.lines:
                 print(f"{date_from}~{date_to}에 {account_id or '모든 계좌'}의 내보낼 분개가 없어요.")
@@ -770,7 +777,7 @@ def _erp_recon(url: str, connect, args, today: dt.date) -> int:
         rows = erp.load_erp_balances(args.file)
         with connect(url) as conn:
             account_id = None if args.all_accounts else args.account
-            r = erp.reconcile(conn, mapping, rows, as_of, args.date_from, account_id)
+            r = erp.reconcile(conn, mapping, rows, as_of, args.date_from, account_id, ledger_of=_ledger_of(conn))
             conn.rollback()
         if args.out:
             erp.write_recon_csv(r, args.out)
@@ -1074,6 +1081,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("ratio_id", metavar="비율표ID|none")
     q = what.add_parser("ratio-stop", parents=[by_account], help="비율표 사용 중지 (이미 나눈 요청 줄의 근거로는 남아요)")
     q.add_argument("ratio_id", metavar="비율표ID")
+    what.add_parser("unassigned", parents=[by_account],
+                    help="장부를 정하지 않은 미배분 체결 (결재 요청 없이 낸 주문, 그날 마감 전에 지정해야 해요)")
+    q = what.add_parser("assign", parents=[by_account],
+                        help="미배분 체결의 장부 지정: 승인 권한자가 사유와 함께, 마감 전에. 지정은 바꾸지 못해요")
+    q.add_argument("exec_id", metavar="체결ID")
+    q.add_argument("alloc", metavar="장부ID=수량,...", help="예: B0001=60,B0003=40 (합계 = 체결 수량)")
+    q.add_argument("--reason", required=True, metavar="사유")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("add", parents=[by_account])
@@ -1349,7 +1363,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "book":
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
-                return _books(conn, args, today)
+                return _books(conn, args, today, calendar, fees)
 
             if args.cmd in ("user", "right") or (args.cmd == "request" and args.what != "add"):
                 require_current_schema(conn)    # 결재는 원장에 쓰지 않아요: run이 떠 있어도 돼요
@@ -1661,9 +1675,25 @@ def _accounts(conn, args, today: dt.date) -> int:
     return 0
 
 
-def _books(conn, args, today: dt.date) -> int:
-    """`book list | add` (R-120)."""
+def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
+    """`book list | add | ratio-* | unassigned | assign` (R-120)."""
     from . import allocation
+    if args.what == "unassigned":
+        rows = allocation.unallocated(conn, args.account)
+        if not rows:
+            print(f"계좌 {args.account}에 장부를 정하지 않은 체결이 없어요.")
+        for u in rows:
+            print(f"{u.exec_id} {u.trade_date} {u.symbol} {'매수' if u.side == 'BUY' else '매도'} {u.qty:,}주"
+                  " · 결재 요청 없이 낸 주문 (book assign으로 장부 지정)")
+        return 0
+    if args.what == "assign":
+        books = load_books(conn, calendar, fees, args.account)
+        alloc = allocation.parse_allocation(args.alloc)
+        done = allocation.assign_execution(conn, books.ledger, args.account, args.exec_id, alloc or {},
+                                           args.reason, today)
+        print(f"장부 지정: {args.exec_id} → " + ", ".join(f"{b} {q:,}주" for b, q in done.items())
+              + ". 지정은 바꾸지 못하고 지정한 사람·사유가 체결 배분에 남아요.")
+        return 0
     if args.what == "add":
         b = allocation.add_book(conn, args.account, args.purpose, args.name, opened_on=args.opened_on or today,
                                 fund_source=args.source, book_id=args.book_id)

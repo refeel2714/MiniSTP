@@ -1,6 +1,6 @@
 -- title: 배분 장부와 주문 줄 배분: 법인 × 보유 목적 × 자금 출처 장부, 요청 줄마다 장부별 수량
 -- erd: 2.24
--- changes-data: code_groups, common_codes
+-- changes-data: code_groups, common_codes, accounts_chart
 --
 -- ERD v2.23 -> v2.24 (스펙 R-120, 12/1 사용자 결정). 비금융 법인의 세 가지 활용(보유 목적별, 사업부·자금 출처별, 그룹 공동 매수)을 위한 '배분 층'.
 -- 주문·체결·증권사 대사는 계좌 단위 그대로, 보유·평단·분개·전표를 나눌 단위로 장부 `ledger_books`(법인 × 보유 목적 FVPL·FVOCI
@@ -92,12 +92,33 @@ create table if not exists execution_allocations (
     trade_date  date,
     request_no  integer,
     line_no     integer,
+    assigned_by   text check (assigned_by <> ''),
+    assign_reason text check (length(btrim(assign_reason)) > 0),
     primary key (account_id, exec_id, book_id),
     foreign key (event_seq, account_id) references ledger_events (seq, account_id),
     foreign key (trade_date, request_no, line_no) references order_request_lines (trade_date, request_no, line_no),
-    check ((trade_date is null) = (request_no is null) and (request_no is null) = (line_no is null))
+    check ((trade_date is null) = (request_no is null) and (request_no is null) = (line_no is null)),
+    check ((assigned_by is null) = (assign_reason is null)),
+    check (assigned_by is null or trade_date is null)
 );
 create index if not exists execution_allocations_line_idx on execution_allocations (trade_date, request_no, line_no);
+
+-- 미배분 체결 (ERD v2.24, 12/2 사용자 결정): 배분 여부 Y 계좌에서 결재 요청 없이 낸 주문의 체결은 장부에 넣지 않고
+-- 여기 남긴다. 승인 권한자가 사유와 함께 장부를 지정하면(`execution_allocations.assigned_by`) 지정된 것이고,
+-- 지정 전에는 그날 마감이 막힌다. 수정·삭제 금지.
+create table if not exists unallocated_executions (
+    event_seq   bigint not null references ledger_events (seq),
+    account_id  text not null references trading_accounts (account_id),
+    exec_id     text not null,
+    trade_date  date not null,
+    symbol      text not null,
+    side        text not null check (side in ('BUY', 'SELL')),
+    qty         bigint not null check (qty > 0),
+    created_at  timestamptz not null default now(),
+    primary key (account_id, exec_id),
+    foreign key (event_seq, account_id) references ledger_events (seq, account_id)
+);
+create index if not exists unallocated_executions_day_idx on unallocated_executions (account_id, trade_date);
 
 -- 장부의 법인은 그 계좌의 법인이어야 한다(명의 = 장부 주인, 12/1 사용자 결정: 다른 법인 몫은 그 법인 계좌로 주문 전에 나눔).
 create or replace function ministp_book_company() returns trigger language plpgsql as $$
@@ -210,6 +231,15 @@ create trigger execution_allocations_append_only before update or delete on exec
     for each row execute function ministp_forbid_change();
 create trigger execution_allocations_no_truncate before truncate on execution_allocations
     for each statement execute function ministp_forbid_change();
+create trigger unallocated_executions_append_only before update or delete on unallocated_executions
+    for each row execute function ministp_forbid_change();
+create trigger unallocated_executions_no_truncate before truncate on unallocated_executions
+    for each statement execute function ministp_forbid_change();
+
+-- FVOCI 장부 계정 (12/2): 장부 배분 계좌의 FVOCI 장부와 ERP 전표(장부 단위)가 써요. 계좌 원장은 쓰지 않아요.
+insert into accounts_chart (code, name, normal_side) values ('1120', 'FVOCI 금융자산', 'D'),
+    ('1130', 'FVOCI 금융자산 평가조정', 'D'), ('3110', 'FVOCI 평가손익(기타포괄)', 'C'),
+    ('3120', '이익잉여금(FVOCI 처분 대체)', 'C');
 
 insert into ledger_books (book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by)
 select 'B' || lpad((row_number() over (order by account_id))::text, 4, '0'), company_id, account_id, 'FVPL', 'GENERAL',
@@ -231,7 +261,8 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('AUDIT_ACTION', 'RATIO_ADD', '배분 비율표 등록', '계좌에 장부별 비율(합계 100%) 비율표를 만듦', 58),
     ('AUDIT_ACTION', 'RATIO_DEFAULT', '기본 비율표 지정', '계좌의 기본 비율표를 정하거나 없앰', 59),
     ('AUDIT_ACTION', 'RATIO_STOP', '배분 비율표 사용 중지', '비율표를 더는 쓰지 않음', 60),
-    ('AUDIT_ACTION', 'ACCOUNT_ALLOCATION', '계좌 배분 여부 변경', '계좌가 장부 배분을 쓰는지(Y/N)를 바꿈', 61);
+    ('AUDIT_ACTION', 'ACCOUNT_ALLOCATION', '계좌 배분 여부 변경', '계좌가 장부 배분을 쓰는지(Y/N)를 바꿈', 61),
+    ('AUDIT_ACTION', 'FILL_ASSIGN', '미배분 체결 장부 지정', '결재 요청 없이 낸 주문의 체결을 사유와 함께 장부에 나눔', 62);
 comment on table execution_allocations is '체결 배분 (체결마다 장부별 수량·수수료·세금, 원장이 체결을 기록할 때 함께, 수정·삭제 불가)';
 comment on column execution_allocations.event_seq is '원장 이벤트 순번';
 comment on column execution_allocations.account_id is '계좌 ID';
@@ -243,6 +274,17 @@ comment on column execution_allocations.taxes is '배분 세금 (거래세·농�
 comment on column execution_allocations.trade_date is '요청 주문일 (요청 없이 낸 주문은 비움)';
 comment on column execution_allocations.request_no is '요청 번호';
 comment on column execution_allocations.line_no is '줄 번호';
+comment on column execution_allocations.assigned_by is '장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움)';
+comment on column execution_allocations.assign_reason is '지정 사유';
+comment on table unallocated_executions is '미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가)';
+comment on column unallocated_executions.event_seq is '원장 이벤트 순번';
+comment on column unallocated_executions.account_id is '계좌 ID';
+comment on column unallocated_executions.exec_id is '체결 ID';
+comment on column unallocated_executions.trade_date is '체결일';
+comment on column unallocated_executions.symbol is '종목코드';
+comment on column unallocated_executions.side is '매매구분';
+comment on column unallocated_executions.qty is '체결 수량';
+comment on column unallocated_executions.created_at is '기록 시각';
 
 -- 배분 비율표 (R-120): 비율표의 장부는 비율표 계좌의 장부, 비율 합계는 100(트랜잭션 끝에 확인), 이벤트의 비율표는 그 계좌 것.
 create or replace function ministp_ratio_book() returns trigger language plpgsql as $$

@@ -645,12 +645,33 @@ create table if not exists execution_allocations (
     trade_date  date,
     request_no  integer,
     line_no     integer,
+    assigned_by   text check (assigned_by <> ''),
+    assign_reason text check (length(btrim(assign_reason)) > 0),
     primary key (account_id, exec_id, book_id),
     foreign key (event_seq, account_id) references ledger_events (seq, account_id),
     foreign key (trade_date, request_no, line_no) references order_request_lines (trade_date, request_no, line_no),
-    check ((trade_date is null) = (request_no is null) and (request_no is null) = (line_no is null))
+    check ((trade_date is null) = (request_no is null) and (request_no is null) = (line_no is null)),
+    check ((assigned_by is null) = (assign_reason is null)),
+    check (assigned_by is null or trade_date is null)
 );
 create index if not exists execution_allocations_line_idx on execution_allocations (trade_date, request_no, line_no);
+
+-- 미배분 체결 (ERD v2.24, 12/2 사용자 결정): 배분 여부 Y 계좌에서 결재 요청 없이 낸 주문의 체결은 장부에 넣지 않고
+-- 여기 남긴다. 승인 권한자가 사유와 함께 장부를 지정하면(`execution_allocations.assigned_by`) 지정된 것이고,
+-- 지정 전에는 그날 마감이 막힌다. 수정·삭제 금지.
+create table if not exists unallocated_executions (
+    event_seq   bigint not null references ledger_events (seq),
+    account_id  text not null references trading_accounts (account_id),
+    exec_id     text not null,
+    trade_date  date not null,
+    symbol      text not null,
+    side        text not null check (side in ('BUY', 'SELL')),
+    qty         bigint not null check (qty > 0),
+    created_at  timestamptz not null default now(),
+    primary key (account_id, exec_id),
+    foreign key (event_seq, account_id) references ledger_events (seq, account_id)
+);
+create index if not exists unallocated_executions_day_idx on unallocated_executions (account_id, trade_date);
 
 -- ERP 전송 이력 (ERD v2.11, R-104): 내보낸 파일마다 한 행, 그 파일의 전표마다 한 행, ERP가 받지 않은 파일의 무효.
 create table if not exists erp_exports (
@@ -910,7 +931,7 @@ begin
                              'institution_load_ends', 'institution_ids', 'institution_listings', 'institution_industries',
                              'instrument_issuers',
                              'company_institutions', 'ledger_books', 'order_request_allocations',
-                             'execution_allocations', 'allocation_ratios', 'allocation_ratio_books',
+                             'execution_allocations', 'unallocated_executions', 'allocation_ratios', 'allocation_ratio_books',
                              'allocation_ratio_events', 'account_allocation_history'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
@@ -2355,6 +2376,17 @@ comment on column execution_allocations.taxes is '배분 세금 (거래세·농�
 comment on column execution_allocations.trade_date is '요청 주문일 (요청 없이 낸 주문은 비움)';
 comment on column execution_allocations.request_no is '요청 번호';
 comment on column execution_allocations.line_no is '줄 번호';
+comment on column execution_allocations.assigned_by is '장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움)';
+comment on column execution_allocations.assign_reason is '지정 사유';
+comment on table unallocated_executions is '미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가)';
+comment on column unallocated_executions.event_seq is '원장 이벤트 순번';
+comment on column unallocated_executions.account_id is '계좌 ID';
+comment on column unallocated_executions.exec_id is '체결 ID';
+comment on column unallocated_executions.trade_date is '체결일';
+comment on column unallocated_executions.symbol is '종목코드';
+comment on column unallocated_executions.side is '매매구분';
+comment on column unallocated_executions.qty is '체결 수량';
+comment on column unallocated_executions.created_at is '기록 시각';
 
 -- 배분 비율표 (R-120): 비율표의 장부는 비율표 계좌의 장부, 비율 합계는 100(트랜잭션 끝에 확인), 이벤트의 비율표는 그 계좌 것.
 create or replace function ministp_ratio_book() returns trigger language plpgsql as $$

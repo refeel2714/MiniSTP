@@ -421,7 +421,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("RATIO_ADD", "배분 비율표 등록", "계좌에 장부별 비율(합계 100%) 비율표를 만듦"),
         ("RATIO_DEFAULT", "기본 비율표 지정", "계좌의 기본 비율표를 정하거나 없앰"),
         ("RATIO_STOP", "배분 비율표 사용 중지", "비율표를 더는 쓰지 않음"),
-        ("ACCOUNT_ALLOCATION", "계좌 배분 여부 변경", "계좌가 장부 배분을 쓰는지(Y/N)를 바꿈"))),
+        ("ACCOUNT_ALLOCATION", "계좌 배분 여부 변경", "계좌가 장부 배분을 쓰는지(Y/N)를 바꿈"),
+        ("FILL_ASSIGN", "미배분 체결 장부 지정", "결재 요청 없이 낸 주문의 체결을 사유와 함께 장부에 나눔"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -657,6 +658,7 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
+              "unallocated_executions.side": "ORDER_SIDE",
               "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",

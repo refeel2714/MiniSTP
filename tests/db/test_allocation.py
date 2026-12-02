@@ -550,3 +550,136 @@ def test_each_book_values_its_holdings_fvpl_to_profit_and_fvoci_to_oci(team, bro
 
 def bal_sum(bl, day):
     return sum(v for (_, code), v in bl.balances(day).items() if code in ("1110", "1130"))
+
+
+def test_the_approval_screen_shows_each_request_line_split_and_flags_fvoci(team):
+    from ministp.ui.transactions import TxContext, run_tx
+    from db.test_ops import CAL, FEES
+    _three_books(team)
+    with as_("kim"):
+        (k,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 10, 80_000)], now=NOW,
+                                  allocations=[{"B0001": 6, "B0002": 4}])
+        (k2,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 3, 80_000)], now=NOW,
+                                   allocations=[{"B0003": 3}])
+    ctx = TxContext(team, CAL, FEES, DAY)
+    reqs = {r["request_no"]: r for r in run_tx("STP5100R01", ctx, {"status": "PENDING"}).datasets["main"].records()}
+    assert (reqs[k.request_no]["fvoci"], reqs[k2.request_no]["fvoci"]) == ("Y", "N")
+    key = f"{DAY:%Y%m%d}-{k.request_no}"
+    (ln,) = run_tx("STP5100R04", ctx, {"request_key": key}).datasets["main"].records()
+    assert (ln["books"], ln["fvoci"], ln["alloc_spec"], ln["alloc_basis"]) == ("장부 2개", "Y", "B0001=6/B0002=4", "장부 배분")
+    split = run_tx("STP5100R05", ctx, {"request_key": key}).datasets["main"].records()
+    assert [(r["book_id"], r["purpose"], r["qty"], r["ratio"], r["basis"]) for r in split] == [
+        ("B0001", "FVPL", 6, 60.0, "장부 배분"), ("B0002", "FVOCI", 4, 40.0, "장부 배분")]
+
+
+def test_a_fill_without_a_request_waits_unallocated_until_an_approver_assigns_it(team, broker):
+    from ministp import ops
+    from ministp.ops import session_for
+    from ministp.ui.actions import ActionContext, run_action
+    from ministp.ui.transactions import TxContext, run_tx
+    from db.test_ops import CAL, FEES
+    _three_books(team)
+    session = session_for(books(team), broker, DAY)
+    cid = session.submit(DAY, "069500", BUY, 5, limit_price=80_000)    # 결재 요청 없이 나간 주문 (요청 줄을 못 찾음)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (cid,)).fetchone()[0]
+    broker.fill(no, 80_000)
+    session.sync(DAY)
+    (u,) = allocation.unallocated(team, "A0001")
+    assert (u.symbol, u.side, u.qty) == ("069500", "BUY", 5)
+    assert team.execute("select count(*) from execution_allocations where exec_id = %s", (u.exec_id,)).fetchone() == (0,)
+    led = books(team).ledger
+    bl = allocation.book_ledger(team, led, "A0001")
+    assert bl.positions[allocation.UNALLOCATED]["069500"].qty == 5        # 장부 합 = 계좌는 그대로 (미배분 자리 포함)
+    assert sum(p.get("069500").qty for p in bl.positions.values() if p.get("069500")) == led.position("069500").qty
+    assert ops._allocation_blocker(books(team), DAY) == "UNALLOCATED"      # 지정 전엔 마감이 막혀요
+    ctx = TxContext(team, CAL, FEES, DAY)
+    (row,) = run_tx("STP1220R03", ctx, {}).datasets["main"].records()
+    assert (row["exec_no"], row["qty"], row["suggest"], row["suggest_basis"]) == ("E0001-01", 5, "B0001=5", "기본 장부")
+    with as_("lee"):                                                      # 작성만 있는 사람은 못 해요
+        with pytest.raises(ApprovalError, match="승인 권한이 없어요"):
+            allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0002": 5}, "정정", DAY)
+    with as_("kim"):
+        with pytest.raises(AllocationError, match="체결 수량 5주"):
+            allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0002": 3}, "정정", DAY)
+        with pytest.raises(AllocationError, match="사유"):
+            allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0002": 5}, " ", DAY)
+        msg = run_action("STP1220U01", ActionContext(team, CAL, FEES, DAY),
+                         {"exec_id": u.exec_id, "alloc": "B0002=3,B0003=2", "reason": "HTS 직접 주문, 전략 지분 몫"})
+        assert "B0002 3주, B0003 2주" in msg
+        with pytest.raises(AllocationError, match="이미 장부를 지정"):
+            allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0001": 5}, "다시", DAY)
+    rows = team.execute("select book_id, qty, commission, assigned_by, assign_reason, request_no from execution_allocations"
+                        " where exec_id = %s order by book_id", (u.exec_id,)).fetchall()
+    assert [(r[0], r[1], r[3], r[5]) for r in rows] == [("B0002", 3, "kim", None), ("B0003", 2, "kim", None)]
+    assert sum(r[2] for r in rows) == led.execution_result(u.exec_id).commission
+    assert allocation.unallocated(team, "A0001") == [] and ops._allocation_blocker(books(team), DAY) is None
+    bl = allocation.book_ledger(team, books(team).ledger, "A0001")
+    assert allocation.UNALLOCATED not in bl.books
+    assert (bl.positions["B0002"]["069500"].qty, bl.positions["B0003"]["069500"].qty) == (3, 2)
+    fills = run_tx("STP1220R01", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
+    assert {r["basis"] for r in fills if r["exec_id"] == u.exec_id} == {"지정 kim · HTS 직접 주문, 전략 지분 몫"}
+    assert team.execute("select count(*) from audit_log where action = 'FILL_ASSIGN'").fetchone() == (1,)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        team.execute("delete from unallocated_executions")
+
+
+def test_a_fill_without_a_request_on_an_account_without_books_still_goes_to_the_default_book(team, broker):
+    from ministp.ops import session_for
+    session = session_for(books(team), broker, DAY)
+    cid = session.submit(DAY, "069500", BUY, 2, limit_price=80_000)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (cid,)).fetchone()[0]
+    broker.fill(no, 80_000)
+    session.sync(DAY)
+    assert allocation.unallocated(team, "A0001") == []
+    assert team.execute("select book_id, qty from execution_allocations").fetchall() == [("B0001", 2)]
+
+
+def test_the_erp_journal_of_a_book_account_is_the_book_journal_with_fvoci_accounts(team, broker):
+    """12/2 사용자 결정: 장부 배분 계좌의 ERP 공식 전표는 장부 단위. FVOCI 장부는 1120·1130·3110·3120,
+    줄마다 장부·장부명·보유 목적이 ERP 관리항목으로 붙고, 모든 장부 전표가 분개 모형(JT-29~35 포함)에 맞아요."""
+    import datetime as dt
+    from ministp import erp
+    from ministp.journal_templates import REVERSALS, fitting
+    from ministp.ops import session_for
+    books_on(team)
+    allocation.add_book(team, "A0001", "FVOCI", "전략적 지분", opened_on=DAY)            # B0002
+    with as_("kim"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 10, 80_000)], self_approve=True, now=NOW,
+                        allocations=[{"B0001": 6, "B0002": 4}])
+    session = session_for(books(team), broker, DAY)
+    (sent,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sent.client_id,)).fetchone()[0]
+    broker.fill(no, 80_000)
+    session.sync(DAY)
+    with as_("kim"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", SELL, 1, 83_000)], self_approve=True, now=NOW,
+                        allocations=[{"B0002": 1}])
+    (sold,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sold.client_id,)).fetchone()[0]
+    broker.fill(no, 83_000)
+    session.sync(DAY)
+    day2 = DAY + dt.timedelta(days=3)
+    led = books(team).ledger
+    led.revalue(DAY, {"069500": 81_000})
+    led.revalue(day2, {"069500": 79_000})
+
+    bl = allocation.book_ledger(team, books(team).ledger, "A0001")
+    for e in bl.entries:                    # 장부 전표는 모두 분개 모형에 맞아요 (평가 환입은 되돌리는 모형)
+        assert e.kind == "VALUATION_REVERSAL" or fitting(e.kind, [(ln.code, ln.debit > 0) for ln in e.lines]), e
+    assert {t.code for e in bl.entries if e.book_id == "B0002" and e.kind != "VALUATION_REVERSAL"
+            for t in fitting(e.kind, [(ln.code, ln.debit > 0) for ln in e.lines])} >= {"JT-29", "JT-30", "JT-32", "JT-33"}
+
+    ledger_of = lambda a: books(team).ledger            # noqa: E731
+    with pytest.raises(erp.ErpError, match="원장을 불러오지 못했어요"):
+        erp.export(team, None, DAY, day2, "entry", "A0001")
+    result = erp.export(team, None, DAY, day2, "entry", "A0001", ledger_of=ledger_of)
+    team.rollback()
+    codes = {ln.ministp_accounts for ln in result.lines}
+    assert {"1120", "1130", "3110", "3120"} <= codes and result.debit == result.credit
+    assert {(ln.book_id, ln.purpose) for ln in result.lines if ln.ministp_accounts in ("1120", "1130", "3110", "3120")} \
+        == {("B0002", "FVOCI")}
+    assert {ln.book_id for ln in result.lines if ln.ministp_accounts == "1100"} == {"B0001"}
+    rev = [ln for ln in result.lines if ln.reverses and ln.book_id == "B0002"]
+    assert rev and all(r.reverses.startswith("MSTP-") for r in rev)    # 평가 환입은 그 장부의 직전 평가 전표를 가리켜요
+    head = erp.render_csv(result).decode("utf-8-sig").splitlines()[0].split(",")
+    assert head[-3:] == ["장부", "장부명", "보유목적"]

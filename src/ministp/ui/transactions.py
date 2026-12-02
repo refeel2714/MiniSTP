@@ -1205,6 +1205,10 @@ def _approval_requests(c: TxContext, p) -> TxResult:
     from .. import approval
     state, reqs, chosen_reqs, alone, together = _approvals_checked(c, p)
     picked_pending = {str(r.key) for r in chosen_reqs if r.status == "PENDING"}
+    fvoci = {(td, rno) for td, rno in c.conn.execute(          # 장부 배분에 FVOCI 장부 몫이 있는 요청 (R-120)
+        "select distinct v.trade_date, v.request_no from order_line_books_v v join ledger_books b using (book_id)"
+        " join order_requests q using (trade_date, request_no) where q.account_id = %s and b.purpose = 'FVOCI'",
+        (c.account_id,))}
     rows = []
     for r in reqs:
         k = str(r.key)
@@ -1217,7 +1221,8 @@ def _approval_requests(c: TxContext, p) -> TxResult:
                      len(r.lines), _request_amount(state, r),
                      check_short(alone[k]) if k in alone else "",
                      check_short(_issues_of(together, f"{k}:")) if k in picked_pending else
-                     (NOT_PICKED if r.status == "PENDING" else ""), r.status, r.approved_by, r.last_reason))
+                     (NOT_PICKED if r.status == "PENDING" else ""), r.status, r.approved_by, r.last_reason,
+                     "Y" if (r.trade_date, r.request_no) in fvoci else "N"))
     user, rights = _who(c)
     right = rights.get("ORDER_APPROVE")
     pending = [r for r in chosen_reqs if r.status == "PENDING"]
@@ -1242,7 +1247,7 @@ def _approval_requests(c: TxContext, p) -> TxResult:
         cancel = "이미 나간 줄이 있는 요청은 거둘 수 없어요 (나간 주문은 주문 취소로)"
     return TxResult({"main": Dataset(("request_key", "pickable", "trade_date", "request_no", "order_type", "created_by",
                                       "symbol", "instrument_name", "asset_type", "side", "line_count", "amount",
-                                      "alone", "together", "status", "approved_by", "last_reason"), tuple(rows))},
+                                      "alone", "together", "status", "approved_by", "last_reason", "fvoci"), tuple(rows))},
                     {"user": user, "approve_lock": lock, "reject_lock": reject, "cancel_lock": cancel})
 
 
@@ -1256,24 +1261,70 @@ def _answer(ln) -> str:
 def _request_lines(c: TxContext, p) -> TxResult:
     """STP-5100 요청의 줄: 고른 요청의 종목 줄과 줄마다 전송 결과."""
     from .. import approval
+    from ..allocation import books as list_books, line_books
     cols = ("line_no", "symbol", "instrument_name", "asset_type", "side", "kind", "qty", "limit_price", "amount",
-            "send_outcome", "client_id", "send_reason", "broker_answer", "order_no")
+            "send_outcome", "client_id", "send_reason", "broker_answer", "order_no",
+            "books", "fvoci", "alloc_spec", "alloc_basis")
     if not p.get("request_key"):
         return TxResult({"main": Dataset(cols, ())})
     k = approval.parse_key(p["request_key"], c.today)
     found = approval.requests(c.conn, account_id=c.account_id, keys=[k])
     state = approval.account_state(c.books, c.today) if found else None
+    bks = {b.book_id: b for b in list_books(c.conn, account_id=c.account_id)}
+    names = {b: x.name for b, x in bks.items()}
     rows = []
     for r in found:
+        split = line_books(c.conn, r.trade_date, r.request_no)       # 결재 요청 때 고정된 장부별 수량 (R-120)
+        basis = _line_ratios(c, r.trade_date, r.request_no)
         for ln in r.lines:
             inst = state.instruments.get(ln.symbol)
             price = ln.limit_price or state.prices.get(ln.symbol)
+            alloc = split.get(ln.line_no)
+            text, spec, why = _alloc_cells(alloc, names, basis.get(ln.line_no))
+            fvoci = "Y" if any(bks[b].purpose == "FVOCI" for b in (alloc or {}) if b in bks) else "N"
             rows.append((ln.line_no, ln.symbol, inst.name if inst else "", inst.asset_type.value if inst else "",
                          ln.side.value, "지정가" if ln.limit_price else "시장가", ln.qty, ln.limit_price,
                          ln.qty * price if price else None, ln.send_outcome, ln.client_id,
                          ln.send_reason or (ln.ack_detail if ln.ack_outcome == "REJECTED" else None),
-                         _answer(ln), ln.order_no))
+                         _answer(ln), ln.order_no, text, fvoci, spec, why))
     return TxResult({"main": Dataset(cols, tuple(rows))})
+
+
+REQUEST_BOOK_COLUMNS = ("line_no", "symbol", "instrument_name", "asset_type", "side", "book_id", "book_name", "purpose",
+                        "fund_source", "qty", "ratio", "basis")
+
+
+def _request_books(c: TxContext, p) -> TxResult:
+    """STP-5100 장부 배분: 고른 요청의 줄마다 결재 요청 때 고정된 장부별 수량 (승인자가 보유 목적을 보고 승인하도록, R-120)."""
+    from .. import approval
+    from ..allocation import books as list_books
+    if not p.get("request_key"):
+        return TxResult({"main": Dataset(REQUEST_BOOK_COLUMNS, ())})
+    k = approval.parse_key(p["request_key"], c.today)
+    bks = {b.book_id: b for b in list_books(c.conn, account_id=c.account_id)}
+    basis = _line_ratios(c, k.trade_date, k.request_no)
+    lines = {ln.line_no: ln for r in approval.requests(c.conn, account_id=c.account_id, keys=[k]) for ln in r.lines}
+    rows = []
+    for lno, book, qty, specified in c.conn.execute(
+            "select line_no, book_id, qty, specified from order_line_books_v where trade_date = %s and request_no = %s"
+            " order by line_no, book_id", (k.trade_date, k.request_no)):
+        ln, b = lines.get(lno), bks.get(book)
+        if ln is None or b is None:
+            continue
+        why = (f"비율표 {basis[lno].name}" if lno in basis else "장부 배분" if specified else
+               "가진 장부" if ln.side.value == "SELL" else "기본 장부")
+        rows.append((lno, ln.symbol, *_inst(c, ln.symbol), ln.side.value, book, b.name, b.purpose, b.fund_source,
+                     int(qty), round(int(qty) / ln.qty * 100, 2) if ln.qty else None, why))
+    return TxResult({"main": Dataset(REQUEST_BOOK_COLUMNS, tuple(rows))})
+
+
+def _line_ratios(c: TxContext, trade_date, request_no) -> dict:
+    """요청 줄마다 장부 배분의 근거가 된 비율표 (비율표로 나눈 줄만)."""
+    from ..allocation import ratios
+    every = {x.ratio_id: x for x in ratios(c.conn, c.account_id)}
+    return {lno: every[rid] for lno, rid in c.conn.execute(
+        "select distinct line_no, ratio_id from order_request_allocations where trade_date = %s and request_no = %s"
+        " and ratio_id is not null", (trade_date, request_no)) if rid in every}
 
 
 def _request_wide(c: TxContext, p) -> TxResult:
@@ -1720,19 +1771,62 @@ def _fill_allocations(c: TxContext, p) -> TxResult:
     from ..numbering import exec_numbers, exec_parts, request_line_label
     bl = _book_ledger(c)
     day = p.get("date") or c.today
+    from ..allocation import UNALLOCATED
     numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
+    assigned = {x: (by, why) for x, by, why in c.conn.execute(
+        "select distinct exec_id, assigned_by, assign_reason from execution_allocations"
+        " where account_id = %s and assigned_by is not null", (c.account_id,))}
     rows = []
     for f in bl.fills:
         if f.trade_date != day:
             continue
         b = bl.books[f.book_id]
-        rows.append((f.trade_date, numbers[f.exec_id], f.exec_id, f.symbol, *_inst(c, f.symbol), f.side, f.book_id,
-                     b.name, b.purpose, b.fund_source, f.qty, f.price, f.qty * f.price, f.commission, f.taxes,
-                     f.cost_of_sale, f.realized, request_line_label(f.request)[1],
-                     "장부 배분" if f.specified else ("요청 없음" if not f.request else "기본 장부"),
-                     exec_parts(f.exec_id)[0]))
+        basis = ("미배분 · 장부 지정 전" if f.book_id == UNALLOCATED else
+                 f"지정 {assigned[f.exec_id][0]} · {assigned[f.exec_id][1]}" if f.exec_id in assigned else
+                 "장부 배분" if f.specified else ("요청 없음" if not f.request else "기본 장부"))
+        rows.append((f.trade_date, numbers[f.exec_id], f.exec_id, f.symbol, *_inst(c, f.symbol), f.side,
+                     "" if f.book_id == UNALLOCATED else f.book_id, b.name, b.purpose, b.fund_source, f.qty, f.price,
+                     f.qty * f.price, f.commission, f.taxes, f.cost_of_sale, f.realized,
+                     request_line_label(f.request)[1], basis, exec_parts(f.exec_id)[0]))
     return TxResult({"main": Dataset(FILL_ALLOC_COLUMNS, tuple(rows))},
                     {"fills": f"체결 {len({r[1] for r in rows})}건", "books": f"장부 몫 {len(rows)}줄"})
+
+
+UNALLOCATED_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument_name", "asset_type", "side", "qty",
+                       "price", "suggest", "suggest_basis", "order_no")
+
+
+def _unallocated_fills(c: TxContext, p) -> TxResult:
+    """STP-1220 미배분 체결: 결재 요청 없이 낸 주문의 체결 가운데 아직 장부를 정하지 않은 것 (날짜와 상관없이 모두).
+    추천 배분은 매수면 계좌 기본 비율표(없으면 기본 장부), 매도면 그 종목을 가진 장부 순서대로예요."""
+    from ..allocation import UNALLOCATED, books as list_books, default_ratio, ratio_split, unallocated
+    from ..numbering import exec_numbers, exec_parts
+    waiting = unallocated(c.conn, c.account_id)
+    if not waiting:
+        return TxResult({"main": Dataset(UNALLOCATED_COLUMNS, ())}, {"count": "0건"})
+    bl = _book_ledger(c)
+    numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
+    price = {f.exec_id: f.price for f in bl.fills if f.book_id == UNALLOCATED}
+    ratio = default_ratio(c.conn, c.account_id)
+    default = next((b.book_id for b in list_books(c.conn, account_id=c.account_id) if b.is_default), None)
+    rows = []
+    for u in waiting:
+        if u.side == "BUY":
+            split = ratio_split(ratio, u.qty) if ratio else {default: u.qty}
+            why = f"기본 비율표 {ratio.name}" if ratio else "기본 장부"
+        else:
+            split, left = {}, u.qty
+            held = sorted(((b, p.qty) for b, ps in bl.positions.items() if b != UNALLOCATED
+                           for s, p in ps.items() if s == u.symbol and p.qty > 0), key=lambda x: (-x[1], x[0]))
+            for b, q in held:
+                if left:
+                    split[b] = min(q, left)
+                    left -= split[b]
+            why = "가진 장부에서 많은 순" if not left else "가진 수량이 모자라요"
+        rows.append((u.trade_date, numbers.get(u.exec_id, ""), u.exec_id, u.symbol, *_inst(c, u.symbol), u.side,
+                     u.qty, price.get(u.exec_id), ",".join(f"{b}={q}" for b, q in split.items() if q), why,
+                     exec_parts(u.exec_id)[0]))
+    return TxResult({"main": Dataset(UNALLOCATED_COLUMNS, tuple(rows))}, {"count": f"{len(rows)}건 · 마감 전에 지정"})
 
 
 LINE_PROGRESS_COLUMNS = ("order_date", "request", "symbol", "instrument_name", "asset_type", "side", "book_id",
@@ -2138,6 +2232,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1400R02", "법인 보유 합산", {"company_id": "text"}, _company_positions),
     Tx("STP1220R01", "체결의 장부별 몫", {"date": "date"}, _fill_allocations),
     Tx("STP1220R02", "요청 줄의 배분 진행", {"date": "date"}, _line_progress),
+    Tx("STP1220R03", "미배분 체결", {}, _unallocated_fills),
     Tx("STP1410R01", "장부 목록", {}, _book_list),
     Tx("STP1410R02", "장부의 보유", {"book_id": "text"}, _book_positions),
     Tx("STP1410R03", "계좌와 장부 합 대사", {}, _book_recon),
@@ -2176,6 +2271,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
        _approval_set),
     Tx("STP5100R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5100R04", "요청의 줄", {"request_key": "text"}, _request_lines),
+    Tx("STP5100R05", "요청의 장부 배분", {"request_key": "text"}, _request_books),
     Tx("STP5101R01", "요청의 줄 (넓게)", {"request_key": "text"}, _request_wide),
     Tx("STP5101R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5200R01", "사용자", {}, _app_users),

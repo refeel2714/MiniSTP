@@ -135,7 +135,7 @@ def test_applying_keeps_every_row_and_puts_the_ledger_in_the_default_account(old
     assert old.execute("select code, name, normal_side from accounts_chart where code = any(%s) order by code",
                        ([c for c, _, _ in chart],)).fetchall() == [(c, v2.get(c, n), s) for c, n, s in chart]
     assert old.execute("select code from accounts_chart where code <> all(%s) order by code",
-                       ([c for c, _, _ in chart],)).fetchall() == [("1040",), ("4040",), ("4050",), ("4090",), ("5090",)]
+                       ([c for c, _, _ in chart],)).fetchall() == [("1040",), ("1120",), ("1130",), ("3110",), ("3120",), ("4040",), ("4050",), ("4090",), ("5090",)]
     assert old.execute("select code from accounts_chart where not in_use").fetchall() == [("5050",)]
     for t in WITH_ACCOUNT:
         assert old.execute(f"select distinct account_id from {t}").fetchall() == [(DEFAULT_ACCOUNT,)], t
@@ -203,7 +203,7 @@ def test_db_migrate_and_verify_commands_on_v1_1(old, capsys):
     assert "적용된 DB에서 원장 무결성 점검 16개 통과" in out and out.count("16개 통과") == 2   # rehearsed, then applied
     assert cli.run(["verify"], environ=env) == 0
     out = capsys.readouterr().out
-    assert "문제" not in out and "61개 테이블" in out and "[A0001]" not in out      # one account: no prefix
+    assert "문제" not in out and "62개 테이블" in out and "[A0001]" not in out      # one account: no prefix
 
 
 def test_apply_refuses_a_database_whose_ledger_would_not_verify_afterwards(old, capsys):
