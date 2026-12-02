@@ -604,7 +604,7 @@ def test_a_fill_without_a_request_waits_unallocated_until_an_approver_assigns_it
         with pytest.raises(AllocationError, match="사유"):
             allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0002": 5}, " ", DAY)
         msg = run_action("STP1220U01", ActionContext(team, CAL, FEES, DAY),
-                         {"exec_id": u.exec_id, "alloc": "B0002=3,B0003=2", "reason": "HTS 직접 주문, 전략 지분 몫"})
+                         {"exec_id": u.exec_id, "alloc": "B0002=3,B0003=2", "reason": "요청 없이 나간 주문, 전략 지분 몫"})
         assert "B0002 3주, B0003 2주" in msg
         with pytest.raises(AllocationError, match="이미 장부를 지정"):
             allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0001": 5}, "다시", DAY)
@@ -617,7 +617,7 @@ def test_a_fill_without_a_request_waits_unallocated_until_an_approver_assigns_it
     assert allocation.UNALLOCATED not in bl.books
     assert (bl.positions["B0002"]["069500"].qty, bl.positions["B0003"]["069500"].qty) == (3, 2)
     fills = run_tx("STP1220R01", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
-    assert {r["basis"] for r in fills if r["exec_id"] == u.exec_id} == {"지정 kim · HTS 직접 주문, 전략 지분 몫"}
+    assert {r["basis"] for r in fills if r["exec_id"] == u.exec_id} == {"지정 kim · 요청 없이 나간 주문, 전략 지분 몫"}
     assert team.execute("select count(*) from audit_log where action = 'FILL_ASSIGN'").fetchone() == (1,)
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         team.execute("delete from unallocated_executions")

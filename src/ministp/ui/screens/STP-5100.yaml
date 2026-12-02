@@ -127,12 +127,12 @@ grids:
       - {name: line_no, label: 줄, format: number}
       - {name: symbol, source: order_request_lines.symbol, format: code, hidden: true}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
-      - {name: asset_type, source: instruments.asset_type, format: code}
       - {name: side, source: order_request_lines.side, format: code, color: side}
       - {name: book_id, source: ledger_books.book_id, format: code, hidden: true}
       - {name: book_name, source: ledger_books.name}
-      - {name: purpose, source: ledger_books.purpose, format: code}
-      - {name: fund_source, source: ledger_books.fund_source, format: code}
       - {name: qty, label: 배분 수량, format: number}
       - {name: ratio, label: "비율(%)", format: rate}
+      - {name: purpose, source: ledger_books.purpose, format: code}
+      - {name: fund_source, source: ledger_books.fund_source, format: code}
+      - {name: asset_type, source: instruments.asset_type, format: code}
       - {name: basis, label: 근거}

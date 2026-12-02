@@ -495,7 +495,7 @@ def allocate_execution(conn: psycopg.Connection, account_id: str, seq: int, exec
                        trade_date: dt.date | None = None) -> dict[str, int]:
     """체결 하나를 장부에 나눠 `execution_allocations`에 남겨요(원장이 체결을 기록하는 트랜잭션 안에서).
     요청 줄의 장부 배분이 있으면 누적 목표 방식, 없으면 기본 장부에 전부. 수수료·세금은 수량 비율로.
-    배분 여부 Y 계좌에서 결재 요청 줄을 찾지 못한 체결(HTS에서 직접 낸 주문 등)은 장부에 넣지 않고
+    배분 여부 Y 계좌에서 결재 요청 줄을 찾지 못한 체결(결재 요청 없이 시스템에서 보낸 주문)은 장부에 넣지 않고
     미배분 체결로 남겨요(12/2 사용자 결정). 승인 권한자가 `assign_execution`으로 장부를 정할 때까지 그날 마감이 막혀요."""
     line = line_of_execution(conn, account_id, exec_id)
     if line is None and symbol and _has_books(conn, account_id):
