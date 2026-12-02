@@ -736,7 +736,7 @@ def assign_book_guide(conn: psycopg.Connection, book_id: str, guide_id: str | No
 
 @dataclass(frozen=True)
 class BookBudget:
-    """장부 하나의 그날 예산 사용 (STP-1410, 결재 요청 검사). 금액은 원."""
+    """장부 하나의 그날 예산 사용 (STP-5300 장부별 지침, 결재 요청 검사). 금액은 원."""
     book_id: str
     guide_id: str
     guide_name: str
@@ -1220,7 +1220,7 @@ class BookTie:
 
 
 def book_tie(ledger, bl: "BookLedger") -> list[BookTie]:
-    """계좌 원장(`ledger`)의 지금 보유와 장부별 원장(`bl`) 보유 합을 종목마다 맞춰 봐요 (STP-1410, 일 마감 점검).
+    """계좌 원장(`ledger`)의 지금 보유와 장부별 원장(`bl`) 보유 합을 종목마다 맞춰 봐요 (STP-2120 장부 대사, 일 마감 점검).
     미배분 체결 자리(UNALLOC)도 합에 들어가요: 미배분은 따로 마감을 막아요."""
     from .ledger import ExecutionEvent, Side
     acct = {s: (x.qty, x.book_cost) for s, x in ledger.positions().items()}

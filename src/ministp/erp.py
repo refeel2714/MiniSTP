@@ -971,7 +971,7 @@ def reconcile(conn: psycopg.Connection, mapping: Mapping | None, erp_rows: dict[
     if books and "1100" in broker:     # 장부 배분 계좌: 1100은 FVPL 장부 몫뿐이라 증권사 매입금액(계좌 전체)과 바로 맞추지 않아요
         broker.pop("1100")
         note = (note + " " if note else "") + ("장부 배분 계좌는 매입금액이 장부(1100 FVPL·1120 FVOCI)로 나뉘어 증권사 "
-                                               "매입금액은 계좌 원장 대사(STP-2100)와 장부 대사(STP-1410)에서 맞춰요.")
+                                               "매입금액은 계좌 원장 대사(STP-2100)와 장부 대사(STP-2120)에서 맞춰요.")
     lines = []
     for (erp_code, erp_name), d in sorted(erp_side.items()):
         src = sorted(d["src"])

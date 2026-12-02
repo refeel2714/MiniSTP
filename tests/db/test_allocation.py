@@ -310,7 +310,7 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     with as_("kim"):
         assert "Y로 바꿨어요" in run_action("STP4400U03", ActionContext(team, CAL, FEES, DAY),
                                          {"account_id": "A0001", "uses_books": "Y", "reason": "장부 배분 시작"})
-        msg = run_action("STP1410U01", ActionContext(team, CAL, FEES, DAY), {"purpose": "FVOCI", "name": "전략적 지분"})
+        msg = run_action("STP4410U01", ActionContext(team, CAL, FEES, DAY), {"purpose": "FVOCI", "name": "전략적 지분"})
     assert "B0002 전략적 지분" in msg
     (d,) = parse_lines("N1:069500:BUY:10:80000:B0001=6/B0002=4")
     assert d.alloc == {"B0001": 6, "B0002": 4} and parse_lines("N2:069500:BUY:1:80000::BK")[0].group == "BK"
@@ -352,7 +352,7 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     assert bks["B0002"]["purpose"] == "FVOCI" and bks["B0001"]["is_default"]
     pos = run_tx("STP1410R02", ctx, {"book_id": "B0002"}).datasets["main"].records()
     assert pos[0]["qty"] == 2 and pos[0]["where"] == "기타포괄손익"
-    recon = run_tx("STP1410R03", ctx, {})
+    recon = run_tx("STP2120R01", ctx, {})
     assert recon.meta["verdict"] == "계좌 = 장부 합"
     assert recon.datasets["main"].records()[0]["result"] == "일치 (FVOCI 수수료 원가 포함)"
     # 분개 조회(STP-3200) 장부 보기: 장부 B0002 전표를 만든 이벤트와 그 전표
@@ -398,12 +398,14 @@ def test_ratio_screens_manage_the_table_and_the_order_screen_splits_by_it(team):
     _three_books(team)
     act = ActionContext(team, CAL, FEES, DAY)
     with as_("kim"):
-        msg = run_action("STP1410U02", act, {"name": "기본 운용", "books": "B0001=60/B0003=40", "make_default": True})
+        msg = run_action("STP4410U02", act, {"name": "기본 운용", "books": "B0001=60/B0003=40", "make_default": True})
         assert "P0001 기본 운용 (기본 장부 60% · 단기 운용 40%). 계좌 기본" in msg
-        run_action("STP1410U02", act, {"name": "전략", "books": "B0002=100"})
-    rows = run_tx("STP1410R04", ctx, {})
+        run_action("STP4410U02", act, {"name": "전략", "books": "B0002=100"})
+    rows = run_tx("STP4410R02", ctx, {})
     assert [(r["ratio_id"], r["is_default"], r["in_use"]) for r in rows.datasets["main"].records()] == [
         ("P0001", True, True), ("P0002", False, True)] and rows.meta["default"] == "P0001 기본 운용"
+    shares = {r["book_id"]: r["default_share"] for r in run_tx("STP4410R01", ctx, {}).datasets["main"].records()}
+    assert (shares["B0001"], shares["B0003"], shares["B0002"]) == (60, 40, None)   # 장부 관리: 기본 비율표의 몫
     picks = run_tx("STP1230R06", ctx, {}).datasets["main"].records()
     assert [r["ratio_id"] for r in picks] == ["P0001", "P0002", "NONE"]
     ln = run_tx("STP1230R01", ctx, {"lines": "N1:069500:BUY:5:80000,N2:069500:BUY:2:80000:B0002=2"})
@@ -422,14 +424,14 @@ def test_ratio_screens_manage_the_table_and_the_order_screen_splits_by_it(team):
     sent = run_tx("STP1230R01", ctx, {}).datasets["main"].records()
     assert (sent[0]["alloc"], sent[0]["alloc_spec"]) == ("전략 (비율표)", "B0002=5")
     with as_("kim"):
-        run_action("STP1410U05", act, {"ratio_id": "P0001"})
-        assert "없앴어요" not in run_action("STP1410U03", act, {"ratio_id": "P0002"})
-        assert "없앴어요" in run_action("STP1410U04", act, {})
-    assert run_tx("STP1410R04", ctx, {}).datasets["main"].records()[0]["used_lines"] == 1
+        run_action("STP4410U05", act, {"ratio_id": "P0001"})
+        assert "없앴어요" not in run_action("STP4410U03", act, {"ratio_id": "P0002"})
+        assert "없앴어요" in run_action("STP4410U04", act, {})
+    assert run_tx("STP4410R02", ctx, {}).datasets["main"].records()[0]["used_lines"] == 1
     simple = run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000"})       # 주식 주문: 장부 없이 기본 비율표 이름만
     assert simple.meta["ratio"] == "없음 (기본 장부)"                        # 기본을 없앤 뒤
     with as_("kim"):
-        run_action("STP1410U03", act, {"ratio_id": "P0002"})
+        run_action("STP4410U03", act, {"ratio_id": "P0002"})
     assert run_tx("STP1210R01", ctx, {"lines": "N1:069500:BUY:5:80000"}).meta["ratio"] == "전략"
 
 
@@ -658,7 +660,7 @@ def test_a_fill_without_a_request_waits_unallocated_until_an_approver_assigns_it
 
 def test_the_day_close_checks_the_books_against_the_account(team, broker, monkeypatch):
     """R-120 (12/2 사용자 '5번'): 배분 계좌는 미배분 체결 0건, 계좌 보유 = 장부 보유 합이어야 마감해요.
-    같은 점검이 마감 점검(STP-2400)의 '장부 배분' 단계와 STP-1410 대사에 보여요."""
+    같은 점검이 마감 점검(STP-2400)의 '장부 배분' 단계와 장부 대사(STP-2120)에 보여요."""
     from ministp import ops
     from ministp.ops import session_for
     from ministp.ui.transactions import TxContext, run_tx
@@ -695,10 +697,10 @@ def test_the_day_close_checks_the_books_against_the_account(team, broker, monkey
         return bl
     monkeypatch.setattr(allocation, "book_ledger", short)
     assert ops._allocation_blocker(books(team), DAY) == "BOOK_TIE"
-    assert "STP-1410" in ops.CLOSE_BLOCKER_TEXT["BOOK_TIE"]
+    assert "STP-2120" in ops.CLOSE_BLOCKER_TEXT["BOOK_TIE"]
     s = step()
     assert s["state"] == "확인 필요" and "1종목에서 맞지 않아요: 069500" in s["detail"]
-    (row,) = run_tx("STP1410R03", ctx, {}).datasets["main"].records()
+    (row,) = run_tx("STP2120R01", ctx, {}).datasets["main"].records()
     assert (row["qty_diff"], row["result"], row["ok"]) == (-1, "수량 불일치", False)
 
 
@@ -1088,13 +1090,20 @@ def test_a_book_budget_limits_what_a_request_puts_into_that_book(team, broker, c
         approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 1, 80_000)], now=NOW, allocations=[{"B0001": 1}])
 
     ctx = TxContext(team, CAL, FEES, DAY)
-    got = run_tx("STP1410R05", ctx, {})
+    got = run_tx("STP5300R08", ctx, {})
     rows = {r["book_id"]: r for r in got.datasets["main"].records()}
     assert (rows["B0003"]["guide_id"], rows["B0003"]["budget"], rows["B0003"]["budget_left"]) == ("G05", 500_000, 100_000)
     assert rows["B0001"]["daily_limit"] == 450_000 and got.meta["budgets"] == "예산 건 장부 2개"
     assert rows["B0002"]["guide_id"] == "G00" and rows["B0002"]["budget"] is None
+    used = run_tx("STP5300R09", ctx, {"book_id": "B0003"})   # 장부별 지침 탭 오른쪽: 한도와 지금 사용, 매핑 이력
+    (total, daily) = used.datasets["usage"].records()
+    assert (total["measure"], total["limit"], total["left"]) == ("TOTAL_STOCK", 500_000, 100_000)
+    assert daily["measure"] == "DAILY_BUY" and used.meta["guide"].startswith("G05")
+    assert [r["guide_id"] for r in used.datasets["history"].records()] == ["G05"]
+    master = {r["book_id"]: r for r in run_tx("STP4410R01", ctx, {}).datasets["main"].records()}   # 장부 관리
+    assert master["B0003"]["guide_id"] == "G05" and master["B0002"]["guide_id"] == "G00"
     with as_("kim"):
-        msg = run_action("STP1410U06", ActionContext(team, CAL, FEES, DAY),
+        msg = run_action("STP5300U06", ActionContext(team, CAL, FEES, DAY),
                          {"book_id": "B0003", "guide_id": "", "reason": "예산 해제"})
     assert "G00" in msg and allocation.book_guide_on(team, "B0003", DAY)[0] == "G00"
     assert [r[0] for r in allocation.book_guide_history(team, "B0003")] == ["G00", "G05"]

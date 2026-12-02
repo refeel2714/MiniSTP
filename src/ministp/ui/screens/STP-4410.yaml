@@ -1,0 +1,92 @@
+id: STP-4410
+title: 장부 관리
+purpose: 장부 배분(R-120)의 기준정보예요. 위쪽에서 고른 계좌의 장부(법인 × 보유 목적 × 자금 출처)를 등록하고, 장부를 정하지 않은 매수 줄을 나눌 배분 비율표를 둬요. 배분 여부가 Y인 계좌(계좌 관리 STP-4400)만 장부를 더하고 비율표를 둬요. 장부는 장부 추가로 만들고, 보유 목적은 만든 뒤 바꾸지 못해요(FVOCI 최초 지정은 취소 불가). 비율표는 고치지 않고 새로 만들어 기본으로 바꿔요. 장부마다 오늘 매핑된 장부 지침(장부 예산)과 기본 비율표에서의 몫도 보여요. 장부 지침 매핑과 예산 사용은 투자 지침(STP-5300) 장부별 지침 탭, 보유와 평가손익은 장부별 보유(STP-1410), 계좌와 장부 합의 대사는 장부 대사(STP-2120)에 있어요.
+summary: 계좌의 장부를 등록하고 배분 비율표를 만들어 기본으로 정해요.
+guide:
+  - target: grid.books
+    title: 장부
+    text: 위쪽에서 고른 계좌의 장부예요. 기본 장부는 장부 배분 없이 낸 주문과 기초 보유를 받아요. 오른쪽 위 **장부 추가**로 만들어요. 보유 목적은 만든 뒤 바꾸지 못하고, 자금 출처·사업부는 공통코드(FUND_SOURCE)에서 골라요. 장부 지침은 오늘 매핑된 투자 지침(장부 예산), 기본 비율은 계좌 기본 비율표에서의 몫이에요.
+    rule: R-120
+  - target: grid.ratios
+    title: 배분 비율표
+    text: 대부분의 주문은 정해 둔 비율대로 나눠요. 장부마다 비율(%)을 적은 비율표를 만들고 **기본으로** 정하면, 장부 배분 주문(STP-1230)에서 장부를 정하지 않은 매수 줄이 결재 요청 때 이 비율로 나뉘어 수량이 고정돼요. 줄마다 장부를 고르면 그 줄은 고른 대로예요. 비율표는 고치지 않고 새로 만들어요. 배분 여부가 N인 계좌에는 이 표가 보이지 않고 장부 추가도 잠겨요.
+    rule: R-120
+grids:
+  - id: books
+    title: 장부
+    live: true
+    tx: STP4410R01
+    load: open
+    key: book_id
+    meta: {company: 법인, account: 계좌}
+    columns:
+      - {name: company_id, source: companies.company_id, format: code, hidden: true}
+      - {name: company_alias, source: companies.alias, hidden: true}
+      - {name: account_id, source: trading_accounts.account_id, format: code, hidden: true}
+      - {name: account_alias, source: trading_accounts.alias, hidden: true}
+      - {name: book_id, source: ledger_books.book_id, format: code}
+      - {name: name, source: ledger_books.name}
+      - {name: purpose, source: ledger_books.purpose, format: code}
+      - {name: fund_source, source: ledger_books.fund_source, format: code}
+      - {name: is_default, source: ledger_books.is_default}
+      - {name: opened_on, source: ledger_books.opened_on, format: date}
+      - {name: guide_id, label: 장부 지침, format: code, help: "오늘 이 장부에 매핑된 투자 지침 (장부 예산). 투자 지침(STP-5300) 장부별 지침 탭에서 매핑해요"}
+      - {name: default_share, label: 기본 비율(%), format: number, help: "계좌 기본 비율표에서 이 장부의 몫. 장부를 정하지 않은 매수 줄이 이 비율로 나뉘어요"}
+    actions:
+      - id: add
+        label: 장부 추가
+        tx: STP4410U01
+        lock: book_lock
+        note: 이 계좌(그 법인 명의)로 거래하는 장부를 만들어요. 보유 목적은 만든 뒤 바꾸지 못해요. 자금 출처·사업부는 공통코드(FUND_SOURCE)에서 골라요. 새 사업부는 코드 관리(STP-4600)에서 먼저 더해요.
+        fields:
+          - {name: purpose, source: ledger_books.purpose, type: select, options: [FVPL, FVOCI]}
+          - {name: name, source: ledger_books.name}
+          - {name: fund_source, source: ledger_books.fund_source, lookup: code, lookup_params: {group_id: FUND_SOURCE}, default: GENERAL}
+  - id: ratios
+    title: 배분 비율표
+    feature: allocation
+    tx: STP4410R02
+    load: open
+    key: ratio_id
+    weight: 1
+    meta: {default: 계좌 기본}
+    columns:
+      - {name: ratio_id, source: allocation_ratios.ratio_id, format: code}
+      - {name: name, source: allocation_ratios.name}
+      - {name: books, source: allocation_ratios_v.books}
+      - {name: is_default, source: allocation_ratios_v.is_default}
+      - {name: in_use, source: allocation_ratios_v.in_use}
+      - {name: used_lines, label: 나눈 요청 줄, format: number, help: "이 비율표로 나눠 결재 요청한 주문 줄 수"}
+      - {name: created_by, source: allocation_ratios.created_by}
+      - {name: created_at, source: allocation_ratios.created_at, format: datetime}
+    actions:
+      - id: add
+        label: 비율표 추가
+        tx: STP4410U02
+        note: 장부마다 비율(%)을 적어요. 합계는 100%예요. 비율표는 고치지 않아요. 비율을 바꾸려면 새로 만들고 기본으로 바꿔요.
+        fields:
+          - {name: name, source: allocation_ratios.name}
+          - {name: books, label: "장부별 비율 (예: B0001=60/B0003=40)", lookup: ratio_book}
+          - {name: make_default, label: 계좌 기본으로, type: bool}
+      - id: default
+        label: 기본으로
+        tx: STP4410U03
+        needs_row: true
+        when: {in_use: [true], is_default: [false]}
+        shows: [name, books]
+        note: 장부를 정하지 않은 매수 줄이 결재 요청 때 이 비율로 나뉘어요. 이미 요청한 줄은 그대로예요.
+        fields:
+          - {name: ratio_id, source: allocation_ratios.ratio_id, column: ratio_id, readonly: true}
+      - id: no_default
+        label: 기본 없앰
+        tx: STP4410U04
+        note: 계좌 기본 비율표를 없애요. 장부를 정하지 않은 매수 줄은 계좌 기본 장부 몫이 돼요.
+      - id: stop
+        label: 사용 중지
+        tx: STP4410U05
+        needs_row: true
+        when: {in_use: [true]}
+        shows: [name, books]
+        note: 더는 고를 수 없어요. 이 비율표로 이미 나눈 요청 줄의 근거로는 남아요.
+        fields:
+          - {name: ratio_id, source: allocation_ratios.ratio_id, column: ratio_id, readonly: true}

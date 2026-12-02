@@ -50,7 +50,7 @@ STEP_DEFAULTS: tuple[StepDef, ...] = (
     StepDef("PRICES", "시세", 4, screen="STP-2300", description="보유 종목 종가를 받았고 크게 튄 값이 없는지"),
     StepDef("NAV", "순자산", 5, screen="STP-2210", description="순자산을 냈고 그 변동이 분개로 설명되는지"),
     StepDef("RECON", "증권사 대사", 6, screen="STP-2100", description="일 마감 대사의 불일치를 모두 판단했는지"),
-    StepDef("BOOKS", "장부 배분", 7, screen="STP-1410",
+    StepDef("BOOKS", "장부 배분", 7, screen="STP-2120",
             description="배분 계좌만: 미배분 체결을 모두 확정했고 계좌 보유 = 장부 보유 합인지 (R-120)"),
     StepDef("DAY_CLOSE", "일 마감", 8, screen="STP-2200", description="장부를 그날까지 마감했는지 (R-77)"),
     StepDef("ERP_EXPORT", "ERP 전송", 9, required=False,

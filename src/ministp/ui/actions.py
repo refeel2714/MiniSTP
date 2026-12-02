@@ -96,7 +96,7 @@ def _account_allocation(c: ActionContext, p) -> str:
     books = load_books(c.conn, c.calendar, c.fees, p["account_id"])
     allocation.set_uses_books(c.conn, p["account_id"], on, p["reason"], ledger=books.ledger)
     return (f"계좌 {p['account_id']}의 배분 여부를 {'Y' if on else 'N'}로 바꿨어요. "
-            + ("장부는 STP-1410에서 더하고, 주문은 장부 배분 주문(STP-1230)으로 해요." if on else
+            + ("장부는 장부 관리(STP-4410)에서 더하고, 주문은 장부 배분 주문(STP-1230)으로 해요." if on else
                "주문은 주식 주문(STP-1210)으로 하고, 매수는 기본 장부 몫이에요."))
 
 
@@ -443,13 +443,13 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP4400U02", "계좌 상태 변경", {"account_id": "text", "status": "text", "effective_from": "date",
                                        "reason": "text"}, _account_status, optional=("effective_from",),
            audit="ACCOUNT_STATUS", target=("account_id",), account="account_id"),
-    Action("STP1410U01", "장부 추가", {"purpose": "text", "name": "text", "fund_source": "text"}, _book_add,
+    Action("STP4410U01", "장부 추가", {"purpose": "text", "name": "text", "fund_source": "text"}, _book_add,
            optional=("fund_source",), audit="BOOK_ADD", target=("name",), writer=False),
-    Action("STP1410U02", "배분 비율표 추가", {"name": "text", "books": "text", "make_default": "bool"}, _ratio_add,
+    Action("STP4410U02", "배분 비율표 추가", {"name": "text", "books": "text", "make_default": "bool"}, _ratio_add,
            optional=("make_default",), audit="RATIO_ADD", target=("name",), writer=False),
-    Action("STP1410U03", "기본 비율표로", {"ratio_id": "text"}, _ratio_default,
+    Action("STP4410U03", "기본 비율표로", {"ratio_id": "text"}, _ratio_default,
            audit="RATIO_DEFAULT", target=("ratio_id",), writer=False),
-    Action("STP1410U04", "기본 비율표 없앰", {}, _ratio_no_default, audit="RATIO_DEFAULT", writer=False),
+    Action("STP4410U04", "기본 비율표 없앰", {}, _ratio_no_default, audit="RATIO_DEFAULT", writer=False),
     Action("STP1220U01", "미배분 체결 규칙 확정", {"exec_id": "text", "reason": "text"}, _fill_assign,
            audit="FILL_ASSIGN", target=("exec_id",), writer=False),
     Action("STP1220U02", "배분 정정 요청", {"exec_id": "text", "from_book": "text", "to_book": "text", "qty": "int",
@@ -459,10 +459,10 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("reason",), audit="FIX_APPROVE", target=("fix_date", "fix_no"), writer=False),
     Action("STP1220U04", "배분 정정 반려", {"fix_date": "date", "fix_no": "int", "reason": "text"}, _fix_decide(False),
            audit="FIX_REJECT", target=("fix_date", "fix_no"), writer=False),
-    Action("STP1410U06", "장부 지침 매핑", {"book_id": "text", "guide_id": "text", "effective_from": "date",
+    Action("STP5300U06", "장부 지침 매핑", {"book_id": "text", "guide_id": "text", "effective_from": "date",
                                        "reason": "text"}, _book_guide, optional=("guide_id", "effective_from"),
            audit="BOOK_GUIDE", target=("book_id",), writer=False),
-    Action("STP1410U05", "비율표 사용 중지", {"ratio_id": "text"}, _ratio_stop,
+    Action("STP4410U05", "비율표 사용 중지", {"ratio_id": "text"}, _ratio_stop,
            audit="RATIO_STOP", target=("ratio_id",), writer=False),
     Action("STP1400U01", "법인 등록", {"company_id": "text", "alias": "text", "erp_code": "text"}, _company_add,
            optional=("erp_code",), audit="COMPANY_ADD", target=("company_id",)),

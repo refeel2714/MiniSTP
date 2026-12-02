@@ -1795,7 +1795,7 @@ RATIO_COLUMNS = ("ratio_id", "name", "books", "is_default", "in_use", "used_line
 
 
 def _ratio_list(c: TxContext, p) -> TxResult:
-    """STP-1410 배분 비율표: 계좌의 비율표, 계좌 기본 여부, 사용 여부, 이 비율표로 나눈 요청 줄 수."""
+    """STP-4410 배분 비율표: 계좌의 비율표, 계좌 기본 여부, 사용 여부, 이 비율표로 나눈 요청 줄 수."""
     from ..allocation import books as list_books, ratios as list_ratios
     names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
     used = dict(c.conn.execute(
@@ -2120,8 +2120,8 @@ BUDGET_COLUMNS = ("book_id", "name", "purpose", "fund_source", "guide_id", "guid
 
 
 def _book_budget_list(c: TxContext, p) -> TxResult:
-    """STP-1410 장부 예산 (12/2 '7번'): 장부마다 그날 매핑된 지침, 투자 합계 한도 대비 사용(보유 평가 + 결재 중·미체결 매수),
-    하루 매수 한도 대비 오늘 매수(체결 + 결재 중·미체결)."""
+    """STP-5300 장부별 지침 탭 (12/2 '7번' 장부 예산, 12/3 1410에서 옮김): 보고 있는 계좌의 장부마다 그날 매핑된 지침,
+    투자 합계 한도 대비 사용(보유 평가 + 결재 중·미체결 매수), 하루 매수 한도 대비 오늘 매수(체결 + 결재 중·미체결)."""
     from ..allocation import book_budgets
     bl = _book_ledger(c)
     rows = []
@@ -2132,11 +2132,63 @@ def _book_budget_list(c: TxContext, p) -> TxResult:
                      x.pending_buy, x.used, x.left, Decimal(x.used) / x.total_limit if x.total_limit else None,
                      x.daily_limit, day, x.daily_left))
     n = sum(1 for r in rows if r[6] is not None or r[12] is not None)
-    return TxResult({"main": Dataset(BUDGET_COLUMNS, tuple(rows))}, {"budgets": f"예산 건 장부 {n}개" if n else "없음"})
+    who = c.conn.execute("select account_id || ' ' || alias from trading_accounts where account_id = %s",
+                         (c.account_id,)).fetchone()
+    return TxResult({"main": Dataset(BUDGET_COLUMNS, tuple(rows))},
+                    {"account": who[0] if who else c.account_id, "budgets": f"예산 건 장부 {n}개" if n else "없음"})
+
+
+BOOK_USAGE_COLUMNS = ("measure", "measure_name", "limit", "used", "left", "rate", "basis")
+BOOK_GUIDE_HISTORY_COLUMNS = ("guide_id", "guide_name", "effective_from", "reason", "set_by", "created_at")
+
+
+def _book_budget_usage(c: TxContext, p) -> TxResult:
+    """STP-5300 장부별 지침 탭 오른쪽: 고른 장부의 오늘 장부 한도(투자 합계, 하루 매수)와 지금 사용, 그리고 매핑 이력."""
+    from ..allocation import book_budgets, book_guide_history
+    if not p.get("book_id"):
+        raise TxError("장부를 골라 주세요")
+    got = book_budgets(c.conn, c.books.ledger, c.account_id, c.today, bl=_book_ledger(c))
+    x = got.get(p["book_id"])
+    if x is None:
+        raise TxError(f"이 계좌의 장부가 아니에요: {p['book_id']}")
+    names = dict(c.conn.execute("select code, name from common_codes where group_id = 'LIMIT_MEASURE'").fetchall())
+    day = x.bought_today + x.pending_buy
+
+    def row(m, limit, used, left, basis):
+        return (m, names.get(m, m), limit, used, left, Decimal(used) / limit if limit else None, basis)
+    rows = (row("TOTAL_STOCK", x.total_limit, x.used, x.left,
+                f"보유 평가 {x.held_value:,}원 + 결재 중·미체결 매수 {x.pending_buy:,}원"),
+            row("DAILY_BUY", x.daily_limit, day, x.daily_left,
+                f"오늘 체결 배분된 매수 {x.bought_today:,}원 + 결재 중·미체결 매수 {x.pending_buy:,}원"))
+    hist = tuple(book_guide_history(c.conn, x.book_id))
+    return TxResult({"usage": Dataset(BOOK_USAGE_COLUMNS, rows), "history": Dataset(BOOK_GUIDE_HISTORY_COLUMNS, hist)},
+                    {"guide": f"{x.guide_id} {x.guide_name}"})
+
+
+BOOK_MASTER_COLUMNS = ("company_id", "company_alias", "account_id", "account_alias", "book_id", "name", "purpose",
+                       "fund_source", "is_default", "opened_on", "guide_id", "default_share")
+
+
+def _book_master(c: TxContext, p) -> TxResult:
+    """STP-4410 장부 관리: 보고 있는 계좌의 장부 등록 정보(목적·자금 출처·기본 장부·만든 날), 오늘 장부 지침,
+    계좌 기본 비율표에서의 몫. 보유·평가는 장부별 보유(STP-1410)에 있어요."""
+    from ..allocation import book_guide_on, books as list_books, ratios as list_ratios, uses_allocation
+    who = c.conn.execute("select a.company_id, c.alias, a.account_id, a.alias from trading_accounts a"
+                         " join companies c using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
+    d = next((r for r in list_ratios(c.conn, c.account_id) if r.is_default and r.in_use), None)
+    share = dict(d.books) if d else {}
+    rows = tuple((*who, b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on,
+                  book_guide_on(c.conn, b.book_id, c.today)[0], share.get(b.book_id))
+                 for b in list_books(c.conn, account_id=c.account_id))
+    lock = "" if uses_allocation(c.conn, c.account_id) else \
+        "이 계좌는 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾸면 장부를 더할 수 있어요"
+    return TxResult({"main": Dataset(BOOK_MASTER_COLUMNS, rows)},
+                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}", "book_lock": lock})
 
 
 def _book_list(c: TxContext, p) -> TxResult:
-    """STP-1410 장부: 계좌의 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 실현손익, 배당수익."""
+    """STP-1410 장부: 계좌의 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 실현손익, 배당수익.
+    장부 등록은 장부 관리(STP-4410)에서 해요."""
     bl = _book_ledger(c)
     who = c.conn.execute("select a.company_id, c.alias, a.account_id, a.alias from trading_accounts a"
                          " join companies c using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
@@ -2149,11 +2201,8 @@ def _book_list(c: TxContext, p) -> TxResult:
         rows.append((*who, b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on, len(held), cost,
                      value, value - cost if value is not None else None, bl.realized.get(b.book_id, 0),
                      bl.dividends.get(b.book_id, 0)))
-    from ..allocation import uses_allocation
-    lock = "" if uses_allocation(c.conn, c.account_id) else \
-        "이 계좌는 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾸면 장부를 더할 수 있어요"
     return TxResult({"main": Dataset(BOOK_COLUMNS, tuple(rows))},
-                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}", "book_lock": lock})
+                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}"})
 
 
 BOOK_POSITION_COLUMNS = ("symbol", "instrument_name", "asset_type", "qty", "cost", "avg_price", "close", "value",
@@ -2183,7 +2232,7 @@ BOOK_RECON_COLUMNS = ("symbol", "instrument_name", "asset_type", "account_qty", 
 
 
 def _book_recon(c: TxContext, p) -> TxResult:
-    """STP-1410 계좌와 장부 합 대사 (allocation.book_tie, 일 마감도 같은 점검으로 막아요): 수량은 반드시 같아야 하고,
+    """STP-2120 장부 대사: 계좌와 장부 합 대사 (allocation.book_tie, 일 마감도 같은 점검으로 막아요): 수량은 반드시 같아야 하고,
     장부금액 차이는 장부별 평단 차이로 매도원가가 달라진 몫(장부 실현손익으로 감)과 FVOCI 수수료(원가 포함)로 모두 설명돼야 해요."""
     from ..allocation import book_tie
     rows = [(t.symbol, *_inst(c, t.symbol), t.account_qty, t.books_qty, t.books_qty - t.account_qty, t.account_cost,
@@ -2491,9 +2540,9 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1220R05", "받을 장부 고르기", {}, _fix_books),
     Tx("STP1410R01", "장부 목록", {}, _book_list),
     Tx("STP1410R02", "장부의 보유", {"book_id": "text"}, _book_positions),
-    Tx("STP1410R03", "계좌와 장부 합 대사", {}, _book_recon),
-    Tx("STP1410R04", "배분 비율표", {}, _ratio_list),
-    Tx("STP1410R05", "장부 예산", {}, _book_budget_list),
+    Tx("STP2120R01", "계좌와 장부 합 대사", {}, _book_recon),
+    Tx("STP4410R01", "장부 등록 정보", {}, _book_master),
+    Tx("STP4410R02", "배분 비율표", {}, _ratio_list),
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),
@@ -2510,6 +2559,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5300R05", "계좌별 지침 매핑", {}, _account_guides),
     Tx("STP5300R06", "계좌의 한도 사용", {"account_id": "text"}, _limit_status),
     Tx("STP5300R07", "한도 종류", {}, _limit_kinds),
+    Tx("STP5300R08", "장부별 지침", {}, _book_budget_list),
+    Tx("STP5300R09", "장부의 한도와 지금 사용", {"book_id": "text"}, _book_budget_usage),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines_simple),

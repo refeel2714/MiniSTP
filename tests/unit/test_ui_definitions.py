@@ -137,7 +137,8 @@ def test_tabs_split_a_long_screen_and_each_tab_is_laid_out_on_its_own():
     assert any("탭이 없는 화면" in e for e in validate(loose, CATALOG))
     shipped = load_screens()["STP-5300"]
     assert [(t["id"], [g.id for g in gs]) for t, gs in tab_groups(shipped)] == [
-        ("guides", ["guides", "limits", "history", "accounts", "kinds"]), ("accounts", ["mapping", "usage"])]
+        ("guides", ["guides", "limits", "history", "accounts", "kinds"]), ("accounts", ["mapping", "usage"]),
+        ("books", ["budgets", "book_usage", "book_history"])]
 
 
 def test_live_stream_says_what_finished_after_a_move_of_the_head_not_at_start():
