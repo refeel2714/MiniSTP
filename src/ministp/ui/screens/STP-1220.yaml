@@ -1,11 +1,28 @@
 id: STP-1220
 title: 체결 배분
-purpose: 체결이 장부(법인 × 보유 목적 × 자금 출처)에 어떻게 나뉘었는지 봐요(R-120). 결재 요청 때 적은 장부 배분대로, 체결이 들어올 때마다 누적 목표 방식(누적 체결 × 배분 비율, 끝수는 큰 몫부터)으로 나누고, 모든 장부가 같은 체결가를 받아요. 수수료·세금은 수량 비율로 나눠요. 배분은 원장이 체결을 기록하는 같은 순간에 남고 고치지 못해요. 배분 계좌에서 결재 요청 없이 나간 주문의 체결은 장부에 넣지 않고 맨 위 미배분 체결에 남아요. 사전배분이 원칙이라 체결 뒤에는 사람이 장부를 고르지 않고, 승인 권한자가 정해 둔 규칙(매수는 FVOCI 장부 없는 기본 비율표 또는 기본 장부, 매도는 FVOCI 아닌 장부의 보유 비율)대로 사유와 함께 확정해야 그날 마감할 수 있어요(12/2 사용자 결정). 체결 뒤에 FVOCI로 보내지 않아요. 그 아래에는 그날 체결마다 장부별 몫이, 아래에는 요청 줄마다 배분 수량 대비 지금까지 나뉜 수량이 나와요. 배분이 틀렸으면 체결의 장부별 몫에서 배분 정정을 요청하고, 요청한 사람이 아닌 승인 권한자가 그날 마감 전에 승인해야 장부에 반영돼요. FVOCI 장부로는 옮기지 못해요(12/2 사용자 '4번'). 배분 여부 N 계좌는 모든 체결이 기본 장부 몫이에요.
-summary: 체결을 장부 배분대로 장부에 나눈 결과와 주문지 줄별 진행을 봐요.
+purpose: 체결이 장부(법인 × 보유 목적 × 자금 출처)에 어떻게 나뉘었는지 봐요(R-120). 결재 요청 때 적은 장부 배분대로, 체결이 들어올 때마다 누적 목표 방식(누적 체결 × 배분 비율, 끝수는 큰 몫부터)으로 나누고, 모든 장부가 같은 체결가를 받아요. 수수료·세금은 수량 비율로 나눠요. 배분은 원장이 체결을 기록하는 같은 순간에 남고 고치지 못해요. 배분 계좌에서 결재 요청 없이 나간 주문의 체결은 장부에 넣지 않고 맨 위 미배분 체결에 남아요. 사전배분이 원칙이라 체결 뒤에는 사람이 장부를 고르지 않고, 승인 권한자가 정해 둔 규칙(매수는 FVOCI 장부 없는 기본 비율표 또는 기본 장부, 매도는 FVOCI 아닌 장부의 보유 비율)대로 사유와 함께 확정해야 그날 마감할 수 있어요(12/2 사용자 결정). 체결 뒤에 FVOCI로 보내지 않아요. 그 아래에는 그날 체결마다 장부별 몫이, 아래에는 요청 줄마다 배분 수량 대비 지금까지 나뉜 수량이 나와요. 배분이 틀렸으면 체결의 장부별 몫에서 배분 정정을 요청하고, 요청한 사람이 아닌 승인 권한자가 그날 마감 전에 승인해야 장부에 반영돼요. FVOCI 장부로는 옮기지 못해요(12/2 사용자 '4번'). 배분 여부 N 계좌는 모든 체결이 기본 장부 몫이에요. 화면은 탭 셋이에요. 주문지별 배분 탭은 왼쪽에서 그날 주문지를 고르면(키를 칠 필요 없음) 오른쪽에 배분 증빙(배분 고정 시각이 첫 체결 기록 시각보다 앞서는지, 12/2 '13번'), 줄별 장부 몫 진행, 이 주문지 체결의 장부별 몫이 나와요. 주문지를 두 번 누르면 결재·전송 이력까지 펼친 요청의 줄(STP-5101)로 가요. 체결의 장부별 몫 탭은 그날 모든 체결의 장부 몫과 배분 정정 요청, 미배분·정정 탭은 승인 권한자가 결정할 미배분 체결과 배분 정정이에요.
+layout: split
+left: 36
+tabs:
+  - {id: requests, title: 주문지별 배분}
+  - {id: fills, title: 체결의 장부별 몫, layout: stack}
+  - {id: review, title: 미배분·정정, layout: stack}
+summary: 주문지별 배분 진행과 증빙, 그날 체결의 장부별 몫, 미배분 체결과 배분 정정을 탭으로 나눠 봐요.
 guide:
   - target: conditions
     title: 체결일
     text: 고른 날의 체결과 그날 주문한 주문지 줄이 나와요.
+  - target: grid.requests
+    title: 주문지
+    text: 고른 날 이 계좌의 주문지예요. 고르면 오른쪽에 그 주문지의 배분 증빙과 장부 몫 진행이 나와요. 판정이 **체결 전 고정**이면 체결을 보기 전에 장부(특히 FVOCI)를 정했다는 뜻이에요. 두 번 누르면 결재·전송 이력까지 펼친 요청의 줄(STP-5101)로 가요.
+    rule: R-120
+  - target: grid.head
+    title: 배분 증빙
+    text: 배분 고정 시각은 결재 요청 시각이에요(장부 배분이 같은 트랜잭션에서 저장돼요). 첫 체결 기록 시각보다 앞서면 체결 전 고정이에요. 승인자·승인 시각, FVOCI 포함 여부, 승인된 배분 정정 수도 함께 봐요.
+    rule: R-120
+  - target: grid.progress
+    title: 줄별 장부 몫 진행
+    text: 고른 주문지의 줄마다 장부별 배분 수량 대비 체결 배분 수량이에요. 덜 찼으면 부족 수량과 까닭(체결 중, 부족 확정, 나가지 않음)이 나와요.
   - target: grid.unallocated
     title: 미배분 체결
     text: 결재 요청 없이 나간 주문의 체결이에요. 주문 전에 장부를 정하지 않았으니 자동으로 넣지 않아요. 체결 뒤 가격을 보고 장부를 고르면 사전배분 통제를 비켜 가므로 장부는 고르지 못하고, **규칙대로 확정**으로 사유를 적어 규칙 배분을 확정해요. 매수는 기본 비율표(FVOCI 장부가 있으면 기본 장부), 매도는 FVOCI 아닌 장부의 보유 비율이고, 체결 뒤에 FVOCI로는 보내지 않아요. 확정한 사람과 사유가 체결 배분에 남고 바꾸지 못해요. 하나라도 남아 있으면 그날 마감이 막혀요.
@@ -22,54 +39,113 @@ guide:
     title: 배분 정정
     text: 요청한 정정과 결정이에요. 정정 번호는 요청일과 따로 보여요(F0001 = 그날 첫 정정). 요청한 사람이 아닌 승인 권한자가 **승인**해야 장부에 반영되고, 승인이나 반려 전에는 그날 마감이 막혀요. 체결 배분 행은 그대로 두고 정정이 그 위에 얹혀서, 체결의 장부별 몫의 배분 근거에 정정 번호가 붙어요.
     rule: R-120
-  - target: grid.progress
-    title: 주문지 줄의 배분 진행
-    text: 주문지 번호는 주문일과 따로 보여요(R0001-01 = 그날 첫 주문지의 첫 줄). 배분 수량 가운데 지금까지 체결돼 그 장부에 들어간 수량이에요. 부분 체결이어도 비율이 유지되고, 다 체결되면 배분 수량과 정확히 같아요. 덜 찬 몫은 **부족 수량**과 **상태**로 보여요. 국내 주식 주문은 그날 장이 끝나면 없어지니 지난 날의 덜 찬 몫, 취소를 요청했거나 증권사가 거부한 주문의 몫은 부족 확정이에요. 부족도 배분 비율대로 장부마다 생겨서 한 장부만 비지 않아요. 다시 채우려면 새 주문지로 요청해요(12/2 '10번'). 줄을 두 번 누르면 그 주문지의 배분 증빙(STP-1221)이 열려요.
 conditions:
   - {name: date, type: date, label: 체결일, default: today}
 grids:
-  - id: unallocated
-    title: 미배분 체결
-    feature: allocation
+  - id: requests
+    title: 주문지
+    tab: requests
     live: true
-    tx: STP1220R03
+    tx: STP1220R06
     load: open
-    key: exec_id
-    weight: 1
-    meta: {count: 남은 체결}
+    key: request_key
+    drill: {screen: STP-5101, params: {request_key: request_key}}
+    meta: {late: 고정이 늦은 주문지}
     columns:
-      - {name: trade_date, label: 체결일, format: date}
-      - {name: exec_no, label: 체결번호, format: code}
-      - {name: exec_id, source: unallocated_executions.exec_id, format: code, hidden: true}
-      - {name: symbol, source: unallocated_executions.symbol, format: code, hidden: true}
+      - {name: request_key, label: 주문지 키, format: code, hidden: true}
+      - {name: request_day, label: 주문일, format: date, hidden: true}
+      - {name: request_label, label: 주문지 번호, format: code}
+      - {name: order_type, source: order_requests.order_type, format: code}
+      - {name: status, source: order_requests_v.status, display: pill, color: status}
+      - {name: lines, label: 줄 수, format: number}
+      - {name: basis, label: 배분 근거}
+      - {name: created_by, source: order_requests.created_by, hidden: true}
+      - {name: approved_by, label: 승인자, hidden: true}
+      - {name: spec_qty, label: 배분 수량, format: number, hidden: true}
+      - {name: filled_qty, label: 체결 배분 수량, format: number, hidden: true}
+      - {name: progress, label: 진행, format: rate, display: meter}
+      - {name: verdict, label: 판정}
+      - {name: has_fvoci, label: FVOCI 포함, hidden: true}
+  - id: head
+    title: 배분 증빙
+    tab: requests
+    tx: STP1220R07
+    dataset: head
+    load: master
+    master: requests
+    link: {request_key: request_key}
+    view: cards
+    columns:
+      - {name: fixed_at, label: 배분 고정 시각, format: datetime}
+      - {name: approved_by, label: 승인자}
+      - {name: approved_at, label: 승인 시각, format: datetime}
+      - {name: self_approved, source: order_approvals.self_approved}
+      - {name: first_fill_at, label: 첫 체결 기록 시각, format: datetime}
+      - {name: verdict, label: 판정}
+      - {name: has_fvoci, label: FVOCI 포함}
+      - {name: fixes, label: 승인된 배분 정정, format: number}
+  - id: progress
+    title: 이 주문지 줄의 장부 몫 진행
+    tab: requests
+    tx: STP1220R02
+    load: master
+    master: requests
+    link: {request_key: request_key}
+    weight: 2
+    totals: [spec_qty, filled_qty, short_qty]
+    meta: {short: 부족 확정}
+    columns:
+      - {name: order_date, label: 주문일, format: date, hidden: true}
+      - {name: request, label: 주문지 번호, format: code}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: asset_type, source: instruments.asset_type, format: code}
-      - {name: side, source: unallocated_executions.side, format: code, color: side}
-      - {name: qty, source: unallocated_executions.qty, format: number}
-      - {name: price, label: 체결가, format: money}
-      - {name: suggest, label: 규칙 배분, display: pop, pop: suggest_parts, help: 확정하면 들어갈 장부예요. 장부가 둘 이상이면 장부 수만 보이고 누르면 장부별 수량이 떠요.}
-      - {name: suggest_parts, label: 규칙 배분 장부별, format: json, hidden: true}
-      - {name: suggest_spec, label: 규칙 배분 수량, hidden: true}
-      - {name: suggest_basis, label: 규칙}
+      - {name: side, source: order_request_lines.side, format: code, color: side}
+      - {name: book_id, source: ledger_books.book_id, format: code}
+      - {name: book_name, source: ledger_books.name}
+      - {name: fund_source, source: ledger_books.fund_source, format: code, hidden: true}
+      - {name: spec_qty, source: order_request_allocations.qty, format: number}
+      - {name: filled_qty, label: 체결 배분 수량, format: number}
+      - {name: progress, label: 진행, format: rate, display: meter}
+      - {name: short_qty, label: 부족 수량, format: number, help: "배분 수량 − 체결 배분 수량. 누적 목표 방식이라 장부마다 배분 비율대로 생겨요"}
+      - {name: state, label: 상태, help: "체결 중, 부족 확정(장 종료·주문 취소·증권사 거부), 전송 전, 나가지 않음(반려·만료·전송 실패), 완료"}
+      - {name: basis, label: 배분 근거}
       - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
+      - {name: request_key, label: 주문지 키, format: code, hidden: true}
       - {name: order_seq, label: 주문 ID, format: code}
-      - {name: order_no, label: 증권사 주문번호, format: code}
-    actions:
-      - id: assign
-        label: 규칙대로 확정
-        tx: STP1220U01
-        needs_row: true
-        shows: [instrument_name, side, qty, suggest, suggest_basis]
-        note: 장부는 고르지 못하고 보이는 규칙 배분대로 확정해요(사전배분 원칙, 체결 뒤 FVOCI 금지). 승인 권한자만 할 수 있고, 확정은 바꾸지 못해요.
-        fields:
-          - {name: exec_id, source: unallocated_executions.exec_id, column: exec_id, readonly: true}
-          - {name: reason, label: 확정 사유}
+  - id: req_fills
+    title: 이 주문지 체결의 장부별 몫과 기록 시각
+    tab: requests
+    tx: STP1220R07
+    dataset: fills
+    load: master
+    master: requests
+    link: {request_key: request_key}
+    weight: 2
+    totals: [qty]
+    columns:
+      - {name: exec_id, label: 체결 ID, format: code, hidden: true}
+      - {name: exec_no, label: 체결번호, format: code}
+      - {name: recorded_at, label: 원장 기록 시각, format: datetime}
+      - {name: line_no, source: order_request_lines.line_no, format: number}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: side, source: order_request_lines.side, format: code, color: side}
+      - {name: book_id, source: ledger_books.book_id, format: code}
+      - {name: book_name, source: ledger_books.name}
+      - {name: purpose, source: ledger_books.purpose, format: code}
+      - {name: qty, source: execution_allocations.qty, format: number}
+      - {name: price, label: 체결가, format: money}
+      - {name: after_fix, label: 정정 뒤 수량, format: number}
+      - {name: fixed, label: 배분 정정}
+      - {name: assigned_by, source: execution_allocations.assigned_by}
   - id: fills
-    title: 체결의 장부별 몫
+    title: 체결의 장부별 몫 (그날 전체)
+    tab: fills
     live: true
     tx: STP1220R01
     load: open
-    weight: 3
     totals: [qty, gross, commission, taxes, realized]
     meta: {fills: 체결, books: 장부 몫}
     columns:
@@ -109,12 +185,48 @@ grids:
           - {name: to_book, source: allocation_fixes.to_book, lookup: fix_book}
           - {name: qty, source: allocation_fixes.qty, type: number, column: qty}
           - {name: reason, source: allocation_fixes.reason}
+  - id: unallocated
+    title: 미배분 체결
+    tab: review
+    feature: allocation
+    live: true
+    tx: STP1220R03
+    load: open
+    key: exec_id
+    meta: {count: 남은 체결}
+    columns:
+      - {name: trade_date, label: 체결일, format: date}
+      - {name: exec_no, label: 체결번호, format: code}
+      - {name: exec_id, source: unallocated_executions.exec_id, format: code, hidden: true}
+      - {name: symbol, source: unallocated_executions.symbol, format: code, hidden: true}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: side, source: unallocated_executions.side, format: code, color: side}
+      - {name: qty, source: unallocated_executions.qty, format: number}
+      - {name: price, label: 체결가, format: money}
+      - {name: suggest, label: 규칙 배분, display: pop, pop: suggest_parts, help: 확정하면 들어갈 장부예요. 장부가 둘 이상이면 장부 수만 보이고 누르면 장부별 수량이 떠요.}
+      - {name: suggest_parts, label: 규칙 배분 장부별, format: json, hidden: true}
+      - {name: suggest_spec, label: 규칙 배분 수량, hidden: true}
+      - {name: suggest_basis, label: 규칙}
+      - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
+      - {name: order_seq, label: 주문 ID, format: code}
+      - {name: order_no, label: 증권사 주문번호, format: code}
+    actions:
+      - id: assign
+        label: 규칙대로 확정
+        tx: STP1220U01
+        needs_row: true
+        shows: [instrument_name, side, qty, suggest, suggest_basis]
+        note: 장부는 고르지 못하고 보이는 규칙 배분대로 확정해요(사전배분 원칙, 체결 뒤 FVOCI 금지). 승인 권한자만 할 수 있고, 확정은 바꾸지 못해요.
+        fields:
+          - {name: exec_id, source: unallocated_executions.exec_id, column: exec_id, readonly: true}
+          - {name: reason, label: 확정 사유}
   - id: fixes
     title: 배분 정정
+    tab: review
     feature: allocation
     tx: STP1220R04
     load: open
-    weight: 1
     meta: {waiting: 결정 대기}
     columns:
       - {name: fix_date, source: allocation_fixes.fix_date, format: date}
@@ -158,30 +270,3 @@ grids:
           - {name: fix_date, source: allocation_fixes.fix_date, type: date, column: fix_date, readonly: true}
           - {name: fix_no, source: allocation_fixes.fix_no, type: number, column: fix_no, readonly: true}
           - {name: reason, label: 반려 사유}
-  - id: progress
-    title: 주문지 줄의 배분 진행
-    tx: STP1220R02
-    load: open
-    weight: 2
-    drill: {screen: STP-1221, params: {request_key: request_key}}
-    totals: [spec_qty, filled_qty, short_qty]
-    meta: {short: 부족 확정}
-    columns:
-      - {name: order_date, label: 주문일, format: date}
-      - {name: request, label: 주문지 번호, format: code}
-      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
-      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
-      - {name: asset_type, source: instruments.asset_type, format: code}
-      - {name: side, source: order_request_lines.side, format: code, color: side}
-      - {name: book_id, source: ledger_books.book_id, format: code}
-      - {name: book_name, source: ledger_books.name}
-      - {name: fund_source, source: ledger_books.fund_source, format: code}
-      - {name: spec_qty, source: order_request_allocations.qty, format: number}
-      - {name: filled_qty, label: 체결 배분 수량, format: number}
-      - {name: progress, label: 진행, format: rate, display: meter}
-      - {name: short_qty, label: 부족 수량, format: number, help: "배분 수량 − 체결 배분 수량. 누적 목표 방식이라 장부마다 배분 비율대로 생겨요"}
-      - {name: state, label: 상태, help: "체결 중, 부족 확정(장 종료·주문 취소·증권사 거부), 전송 전, 나가지 않음(반려·만료·전송 실패), 완료"}
-      - {name: basis, label: 배분 근거}
-      - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
-      - {name: request_key, label: 주문지 키, format: code, hidden: true}
-      - {name: order_seq, label: 주문 ID, format: code}

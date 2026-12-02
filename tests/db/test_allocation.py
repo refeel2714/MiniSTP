@@ -1018,7 +1018,7 @@ def test_a_book_share_left_short_says_why():
 
 
 def test_the_evidence_shows_the_split_was_fixed_before_the_first_fill(team, broker):
-    """12/2 '13번' 배분 증빙(STP-1221): 고정 시각(결재 요청) ≤ 첫 체결 기록 시각이면 '체결 전 고정'. 줄별 장부·근거
+    """12/2 '13번' 배분 증빙(STP-1220 주문지별 배분 탭, 12/3 STP-1221에서 옮김): 고정 시각(결재 요청) ≤ 첫 체결 기록 시각이면 '체결 전 고정'. 줄별 장부·근거
     비율표(그때 구성), 승인자, 체결의 장부별 몫과 기록 시각, 승인된 배분 정정."""
     from ministp.ops import session_for
     from ministp.ui.transactions import TxContext, run_tx
@@ -1035,7 +1035,7 @@ def test_the_evidence_shows_the_split_was_fixed_before_the_first_fill(team, brok
         broker.fill(no, 80_000)
     session.sync(DAY)
     ctx = TxContext(team, CAL, FEES, DAY)
-    one = run_tx("STP1221R01", ctx, {"request_key": f"{DAY:%Y%m%d}-{r1.request_no}"})
+    one = run_tx("STP1220R07", ctx, {"request_key": f"{DAY:%Y%m%d}-{r1.request_no}"})
     (head,) = one.datasets["head"].records()
     assert head["verdict"].startswith("체결 전 고정") and head["approved_by"] == "kim" and head["has_fvoci"] is False
     assert head["fixed_at"] <= head["first_fill_at"] and head["request_label"] == "R0001"
@@ -1044,14 +1044,20 @@ def test_the_evidence_shows_the_split_was_fixed_before_the_first_fill(team, brok
     assert {r["basis"] for r in lines} == {"비율표 P0001 운용"} and lines[0]["ratio_text"] == "기본 장부 60% · 단기 운용 40%"
     assert sorted((r["book_id"], r["qty"]) for r in one.datasets["fills"].records()) == [("B0001", 3), ("B0003", 2)]
     assert all(r["recorded_at"] and r["exec_no"].startswith("E") for r in one.datasets["fills"].records())
-    two = run_tx("STP1221R01", ctx, {"request_key": f"{DAY:%Y%m%d}-{r2.request_no}"})
+    two = run_tx("STP1220R07", ctx, {"request_key": f"{DAY:%Y%m%d}-{r2.request_no}"})
     (head,) = two.datasets["head"].records()
     assert head["has_fvoci"] is True and [r["basis"] for r in two.datasets["lines"].records()] == ["장부 지정"]
-    hist = run_tx("STP1221R02", ctx, {"request_key": f"{DAY:%Y%m%d}-{r2.request_no}"}).datasets["main"].records()
-    assert [r["action"] for r in hist][:2] == ["결재 요청", "승인"]
+    hist = run_tx("STP5101R02", ctx, {"request_key": f"{DAY:%Y%m%d}-{r2.request_no}"}).datasets["main"].records()
+    assert [r["action"] for r in hist][:2] == ["결재 요청", "승인"]   # 주문지를 두 번 누르면 가는 요청의 줄(5101)
+    reqs = run_tx("STP1220R06", ctx, {"date": DAY.isoformat()})   # 주문지별 배분 탭 왼쪽: 키를 치지 않고 고름
+    rows = {r["request_label"]: r for r in reqs.datasets["main"].records()}
+    assert rows["R0001"]["verdict"].startswith("체결 전 고정") and rows["R0001"]["basis"] == "비율표 P0001 운용"
+    assert (rows["R0001"]["spec_qty"], rows["R0001"]["filled_qty"]) == (5, 5) and reqs.meta["late"] == "없음"
+    mine = run_tx("STP1220R02", ctx, {"request_key": f"{DAY:%Y%m%d}-{r1.request_no}"}).datasets["main"].records()
+    assert {r["book_id"] for r in mine} == {"B0001", "B0003"} and all(r["request"].startswith("R0001") for r in mine)
     prog = run_tx("STP1220R02", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
     assert {r["request_key"] for r in prog} == {f"{DAY:%Y%m%d}-{r1.request_no}", f"{DAY:%Y%m%d}-{r2.request_no}"}
-    empty = run_tx("STP1221R01", ctx, {})
+    empty = run_tx("STP1220R07", ctx, {})
     assert empty.datasets["head"].rows == ()
 
 

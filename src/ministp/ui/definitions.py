@@ -255,7 +255,8 @@ class Screen:
     file: str = ""
     layout: str = "stack"       # split: the list that has details on the left, its details on the right
     left: int = 45              # split: width of the left side in percent
-    # 탭: [{id, title}]. Each grid names its tab; each tab is laid out on its own (split: its list left, details right)
+    # 탭: [{id, title[, layout: stack]}]. Each grid names its tab; each tab is laid out on its own (split: its list left,
+    # details right; a tab with layout stack is laid out top to bottom, its last list reaching the bottom of the window)
     tabs: list[dict] = field(default_factory=list)
     summary: str = ""           # 제목 아래 한 줄. 있으면 purpose 대신 보이고, purpose는 화면정의서 본문으로 남아요
     guide: list[GuideStep] = field(default_factory=list)   # 설명 보기 단계
@@ -462,8 +463,9 @@ def _tab_problems(s: Screen, where: str) -> list[str]:
         return [f"{where} 그리드 {g.id}: 탭이 없는 화면에서 tab을 썼어요" for g in s.grids if g.tab]
     errs = []
     ids = [t.get("id") for t in s.tabs]
-    if any(not isinstance(t, dict) or set(t) != {"id", "title"} or not t["id"] or not t["title"] for t in s.tabs):
-        errs.append(f"{where}: tabs의 탭마다 id와 title이 있어야 해요")
+    if any(not isinstance(t, dict) or not {"id", "title"} <= set(t) <= {"id", "title", "layout"} or not t["id"]
+           or not t["title"] or t.get("layout", "split") not in ("split", "stack") for t in s.tabs):
+        errs.append(f"{where}: tabs의 탭마다 id와 title이 있어야 해요 (더 적을 수 있는 건 layout: stack뿐)")
     if len(set(ids)) != len(ids) or len(ids) < 2:
         errs.append(f"{where}: 탭은 둘 이상이고 id가 겹치지 않아야 해요")
     by_id = {g.id: g for g in s.grids}
@@ -485,6 +487,8 @@ def _layout_problems(s: Screen, where: str) -> list[str]:
         return []
     errs = []
     for t, grids in tab_groups(s):
+        if t and t.get("layout") == "stack":   # 좌우 화면의 한 탭만 위아래로 (상세가 딸리지 않은 넓은 목록, 예 1220 체결의 장부별 몫)
+            continue
         at = f"{where}" + (f" 탭 {t.get('id')}" if t else "")
         left, right, _ = split_sides(s, grids)
         if len(left) != 1:

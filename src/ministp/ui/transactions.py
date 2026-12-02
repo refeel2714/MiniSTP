@@ -1973,6 +1973,9 @@ def _line_progress(c: TxContext, p) -> TxResult:
     그 까닭(체결 중, 장 종료·주문 취소·증권사 거부로 부족 확정, 나가지 않음). 12/2 '10번'."""
     from ..allocation import books as list_books
     day = p.get("date") or c.today
+    if p.get("request_key"):   # 주문지별 배분 탭 오른쪽: 고른 주문지의 줄만
+        from .. import approval
+        day = approval.parse_key(p["request_key"], c.today).trade_date
     from ..numbering import request_number
     names = {b.book_id: b for b in list_books(c.conn, account_id=c.account_id)}
     filled = {(td, rno, lno, b): int(q) for td, rno, lno, b, q in c.conn.execute(
@@ -2005,6 +2008,10 @@ def _line_progress(c: TxContext, p) -> TxResult:
                      bk.fund_source if bk else None, qty, got,
                      Decimal(got) / qty if qty else None, short, f"{state} ({why})" if why else state,
                      "장부 배분" if spec else "기본 장부", snd[0] if snd else None, f"{td:%Y%m%d}-{rno}"))
+    if p.get("request_key"):
+        rows = [r for r in rows if r[-1] == p["request_key"]]
+        short_lines = sum(1 for r in rows if r[13].startswith(LINE_STATES["SHORT"]))
+        short_qty = sum(r[12] for r in rows if r[13].startswith(LINE_STATES["SHORT"]))
     return TxResult({"main": Dataset(LINE_PROGRESS_COLUMNS, tuple(rows))},
                     {"short": f"장부 몫 {short_lines}줄 · {short_qty:,}주" if short_lines else "없음"})
 
@@ -2017,8 +2024,35 @@ EVIDENCE_FILL_COLUMNS = ("exec_id", "recorded_at", "line_no", "symbol", "instrum
                          "book_id", "book_name", "purpose", "qty", "price", "after_fix", "fixed", "assigned_by")
 
 
+REQUEST_SPLIT_COLUMNS = ("request_key", "order_type", "status", "lines", "basis", "created_by",
+                         "approved_by", "spec_qty", "filled_qty", "progress", "verdict", "has_fvoci")
+
+
+def _request_splits(c: TxContext, p) -> TxResult:
+    """STP-1220 주문지별 배분 탭 왼쪽 (12/3, 옛 STP-1221 대신): 고른 날 이 계좌의 주문지마다 배분 근거, 배분·체결 수량,
+    그리고 '체결 전 고정' 판정. 주문지를 고르면 오른쪽에 증빙 요약, 줄별 장부 몫 진행, 체결의 장부별 몫이 나와요."""
+    from .. import approval
+    day = p.get("date") or c.today
+    rows = []
+    for r in sorted(approval.requests(c.conn, account_id=c.account_id, trade_date=day), key=lambda r: r.request_no):
+        key = f"{r.trade_date:%Y%m%d}-{r.request_no}"
+        ev = _evidence(c, {"request_key": key})
+        head = ev.datasets["head"].records()[0]
+        lines = ev.datasets["lines"].records()
+        bases = sorted({x["basis"] for x in lines if x["basis"]})
+        spec = sum(x["spec_qty"] or 0 for x in lines)
+        got = sum(x["filled_qty"] or 0 for x in lines)
+        rows.append((key, approval.ORDER_TYPES.get(r.order_type, r.order_type), r.status,
+                     len(r.lines), bases[0] if len(bases) == 1 else (f"{bases[0]} 외 {len(bases) - 1}" if bases else ""),
+                     r.created_by, r.approved_by, spec, got, Decimal(got) / spec if spec else None, head["verdict"],
+                     head["has_fvoci"]))
+    late = sum(1 for x in rows if x[10].startswith("확인 필요"))
+    return TxResult({"main": Dataset(REQUEST_SPLIT_COLUMNS, tuple(rows))},
+                    {"late": f"{late}건" if late else "없음"})
+
+
 def _evidence(c: TxContext, p) -> TxResult:
-    """STP-1221 배분 증빙 (12/2 '13번'): 주문지 하나의 사전배분 증빙 한 장. 장부 배분은 결재 요청과 같은 트랜잭션에서
+    """STP-1220 주문지별 배분 탭 오른쪽 배분 증빙 (12/2 '13번', 12/3 STP-1221에서 옮김): 주문지 하나의 사전배분 증빙. 장부 배분은 결재 요청과 같은 트랜잭션에서
     고정되고(요청 뒤 추가·변경은 DB 트리거가 막음) 그 시각이 요청 시각이에요. 그래서 '고정 시각 ≤ 첫 체결 기록 시각'이면
     체결을 보기 전에 장부(특히 FVOCI 최초 지정)를 정했다는 증빙이 돼요. 줄별 장부·근거 비율표(그때 구성),
     승인자·승인 시각, 체결의 장부별 몫과 기록 시각, 승인된 배분 정정까지."""
@@ -2534,10 +2568,12 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1400R01", "법인 목록", {}, _companies),
     Tx("STP1400R02", "법인 보유 합산", {"company_id": "text"}, _company_positions),
     Tx("STP1220R01", "체결의 장부별 몫", {"date": "date"}, _fill_allocations),
-    Tx("STP1220R02", "주문지 줄의 배분 진행", {"date": "date"}, _line_progress),
+    Tx("STP1220R02", "주문지 줄의 배분 진행", {"date": "date", "request_key": "text"}, _line_progress),
     Tx("STP1220R03", "미배분 체결", {}, _unallocated_fills),
     Tx("STP1220R04", "배분 정정", {}, _fixes),
     Tx("STP1220R05", "받을 장부 고르기", {}, _fix_books),
+    Tx("STP1220R06", "주문지별 배분", {"date": "date"}, _request_splits),
+    Tx("STP1220R07", "배분 증빙", {"request_key": "text"}, _evidence),
     Tx("STP1410R01", "장부 목록", {}, _book_list),
     Tx("STP1410R02", "장부의 보유", {"book_id": "text"}, _book_positions),
     Tx("STP2120R01", "계좌와 장부 합 대사", {}, _book_recon),
@@ -2580,8 +2616,6 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5100R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5100R04", "요청의 줄", {"request_key": "text"}, _request_lines),
     Tx("STP5100R05", "요청의 장부 배분", {"request_key": "text"}, _request_books),
-    Tx("STP1221R01", "배분 증빙", {"request_key": "text"}, _evidence),
-    Tx("STP1221R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5101R01", "요청의 줄 (넓게)", {"request_key": "text"}, _request_wide),
     Tx("STP5101R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5200R01", "사용자", {}, _app_users),

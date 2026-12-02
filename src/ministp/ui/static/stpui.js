@@ -89,6 +89,7 @@
     const keep = (list, name) => list.filter(x => on(x) || (gone.push(name(x)), false));
     def.conditions = keep(def.conditions, c => "cond." + c.name);
     def.grids = keep(def.grids, g => "grid." + g.id);
+    if (def.tabs) def.tabs = def.tabs.filter(t => def.grids.some(g => g.tab === t.id));   // 그리드가 모두 빠진 탭은 안 보여요
     for (const g of def.grids) {
       g.columns = keep(g.columns, c => `grid.${g.id}.col.${c.name}`);
       if (g.draft) g.draft.fields = g.draft.fields.filter(on);
@@ -1375,7 +1376,7 @@
       });
       const list = t => def.grids.filter(g => g.tab === t.id);
       const out = def.tabs.map(t => panes[t.id] = h("div", { class: "tabpane", role: "tabpanel", "aria-labelledby": "tab-" + t.id },
-        def.layout === "split" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
+        def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
       const saved = prefs.get(key);
       const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
       def.tabs.forEach(t => { panes[t.id].hidden = t.id !== first; buttons[t.id].setAttribute("aria-selected", String(t.id === first));
@@ -1392,8 +1393,16 @@
     }
     // 위아래 구성: the last list reaches down to the bottom of the window, so a long list shows as many rows as fit
     // and scrolls in place (the others keep their 360px). It is worked out again when something above it grows.
-    const stacked = () => def.layout === "split" || (def.tabs && def.tabs.length) ? null
-      : [...app.querySelectorAll(".grids > .panel")].filter(p => !p.classList.contains("cards-panel")).pop();
+    // 탭이면 보이는 탭이 위아래 구성일 때(layout: stack) 그 탭의 마지막 목록이에요.
+    const lists = parent => [...parent.querySelectorAll(":scope > .panel")].filter(p => !p.classList.contains("cards-panel"));
+    const stacked = () => {
+      if (def.tabs && def.tabs.length) {
+        const pane = [...app.querySelectorAll(".tabpane")].find(p => !p.hidden);
+        return pane && !pane.querySelector(".split") ? lists(pane).pop() : null;
+      }
+      const all = app.querySelector(".grids");
+      return def.layout === "split" || !all ? null : lists(all).pop();
+    };
     function fitLast() {
       const last = stacked(), body = last && last.querySelector(".gbody");
       if (!body || window.innerWidth <= 900) { if (body) body.style.maxHeight = body.style.minHeight = ""; return; }
@@ -1401,7 +1410,7 @@
       const room = Math.max(360, Math.round(window.innerHeight - body.getBoundingClientRect().top - window.scrollY - below - 56));
       body.style.maxHeight = room + "px";
       // 맨 아래 목록이면 행이 적어도 창 끝까지 그리드 자리로 써요(좌우 구성과 같게). 아래에 다른 패널이 있으면 밀어내지 않아요.
-      body.style.minHeight = last === app.querySelector(".grids > .panel:last-child") ? room + "px" : "";
+      body.style.minHeight = last === last.parentElement.lastElementChild ? room + "px" : "";
     }
 
     // 설명 보기: 화면 정의의 guide 단계를 차례로, 화면의 한 곳을 밝히고 그 옆에 말풍선을 띄워요.
