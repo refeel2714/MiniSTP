@@ -507,11 +507,16 @@ def test_each_book_values_its_holdings_fvpl_to_profit_and_fvoci_to_oci(team, bro
     j = run_tx("STP3210R01", ctx, {"from": day2.isoformat(), "to": day2.isoformat()}).datasets["main"].records()
     assert {r["kind"] for r in j} == {"평가", "평가 환입"} and {r["source_id"] for r in j} == {DAY.isoformat(),
                                                                                          day2.isoformat()}
-    res = run_tx("STP3210R02", ctx, {"to": day2.isoformat()})
-    rows = {(r["book_id"], r["account_code"]): r for r in res.datasets["main"].records()}
-    assert rows[("B0002", "1130")]["credit"] == -d2b and rows[("B0002", "3110")]["where"] == "기타포괄손익 누계"
-    assert rows[("B0001", "1110")]["credit"] == -d2a
+    # 장부별 시산표 (STP-3300 모양): 차감 계정의 반대 잔액은 정상 쪽에 음수로, 당일증감은 그날 차변·대변 합계
+    res = run_tx("STP3210R02", ctx, {"to": day2.isoformat(), "book_id": "B0002"})
+    rows = {r["code"]: r for r in res.datasets["main"].records()}
+    assert rows["1130"]["d_now"] == d2b and rows["1130"]["d_prev"] == d1b and rows["3110"]["c_now"] == d2b
+    assert rows["3120"]["c_now"] == sale.realized and rows["1000"]["level"] == "class"
+    assert rows[""]["name"] == "총합계" and rows[""]["d_now"] == rows[""]["c_now"]
     assert res.meta["balanced"] and res.meta["valued"] == day2 and res.meta["oci"] == f"{d2b:+,}원"
+    assert res.meta["book"] == "B0002 전략적 지분"
+    every = {r["code"]: r for r in run_tx("STP3210R02", ctx, {"to": day2.isoformat()}).datasets["main"].records()}
+    assert every["1110"]["d_now"] == d2a and every["1130"]["d_now"] == d2b
 
 
 def bal_sum(bl, day):

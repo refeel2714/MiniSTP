@@ -1824,7 +1824,7 @@ def _book_recon(c: TxContext, p) -> TxResult:
 BOOK_ENTRY_KINDS = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제", "COST_CORRECTION": "장부금액 정정",
                     "VALUATION": "평가",
                     "VALUATION_REVERSAL": "평가 환입"}
-BOOK_JOURNAL_COLUMNS = ("date", "book_id", "kind", "trade_date", "source_id", "symbol", "account_code", "account_name",
+BOOK_JOURNAL_COLUMNS = ("entry_no", "date", "book_id", "book_name", "kind", "trade_date", "source_id", "symbol", "account_code", "account_name",
                         "debit", "credit")
 
 
@@ -1839,43 +1839,74 @@ def _book_journal(c: TxContext, p) -> TxResult:
     numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
     traded = {f.exec_id: f.trade_date for f in bl.fills}
     rows = []
-    for e in bl.entries:
+    for no, e in enumerate(bl.entries, 1):     # 전표 번호: 계좌의 장부 전표를 처음부터 센 순번 (원장은 추가만 되므로 그대로)
         if not (lo <= e.date <= hi) or (want and e.book_id != want):
             continue
         for ln in e.lines:
-            rows.append((e.date, e.book_id, kinds.get(e.kind, e.kind), traded.get(e.source_id),
+            rows.append((no, e.date, e.book_id, bl.books[e.book_id].name, kinds.get(e.kind, e.kind), traded.get(e.source_id),
                          numbers.get(e.source_id, e.source_id), e.symbol or None, ln.code,
                          ACCOUNTS.get(ln.code, ln.code), ln.debit, ln.credit))
     return TxResult({"main": Dataset(BOOK_JOURNAL_COLUMNS, tuple(rows))},
                     {"lines": f"{len(rows)}줄", "balanced": sum(r[-2] for r in rows) == sum(r[-1] for r in rows)})
 
 
-BOOK_BALANCE_COLUMNS = ("book_id", "book_name", "purpose", "account_code", "account_name", "where", "debit", "credit")
-BOOK_BALANCE_WHERE = {"1110": "당기손익 평가조정", "1130": "기타포괄 평가조정", "3110": "기타포괄손익 누계",
-                      "3120": "이익잉여금", "4020": "당기손익", "5020": "당기손익", "4010": "당기손익",
-                      "5010": "당기손익"}
+BOOK_BALANCE_COLUMNS = ("d_now", "d_change", "d_prev", "code", "name", "c_prev", "c_change", "c_now", "level")
 
 
 def _book_balances(c: TxContext, p) -> TxResult:
-    """STP-3210 장부별 계정 잔액: 종료일까지의 장부 분개를 계정별로 더한 잔액. 차변이 크면 차변, 대변이 크면 대변 칸.
-    FVOCI 장부의 1130·3110은 그날 보유의 평가손익(기타포괄), FVPL 장부의 1110은 당기손익 평가조정이에요."""
+    """STP-3210 장부별 시산표: 시산표(STP-3300)와 같은 합계잔액시산표 모양으로 장부 분개를 더해요.
+    차변(당일잔액·당일증감·전일잔액) | 계정 | 대변(전일잔액·당일증감·당일잔액), 계정 분류마다 합계 줄이 먼저, 맨 아래 총합계.
+    장부를 고르면 그 장부, 비우면 계좌의 모든 장부 합. FVOCI 장부의 3110 대변 잔액이 그날 보유의 기타포괄손익 누계예요."""
     from ..allocation import ACCOUNTS
+    from ..queries import ACCOUNT_CLASSES
     bl = _book_ledger(c)
-    hi = p.get("to") or c.today
+    day = p.get("to") or c.today
     want = p.get("book_id") or None
-    last = max((e.date for e in bl.entries if e.kind == "VALUATION" and e.date <= hi
-                and (not want or e.book_id == want)), default=None)
-    rows = []
-    for (book, code), bal in sorted(bl.balances(hi, want).items()):
-        if not bal:
+    if want and want not in bl.books:
+        raise TxError(f"이 계좌의 장부가 아니에요: {want}")
+    sums: dict[str, list[int]] = {}           # 계정 -> [전일잔액(차−대), 당일 차변, 당일 대변]
+    for e in bl.entries:
+        if e.date > day or (want and e.book_id != want):
             continue
-        b = bl.books[book]
-        rows.append((book, b.name, b.purpose, code, ACCOUNTS.get(code, code), BOOK_BALANCE_WHERE.get(code),
-                     max(bal, 0), max(-bal, 0)))
-    oci = -sum(bal for (_, code), bal in bl.balances(hi, want).items() if code == "3110")
-    return TxResult({"main": Dataset(BOOK_BALANCE_COLUMNS, tuple(rows))},
-                    {"day": hi, "valued": last, "oci": f"{oci:+,}원" if any(r[3] == "3110" for r in rows) else None,
-                     "balanced": sum(r[-2] for r in rows) == sum(r[-1] for r in rows)})
+        for ln in e.lines:
+            t = sums.setdefault(ln.code, [0, 0, 0])
+            if e.date < day:
+                t[0] += ln.debit - ln.credit
+            else:
+                t[1] += ln.debit
+                t[2] += ln.credit
+
+    def side(code):
+        return "D" if code[0] in "15" else "C"
+
+    def line(code, name, sd, prev, dr, cr, level):
+        now = prev + dr - cr
+        d_now, d_prev = (now, prev) if sd == "D" else (None, None)
+        c_prev, c_now = (-prev, -now) if sd == "C" else (None, None)
+        return (d_now, dr or None, d_prev, code, name, c_prev, cr or None, c_now, level)
+
+    out, totals = [], {"D": [0, 0, 0, 0], "C": [0, 0, 0, 0]}
+    for cls, cls_name in ACCOUNT_CLASSES.items():
+        mine = sorted((k, v) for k, v in sums.items() if k.startswith(cls) and any(v))
+        if not mine:
+            continue
+        sd = side(cls)
+        prev, dr, cr = (sum(v[i] for _, v in mine) for i in range(3))
+        out.append(line(cls + "000", f"{cls_name} 합계", sd, prev, dr, cr, "class"))
+        out.extend(line(k, ACCOUNTS.get(k, k), sd, *v, "account") for k, v in mine)
+        t = totals[sd]
+        for i, v in enumerate((prev + dr - cr, dr, prev, cr)):
+            t[i] += v
+    d, cc = totals["D"], totals["C"]
+    out.append((d[0], (d[1] + cc[1]) or None, d[2], "", "총합계", -cc[2], (d[3] + cc[3]) or None, -cc[0], "total"))
+    last = max((e.date for e in bl.entries if e.kind == "VALUATION" and e.date <= day
+                and (not want or e.book_id == want)), default=None)
+    oci = sums.get("3110")
+    oci_now = -(oci[0] + oci[1] - oci[2]) if oci else 0
+    book = bl.books[want] if want else None
+    return TxResult({"main": Dataset(BOOK_BALANCE_COLUMNS, tuple(out))},
+                    {"day": day, "book": f"{book.book_id} {book.name}" if book else "모든 장부 합", "valued": last,
+                     "oci": f"{oci_now:+,}원" if oci_now else None, "balanced": d[0] == -cc[0]})
 
 
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
@@ -1952,7 +1983,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1410R03", "계좌와 장부 합 대사", {}, _book_recon),
     Tx("STP1410R04", "배분 비율표", {}, _ratio_list),
     Tx("STP3210R01", "장부별 분개", {"from": "date", "to": "date", "book_id": "text"}, _book_journal),
-    Tx("STP3210R02", "장부별 계정 잔액", {"to": "date", "book_id": "text"}, _book_balances),
+    Tx("STP3210R02", "장부별 시산표", {"to": "date", "book_id": "text"}, _book_balances),
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),
