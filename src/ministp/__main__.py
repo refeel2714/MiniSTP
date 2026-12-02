@@ -1082,11 +1082,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q = what.add_parser("ratio-stop", parents=[by_account], help="비율표 사용 중지 (이미 나눈 요청 줄의 근거로는 남아요)")
     q.add_argument("ratio_id", metavar="비율표ID")
     what.add_parser("unassigned", parents=[by_account],
-                    help="장부를 정하지 않은 미배분 체결 (결재 요청 없이 낸 주문, 그날 마감 전에 지정해야 해요)")
+                    help="장부를 정하지 않은 미배분 체결 (결재 요청 없이 나간 주문, 그날 마감 전에 규칙대로 확정해요)")
     q = what.add_parser("assign", parents=[by_account],
-                        help="미배분 체결의 장부 지정: 승인 권한자가 사유와 함께, 마감 전에. 지정은 바꾸지 못해요")
+                        help="미배분 체결을 규칙대로 확정(장부는 고르지 않음, 체결 뒤 FVOCI 금지): 승인 권한자가 사유와 함께, 마감 전에")
     q.add_argument("exec_id", metavar="체결ID")
-    q.add_argument("alloc", metavar="장부ID=수량,...", help="예: B0001=60,B0003=40 (합계 = 체결 수량)")
     q.add_argument("--reason", required=True, metavar="사유")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")
     what = p.add_subparsers(dest="what", required=True)
@@ -1684,15 +1683,13 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
             print(f"계좌 {args.account}에 장부를 정하지 않은 체결이 없어요.")
         for u in rows:
             print(f"{u.exec_id} {u.trade_date} {u.symbol} {'매수' if u.side == 'BUY' else '매도'} {u.qty:,}주"
-                  " · 결재 요청 없이 낸 주문 (book assign으로 장부 지정)")
+                  " · 결재 요청 없이 낸 주문 (book assign으로 규칙대로 확정)")
         return 0
     if args.what == "assign":
         books = load_books(conn, calendar, fees, args.account)
-        alloc = allocation.parse_allocation(args.alloc)
-        done = allocation.assign_execution(conn, books.ledger, args.account, args.exec_id, alloc or {},
-                                           args.reason, today)
-        print(f"장부 지정: {args.exec_id} → " + ", ".join(f"{b} {q:,}주" for b, q in done.items())
-              + ". 지정은 바꾸지 못하고 지정한 사람·사유가 체결 배분에 남아요.")
+        done = allocation.assign_execution(conn, books.ledger, args.account, args.exec_id, args.reason, today)
+        print(f"규칙대로 확정: {args.exec_id} → " + ", ".join(f"{b} {q:,}주" for b, q in done.items())
+              + ". 확정은 바꾸지 못하고 확정한 사람·사유가 체결 배분에 남아요.")
         return 0
     if args.what == "add":
         b = allocation.add_book(conn, args.account, args.purpose, args.name, opened_on=args.opened_on or today,

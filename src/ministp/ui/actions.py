@@ -305,11 +305,9 @@ def _books(c: ActionContext):
 
 def _fill_assign(c: ActionContext, p) -> str:
     from .. import allocation
-    alloc = allocation.parse_allocation(p["alloc"]) or {}
-    done = allocation.assign_execution(c.conn, _books(c).ledger, c.account_id, p["exec_id"], alloc, p["reason"],
-                                       c.today)
-    return ("장부를 지정했어요: " + ", ".join(f"{b} {q:,}주" for b, q in done.items())
-            + ". 지정은 바꾸지 못하고, 지정한 사람과 사유가 체결 배분에 남아요.")
+    done = allocation.assign_execution(c.conn, _books(c).ledger, c.account_id, p["exec_id"], p["reason"], c.today)
+    return ("규칙대로 장부를 확정했어요: " + ", ".join(f"{b} {q:,}주" for b, q in done.items())
+            + ". 확정은 바꾸지 못하고, 확정한 사람과 사유가 체결 배분에 남아요.")
 
 
 def _picked_lines(p) -> tuple[list, bool]:
@@ -421,7 +419,7 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP1410U03", "기본 비율표로", {"ratio_id": "text"}, _ratio_default,
            audit="RATIO_DEFAULT", target=("ratio_id",), writer=False),
     Action("STP1410U04", "기본 비율표 없앰", {}, _ratio_no_default, audit="RATIO_DEFAULT", writer=False),
-    Action("STP1220U01", "미배분 체결 장부 지정", {"exec_id": "text", "alloc": "text", "reason": "text"}, _fill_assign,
+    Action("STP1220U01", "미배분 체결 규칙 확정", {"exec_id": "text", "reason": "text"}, _fill_assign,
            audit="FILL_ASSIGN", target=("exec_id",), writer=False),
     Action("STP1410U05", "비율표 사용 중지", {"ratio_id": "text"}, _ratio_stop,
            audit="RATIO_STOP", target=("ratio_id",), writer=False),

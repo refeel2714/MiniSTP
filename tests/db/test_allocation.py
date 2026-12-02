@@ -597,28 +597,50 @@ def test_a_fill_without_a_request_waits_unallocated_until_an_approver_assigns_it
     assert (row["exec_no"], row["qty"], row["suggest"], row["suggest_basis"]) == ("E0001-01", 5, "B0001=5", "기본 장부")
     with as_("lee"):                                                      # 작성만 있는 사람은 못 해요
         with pytest.raises(ApprovalError, match="승인 권한이 없어요"):
-            allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0002": 5}, "정정", DAY)
+            allocation.assign_execution(team, led, "A0001", u.exec_id, "정정", DAY)
     with as_("kim"):
-        with pytest.raises(AllocationError, match="체결 수량 5주"):
-            allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0002": 3}, "정정", DAY)
         with pytest.raises(AllocationError, match="사유"):
-            allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0002": 5}, " ", DAY)
-        msg = run_action("STP1220U01", ActionContext(team, CAL, FEES, DAY),
-                         {"exec_id": u.exec_id, "alloc": "B0002=3,B0003=2", "reason": "요청 없이 나간 주문, 전략 지분 몫"})
-        assert "B0002 3주, B0003 2주" in msg
-        with pytest.raises(AllocationError, match="이미 장부를 지정"):
-            allocation.assign_execution(team, led, "A0001", u.exec_id, {"B0001": 5}, "다시", DAY)
+            allocation.assign_execution(team, led, "A0001", u.exec_id, " ", DAY)
+        msg = run_action("STP1220U01", ActionContext(team, CAL, FEES, DAY),       # 장부는 고르지 않고 규칙대로만
+                         {"exec_id": u.exec_id, "reason": "요청 없이 나간 주문"})
+        assert "B0001 5주" in msg
+        with pytest.raises(AllocationError, match="이미 장부를 확정"):
+            allocation.assign_execution(team, led, "A0001", u.exec_id, "다시", DAY)
     rows = team.execute("select book_id, qty, commission, assigned_by, assign_reason, request_no from execution_allocations"
                         " where exec_id = %s order by book_id", (u.exec_id,)).fetchall()
-    assert [(r[0], r[1], r[3], r[5]) for r in rows] == [("B0002", 3, "kim", None), ("B0003", 2, "kim", None)]
+    assert [(r[0], r[1], r[3], r[5]) for r in rows] == [("B0001", 5, "kim", None)]
     assert sum(r[2] for r in rows) == led.execution_result(u.exec_id).commission
     assert allocation.unallocated(team, "A0001") == [] and ops._allocation_blocker(books(team), DAY) is None
     bl = allocation.book_ledger(team, books(team).ledger, "A0001")
     assert allocation.UNALLOCATED not in bl.books
-    assert (bl.positions["B0002"]["069500"].qty, bl.positions["B0003"]["069500"].qty) == (3, 2)
+    assert bl.positions["B0001"]["069500"].qty == books(team).ledger.position("069500").qty     # 기본 장부에 전부
     fills = run_tx("STP1220R01", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
-    assert {r["basis"] for r in fills if r["exec_id"] == u.exec_id} == {"지정 kim · 요청 없이 나간 주문, 전략 지분 몫"}
-    assert team.execute("select count(*) from audit_log where action = 'FILL_ASSIGN'").fetchone() == (1,)
+    assert {r["basis"] for r in fills if r["exec_id"] == u.exec_id} == {"확정 kim · 요청 없이 나간 주문"}
+
+    def unmatched(side, qty):
+        cid = session_for(books(team), broker, DAY).submit(DAY, "069500", side, qty, limit_price=80_000)
+        no = team.execute("select order_no from oms_order_acks where client_id = %s", (cid,)).fetchone()[0]
+        broker.fill(no, 80_000)
+        session_for(books(team), broker, DAY).sync(DAY)
+        return allocation.unallocated(team, "A0001")[-1]
+
+    def confirm(x):
+        with as_("kim"):
+            return allocation.assign_execution(team, books(team).ledger, "A0001", x.exec_id, "요청 없음", DAY)
+    with as_("kim"):
+        allocation.add_ratio(team, "A0001", "기본 운용", allocation.parse_ratio("B0001=60/B0003=40"), make_default=True)
+    x = unmatched(BUY, 10)
+    assert allocation.rule_split(team, books(team).ledger, "A0001", x)[1] == "기본 비율표 기본 운용"
+    assert confirm(x) == {"B0001": 6, "B0003": 4}
+    with as_("kim"):                                                      # 기본 비율표에 FVOCI가 있으면 기본 장부로
+        allocation.add_ratio(team, "A0001", "전략 포함", allocation.parse_ratio("B0001=50/B0002=50"), make_default=True)
+    x = unmatched(BUY, 4)
+    split, why = allocation.rule_split(team, books(team).ledger, "A0001", x)
+    assert split == {"B0001": 4} and "FVOCI" in why                        # 체결 뒤에는 FVOCI로 보내지 않아요
+    confirm(x)
+    x = unmatched(SELL, 6)                                                # 매도: FVOCI 아닌 장부의 보유 비율 (16:4)
+    assert confirm(x) == {"B0001": 5, "B0003": 1}
+    assert team.execute("select count(*) from audit_log where action = 'FILL_ASSIGN'").fetchone() == (4,)
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         team.execute("delete from unallocated_executions")
 

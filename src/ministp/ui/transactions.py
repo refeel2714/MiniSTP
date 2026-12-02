@@ -1781,8 +1781,8 @@ def _fill_allocations(c: TxContext, p) -> TxResult:
         if f.trade_date != day:
             continue
         b = bl.books[f.book_id]
-        basis = ("미배분 · 장부 지정 전" if f.book_id == UNALLOCATED else
-                 f"지정 {assigned[f.exec_id][0]} · {assigned[f.exec_id][1]}" if f.exec_id in assigned else
+        basis = ("미배분 · 확정 전" if f.book_id == UNALLOCATED else
+                 f"확정 {assigned[f.exec_id][0]} · {assigned[f.exec_id][1]}" if f.exec_id in assigned else
                  "장부 배분" if f.specified else ("요청 없음" if not f.request else "기본 장부"))
         rows.append((f.trade_date, numbers[f.exec_id], f.exec_id, f.symbol, *_inst(c, f.symbol), f.side,
                      "" if f.book_id == UNALLOCATED else f.book_id, b.name, b.purpose, b.fund_source, f.qty, f.price,
@@ -1797,9 +1797,9 @@ UNALLOCATED_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument
 
 
 def _unallocated_fills(c: TxContext, p) -> TxResult:
-    """STP-1220 미배분 체결: 결재 요청 없이 낸 주문의 체결 가운데 아직 장부를 정하지 않은 것 (날짜와 상관없이 모두).
-    추천 배분은 매수면 계좌 기본 비율표(없으면 기본 장부), 매도면 그 종목을 가진 장부 순서대로예요."""
-    from ..allocation import UNALLOCATED, books as list_books, default_ratio, ratio_split, unallocated
+    """STP-1220 미배분 체결: 결재 요청 없이 나간 주문의 체결 가운데 아직 장부를 확정하지 않은 것 (날짜와 상관없이 모두).
+    규칙 배분은 `allocation.rule_split`이고, 확정은 그 규칙대로만 해요(장부를 고르는 재량 없음)."""
+    from ..allocation import AllocationError, UNALLOCATED, rule_split, unallocated
     from ..numbering import exec_numbers, exec_parts
     waiting = unallocated(c.conn, c.account_id)
     if not waiting:
@@ -1807,26 +1807,16 @@ def _unallocated_fills(c: TxContext, p) -> TxResult:
     bl = _book_ledger(c)
     numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
     price = {f.exec_id: f.price for f in bl.fills if f.book_id == UNALLOCATED}
-    ratio = default_ratio(c.conn, c.account_id)
-    default = next((b.book_id for b in list_books(c.conn, account_id=c.account_id) if b.is_default), None)
     rows = []
     for u in waiting:
-        if u.side == "BUY":
-            split = ratio_split(ratio, u.qty) if ratio else {default: u.qty}
-            why = f"기본 비율표 {ratio.name}" if ratio else "기본 장부"
-        else:
-            split, left = {}, u.qty
-            held = sorted(((b, p.qty) for b, ps in bl.positions.items() if b != UNALLOCATED
-                           for s, p in ps.items() if s == u.symbol and p.qty > 0), key=lambda x: (-x[1], x[0]))
-            for b, q in held:
-                if left:
-                    split[b] = min(q, left)
-                    left -= split[b]
-            why = "가진 장부에서 많은 순" if not left else "가진 수량이 모자라요"
+        try:
+            split, why = rule_split(c.conn, None, c.account_id, u, bl)
+        except AllocationError as e:
+            split, why = {}, str(e)
         rows.append((u.trade_date, numbers.get(u.exec_id, ""), u.exec_id, u.symbol, *_inst(c, u.symbol), u.side,
                      u.qty, price.get(u.exec_id), ",".join(f"{b}={q}" for b, q in split.items() if q), why,
                      exec_parts(u.exec_id)[0]))
-    return TxResult({"main": Dataset(UNALLOCATED_COLUMNS, tuple(rows))}, {"count": f"{len(rows)}건 · 마감 전에 지정"})
+    return TxResult({"main": Dataset(UNALLOCATED_COLUMNS, tuple(rows))}, {"count": f"{len(rows)}건 · 마감 전에 확정"})
 
 
 LINE_PROGRESS_COLUMNS = ("order_date", "request", "symbol", "instrument_name", "asset_type", "side", "book_id",

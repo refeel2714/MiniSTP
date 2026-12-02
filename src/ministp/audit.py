@@ -92,7 +92,7 @@ ACTIONS = {
     "RATIO_DEFAULT": "기본 비율표 지정",
     "RATIO_STOP": "배분 비율표 사용 중지",
     "ACCOUNT_ALLOCATION": "계좌 배분 여부 변경",
-    "FILL_ASSIGN": "미배분 체결 장부 지정",
+    "FILL_ASSIGN": "미배분 체결 규칙 확정",
 }
 MESSAGE_MAX = 500
 

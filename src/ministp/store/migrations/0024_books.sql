@@ -262,7 +262,7 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('AUDIT_ACTION', 'RATIO_DEFAULT', '기본 비율표 지정', '계좌의 기본 비율표를 정하거나 없앰', 59),
     ('AUDIT_ACTION', 'RATIO_STOP', '배분 비율표 사용 중지', '비율표를 더는 쓰지 않음', 60),
     ('AUDIT_ACTION', 'ACCOUNT_ALLOCATION', '계좌 배분 여부 변경', '계좌가 장부 배분을 쓰는지(Y/N)를 바꿈', 61),
-    ('AUDIT_ACTION', 'FILL_ASSIGN', '미배분 체결 장부 지정', '결재 요청 없이 낸 주문의 체결을 사유와 함께 장부에 나눔', 62);
+    ('AUDIT_ACTION', 'FILL_ASSIGN', '미배분 체결 규칙 확정', '결재 요청 없이 나간 주문의 체결을 규칙대로 장부에 나눠 확정', 62);
 comment on table execution_allocations is '체결 배분 (체결마다 장부별 수량·수수료·세금, 원장이 체결을 기록할 때 함께, 수정·삭제 불가)';
 comment on column execution_allocations.event_seq is '원장 이벤트 순번';
 comment on column execution_allocations.account_id is '계좌 ID';

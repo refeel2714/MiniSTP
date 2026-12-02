@@ -555,51 +555,66 @@ def unallocated(conn: psycopg.Connection, account_id: str, *, upto: dt.date | No
         "                 and a.exec_id = u.exec_id) order by u.event_seq", (account_id, upto, upto))]
 
 
-def assign_execution(conn: psycopg.Connection, ledger, account_id: str, exec_id: str, alloc: dict[str, int],
-                     reason: str, today: dt.date) -> dict[str, int]:
-    """미배분 체결 하나를 장부에 나눠요 (12/2 사용자 결정: 승인 권한자가 사유와 함께, 그날 마감 전에).
-    합계는 체결 수량과 같아야 하고, 매도는 장부마다 가진 수량 안에서만. 수수료·세금은 수량 비율로 나누고
-    지정한 사람과 사유를 체결 배분 행에 남겨요. 한 번 지정하면 바꾸지 못해요."""
+def rule_split(conn: psycopg.Connection, ledger, account_id: str, u: "Unallocated", bl=None) -> tuple[dict[str, int], str]:
+    """미배분 체결을 나눌 규칙 (12/2 사용자 질문 뒤: 사전배분이 원칙이라 체결 뒤에는 사람이 장부를 고르지 않아요).
+    매수: 계좌 기본 비율표에 FVOCI 장부가 없으면 그 비율표대로, 아니면(또는 비율표가 없으면) 기본 장부에 전부.
+          FVOCI는 취득 전에 지정해야 해서 체결 뒤에는 FVOCI로 보내지 않아요.
+    매도: 그 종목을 가진 FVOCI 아닌 장부들의 보유 비율대로(큰 나머지 순). 모자라면 남는 수량만 FVOCI 장부 보유 비율대로.
+    돌려주는 값: (장부별 수량, 근거 설명). 매도 수량을 다 채우지 못하면 빈 몫을 남기지 않고 AllocationError."""
+    mine = {b.book_id: b for b in books(conn, account_id=account_id)}
+    if u.side == "BUY":
+        r = default_ratio(conn, account_id)
+        if r and not any(mine[b].purpose == "FVOCI" for b in r.books if b in mine):
+            return ratio_split(r, u.qty), f"기본 비율표 {r.name}"
+        default = next(b for b in mine.values() if b.is_default)
+        return {default.book_id: u.qty}, ("기본 장부 (기본 비율표에 FVOCI 장부가 있어 쓰지 않음)" if r else "기본 장부")
+    if bl is None:
+        bl = book_ledger(conn, ledger, account_id)
+    held = {b: ps[u.symbol].qty for b, ps in bl.positions.items()
+            if b in mine and u.symbol in ps and ps[u.symbol].qty > 0}
+    fvpl = {b: q for b, q in held.items() if mine[b].purpose != "FVOCI"}
+    fvoci = {b: q for b, q in held.items() if mine[b].purpose == "FVOCI"}
+    if u.qty > sum(held.values()):
+        raise AllocationError(f"장부들이 가진 {u.symbol}이 {sum(held.values()):,}주라 매도 {u.qty:,}주를 나눌 수 없어요.")
+    take = min(u.qty, sum(fvpl.values()))
+    out = {b: q for b, q in (split_by(take, fvpl) if take else {}).items() if q}
+    if u.qty > take:
+        out.update({b: q for b, q in split_by(u.qty - take, fvoci).items() if q})
+        return out, "보유 비율 (FVOCI 아닌 장부 먼저, 모자란 만큼 FVOCI 장부)"
+    return out, "FVOCI 아닌 장부의 보유 비율"
+
+
+def assign_execution(conn: psycopg.Connection, ledger, account_id: str, exec_id: str, reason: str,
+                     today: dt.date) -> dict[str, int]:
+    """미배분 체결 하나를 규칙(`rule_split`)대로 장부에 나눠 확정해요. 승인 권한자가 사유와 함께 그날 마감 전에 하고
+    (12/2 사용자 결정), 장부를 고르는 재량은 없어요(체결 뒤 가격을 보고 장부를 고르면 사전배분 통제를 비켜 가요).
+    수수료·세금은 수량 비율로 나누고 확정한 사람과 사유를 체결 배분 행에 남겨요. 한 번 확정하면 바꾸지 못해요."""
     from . import approval, audit
     user = approval.actor()
     if not (reason or "").strip():
-        raise AllocationError("지정 사유를 적어 주세요.")
+        raise AllocationError("확정 사유를 적어 주세요.")
     with conn.transaction():
         approval.require(conn, user, "ORDER_APPROVE", account_id, today)
-        row = conn.execute("select event_seq, trade_date, symbol, side, qty from unallocated_executions"
-                           " where account_id = %s and exec_id = %s", (account_id, exec_id)).fetchone()
-        if row is None:
+        u = next((x for x in unallocated(conn, account_id) if x.exec_id == exec_id), None)
+        if u is None:
+            if conn.execute("select 1 from execution_allocations where account_id = %s and exec_id = %s",
+                            (account_id, exec_id)).fetchone():
+                raise AllocationError(f"{exec_id}는 이미 장부를 확정했어요. 확정은 바꾸지 못해요.")
             raise AllocationError(f"미배분 체결이 아니에요: {exec_id}")
-        seq, trade_date, symbol, side, qty = row
-        if conn.execute("select 1 from execution_allocations where account_id = %s and exec_id = %s",
-                        (account_id, exec_id)).fetchone():
-            raise AllocationError(f"{exec_id}는 이미 장부를 지정했어요. 지정은 바꾸지 못해요.")
         if conn.execute("select 1 from day_closes where account_id = %s and date >= %s",
-                        (account_id, trade_date)).fetchone():
-            raise AllocationError(f"{trade_date}은(는) 이미 마감했어요. 미배분 체결은 마감 전에 지정해요.")
-        mine = {b.book_id for b in books(conn, account_id=account_id)}
-        other = [b for b in alloc if b not in mine]
-        if other:
-            raise AllocationError(f"계좌 {account_id}의 장부가 아니에요: {', '.join(other)}")
-        if not alloc or any(q <= 0 for q in alloc.values()) or sum(alloc.values()) != qty:
-            raise AllocationError(f"장부별 수량 합계가 체결 수량 {qty:,}주와 같아야 해요 "
-                                  f"(적은 합계 {sum(alloc.values()):,}주).")
-        if side == "SELL":
-            held = book_ledger(conn, ledger, account_id).positions
-            for b, q in alloc.items():
-                have = held.get(b, {}).get(symbol)
-                if q > (have.qty if have else 0):
-                    raise AllocationError(f"장부 {b}가 가진 {symbol}은 {have.qty if have else 0:,}주라 "
-                                          f"{q:,}주를 팔 수 없어요.")
+                        (account_id, u.trade_date)).fetchone():
+            raise AllocationError(f"{u.trade_date}은(는) 이미 마감했어요. 미배분 체결은 마감 전에 확정해요.")
+        alloc, basis = rule_split(conn, ledger, account_id, u)
         r = ledger.execution_result(exec_id)
         fees, tax = split_by(r.commission, alloc), split_by(r.tx_tax + r.rural_tax, alloc)
         with conn.cursor() as cur:
             cur.executemany(
                 "insert into execution_allocations (event_seq, account_id, exec_id, book_id, qty, commission, taxes,"
                 " assigned_by, assign_reason) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                [(seq, account_id, exec_id, b, q, fees[b], tax[b], user, reason.strip()) for b, q in alloc.items()])
+                [(u.event_seq, account_id, exec_id, b, q, fees[b], tax[b], user, reason.strip())
+                 for b, q in alloc.items()])
         audit.record(conn, "FILL_ASSIGN", account_id=account_id, target=exec_id,
-                     detail={"books": alloc, "reason": reason.strip()})
+                     detail={"books": alloc, "rule": basis, "reason": reason.strip()})
     return dict(alloc)
 
 
@@ -744,7 +759,7 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.d
                                           (account_id,))} - set(stored)
     if waiting:
         co = next(iter(bks.values())).company_id if bks else ""
-        bks[UNALLOCATED] = Book(UNALLOCATED, co, account_id, "FVPL", "", "미배분 (장부 지정 전)", False, dt.date.min)
+        bks[UNALLOCATED] = Book(UNALLOCATED, co, account_id, "FVPL", "", "미배분 (확정 전)", False, dt.date.min)
         for x in waiting:
             stored[x] = [(UNALLOCATED, None, None, None, None)]
     specified = {(f"{td:%Y%m%d}-{rno}:{lno}") for td, rno, lno in conn.execute(
