@@ -28,7 +28,7 @@
 | **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력) |
 |  | 72 공시·기업 | [STP-7200](STP-7200.md) 공시·기업 |
 |  | 73 시세·지수 | [STP-7300](STP-7300.md) 시세·지수 |
-| **5 운용 통제**<br>주문이 나가기 전의 결재와 그 권한, 주문 전 검증이 읽는 투자 지침 한도. 승인 없는 주문은 나가지 않아요 (D9, R-99~101, R-107) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 요청의 줄) |
+| **5 운용 통제**<br>주문이 나가기 전의 결재와 그 권한, 주문 전 검증이 읽는 투자 지침 한도. 승인 없는 주문은 나가지 않아요 (D9, R-99~101, R-107) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 주문지의 줄) |
 |  | 52 결재 권한 | [STP-5200](STP-5200.md) 결재 권한 |
 |  | 53 투자 지침 | [STP-5300](STP-5300.md) 투자 지침 |
 | **6 성과**<br>원장과 순자산에서 나온 결과. 입출금은 수익률에 섞이지 않아요 | 61 수익률 | [STP-6100](STP-6100.md) 수익률 |
@@ -65,7 +65,7 @@
 | [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U02`, `STP4700U03`, `STP4700U04`, `STP4700U06`, `STP4700U07`, `STP4700U05` |
 | [STP-4701](STP-4701.md) | 기관 외부 적재 | 2 | `STP4701R01`, `STP4701R02`, `STP4701U01`, `STP4701U02` |
 | [STP-5100](STP-5100.md) | 주문 결재 | 4 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100R05`, `STP5100U01`, `STP5100U02`, `STP5100U03` |
-| [STP-5101](STP-5101.md) | 요청의 줄 | 3 | `STP5101R01`, `STP5101R02` |
+| [STP-5101](STP-5101.md) | 주문지의 줄 | 3 | `STP5101R01`, `STP5101R02` |
 | [STP-5200](STP-5200.md) | 결재 권한 | 2 | `STP5200R01`, `STP5200R02`, `STP5200U01`, `STP5200U02`, `STP5200U03` |
 | [STP-5300](STP-5300.md) | 투자 지침 | 7 | `STP5300R01`, `STP5300R02`, `STP5300R03`, `STP5300R04`, `STP5300R07`, `STP5300R05`, `STP5300R06`, `STP5300U01`, `STP5300U02`, `STP5300U04`, `STP5300U05`, `STP5300U03` |
 | [STP-6100](STP-6100.md) | 수익률 | 2 | `STP6100R01`, `STP6100R02` |
@@ -251,9 +251,9 @@
 | `master_loads.rows_new` | 신규 | STP-7101 loads |
 | `master_loads.rows_total` | 종목 수 | STP-7101 loads |
 | `oms_order_acks.detail` | 거부 사유 | STP-1200 order |
-| `oms_order_acks.order_no` | 증권사 주문번호 | STP-1200 order, STP-1200 lines, STP-5101 lines |
+| `oms_order_acks.order_no` | 증권사 주문번호 | STP-1200 orders, STP-1200 order, STP-1200 lines, STP-5101 lines |
 | `oms_order_acks.outcome` | 결과 | STP-1200 order |
-| `oms_orders.client_id` | 내부 주문번호 | STP-1200 orders, STP-1200 lines |
+| `oms_orders.client_id` | 내부 주문번호 | STP-1200 orders, STP-1200 lines, STP-1220 unallocated, STP-1220 fills, STP-1220 progress |
 | `oms_orders.created_at` | 생성 시각 | STP-1200 orders |
 | `oms_orders.limit_price` | 지정가 | STP-1200 order, STP-1300 조회조건 |
 | `oms_orders.qty` | 주문수량 | STP-1200 orders, STP-1300 조회조건 |

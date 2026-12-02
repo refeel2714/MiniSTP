@@ -1,22 +1,22 @@
 id: STP-1220
 title: 체결 배분
 purpose: 체결이 장부(법인 × 보유 목적 × 자금 출처)에 어떻게 나뉘었는지 봐요(R-120). 결재 요청 때 적은 장부 배분대로, 체결이 들어올 때마다 누적 목표 방식(누적 체결 × 배분 비율, 끝수는 큰 몫부터)으로 나누고, 모든 장부가 같은 체결가를 받아요. 수수료·세금은 수량 비율로 나눠요. 배분은 원장이 체결을 기록하는 같은 순간에 남고 고치지 못해요. 배분 계좌에서 결재 요청 없이 나간 주문의 체결은 장부에 넣지 않고 맨 위 미배분 체결에 남아요. 사전배분이 원칙이라 체결 뒤에는 사람이 장부를 고르지 않고, 승인 권한자가 정해 둔 규칙(매수는 FVOCI 장부 없는 기본 비율표 또는 기본 장부, 매도는 FVOCI 아닌 장부의 보유 비율)대로 사유와 함께 확정해야 그날 마감할 수 있어요(12/2 사용자 결정). 체결 뒤에 FVOCI로 보내지 않아요. 그 아래에는 그날 체결마다 장부별 몫이, 아래에는 요청 줄마다 배분 수량 대비 지금까지 나뉜 수량이 나와요. 배분 여부 N 계좌는 모든 체결이 기본 장부 몫이에요.
-summary: 체결을 장부 배분대로 장부에 나눈 결과와 요청 줄별 진행을 봐요.
+summary: 체결을 장부 배분대로 장부에 나눈 결과와 주문지 줄별 진행을 봐요.
 guide:
   - target: conditions
     title: 체결일
-    text: 고른 날의 체결과 그날 주문한 요청 줄이 나와요.
+    text: 고른 날의 체결과 그날 주문한 주문지 줄이 나와요.
   - target: grid.unallocated
     title: 미배분 체결
     text: 결재 요청 없이 나간 주문의 체결이에요. 주문 전에 장부를 정하지 않았으니 자동으로 넣지 않아요. 체결 뒤 가격을 보고 장부를 고르면 사전배분 통제를 비켜 가므로 장부는 고르지 못하고, **규칙대로 확정**으로 사유를 적어 규칙 배분을 확정해요. 매수는 기본 비율표(FVOCI 장부가 있으면 기본 장부), 매도는 FVOCI 아닌 장부의 보유 비율이고, 체결 뒤에 FVOCI로는 보내지 않아요. 확정한 사람과 사유가 체결 배분에 남고 바꾸지 못해요. 하나라도 남아 있으면 그날 마감이 막혀요.
     rule: R-120
   - target: grid.fills
     title: 체결의 장부별 몫
-    text: 체결 하나가 장부 여러 줄로 나뉘어요. 가격은 같고, 수수료·세금은 수량 비율로 나눠요. 매도면 그 장부의 원가와 실현손익도 나와요. 체결번호는 체결일과 따로 보여요. E 다음 4자리는 이 계좌에서 그날 주문이 처음 체결된 순서, 하이픈 뒤는 그 주문의 몇 번째 체결인지예요(E0001-02 = 그날 첫 주문의 두 번째 체결). 증권사와 맞출 때는 맨 끝의 증권사 주문번호를 봐요. 자금 출처·사업부는 장부가 정해요. 체결 뒤에 고르는 게 아니라 주문 때 장부를 고르면 따라와요.
+    text: 체결 하나가 장부 여러 줄로 나뉘어요. 가격은 같고, 수수료·세금은 수량 비율로 나눠요. 매도면 그 장부의 원가와 실현손익도 나와요. 체결번호는 체결일과 따로 보여요. E 다음 4자리는 이 계좌에서 그날 주문이 처음 체결된 순서, 하이픈 뒤는 그 주문의 몇 번째 체결인지예요(E0001-02 = 그날 첫 주문의 두 번째 체결). 오른쪽 끝은 주문지 번호 → 주문 ID → 증권사 주문번호 순서로, 이 체결이 어느 주문지의 어느 주문에서 나왔는지예요. 증권사와 맞출 때는 증권사 주문번호를 봐요. 자금 출처·사업부는 장부가 정해요. 체결 뒤에 고르는 게 아니라 주문 때 장부를 고르면 따라와요.
     rule: R-120
   - target: grid.progress
-    title: 요청 줄의 배분 진행
-    text: 요청 번호는 주문일과 따로 보여요(R0001-01 = 그날 첫 요청의 첫 줄). 배분 수량 가운데 지금까지 체결돼 그 장부에 들어간 수량이에요. 부분 체결이어도 비율이 유지되고, 다 체결되면 배분 수량과 정확히 같아요.
+    title: 주문지 줄의 배분 진행
+    text: 주문지 번호는 주문일과 따로 보여요(R0001-01 = 그날 첫 주문지의 첫 줄). 배분 수량 가운데 지금까지 체결돼 그 장부에 들어간 수량이에요. 부분 체결이어도 비율이 유지되고, 다 체결되면 배분 수량과 정확히 같아요.
 conditions:
   - {name: date, type: date, label: 체결일, default: today}
 grids:
@@ -41,6 +41,8 @@ grids:
       - {name: price, label: 체결가, format: money}
       - {name: suggest, label: 규칙 배분, sub: suggest_basis}
       - {name: suggest_basis, label: 규칙}
+      - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
+      - {name: order_seq, label: 주문 ID, format: code}
       - {name: order_no, label: 증권사 주문번호, format: code}
     actions:
       - id: assign
@@ -79,17 +81,19 @@ grids:
       - {name: taxes, source: execution_allocations.taxes, format: money}
       - {name: cost_of_sale, label: 매도 원가, format: money}
       - {name: realized, label: 실현손익, format: money}
-      - {name: request, label: 요청 번호, format: code}
       - {name: basis, label: 배분 근거}
+      - {name: request, label: 주문지 번호, format: code}
+      - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
+      - {name: order_seq, label: 주문 ID, format: code}
       - {name: order_no, label: 증권사 주문번호, format: code}
   - id: progress
-    title: 요청 줄의 배분 진행
+    title: 주문지 줄의 배분 진행
     tx: STP1220R02
     load: open
     weight: 2
     columns:
       - {name: order_date, label: 주문일, format: date}
-      - {name: request, label: 요청 번호, format: code}
+      - {name: request, label: 주문지 번호, format: code}
       - {name: symbol, source: instruments.symbol, format: code, hidden: true}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: asset_type, source: instruments.asset_type, format: code}
@@ -101,3 +105,5 @@ grids:
       - {name: filled_qty, label: 체결 배분 수량, format: number}
       - {name: progress, label: 진행, format: rate, display: meter}
       - {name: basis, label: 배분 근거}
+      - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
+      - {name: order_seq, label: 주문 ID, format: code}

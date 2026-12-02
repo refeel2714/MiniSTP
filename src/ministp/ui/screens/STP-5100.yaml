@@ -8,7 +8,7 @@ guide:
     text: 상태(기본 결재 대기)와 주문일로 요청을 좁혀요. 바스켓은 종목이 여럿이어도 요청 1건이라 한 줄이에요.
   - target: grid.requests
     title: 결재할 요청
-    text: 요청을 체크하면 오른쪽 묶음 검증이 다시 계산돼요. 행을 고르면 **요청의 줄**에 종목·수량·금액이 나오고, 두 번 누르면 주문가·비중·전송 결과·이력까지 펼친 요청의 줄(STP-5101)로 가요.
+    text: 요청을 체크하면 오른쪽 묶음 검증이 다시 계산돼요. 행을 고르면 **주문지의 줄**에 종목·수량·금액이 나오고, 두 번 누르면 주문가·비중·전송 결과·이력까지 펼친 요청의 줄(STP-5101)로 가요.
   - target: grid.set
     title: 선택 묶음 검증
     text: 체크한 요청을 모두 함께, 이미 승인했지만 안 나간 요청과 미체결 주문까지 더해서 본 결과예요.
@@ -18,7 +18,7 @@ guide:
     text: 묶음이 불합격이거나 1건 한도를 넘거나, 본인이 쓴 요청인데 셀프 승인 허용이 없으면 **승인**이 잠겨요. 반려는 사유를 남기고, 요청 취소는 작성자만 해요.
     rule: R-100 · R-102
   - target: grid.lines
-    title: 요청의 줄
+    title: 주문지의 줄
     text: 고른 요청의 종목 줄이에요. 승인해도 장중 `run`이 보내기 직전에 같은 계산을 한 번 더 해요.
   - target: grid.books
     title: 장부 배분
@@ -41,9 +41,9 @@ grids:
     pick: {param: picked, when: pickable}
     drill: {screen: STP-5101, params: {request_key: request_key}}
     columns:
-      - {name: request_key, label: 요청 키, format: code, hidden: true}
+      - {name: request_key, label: 주문지 키, format: code, hidden: true}
       - {name: pickable, label: 체크 가능, hidden: true}
-      - {name: request_label, label: 요청 번호, format: code, sub: trade_date}
+      - {name: request_label, label: 주문지 번호, format: code, sub: trade_date}
       - {name: trade_date, source: order_requests.trade_date, format: date}
       - {name: order_type, source: order_requests.order_type, format: code, sub: line_count}
       - {name: line_count, source: order_requests_v.line_count, format: number}
@@ -92,7 +92,7 @@ grids:
       - {name: value, label: 체크한 요청 + 이미 승인한 주문, sub: detail}
       - {name: detail, label: 기준}
   - id: lines
-    title: 요청의 줄
+    title: 주문지의 줄
     tx: STP5100R04
     load: master
     master: requests

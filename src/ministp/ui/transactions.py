@@ -1808,7 +1808,19 @@ def _ratio_list(c: TxContext, p) -> TxResult:
 
 FILL_ALLOC_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument_name", "asset_type", "side", "book_id",
                       "book_name", "purpose", "fund_source", "qty", "price", "gross", "commission", "taxes", "cost_of_sale",
-                      "realized", "request", "basis", "order_no")
+                      "realized", "request", "basis", "client_id", "order_no")
+
+
+def _order_ids(c: TxContext) -> dict[tuple[str, str], str]:
+    """(주문일 YYYYMMDD, 증권사 주문번호) → 이 시스템의 주문 ID. 체결에서 주문지 → 주문 → 증권사 주문번호로 거슬러 가요."""
+    return {(d.strftime("%Y%m%d"), no): cid for d, no, cid in c.conn.execute(
+        "select o.trade_date, a.order_no, o.client_id from oms_orders o join oms_order_acks a using (client_id)"
+        " where o.account_id = %s and a.order_no is not null", (c.account_id,))}
+
+
+def _order_id_of(ids: dict, exec_id: str) -> str | None:
+    from ..numbering import exec_parts
+    return ids.get((exec_id[:8], exec_parts(exec_id)[0]))
 
 
 def _fill_allocations(c: TxContext, p) -> TxResult:
@@ -1822,6 +1834,7 @@ def _fill_allocations(c: TxContext, p) -> TxResult:
         "select distinct exec_id, assigned_by, assign_reason from execution_allocations"
         " where account_id = %s and assigned_by is not null", (c.account_id,))}
     rows = []
+    ids = _order_ids(c)
     for f in bl.fills:
         if f.trade_date != day:
             continue
@@ -1832,13 +1845,13 @@ def _fill_allocations(c: TxContext, p) -> TxResult:
         rows.append((f.trade_date, numbers[f.exec_id], f.exec_id, f.symbol, *_inst(c, f.symbol), f.side,
                      "" if f.book_id == UNALLOCATED else f.book_id, b.name, b.purpose, b.fund_source, f.qty, f.price,
                      f.qty * f.price, f.commission, f.taxes, f.cost_of_sale, f.realized,
-                     request_line_label(f.request)[1], basis, exec_parts(f.exec_id)[0]))
+                     request_line_label(f.request)[1], basis, _order_id_of(ids, f.exec_id), exec_parts(f.exec_id)[0]))
     return TxResult({"main": Dataset(FILL_ALLOC_COLUMNS, tuple(rows))},
                     {"fills": f"체결 {len({r[1] for r in rows})}건", "books": f"장부 몫 {len(rows)}줄"})
 
 
 UNALLOCATED_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument_name", "asset_type", "side", "qty",
-                       "price", "suggest", "suggest_basis", "order_no")
+                       "price", "suggest", "suggest_basis", "client_id", "order_no")
 
 
 def _unallocated_fills(c: TxContext, p) -> TxResult:
@@ -1853,6 +1866,7 @@ def _unallocated_fills(c: TxContext, p) -> TxResult:
     numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
     price = {f.exec_id: f.price for f in bl.fills if f.book_id == UNALLOCATED}
     rows = []
+    ids = _order_ids(c)
     for u in waiting:
         try:
             split, why = rule_split(c.conn, None, c.account_id, u, bl)
@@ -1860,16 +1874,16 @@ def _unallocated_fills(c: TxContext, p) -> TxResult:
             split, why = {}, str(e)
         rows.append((u.trade_date, numbers.get(u.exec_id, ""), u.exec_id, u.symbol, *_inst(c, u.symbol), u.side,
                      u.qty, price.get(u.exec_id), ",".join(f"{b}={q}" for b, q in split.items() if q), why,
-                     exec_parts(u.exec_id)[0]))
+                     _order_id_of(ids, u.exec_id), exec_parts(u.exec_id)[0]))
     return TxResult({"main": Dataset(UNALLOCATED_COLUMNS, tuple(rows))}, {"count": f"{len(rows)}건 · 마감 전에 확정"})
 
 
 LINE_PROGRESS_COLUMNS = ("order_date", "request", "symbol", "instrument_name", "asset_type", "side", "book_id",
-                         "book_name", "fund_source", "spec_qty", "filled_qty", "progress", "basis")
+                         "book_name", "fund_source", "spec_qty", "filled_qty", "progress", "basis", "client_id")
 
 
 def _line_progress(c: TxContext, p) -> TxResult:
-    """STP-1220 요청 줄의 배분 진행: 배분 수량 대비 지금까지 그 장부에 나뉜 체결 수량."""
+    """STP-1220 주문지 줄의 배분 진행: 배분 수량 대비 지금까지 그 장부에 나뉜 체결 수량."""
     from ..allocation import books as list_books
     day = p.get("date") or c.today
     from ..numbering import request_number
@@ -1877,6 +1891,10 @@ def _line_progress(c: TxContext, p) -> TxResult:
     filled = {(td, rno, lno, b): int(q) for td, rno, lno, b, q in c.conn.execute(
         "select trade_date, request_no, line_no, book_id, sum(qty) from execution_allocations where account_id = %s"
         " and trade_date = %s group by 1, 2, 3, 4", (c.account_id, day))}
+    sent = {(td, rno, lno): cid for td, rno, lno, cid in c.conn.execute(
+        "select s.trade_date, s.request_no, s.line_no, s.client_id from order_sends s join order_requests q"
+        " using (trade_date, request_no) where q.account_id = %s and s.trade_date = %s and s.outcome = 'SENT'",
+        (c.account_id, day))}
     rows = []
     for td, rno, lno, book, qty, spec, sym, side in c.conn.execute(
             "select v.trade_date, v.request_no, v.line_no, v.book_id, v.qty, v.specified, l.symbol, l.side"
@@ -1887,7 +1905,7 @@ def _line_progress(c: TxContext, p) -> TxResult:
         bk = names.get(book)
         rows.append((td, request_number(rno, lno), sym, *_inst(c, sym), side, book, bk.name if bk else "",
                      bk.fund_source if bk else None, qty, got,
-                     Decimal(got) / qty if qty else None, "장부 배분" if spec else "기본 장부"))
+                     Decimal(got) / qty if qty else None, "장부 배분" if spec else "기본 장부", sent.get((td, rno, lno))))
     return TxResult({"main": Dataset(LINE_PROGRESS_COLUMNS, tuple(rows))})
 
 
@@ -2267,7 +2285,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1400R01", "법인 목록", {}, _companies),
     Tx("STP1400R02", "법인 보유 합산", {"company_id": "text"}, _company_positions),
     Tx("STP1220R01", "체결의 장부별 몫", {"date": "date"}, _fill_allocations),
-    Tx("STP1220R02", "요청 줄의 배분 진행", {"date": "date"}, _line_progress),
+    Tx("STP1220R02", "주문지 줄의 배분 진행", {"date": "date"}, _line_progress),
     Tx("STP1220R03", "미배분 체결", {}, _unallocated_fills),
     Tx("STP1410R01", "장부 목록", {}, _book_list),
     Tx("STP1410R02", "장부의 보유", {"book_id": "text"}, _book_positions),

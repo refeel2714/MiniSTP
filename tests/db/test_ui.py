@@ -670,8 +670,8 @@ def test_blotter_shows_where_each_order_stands_and_its_settlements(client, conn,
     assert screen["layout"] == "split" and (order["view"], order["dataset"], fills["dataset"]) == ("cards", "order", "fills")
     assert cols["progress"]["steps"] == ["전송", "접수", "체결", "결제"] and cols["qty"]["inside"] == "filled_qty"
     assert cols["client_id"]["hidden"] and orders["key"] == "client_id"
-    # 그림을 더한 만큼 열을 줄여요: 열네 열이던 주문 목록이 일곱 열로 보여요 (요청 번호가 더해짐, C-21)
-    assert len([c for c in orders["columns"] if not c["inside"] and not c["hidden"]]) == 7
+    # 그림을 더한 만큼 열을 줄여요: 열네 열이던 주문 목록이 여덟 열로 보여요 (주문지 번호 C-21, 주문 ID 12/2 + 아래 증권사 주문번호)
+    assert len([c for c in orders["columns"] if not c["inside"] and not c["hidden"]]) == 8
     assert lines["dataset"] == "lines" and lines["master"] == "orders"
     day = conn.execute("select min(trade_date) from oms_orders").fetchone()[0]     # 샘플의 첫 주문일: 결제까지 끝난 날
     rows, _ = _rows(client, "STP1200R01", {"day": day.isoformat()})

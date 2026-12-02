@@ -1,11 +1,11 @@
 id: STP-5101
-title: 요청의 줄
+title: 주문지의 줄
 purpose: 주문 결재(STP-5100)에 딸린 화면이에요. 결재 화면 오른쪽 칸은 좁아서 바스켓 30줄을 다 보기 어려워, 요청 한 건의 줄을 화면 전체 너비로 펼쳐요. 줄마다 주문가·수량·금액, 요청 안에서 차지하는 금액 비중, 전송 결과와 증권사 답이 나와요. 결재 문서처럼 위에 결재·전송 이력을 두고 그 아래에 줄을 펼쳐요. 승인·반려는 결재 화면에서 해요.
 summary: 결재 요청 한 건의 줄을 화면 전체 너비로 펼쳐 주문가·비중·전송 결과와 이력을 봐요.
 guide:
   - target: conditions
-    title: 요청 키
-    text: 주문 결재(STP-5100)에서 요청을 두 번 누르면 그 요청 키로 열려요. 요청 키는 주문일과 순번이에요.
+    title: 주문지 키
+    text: 주문 결재(STP-5100)에서 요청을 두 번 누르면 그 주문지 키로 열려요. 주문지 키는 주문일과 순번이에요.
   - target: grid.head
     title: 요청 머리
     text: 요청의 주문 유형·상태·줄 수·합계 금액·전송 수와 작성자·승인자예요.
@@ -13,10 +13,10 @@ guide:
     title: 결재·전송 이력
     text: 결재 문서처럼 요청·승인·반려·전송이 일어난 순서예요.
   - target: grid.lines
-    title: 요청의 줄
+    title: 주문지의 줄
     text: 줄마다 주문가·수량·금액, 요청 안에서 차지하는 금액 비중, 전송 결과와 증권사 답이에요. 승인·반려는 결재 화면에서 해요.
 conditions:
-  - {name: request_key, type: text, label: 요청 키, required: true}
+  - {name: request_key, type: text, label: 주문지 키, required: true}
 grids:
   - id: head
     title: 요청
@@ -26,7 +26,7 @@ grids:
     view: cards
     columns:
       - {name: request_day, label: 주문일, format: date}
-      - {name: request_label, label: 요청 번호, format: code}
+      - {name: request_label, label: 주문지 번호, format: code}
       - {name: order_type, source: order_requests.order_type, format: code}
       - {name: status, source: order_requests_v.status, color: status}
       - {name: line_count, source: order_requests_v.line_count, format: number}
@@ -62,7 +62,7 @@ grids:
       - {name: limit_price, source: order_request_lines.limit_price, format: money}
       - {name: qty, source: order_request_lines.qty, format: number}
       - {name: amount, label: 주문금액, format: money}
-      - {name: share, label: 요청 안 비중, format: rate, display: meter}
+      - {name: share, label: 주문지 안 비중, format: rate, display: meter}
       - {name: send_outcome, source: order_sends.outcome, format: code}
       - {name: order_seq, label: 주문 ID, format: code}
       - {name: broker_answer, label: 증권사 답}

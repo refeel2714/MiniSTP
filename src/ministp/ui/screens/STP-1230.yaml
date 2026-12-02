@@ -35,7 +35,7 @@ guide:
     rule: R-99~102
   - target: grid.history
     title: 결재·전송 이력
-    text: 고른 줄의 요청이 언제 누구에게 승인·반려되고 언제 나갔는지예요. 요청 번호는 주문일마다 1부터 매기는 순번이에요.
+    text: 고른 줄의 요청이 언제 누구에게 승인·반려되고 언제 나갔는지예요. 주문지 번호는 주문일마다 1부터 매기는 순번이에요(결재 요청 한 번이 주문지 하나).
 layout: split
 left: 64
 conditions:
@@ -75,10 +75,10 @@ grids:
       - {name: alone, label: 단건, display: pill, color: check}
       - {name: together, label: 묶음, display: pill, color: check}
       - {name: status, source: order_requests_v.status, display: pill, color: status}
-      - {name: request_label, label: 요청 번호, format: code}
+      - {name: request_label, label: 주문지 번호, format: code}
       - {name: line_no, source: order_request_lines.line_no, format: number, hidden: true}
       - {name: order_type, source: order_requests.order_type, format: code}
-      - {name: request_key, label: 요청 키, format: code, hidden: true}
+      - {name: request_key, label: 주문지 키, format: code, hidden: true}
       - {name: group, label: 묶음, format: code, hidden: true}
       - {name: alloc_spec, label: 장부 배분 수량, format: code, hidden: true}
       - {name: alloc_basis, label: 배분 근거, hidden: true}

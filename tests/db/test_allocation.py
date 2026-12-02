@@ -341,6 +341,9 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     prog = run_tx("STP1220R02", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
     assert [(r["book_id"], r["spec_qty"], r["filled_qty"]) for r in prog] == [("B0001", 6, 3), ("B0002", 4, 2)]
     assert {(r["order_date"], r["request"]) for r in prog} == {(DAY, "R0001-01")}
+    # 주문지(12/2 사용자): 체결에서 주문지 번호 → 주문 ID → 증권사 주문번호로 거슬러 가요
+    assert {(r["request"], r["order_seq"], r["order_no"], r["exec_no"]) for r in fills} == {("R0001-01", "S0001", no, "E0001-01")}
+    assert {r["order_seq"] for r in prog} == {"S0001"} and order["order_no"] == no
     bks = {r["book_id"]: r for r in run_tx("STP1410R01", ctx, {}).datasets["main"].records()}
     assert bks["B0002"]["purpose"] == "FVOCI" and bks["B0001"]["is_default"]
     pos = run_tx("STP1410R02", ctx, {"book_id": "B0002"}).datasets["main"].records()
