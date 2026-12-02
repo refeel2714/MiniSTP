@@ -788,6 +788,29 @@ comment on column allocation_fixes_v.decided_by is '결정한 사람';
 comment on column allocation_fixes_v.decision_reason is '결정 사유';
 comment on column allocation_fixes_v.decided_at is '결정 시각';
 
+-- 장부 예산 (R-120, 12/2 '7번'): 투자 지침(R-107)을 장부에도 매핑해요. 투자 합계·하루 매수 한도를 장부별로 걸고,
+-- 계좌 지침과 둘 다 통과해야 해요. 행이 없거나 G00이면 그 장부에 따로 거는 한도가 없어요. 변경은 새 행으로.
+create table if not exists book_guides (
+    id             bigserial primary key,
+    book_id        text not null references ledger_books (book_id),
+    guide_id       text not null references investment_guides (guide_id),   -- G00이면 그날부터 장부 한도 없음
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now()
+);
+create index if not exists book_guides_book_idx on book_guides (book_id, effective_from);
+
+comment on table book_guides is '장부 지침 매핑 이력 (장부 예산, 변경은 새 행으로 추가)';
+comment on column book_guides.id is '행 번호';
+comment on column book_guides.book_id is '장부 ID';
+comment on column book_guides.guide_id is '지침 ID (G00은 장부 한도 없음)';
+comment on column book_guides.effective_from is '적용 시작일';
+comment on column book_guides.reason is '사유';
+comment on column book_guides.set_by is '정한 사람';
+comment on column book_guides.created_at is '기록 시각';
+
+
 -- ERP 전송 이력 (ERD v2.11, R-104): 내보낸 파일마다 한 행, 그 파일의 전표마다 한 행, ERP가 받지 않은 파일의 무효.
 create table if not exists erp_exports (
     export_id      bigserial primary key,
@@ -1048,7 +1071,7 @@ begin
                              'company_institutions', 'ledger_books', 'order_request_allocations',
                              'execution_allocations', 'unallocated_executions', 'allocation_ratios', 'allocation_ratio_books',
                              'allocation_ratio_events', 'account_allocation_history', 'allocation_fixes',
-                             'allocation_fix_decisions'] loop
+                             'allocation_fix_decisions', 'book_guides'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',

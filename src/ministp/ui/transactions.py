@@ -1941,7 +1941,7 @@ def _unallocated_fills(c: TxContext, p) -> TxResult:
 
 LINE_PROGRESS_COLUMNS = ("order_date", "request", "symbol", "instrument_name", "asset_type", "side", "book_id",
                          "book_name", "fund_source", "spec_qty", "filled_qty", "progress", "short_qty", "state", "basis",
-                         "client_id")
+                         "client_id", "request_key")
 
 LINE_STATES = {"DONE": "완료", "WORKING": "체결 중", "SHORT": "부족 확정", "WAITING": "전송 전", "NOT_SENT": "나가지 않음"}
 
@@ -2004,13 +2004,135 @@ def _line_progress(c: TxContext, p) -> TxResult:
         rows.append((td, request_number(rno, lno), sym, *_inst(c, sym), side, book, bk.name if bk else "",
                      bk.fund_source if bk else None, qty, got,
                      Decimal(got) / qty if qty else None, short, f"{state} ({why})" if why else state,
-                     "장부 배분" if spec else "기본 장부", snd[0] if snd else None))
+                     "장부 배분" if spec else "기본 장부", snd[0] if snd else None, f"{td:%Y%m%d}-{rno}"))
     return TxResult({"main": Dataset(LINE_PROGRESS_COLUMNS, tuple(rows))},
                     {"short": f"장부 몫 {short_lines}줄 · {short_qty:,}주" if short_lines else "없음"})
 
 
+EVIDENCE_HEAD_COLUMNS = ("request_key", "account", "company", "order_type", "created_by", "fixed_at", "approved_by",
+                         "approved_at", "self_approved", "first_fill_at", "verdict", "has_fvoci", "fixes")
+EVIDENCE_LINE_COLUMNS = ("line_no", "symbol", "instrument_name", "asset_type", "side", "line_qty", "book_id", "book_name",
+                         "purpose", "fund_source", "spec_qty", "basis", "ratio_text", "filled_qty")
+EVIDENCE_FILL_COLUMNS = ("exec_id", "recorded_at", "line_no", "symbol", "instrument_name", "asset_type", "side",
+                         "book_id", "book_name", "purpose", "qty", "price", "after_fix", "fixed", "assigned_by")
+
+
+def _evidence(c: TxContext, p) -> TxResult:
+    """STP-1221 배분 증빙 (12/2 '13번'): 주문지 하나의 사전배분 증빙 한 장. 장부 배분은 결재 요청과 같은 트랜잭션에서
+    고정되고(요청 뒤 추가·변경은 DB 트리거가 막음) 그 시각이 요청 시각이에요. 그래서 '고정 시각 ≤ 첫 체결 기록 시각'이면
+    체결을 보기 전에 장부(특히 FVOCI 최초 지정)를 정했다는 증빙이 돼요. 줄별 장부·근거 비율표(그때 구성),
+    승인자·승인 시각, 체결의 장부별 몫과 기록 시각, 승인된 배분 정정까지."""
+    from .. import approval
+    from ..allocation import books as list_books, fixes, ratios
+    empty = {"head": Dataset(EVIDENCE_HEAD_COLUMNS, ()), "lines": Dataset(EVIDENCE_LINE_COLUMNS, ()),
+             "fills": Dataset(EVIDENCE_FILL_COLUMNS, ())}
+    if not p.get("request_key"):
+        return TxResult(empty)
+    k = approval.parse_key(p["request_key"], c.today)
+    reqs = approval.requests(c.conn, account_id=c.account_id, keys=[k])
+    if not reqs:
+        raise TxError(f"이 계좌의 주문지가 아니에요: {p['request_key']}")
+    r = reqs[0]
+    bks = {b.book_id: b for b in list_books(c.conn, account_id=c.account_id)}
+    names = {b: x.name for b, x in bks.items()}
+    every = {x.ratio_id: x for x in ratios(c.conn, c.account_id)}
+    fixed_at = c.conn.execute("select created_at from order_requests where trade_date = %s and request_no = %s",
+                              (k.trade_date, k.request_no)).fetchone()[0]
+    appr = c.conn.execute("select actor, at, self_approved from order_approvals where trade_date = %s and request_no = %s"
+                          " and action = 'APPROVE' order by id desc limit 1", (k.trade_date, k.request_no)).fetchone()
+    lines = {ln.line_no: ln for ln in r.lines}
+    filled: dict[tuple[int, str], int] = {}
+    fills = []
+    fix_of = {}
+    for f in fixes(c.conn, c.account_id):
+        if f.status == "APPROVED":
+            fix_of.setdefault(f.exec_id, []).append(f)
+    moved: dict[tuple[str, str], int] = {}
+    for f in (f for fs in fix_of.values() for f in fs):
+        moved[(f.exec_id, f.from_book)] = moved.get((f.exec_id, f.from_book), 0) - f.qty
+        moved[(f.exec_id, f.to_book)] = moved.get((f.exec_id, f.to_book), 0) + f.qty
+    first = None
+    rows = c.conn.execute(
+        "select a.exec_id, e.recorded_at, a.line_no, a.book_id, a.qty, (e.payload->>'price')::bigint, a.assigned_by"
+        " from execution_allocations a join ledger_events e on e.seq = a.event_seq"
+        " where a.account_id = %s and a.trade_date = %s and a.request_no = %s order by a.event_seq, a.book_id",
+        (c.account_id, k.trade_date, k.request_no)).fetchall()
+    seen_books: dict[str, set] = {}
+    for exec_id, at, lno, book, qty, price, who in rows:
+        first = at if first is None or at < first else first
+        ln = lines.get(lno)
+        sym = ln.symbol if ln else ""
+        filled[(lno, book)] = filled.get((lno, book), 0) + qty
+        seen_books.setdefault(exec_id, set()).add(book)
+        b = bks.get(book)
+        labels = ", ".join(f.label for f in fix_of.get(exec_id, ())) or None
+        fills.append((exec_id, at, lno, sym, *_inst(c, sym), ln.side.value if ln else None, book,
+                      b.name if b else "", b.purpose if b else None, qty, price,
+                      qty + moved.get((exec_id, book), 0) if labels else None, labels, who))
+    for exec_id, bs in seen_books.items():          # 정정으로 새로 몫을 받은 장부도 한 줄
+        for (x, book), d in moved.items():
+            if x == exec_id and book not in bs and d > 0:
+                b = bks.get(book)
+                lno = next(f[2] for f in fills if f[0] == exec_id)
+                ln = lines.get(lno)
+                sym = ln.symbol if ln else ""
+                fills.append((exec_id, None, lno, sym, *_inst(c, sym), ln.side.value if ln else None, book,
+                              b.name if b else "", b.purpose if b else None, 0, None, d,
+                              ", ".join(f.label for f in fix_of.get(exec_id, ())), None))
+    out_lines = []
+    fvoci = False
+    for lno, book, qty, specified, rid in c.conn.execute(
+            "select v.line_no, v.book_id, v.qty, v.specified, a.ratio_id from order_line_books_v v"
+            " left join order_request_allocations a using (trade_date, request_no, line_no, book_id)"
+            " where v.trade_date = %s and v.request_no = %s order by v.line_no, v.book_id", (k.trade_date, k.request_no)):
+        ln, b = lines.get(lno), bks.get(book)
+        if ln is None:
+            continue
+        fvoci = fvoci or (b is not None and b.purpose == "FVOCI")
+        ratio = every.get(rid) if rid else None
+        basis = (f"비율표 {ratio.ratio_id} {ratio.name}" if ratio else "장부 지정" if specified else "기본 장부")
+        out_lines.append((lno, ln.symbol, *_inst(c, ln.symbol), ln.side.value, ln.qty, book, b.name if b else "",
+                          b.purpose if b else None, b.fund_source if b else None, int(qty), basis,
+                          ratio.text(names) if ratio else None, filled.get((lno, book), 0)))
+    if first is None:
+        verdict = "체결 없음"
+    elif fixed_at <= first:
+        sec = int((first - fixed_at).total_seconds())
+        verdict = "체결 전 고정 (첫 체결 " + (f"{sec // 3600:,}시간 {sec % 3600 // 60}분 전)" if sec >= 3600 else
+                                         f"{sec // 60}분 전)" if sec >= 60 else f"{sec}초 전)" if sec else "1초 안 전)")
+    else:
+        verdict = "확인 필요: 고정 시각이 첫 체결보다 늦어요"
+    who = c.conn.execute("select a.account_id || ' ' || a.alias, c.company_id || ' ' || c.alias from trading_accounts a"
+                         " join companies c using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
+    nfix = len({f.label for fs in fix_of.values() for f in fs if f.exec_id in seen_books})
+    head = ((f"{k.trade_date:%Y%m%d}-{k.request_no}", who[0], who[1], approval.ORDER_TYPES.get(r.order_type, r.order_type),
+             r.created_by, fixed_at, appr[0] if appr else None, appr[1] if appr else None,
+             (appr[2] if appr else None), first, verdict, fvoci, nfix),)
+    return TxResult({"head": Dataset(EVIDENCE_HEAD_COLUMNS, head), "lines": Dataset(EVIDENCE_LINE_COLUMNS, tuple(out_lines)),
+                     "fills": Dataset(EVIDENCE_FILL_COLUMNS, tuple(fills))},
+                    {"verdict": verdict})
+
+
 BOOK_COLUMNS = ("company_id", "company_alias", "account_id", "account_alias", "book_id", "name", "purpose", "fund_source",
                 "is_default", "opened_on", "symbols", "cost", "value", "unrealized", "realized", "dividends")
+BUDGET_COLUMNS = ("book_id", "name", "purpose", "fund_source", "guide_id", "guide_name", "budget", "held_value",
+                  "pending_buy", "budget_used", "budget_left", "budget_rate", "daily_limit", "daily_used", "daily_left")
+
+
+def _book_budget_list(c: TxContext, p) -> TxResult:
+    """STP-1410 장부 예산 (12/2 '7번'): 장부마다 그날 매핑된 지침, 투자 합계 한도 대비 사용(보유 평가 + 결재 중·미체결 매수),
+    하루 매수 한도 대비 오늘 매수(체결 + 결재 중·미체결)."""
+    from ..allocation import book_budgets
+    bl = _book_ledger(c)
+    rows = []
+    for x in book_budgets(c.conn, c.books.ledger, c.account_id, c.today, bl=bl).values():
+        b = bl.books[x.book_id]
+        day = x.bought_today + x.pending_buy
+        rows.append((x.book_id, b.name, b.purpose, b.fund_source, x.guide_id, x.guide_name, x.total_limit, x.held_value,
+                     x.pending_buy, x.used, x.left, Decimal(x.used) / x.total_limit if x.total_limit else None,
+                     x.daily_limit, day, x.daily_left))
+    n = sum(1 for r in rows if r[6] is not None or r[12] is not None)
+    return TxResult({"main": Dataset(BUDGET_COLUMNS, tuple(rows))}, {"budgets": f"예산 건 장부 {n}개" if n else "없음"})
 
 
 def _book_list(c: TxContext, p) -> TxResult:
@@ -2371,6 +2493,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1410R02", "장부의 보유", {"book_id": "text"}, _book_positions),
     Tx("STP1410R03", "계좌와 장부 합 대사", {}, _book_recon),
     Tx("STP1410R04", "배분 비율표", {}, _ratio_list),
+    Tx("STP1410R05", "장부 예산", {}, _book_budget_list),
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),
@@ -2406,6 +2529,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5100R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5100R04", "요청의 줄", {"request_key": "text"}, _request_lines),
     Tx("STP5100R05", "요청의 장부 배분", {"request_key": "text"}, _request_books),
+    Tx("STP1221R01", "배분 증빙", {"request_key": "text"}, _evidence),
+    Tx("STP1221R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5101R01", "요청의 줄 (넓게)", {"request_key": "text"}, _request_wide),
     Tx("STP5101R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5200R01", "사용자", {}, _app_users),

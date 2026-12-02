@@ -174,6 +174,9 @@ def audited(args, today: dt.date):
     if cmd == "book" and what == "fix":
         return "FIX_REQUEST", args.account, args.exec_id, {"from": args.from_book, "to": args.to_book, "qty": args.qty,
                                                            "reason": args.reason}
+    if cmd == "book" and what == "guide":
+        return "BOOK_GUIDE", args.account, args.book_id, {"guide_id": args.guide_id, "effective_from": args.effective_from,
+                                                         "reason": args.reason}
     if cmd == "book" and what in ("fix-approve", "fix-reject"):
         return ("FIX_APPROVE" if what == "fix-approve" else "FIX_REJECT"), args.account, \
             f"{args.fix_date:%Y%m%d}-{args.fix_no}", {"reason": args.reason}
@@ -1106,6 +1109,14 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         q.add_argument("fix_date", metavar="요청일", type=dt.date.fromisoformat)
         q.add_argument("fix_no", metavar="정정번호", help="F0001 또는 1")
         q.add_argument("--reason", required=name == "fix-reject", metavar="사유")
+    what.add_parser("budgets", parents=[by_account], help="장부 예산: 장부마다 매핑된 지침과 투자 합계·하루 매수 사용")
+    q = what.add_parser("guide", parents=[by_account],
+                        help="장부에 투자 지침 매핑(장부 예산: 투자 합계·하루 매수 한도를 장부별로). none이면 장부 한도 없음")
+    q.add_argument("book_id", metavar="장부ID")
+    q.add_argument("guide_id", metavar="지침ID|none")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, metavar="YYYY-MM-DD",
+                   help="적용 시작일 (기본 오늘)")
+    q.add_argument("--reason", required=True, metavar="사유")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("add", parents=[by_account])
@@ -1694,7 +1705,7 @@ def _accounts(conn, args, today: dt.date) -> int:
 
 
 def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
-    """`book list | add | ratio-* | unassigned | assign | fixes | fix | fix-approve | fix-reject` (R-120)."""
+    """`book list | add | ratio-* | unassigned | assign | fixes | fix | fix-approve | fix-reject | guide | budgets` (R-120)."""
     from . import allocation
     if args.what == "unassigned":
         rows = allocation.unallocated(conn, args.account)
@@ -1703,6 +1714,18 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
         for u in rows:
             print(f"{u.exec_id} {u.trade_date} {u.symbol} {'매수' if u.side == 'BUY' else '매도'} {u.qty:,}주"
                   " · 결재 요청 없이 낸 주문 (book assign으로 규칙대로 확정)")
+        return 0
+    if args.what == "guide":
+        allocation.assign_book_guide(conn, args.book_id, args.guide_id, args.effective_from or today, args.reason, today)
+        gid, since = allocation.book_guide_on(conn, args.book_id, args.effective_from or today)
+        print(f"장부 지침 매핑: {args.book_id} → {gid} ({since}부터). 결재 요청 때 이 장부 몫의 투자 합계·하루 매수를 검사해요.")
+        return 0
+    if args.what == "budgets":
+        books = load_books(conn, calendar, fees, args.account)
+        for x in allocation.book_budgets(conn, books.ledger, args.account, today).values():
+            lim = (f"투자 합계 {x.used:,} / {x.total_limit:,}원" if x.total_limit is not None else f"투자 합계 {x.used:,}원 (한도 없음)")
+            day = (f" · 오늘 매수 {x.bought_today + x.pending_buy:,} / {x.daily_limit:,}원" if x.daily_limit is not None else "")
+            print(f"{x.book_id} 지침 {x.guide_id} {x.guide_name} · {lim}{day}")
         return 0
     if args.what == "fixes":
         rows = allocation.fixes(conn, args.account)

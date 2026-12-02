@@ -7,6 +7,10 @@ guide:
     title: 장부
     text: 위쪽에서 고른 계좌의 장부예요. 표 머리와 앞 칸에 어느 법인·계좌의 장부인지 나와요. 다른 계좌의 장부는 위쪽 계좌 선택을 바꿔서 봐요. 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 처분손익이에요. 처분손익은 FVPL 장부면 당기손익(실현손익), FVOCI 장부면 당기손익을 거치지 않고 이익잉여금으로 가는 금액이에요. 기본 장부는 장부 배분 없이 낸 주문과 기초 보유를 받아요. 오른쪽 위 **장부 추가**로 장부를 만들어요.
     rule: R-120
+  - target: grid.budgets
+    title: 장부 예산
+    text: 장부를 고르고 **장부 지침 매핑**으로 투자 지침(STP-5300)을 장부에 매핑하면, 그 지침의 투자 합계 한도가 장부 예산이 되고 하루 매수 한도도 장부별로 걸려요. 결재 요청 때 장부 몫마다 (보유 평가 + 결재 중·미체결 매수 + 이 몫)을 보고 넘으면 요청을 받지 않아요. 계좌 지침과 둘 다 통과해야 해요(12/2 '7번'). 장부마다 보유 평가, 결재 중·미체결 매수, 남은 예산·사용률, 하루 매수 한도와 오늘 남은 한도가 나와요.
+    rule: R-120
   - target: grid.positions
     title: 장부의 보유
     text: 고른 장부의 종목별 보유예요. 평단은 장부마다 따로 이동평균해요.
@@ -120,6 +124,40 @@ grids:
         note: 더는 고를 수 없어요. 이 비율표로 이미 나눈 요청 줄의 근거로는 남아요.
         fields:
           - {name: ratio_id, source: allocation_ratios.ratio_id, column: ratio_id, readonly: true}
+  - id: budgets
+    title: 장부 예산
+    tx: STP1410R05
+    load: open
+    key: book_id
+    meta: {budgets: 예산}
+    columns:
+      - {name: book_id, source: ledger_books.book_id, format: code}
+      - {name: name, source: ledger_books.name}
+      - {name: purpose, source: ledger_books.purpose, format: code}
+      - {name: fund_source, source: ledger_books.fund_source, format: code, hidden: true}
+      - {name: guide_id, source: book_guides.guide_id, format: code}
+      - {name: guide_name, source: investment_guides.name}
+      - {name: budget, label: 장부 예산, format: money, help: "장부 지침의 투자 합계 한도. 비면 장부에 거는 한도가 없어요"}
+      - {name: held_value, label: 보유 평가, format: money, help: "현재가, 없으면 마지막 종가, 없으면 장부금액"}
+      - {name: pending_buy, label: 결재 중·미체결 매수, format: money, help: "결재 대기·승인 뒤 미전송 매수와 오늘 나간 매수의 덜 찬 몫 (주문가)"}
+      - {name: budget_used, label: 예산 사용, format: money}
+      - {name: budget_left, label: 남은 예산, format: money}
+      - {name: budget_rate, label: 사용률, format: rate, display: meter}
+      - {name: daily_limit, label: 하루 매수 한도, format: money}
+      - {name: daily_used, label: 오늘 매수, format: money, help: "오늘 이 장부에 체결 배분된 매수 + 결재 중·미체결 매수"}
+      - {name: daily_left, label: 오늘 남은 한도, format: money}
+    actions:
+      - id: guide
+        label: 장부 지침 매핑
+        tx: STP1410U06
+        needs_row: true
+        shows: [book_id, name, guide_id]
+        note: 장부 예산이에요. 투자 지침(STP-5300)을 장부에 매핑하면 결재 요청 때 이 장부 몫의 투자 합계(보유 평가 + 결재 중·미체결 매수 + 이 몫)와 하루 매수를 그 지침 한도로 검사해요. 계좌 지침과 둘 다 통과해야 해요. 종목 비중·지분율 같은 한도는 계좌·법인 단위 그대로예요. 고치지 않고 이력에 새 행으로 덧붙이고, 비우면 그날부터 장부 한도 없음(G00)이에요. 그 계좌의 권한 관리 권한이 있어야 해요.
+        fields:
+          - {name: book_id, source: book_guides.book_id, column: book_id, readonly: true}
+          - {name: guide_id, source: book_guides.guide_id, column: guide_id, lookup: guide}
+          - {name: effective_from, source: book_guides.effective_from, type: date, default: today}
+          - {name: reason, source: book_guides.reason}
   - id: recon
     title: 계좌와 장부 합 대사
     tx: STP1410R03

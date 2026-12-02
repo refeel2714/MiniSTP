@@ -1013,3 +1013,98 @@ def test_a_book_share_left_short_says_why():
     assert _line_state(5, 0, "PENDING", None, d, d) == (5, "전송 전", "")
     assert _line_state(5, 0, "PENDING", None, d, d + dt.timedelta(1)) == (5, "나가지 않음", "장 종료")
     assert _line_state(5, 0, "REJECTED", None, d, d) == (5, "나가지 않음", "반려")
+
+
+def test_the_evidence_shows_the_split_was_fixed_before_the_first_fill(team, broker):
+    """12/2 '13번' 배분 증빙(STP-1221): 고정 시각(결재 요청) ≤ 첫 체결 기록 시각이면 '체결 전 고정'. 줄별 장부·근거
+    비율표(그때 구성), 승인자, 체결의 장부별 몫과 기록 시각, 승인된 배분 정정."""
+    from ministp.ops import session_for
+    from ministp.ui.transactions import TxContext, run_tx
+    from db.test_ops import CAL, FEES
+    _three_books(team)
+    with as_("kim"):
+        allocation.add_ratio(team, "A0001", "운용", allocation.parse_ratio("B0001=60/B0003=40"), make_default=True)
+        (r1,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 5, 80_000)], self_approve=True, now=NOW)
+        (r2,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 4, 80_000)], self_approve=True, now=NOW,
+                                   allocations=[{"B0002": 4}])
+    session = session_for(books(team), broker, DAY)
+    for sent in approval.send_approved(books(team), session, DAY, now=NOW):
+        no = team.execute("select order_no from oms_order_acks where client_id = %s", (sent.client_id,)).fetchone()[0]
+        broker.fill(no, 80_000)
+    session.sync(DAY)
+    ctx = TxContext(team, CAL, FEES, DAY)
+    one = run_tx("STP1221R01", ctx, {"request_key": f"{DAY:%Y%m%d}-{r1.request_no}"})
+    (head,) = one.datasets["head"].records()
+    assert head["verdict"].startswith("체결 전 고정") and head["approved_by"] == "kim" and head["has_fvoci"] is False
+    assert head["fixed_at"] <= head["first_fill_at"] and head["request_label"] == "R0001"
+    lines = one.datasets["lines"].records()
+    assert [(r["book_id"], r["spec_qty"], r["filled_qty"]) for r in lines] == [("B0001", 3, 3), ("B0003", 2, 2)]
+    assert {r["basis"] for r in lines} == {"비율표 P0001 운용"} and lines[0]["ratio_text"] == "기본 장부 60% · 단기 운용 40%"
+    assert sorted((r["book_id"], r["qty"]) for r in one.datasets["fills"].records()) == [("B0001", 3), ("B0003", 2)]
+    assert all(r["recorded_at"] and r["exec_no"].startswith("E") for r in one.datasets["fills"].records())
+    two = run_tx("STP1221R01", ctx, {"request_key": f"{DAY:%Y%m%d}-{r2.request_no}"})
+    (head,) = two.datasets["head"].records()
+    assert head["has_fvoci"] is True and [r["basis"] for r in two.datasets["lines"].records()] == ["장부 지정"]
+    hist = run_tx("STP1221R02", ctx, {"request_key": f"{DAY:%Y%m%d}-{r2.request_no}"}).datasets["main"].records()
+    assert [r["action"] for r in hist][:2] == ["결재 요청", "승인"]
+    prog = run_tx("STP1220R02", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
+    assert {r["request_key"] for r in prog} == {f"{DAY:%Y%m%d}-{r1.request_no}", f"{DAY:%Y%m%d}-{r2.request_no}"}
+    empty = run_tx("STP1221R01", ctx, {})
+    assert empty.datasets["head"].rows == ()
+
+
+def test_a_book_budget_limits_what_a_request_puts_into_that_book(team, broker, capsys, monkeypatch):
+    """12/2 '7번' 장부 예산: 투자 지침을 장부에 매핑하면 결재 요청 때 장부 몫마다 투자 합계(보유 평가 + 결재 중·미체결 매수 +
+    이 몫)와 하루 매수를 그 지침 한도로 검사해요. 계좌 지침과 따로, 매핑은 이력(새 행)이고 권한 관리자만."""
+    from ministp import __main__ as cli
+    from ministp import audit, limits
+    from ministp.ui.actions import ActionContext, run_action
+    from ministp.ui.transactions import TxContext, run_tx
+    from db.test_ops import CAL, FEES, URL
+    _three_books(team)
+    with as_("kim"):
+        limits.add_guide(team, "G05", "신사업 예산", DAY)
+        limits.set_limit(team, "G05", "TOTAL_STOCK", "500000", DAY, "신사업 예산 50만 원", DAY)
+        limits.set_limit(team, "G05", "DAILY_BUY", "450000", DAY, "하루 45만 원", DAY)
+    with as_("lee"), pytest.raises(ApprovalError, match="RIGHTS_ADMIN|권한"):
+        allocation.assign_book_guide(team, "B0003", "G05", DAY, "예산 배정", DAY)
+    with as_("kim"):
+        allocation.assign_book_guide(team, "B0003", "G05", DAY, "예산 배정", DAY)
+        with pytest.raises(AllocationError, match="이미 G05"):
+            allocation.assign_book_guide(team, "B0003", "G05", DAY, "또", DAY)
+    assert allocation.book_guide_on(team, "B0003", DAY) == ("G05", DAY)
+    assert allocation.book_guide_on(team, "B0001", DAY) == ("G00", None)
+    with as_("kim"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 10, 80_000)], self_approve=True, now=NOW,
+                        allocations=[{"B0001": 5, "B0003": 5}])                     # B0003 40만 원: 통과
+    x = allocation.book_budgets(team, books(team).ledger, "A0001", DAY)["B0003"]
+    assert (x.total_limit, x.pending_buy, x.used, x.left) == (500_000, 400_000, 400_000, 100_000)
+    with as_("kim"), pytest.raises(ApprovalError, match="장부 B0003: 투자 합계가 장부 예산을 넘어요 \\(주문 후 560,000원"):
+        approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW, allocations=[{"B0003": 2}])
+    with as_("kim"):                                                       # 다른 장부(지침 없음)는 그대로
+        approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW, allocations=[{"B0001": 2}])
+    with as_("kim"), pytest.raises(ApprovalError, match="하루 매수 한도를 넘어요"):
+        allocation.assign_book_guide(team, "B0001", "G05", DAY, "기본 장부도", DAY)
+        approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 1, 80_000)], now=NOW, allocations=[{"B0001": 1}])
+
+    ctx = TxContext(team, CAL, FEES, DAY)
+    got = run_tx("STP1410R05", ctx, {})
+    rows = {r["book_id"]: r for r in got.datasets["main"].records()}
+    assert (rows["B0003"]["guide_id"], rows["B0003"]["budget"], rows["B0003"]["budget_left"]) == ("G05", 500_000, 100_000)
+    assert rows["B0001"]["daily_limit"] == 450_000 and got.meta["budgets"] == "예산 건 장부 2개"
+    assert rows["B0002"]["guide_id"] == "G00" and rows["B0002"]["budget"] is None
+    with as_("kim"):
+        msg = run_action("STP1410U06", ActionContext(team, CAL, FEES, DAY),
+                         {"book_id": "B0003", "guide_id": "", "reason": "예산 해제"})
+    assert "G00" in msg and allocation.book_guide_on(team, "B0003", DAY)[0] == "G00"
+    assert [r[0] for r in allocation.book_guide_history(team, "B0003")] == ["G00", "G05"]
+    assert team.execute("select count(*) from audit_log where action = 'BOOK_GUIDE'").fetchone() == (3,)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        team.execute("delete from book_guides")
+    team.rollback()
+    monkeypatch.setattr(audit, "os_user", lambda: "kim")
+    env = {"MINISTP_DATABASE_URL": URL}
+    assert cli.run(["book", "guide", "B0002", "G05", "--reason", "전략 예산"], environ=env) == 0
+    assert "장부 지침 매핑: B0002 → G05" in capsys.readouterr().out
+    assert cli.run(["book", "budgets"], environ=env) == 0
+    assert "B0002 지침 G05 신사업 예산 · 투자 합계" in capsys.readouterr().out

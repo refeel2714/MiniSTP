@@ -206,10 +206,11 @@ GROUPS = [
      "남기고, 합계는 줄 수량과 같아야 하며 요청 뒤에는 바꾸지 못해요. 장부 배분이 없는 줄은 기본 장부 몫이에요. "
      "체결은 원장이 기록하는 순간 누적 목표 방식으로 장부에 나뉘어 체결 배분에 남아요. 배분 계좌에서 결재 요청 없이 낸 주문의 체결은 미배분 체결로 남고, 승인 권한자가 사유와 함께 장부를 지정하기 전엔 그날 마감이 막혀요. "
      "계좌 마스터에서 배분 여부를 Y로 정한 계좌만 장부를 더하고 비율표를 둬요. 배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어 수량이 고정돼요. "
-     "배분이 틀렸으면 마감 전에 배분 정정(체결의 장부 몫을 다른 장부로)을 사유와 함께 요청하고, 요청한 사람이 아닌 승인 권한자가 승인해야 장부에 반영돼요. FVOCI 장부로는 옮기지 못해요.",
+     "배분이 틀렸으면 마감 전에 배분 정정(체결의 장부 몫을 다른 장부로)을 사유와 함께 요청하고, 요청한 사람이 아닌 승인 권한자가 승인해야 장부에 반영돼요. FVOCI 장부로는 옮기지 못해요. "
+     "장부에도 투자 지침을 매핑하면(장부 예산) 투자 합계·하루 매수 한도를 장부별로 검사해요.",
      ["account_allocation_history", "ledger_books", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
       "order_request_allocations", "execution_allocations", "unallocated_executions", "allocation_fixes",
-      "allocation_fix_decisions"]),
+      "allocation_fix_decisions", "book_guides"]),
 ]
 
 
@@ -239,7 +240,7 @@ LAYOUT = [
              ["institution_profiles", "institution_roles", "institution_ids", "institution_listings",
               "institution_industries"],
              ["institution_loads", "institution_load_items", "institution_load_ends"]]),
-    ("배분 장부", [["trading_accounts", "account_allocation_history"], ["ledger_books", "allocation_ratios"],
+    ("배분 장부", [["trading_accounts", "account_allocation_history"], ["ledger_books", "allocation_ratios", "book_guides"],
                ["order_request_allocations", "execution_allocations", "allocation_ratio_books"],
                ["order_request_lines", "allocation_ratio_events", "unallocated_executions", "allocation_fixes",
                 "allocation_fix_decisions"]]),

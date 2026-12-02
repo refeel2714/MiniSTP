@@ -24,7 +24,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import audit
-from .allocation import apply_ratio, check_allocations, insert_allocations, resolve_sells
+from .allocation import apply_ratio, check_allocations, check_book_budgets, insert_allocations, resolve_sells
 from .ledger import Side
 from .ops import Books, OpsError, refuse_halted, register_from_master
 from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
@@ -363,6 +363,9 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
         result = check_set(state, selected, _held(state, live), limits, weight_limit)
         if not result.ok:
             raise ApprovalError(f"묶음 검증에 걸려 요청하지 않았어요: {describe(result)}")
+        over = check_book_budgets(conn, books.ledger, books.account_id, today, lines, allocs, state.prices)
+        if over:
+            raise ApprovalError("장부 예산(장부 투자 지침)에 걸려 요청하지 않았어요: " + "; ".join(over))
         numbered = list(zip(range(1, len(lines) + 1), lines, allocs, by_ratio))
         groups = [numbered] if basket else [[(1, ln, al, rid)] for _, ln, al, rid in numbered]
         keys: list[Key] = []

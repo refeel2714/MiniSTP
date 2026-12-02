@@ -96,6 +96,7 @@ ACTIONS = {
     "FIX_REQUEST": "배분 정정 요청",
     "FIX_APPROVE": "배분 정정 승인",
     "FIX_REJECT": "배분 정정 반려",
+    "BOOK_GUIDE": "장부 지침 매핑",
 }
 MESSAGE_MAX = 500
 

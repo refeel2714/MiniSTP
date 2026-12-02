@@ -571,6 +571,33 @@ create trigger allocation_fix_decisions_append_only before update or delete on a
 create trigger allocation_fix_decisions_no_truncate before truncate on allocation_fix_decisions
     for each statement execute function ministp_forbid_change();
 
+-- 장부 예산 (R-120, 12/2 '7번'): 투자 지침(R-107)을 장부에도 매핑해요. 투자 합계·하루 매수 한도를 장부별로 걸고,
+-- 계좌 지침과 둘 다 통과해야 해요. 행이 없거나 G00이면 그 장부에 따로 거는 한도가 없어요. 변경은 새 행으로.
+create table if not exists book_guides (
+    id             bigserial primary key,
+    book_id        text not null references ledger_books (book_id),
+    guide_id       text not null references investment_guides (guide_id),   -- G00이면 그날부터 장부 한도 없음
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now()
+);
+create index if not exists book_guides_book_idx on book_guides (book_id, effective_from);
+
+comment on table book_guides is '장부 지침 매핑 이력 (장부 예산, 변경은 새 행으로 추가)';
+comment on column book_guides.id is '행 번호';
+comment on column book_guides.book_id is '장부 ID';
+comment on column book_guides.guide_id is '지침 ID (G00은 장부 한도 없음)';
+comment on column book_guides.effective_from is '적용 시작일';
+comment on column book_guides.reason is '사유';
+comment on column book_guides.set_by is '정한 사람';
+comment on column book_guides.created_at is '기록 시각';
+
+create trigger book_guides_append_only before update or delete on book_guides
+    for each row execute function ministp_forbid_change();
+create trigger book_guides_no_truncate before truncate on book_guides
+    for each statement execute function ministp_forbid_change();
+
 insert into code_groups (group_id, name, description, used_by, fixed) values
     ('ALLOC_FIX_STATUS', '배분 정정 상태', '배분 정정의 진행 (R-120). 요청한 사람이 아닌 승인 권한자가 마감 전에 승인하거나 반려해요.', 'allocation_fixes_v.status', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
@@ -579,4 +606,5 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('ALLOC_FIX_STATUS', 'REJECTED', '반려', '반영하지 않음', 3),
     ('AUDIT_ACTION', 'FIX_REQUEST', '배분 정정 요청', '체결의 장부 몫을 다른 장부로 옮기자고 사유와 함께 요청', 63),
     ('AUDIT_ACTION', 'FIX_APPROVE', '배분 정정 승인', '요청한 사람이 아닌 승인 권한자가 배분 정정을 승인해 장부에 반영', 64),
-    ('AUDIT_ACTION', 'FIX_REJECT', '배분 정정 반려', '배분 정정을 반영하지 않고 사유와 함께 끝냄', 65);
+    ('AUDIT_ACTION', 'FIX_REJECT', '배분 정정 반려', '배분 정정을 반영하지 않고 사유와 함께 끝냄', 65),
+    ('AUDIT_ACTION', 'BOOK_GUIDE', '장부 지침 매핑', '장부에 투자 지침을 매핑(장부 예산: 투자 합계·하루 매수 한도)', 66);

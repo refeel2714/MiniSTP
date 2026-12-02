@@ -681,6 +681,158 @@ def assign_execution(conn: psycopg.Connection, ledger, account_id: str, exec_id:
     return dict(alloc)
 
 
+# ---------- 장부 예산 (R-120, 12/2 '7번'): 투자 지침을 장부에도 매핑 ----------
+
+BOOK_MEASURES = ("TOTAL_STOCK", "DAILY_BUY")   # 장부에 거는 계산 방식. 종목 비중·외부 한도는 계좌·법인 단위 그대로
+
+
+def book_guide_on(conn: psycopg.Connection, book_id: str, day: dt.date) -> tuple[str, dt.date | None]:
+    """장부에 `day`에 매핑된 지침 ID와 적용 시작일. 매핑이 없으면 (G00, None): 장부에 따로 거는 한도 없음."""
+    from .limits import NONE_GUIDE
+    row = conn.execute("select guide_id, effective_from from book_guides where book_id = %s and effective_from <= %s"
+                       " order by effective_from desc, id desc limit 1", (book_id, day)).fetchone()
+    return (row[0], row[1]) if row else (NONE_GUIDE, None)
+
+
+def book_guide_history(conn: psycopg.Connection, book_id: str) -> list[tuple]:
+    """(지침 ID, 지침 이름, 적용 시작일, 사유, 정한 사람, 기록 시각), 늦은 것부터."""
+    return conn.execute("select g.guide_id, i.name, g.effective_from, g.reason, g.set_by, g.created_at"
+                        " from book_guides g join investment_guides i using (guide_id) where g.book_id = %s"
+                        " order by g.effective_from desc, g.id desc", (book_id,)).fetchall()
+
+
+def assign_book_guide(conn: psycopg.Connection, book_id: str, guide_id: str | None, effective_from: dt.date,
+                      reason: str, today: dt.date) -> None:
+    """장부를 투자 지침에 매핑해요(새 행, 장부 예산). 비우거나 '없음'이면 G00(그날부터 장부 한도 없음).
+    계좌 지침 매핑과 같은 권한(그 계좌의 권한 관리)이 있어야 해요."""
+    from . import audit
+    from .limits import NONE_GUIDE, NONE_WORDS, _admin, _lock
+    if guide_id is None or guide_id.strip().lower() in NONE_WORDS:
+        guide_id = NONE_GUIDE
+    guide_id = guide_id.strip().upper()
+    reason = (reason or "").strip()
+    if not reason:
+        raise AllocationError("장부 지침을 바꾸는 사유를 적어 주세요.")
+    b = get_book(conn, book_id)
+    if b.book_id == UNALLOCATED:
+        raise AllocationError("미배분 자리는 장부가 아니에요.")
+    with conn.transaction():
+        _lock(conn)
+        by = _admin(conn, b.account_id, today)
+        if conn.execute("select 1 from investment_guides where guide_id = %s", (guide_id,)).fetchone() is None:
+            raise AllocationError(f"없는 지침이에요: {guide_id}. guide list로 확인해 주세요.")
+        last = conn.execute("select guide_id, effective_from from book_guides where book_id = %s"
+                            " order by effective_from desc, id desc limit 1", (book_id,)).fetchone()
+        if (last and last[0] == guide_id) or (not last and guide_id == NONE_GUIDE):
+            raise AllocationError(f"{book_id}는 이미 {guide_id}{' (장부 한도 없음)' if guide_id == NONE_GUIDE else ''}이에요.")
+        if last and effective_from < last[1]:
+            raise AllocationError(f"적용 시작일이 지금 매핑의 시작일({last[1]})보다 빨라요.")
+        conn.execute("insert into book_guides (book_id, guide_id, effective_from, reason, set_by)"
+                     " values (%s, %s, %s, %s, %s)", (book_id, guide_id, effective_from, reason, by))
+        audit.record(conn, "BOOK_GUIDE", account_id=b.account_id, target=book_id,
+                     detail={"before": last[0] if last else None, "after": guide_id,
+                             "effective_from": effective_from, "reason": reason})
+
+
+@dataclass(frozen=True)
+class BookBudget:
+    """장부 하나의 그날 예산 사용 (STP-1410, 결재 요청 검사). 금액은 원."""
+    book_id: str
+    guide_id: str
+    guide_name: str
+    total_limit: int | None      # 투자 합계 한도 (장부 보유 평가 + 결재 중·미체결 매수)
+    daily_limit: int | None      # 하루 매수 한도 (오늘 체결된 매수 + 결재 중·미체결 매수)
+    held_value: int              # 장부 보유 평가금액 (현재가, 없으면 마지막 종가, 없으면 장부금액)
+    pending_buy: int             # 결재 대기·승인 뒤 미전송 매수와 오늘 나간 매수의 덜 찬 몫 (주문가 기준)
+    bought_today: int            # 오늘 이 장부에 체결 배분된 매수 금액
+
+    @property
+    def used(self) -> int:
+        return self.held_value + self.pending_buy
+
+    @property
+    def left(self) -> int | None:
+        return None if self.total_limit is None else self.total_limit - self.used
+
+    @property
+    def daily_left(self) -> int | None:
+        return None if self.daily_limit is None else self.daily_limit - self.bought_today - self.pending_buy
+
+
+def book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: dt.date,
+                 prices: dict[str, int] | None = None, bl: "BookLedger | None" = None) -> dict[str, BookBudget]:
+    """계좌의 장부마다 그날 지침과 예산 사용. 지침이 없는 장부(G00)도 사용 금액은 보여요."""
+    from .limits import guide_of
+    bl = bl or book_ledger(conn, ledger, account_id)
+    prices = prices or {}
+    pending: dict[str, int] = {}
+    for book, sym, q, price in conn.execute(
+            "select v.book_id, l.symbol, v.qty, l.limit_price from order_line_books_v v"
+            " join order_request_lines l using (trade_date, request_no, line_no)"
+            " join order_requests_v q using (trade_date, request_no)"
+            " where q.account_id = %s and l.side = 'BUY' and q.status in ('PENDING', 'APPROVED')", (account_id,)):
+        pending[book] = pending.get(book, 0) + q * (price or prices.get(sym) or bl.closes.get(sym) or 0)
+    got = {(td, rno, lno, b): int(q) for td, rno, lno, b, q in conn.execute(
+        "select trade_date, request_no, line_no, book_id, sum(qty) from execution_allocations where account_id = %s"
+        " and trade_date = %s group by 1, 2, 3, 4", (account_id, day))}
+    for td, rno, lno, book, q, sym, price in conn.execute(       # 오늘 나간 매수 중 아직 덜 찬 몫 (미체결)
+            "select v.trade_date, v.request_no, v.line_no, v.book_id, v.qty, l.symbol, l.limit_price"
+            " from order_line_books_v v join order_request_lines l using (trade_date, request_no, line_no)"
+            " join order_requests q using (trade_date, request_no) join order_sends s using (trade_date, request_no, line_no)"
+            " left join oms_order_acks k on k.client_id = s.client_id"
+            " where q.account_id = %s and v.trade_date = %s and l.side = 'BUY' and s.outcome = 'SENT'"
+            " and coalesce(k.outcome, 'ACCEPTED') = 'ACCEPTED'", (account_id, day)):
+        left = q - got.get((td, rno, lno, book), 0)
+        if left > 0:
+            pending[book] = pending.get(book, 0) + left * (price or prices.get(sym) or bl.closes.get(sym) or 0)
+    bought: dict[str, int] = {}
+    for f in bl.fills:
+        if f.trade_date == day and f.side == "BUY":
+            bought[f.book_id] = bought.get(f.book_id, 0) + f.qty * f.price
+    out = {}
+    for b in bl.books.values():
+        if b.book_id == UNALLOCATED:
+            continue
+        gid, _ = book_guide_on(conn, b.book_id, day)
+        g = guide_of(conn, gid, day)
+        held = sum(x.qty * (prices.get(s) or bl.closes.get(s) or 0) or x.cost for s, x in bl.holdings(b.book_id).items())
+        out[b.book_id] = BookBudget(b.book_id, gid, g.name, g.total_stock, g.daily_buy, held,
+                                    pending.get(b.book_id, 0), bought.get(b.book_id, 0))
+    return out
+
+
+def check_book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: dt.date, lines, allocs,
+                       prices: dict[str, int] | None = None) -> list[str]:
+    """결재 요청 때 장부 예산 검사 (12/2 '7번'): 매수 줄의 장부 몫마다 (장부 보유 평가 + 결재 중·미체결 매수 + 앞 줄 + 이 몫)이
+    장부 지침의 투자 합계 한도를, (오늘 체결된 매수 + 결재 중·미체결 매수 + 앞 줄 + 이 몫)이 하루 매수 한도를 넘으면 걸러요.
+    계좌 지침 검사(묶음 검증)와 따로, 둘 다 통과해야 해요. 걸린 몫마다 한 줄씩 돌려줘요 (없으면 빈 목록)."""
+    from .ledger import Side
+    if not any(al and ln.side is Side.BUY for ln, al in zip(lines, allocs)):
+        return []
+    budgets = book_budgets(conn, ledger, account_id, day, prices)
+    if not any(x.total_limit is not None or x.daily_limit is not None for x in budgets.values()):
+        return []
+    prices = prices or {}
+    added: dict[str, int] = {}
+    out = []
+    for i, (ln, al) in enumerate(zip(lines, allocs), 1):
+        if ln.side is not Side.BUY or not al:
+            continue
+        unit = ln.limit_price or prices.get(ln.symbol) or 0
+        for b, q in al.items():
+            x = budgets.get(b)
+            if x is None:
+                continue
+            added[b] = added.get(b, 0) + q * unit
+            if x.total_limit is not None and x.used + added[b] > x.total_limit:
+                out.append(f"{i}번 줄 {ln.symbol} 장부 {b}: 투자 합계가 장부 예산을 넘어요 (주문 후 {x.used + added[b]:,}원,"
+                           f" 한도 {x.total_limit:,}원, 지침 {x.guide_id})")
+            if x.daily_limit is not None and x.bought_today + x.pending_buy + added[b] > x.daily_limit:
+                out.append(f"{i}번 줄 {ln.symbol} 장부 {b}: 오늘 매수가 장부 하루 매수 한도를 넘어요 "
+                           f"(주문 후 {x.bought_today + x.pending_buy + added[b]:,}원, 한도 {x.daily_limit:,}원, 지침 {x.guide_id})")
+    return out
+
+
 # ---------- 장부별 원장 (R-120): 계좌 원장 이벤트 + 체결 배분에서 다시 계산해요 ----------
 
 ACCOUNTS = {   # 장부 분개에 쓰는 계정. FVOCI 넷(1120·1130·3110·3120)은 계정과목표 v2에 더할 후보(장부 보기에서만 써요)
