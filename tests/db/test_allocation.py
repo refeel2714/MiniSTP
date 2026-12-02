@@ -597,7 +597,7 @@ def test_a_fill_without_a_request_waits_unallocated_until_an_approver_assigns_it
     assert ops._allocation_blocker(books(team), DAY) == "UNALLOCATED"      # 지정 전엔 마감이 막혀요
     ctx = TxContext(team, CAL, FEES, DAY)
     (row,) = run_tx("STP1220R03", ctx, {}).datasets["main"].records()
-    assert (row["exec_no"], row["qty"], row["suggest"], row["suggest_basis"]) == ("E0001-01", 5, "B0001=5", "기본 장부")
+    assert (row["exec_no"], row["qty"], row["suggest"], row["suggest_spec"], row["suggest_basis"]) == ("E0001-01", 5, "기본 장부", "B0001=5", "기본 장부")
     with as_("lee"):                                                      # 작성만 있는 사람은 못 해요
         with pytest.raises(ApprovalError, match="승인 권한이 없어요"):
             allocation.assign_execution(team, led, "A0001", u.exec_id, "정정", DAY)
@@ -634,6 +634,9 @@ def test_a_fill_without_a_request_waits_unallocated_until_an_approver_assigns_it
         allocation.add_ratio(team, "A0001", "기본 운용", allocation.parse_ratio("B0001=60/B0003=40"), make_default=True)
     x = unmatched(BUY, 10)
     assert allocation.rule_split(team, books(team).ledger, "A0001", x)[1] == "기본 비율표 기본 운용"
+    (two,) = run_tx("STP1220R03", ctx, {}).datasets["main"].records()     # 칸에는 요약만, 장부별 수량은 작은 창
+    assert (two["suggest"], two["suggest_spec"]) == ("장부 2개", "B0001=6/B0003=4")
+    assert [r[1] for r in two["suggest_parts"]["rows"]] == ["6", "4"] and two["order_seq"].startswith("S")
     assert confirm(x) == {"B0001": 6, "B0003": 4}
     with as_("kim"):                                                      # 기본 비율표에 FVOCI가 있으면 기본 장부로
         allocation.add_ratio(team, "A0001", "전략 포함", allocation.parse_ratio("B0001=50/B0002=50"), make_default=True)

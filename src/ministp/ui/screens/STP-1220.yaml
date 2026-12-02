@@ -39,7 +39,9 @@ grids:
       - {name: side, source: unallocated_executions.side, format: code, color: side}
       - {name: qty, source: unallocated_executions.qty, format: number}
       - {name: price, label: 체결가, format: money}
-      - {name: suggest, label: 규칙 배분, sub: suggest_basis}
+      - {name: suggest, label: 규칙 배분, display: pop, pop: suggest_parts, help: 확정하면 들어갈 장부예요. 장부가 둘 이상이면 장부 수만 보이고 누르면 장부별 수량이 떠요.}
+      - {name: suggest_parts, label: 규칙 배분 장부별, format: json, hidden: true}
+      - {name: suggest_spec, label: 규칙 배분 수량, hidden: true}
       - {name: suggest_basis, label: 규칙}
       - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
       - {name: order_seq, label: 주문 ID, format: code}

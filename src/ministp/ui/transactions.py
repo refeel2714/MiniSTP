@@ -1851,15 +1851,16 @@ def _fill_allocations(c: TxContext, p) -> TxResult:
 
 
 UNALLOCATED_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument_name", "asset_type", "side", "qty",
-                       "price", "suggest", "suggest_basis", "client_id", "order_no")
+                       "price", "suggest", "suggest_parts", "suggest_spec", "suggest_basis", "client_id", "order_no")
 
 
 def _unallocated_fills(c: TxContext, p) -> TxResult:
     """STP-1220 미배분 체결: 결재 요청 없이 나간 주문의 체결 가운데 아직 장부를 확정하지 않은 것 (날짜와 상관없이 모두).
     규칙 배분은 `allocation.rule_split`이고, 확정은 그 규칙대로만 해요(장부를 고르는 재량 없음)."""
-    from ..allocation import AllocationError, UNALLOCATED, rule_split, unallocated
+    from ..allocation import AllocationError, UNALLOCATED, books as list_books, rule_split, unallocated
     from ..numbering import exec_numbers, exec_parts
     waiting = unallocated(c.conn, c.account_id)
+    names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
     if not waiting:
         return TxResult({"main": Dataset(UNALLOCATED_COLUMNS, ())}, {"count": "0건"})
     bl = _book_ledger(c)
@@ -1872,8 +1873,13 @@ def _unallocated_fills(c: TxContext, p) -> TxResult:
             split, why = rule_split(c.conn, None, c.account_id, u, bl)
         except AllocationError as e:
             split, why = {}, str(e)
+        got = {b: q for b, q in split.items() if q}   # 칸에는 요약만, 장부별 수량은 작은 창 (여러 값을 한 칸에 늘어놓지 않기)
+        summary = names.get(next(iter(got)), next(iter(got))) if len(got) == 1 else (f"장부 {len(got)}개" if got else "")
+        parts = {"title": f"규칙 배분 · {'매수' if u.side == 'BUY' else '매도'} {u.qty:,}주", "head": ["장부명", "수량"],
+                 "num": [False, True], "rows": [[[names.get(b, b), b], f"{q:,}"] for b, q in got.items()],
+                 "foot": ["합계", f"{sum(got.values()):,}"]} if len(got) > 1 else None
         rows.append((u.trade_date, numbers.get(u.exec_id, ""), u.exec_id, u.symbol, *_inst(c, u.symbol), u.side,
-                     u.qty, price.get(u.exec_id), ",".join(f"{b}={q}" for b, q in split.items() if q), why,
+                     u.qty, price.get(u.exec_id), summary, parts, "/".join(f"{b}={q}" for b, q in got.items()), why,
                      _order_id_of(ids, u.exec_id), exec_parts(u.exec_id)[0]))
     return TxResult({"main": Dataset(UNALLOCATED_COLUMNS, tuple(rows))}, {"count": f"{len(rows)}건 · 마감 전에 확정"})
 
