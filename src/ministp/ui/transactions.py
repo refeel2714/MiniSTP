@@ -1811,16 +1811,26 @@ FILL_ALLOC_COLUMNS = ("trade_date", "exec_no", "exec_id", "symbol", "instrument_
                       "realized", "request", "basis", "client_id", "order_no")
 
 
-def _order_ids(c: TxContext) -> dict[tuple[str, str], str]:
-    """(주문일 YYYYMMDD, 증권사 주문번호) → 이 시스템의 주문 ID. 체결에서 주문지 → 주문 → 증권사 주문번호로 거슬러 가요."""
-    return {(d.strftime("%Y%m%d"), no): cid for d, no, cid in c.conn.execute(
+def _order_ids(c: TxContext) -> dict[tuple[dt.date, str], str]:
+    """(주문일, 증권사 주문번호) → 이 시스템의 주문 ID. 체결에서 주문지 → 주문 → 증권사 주문번호로 거슬러 가요."""
+    return {(d, no): cid for d, no, cid in c.conn.execute(
         "select o.trade_date, a.order_no, o.client_id from oms_orders o join oms_order_acks a using (client_id)"
         " where o.account_id = %s and a.order_no is not null", (c.account_id,))}
 
 
+def _order_seqs(ids: dict[tuple[dt.date, str], str]) -> dict[tuple[dt.date, str], int]:
+    """체결번호가 따라갈 주문 순번 (E0003-02 = S0003의 두 번째 체결, 12/2 채번 규칙)."""
+    from ..numbering import order_seq
+    return {k: n for k, cid in ids.items() if (n := order_seq(cid)) is not None}
+
+
 def _order_id_of(ids: dict, exec_id: str) -> str | None:
     from ..numbering import exec_parts
-    return ids.get((exec_id[:8], exec_parts(exec_id)[0]))
+    try:
+        day = dt.datetime.strptime(exec_id[:8], "%Y%m%d").date()  # noqa: DTZ007
+    except ValueError:
+        return None
+    return ids.get((day, exec_parts(exec_id)[0]))
 
 
 def _fill_allocations(c: TxContext, p) -> TxResult:
@@ -1829,12 +1839,12 @@ def _fill_allocations(c: TxContext, p) -> TxResult:
     bl = _book_ledger(c)
     day = p.get("date") or c.today
     from ..allocation import UNALLOCATED
-    numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
+    ids = _order_ids(c)
+    numbers = exec_numbers(((f.trade_date, f.exec_id) for f in bl.fills), _order_seqs(ids))
     assigned = {x: (by, why) for x, by, why in c.conn.execute(
         "select distinct exec_id, assigned_by, assign_reason from execution_allocations"
         " where account_id = %s and assigned_by is not null", (c.account_id,))}
     rows = []
-    ids = _order_ids(c)
     for f in bl.fills:
         if f.trade_date != day:
             continue
@@ -1864,10 +1874,10 @@ def _unallocated_fills(c: TxContext, p) -> TxResult:
     if not waiting:
         return TxResult({"main": Dataset(UNALLOCATED_COLUMNS, ())}, {"count": "0건"})
     bl = _book_ledger(c)
-    numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
+    ids = _order_ids(c)
+    numbers = exec_numbers(((f.trade_date, f.exec_id) for f in bl.fills), _order_seqs(ids))
     price = {f.exec_id: f.price for f in bl.fills if f.book_id == UNALLOCATED}
     rows = []
-    ids = _order_ids(c)
     for u in waiting:
         try:
             split, why = rule_split(c.conn, None, c.account_id, u, bl)
@@ -2080,7 +2090,7 @@ def _exec_labels(c: TxContext) -> dict[str, tuple[dt.date, str]]:
     from ..ledger import ExecutionEvent
     from ..numbering import exec_numbers
     fills = [(ev.trade_date, ev.exec_id) for ev in c.books.ledger.events if isinstance(ev, ExecutionEvent)]
-    numbers = exec_numbers(fills)
+    numbers = exec_numbers(fills, _order_seqs(_order_ids(c)))
     return {x: (d, numbers[x]) for d, x in fills}
 
 
@@ -2359,7 +2369,6 @@ def run_tx(tx_id: str, ctx: TxContext, raw: dict) -> TxResult:
     return TxResult({k: _with_numbers(ctx, ds) for k, ds in res.datasets.items()}, res.meta)
 
 
-_CLIENT_ID = re.compile(r"^(?P<kind>[A-Z])\d{8}-(?P<seq>\d+)$")
 _REQUEST_KEY = re.compile(r"^(?P<day>\d{8})-(?P<rno>\d+)$")
 
 
@@ -2384,11 +2393,8 @@ def _with_numbers(ctx: TxContext, ds: Dataset) -> Dataset:
         add.append(("ref_no", lambda r: labels.get(r[i], (None, r[i]))[1] if r[i] else None))
     if "client_id" in cols and "order_seq" not in cols:
         i = cols.index("client_id")
-
-        def seq(r, i=i):
-            m = _CLIENT_ID.match(r[i] or "")
-            return f"{m['kind']}{int(m['seq']):04d}" if m else r[i]
-        add.append(("order_seq", seq))
+        from ..numbering import order_number
+        add.append(("order_seq", lambda r, i=i: order_number(r[i])))
     if "request_label" not in cols:
         if "request_no" in cols:
             i, j = cols.index("request_no"), cols.index("line_no") if "line_no" in cols else None

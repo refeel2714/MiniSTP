@@ -173,13 +173,20 @@ def _stored_orders(conn, day: dt.date, account_id: str = DEFAULT_ACCOUNT):
         " where o.trade_date = %s and o.account_id = %s order by o.client_id", (day, account_id)).fetchall()
 
 
+def last_order_seq(conn, day: dt.date) -> int:
+    """그날 이미 쓴 가장 큰 주문 순번 (모든 계좌). 주문 ID 키는 `S20261120-0001`, 예전 다른 계좌 키 `A0002-S…`도 읽어요.
+    쓰기는 `run` 하나만 하므로(쓰기 잠금) 보낼 때 읽은 최댓값 + 1이 겹치지 않아요."""
+    return conn.execute("select coalesce(max(substring(client_id from '-([0-9]+)$')::int), 0) from oms_orders"
+                        " where trade_date = %s", (day,)).fetchone()[0]
+
+
 CANCEL_KIND = "CANCEL_REQUEST"   # R-45: a cancel the broker took, so a restarted process knows it
 
 
 def session_for(books: Books, broker: BrokerGateway, day: dt.date) -> TradingSession:
     """A session that knows every order MiniSTP placed today and persists new ones."""
-    session = TradingSession(books.ledger, broker, account_open=books.status == "OPEN",
-                             id_prefix="S" if books.account_id == DEFAULT_ACCOUNT else f"{books.account_id}-S")
+    session = TradingSession(books.ledger, broker, account_open=books.status == "OPEN", id_prefix="S",
+                             seq_source=lambda d: last_order_seq(books.conn, d))
     rows = _stored_orders(books.conn, day, books.account_id)
     cancel_requested = {r[0] for r in books.conn.execute(
         "select payload ->> 'client_id' from broker_snapshots where kind = %s and date = %s and account_id = %s",
@@ -192,9 +199,8 @@ def session_for(books: Books, broker: BrokerGateway, day: dt.date) -> TradingSes
             # R-103: intent stored but no answer recorded (the answer was lost, or the process died around
             # the broker call). Tracked again so its cash stays reserved and a sync can find it.
             session.restore_unacked(day, cid, sym, Side(side), qty, limit)
-    # Next number after the highest stored one. Orders refused by the order check never reach the DB,
-    # so counting rows would hand out a number already used today (S…-0003 twice).
-    session._seq = max((int(r[0].rsplit("-", 1)[1]) for r in rows), default=0)
+    # 다음 번호는 보낼 때마다 DB에서 그날 모든 계좌의 최댓값 + 1 (seq_source). 주문 검증에 걸려 DB에 남지 않은
+    # 시도의 번호는 다음 주문이 다시 써요. 행 수를 세면 이미 쓴 번호를 또 줄 수 있어서 최댓값을 봐요.
 
     def on_submit(cid, d, symbol, side, qty, limit_price):
         books.conn.execute(
