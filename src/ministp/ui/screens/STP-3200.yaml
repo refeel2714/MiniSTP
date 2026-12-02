@@ -10,7 +10,7 @@ guide:
     text: 이벤트마다 전표 수, 줄 수, 차변 합계예요. 두 번 누르면 STP-3100에서 보유·예수금 변동을 열어요.
   - target: grid.journal
     title: 분개
-    text: 차변(계정·과목·금액)과 대변을 나란히 놓고, 전표 번호·회계일·유형·원천은 맨 왼쪽 칸에 적어요. **T계정**이나 표로도 바꿔 볼 수 있어요. 법인이 매핑 표를 올렸으면 줄마다 ERP로 낼 법인 계정도 보여요(R-109).
+    text: 차변(계정·과목·금액)과 대변을 나란히 놓고, 전표 번호·회계일·유형·원천은 맨 왼쪽 칸에 적어요. 원천이 체결이면 체결일과 체결번호(E0001-01, 4자리는 그날 주문이 처음 체결된 순서, 하이픈 뒤는 그 주문의 몇 번째 체결)로 보여요. **T계정**이나 표로도 바꿔 볼 수 있어요. 법인이 매핑 표를 올렸으면 줄마다 ERP로 낼 법인 계정도 보여요(R-109).
   - target: cond.book
     title: 장부 보기
     text: 배분 여부가 Y인 계좌에만 보여요. 비우면 계좌의 공식 전표(저장되고 ERP로 나가는 분개), 장부를 고르면 장부별 원장에서 다시 계산한 그 장부의 분개예요(R-120). **ALL**은 모든 장부예요. 표 위 '보기'에 지금 보는 것이 적혀요.
@@ -60,7 +60,8 @@ grids:
       - {name: date, source: journal_entries.date, format: date}
       - {name: kind_name, label: 전표 유형}
       - {name: book_name, label: 장부, feature: allocation}
-      - {name: source_id, source: journal_entries.source_id, format: code}
+      - {name: trade_date, label: 체결일, format: date}
+      - {name: source_id, label: 원천, format: code}
       - {name: account_code, source: journal_lines.account_code, format: code}
       - {name: account_name, source: accounts_chart.name}
       - {name: debit, source: journal_lines.debit, format: money}

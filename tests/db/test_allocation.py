@@ -349,6 +349,9 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     assert {r["book_name"] for r in both} == {"B0001 기본 장부", "B0002 전략적 지분"}      # 체결 하나, 장부마다 전표 한 장
     official = run_tx("STP3200R02", ctx, {"seq": ev["seq"]})
     assert official.meta["view"] == "계좌 공식 전표" and {r["book_name"] for r in official.datasets["journal"].records()} == {None}
+    # 원천은 원장 체결 ID 대신 체결일 + 체결번호 E0001-01 (12/1 사용자 규칙), 계좌 보기와 장부 보기 모두
+    for recs in (both, official.datasets["journal"].records()):
+        assert {(r["trade_date"], r["source_id"]) for r in recs} == {(DAY, "E0001-01")}
     lines = run_tx("STP1230R01", ctx, {"lines": "N1:069500:BUY:4:80000:B0001=4"}).datasets["main"].records()
     # 주문 줄에는 장부 이름 하나나 '장부 N개'만, 나눔은 오른쪽 장부 배분 표에서
     assert (lines[0]["alloc"], lines[0]["alloc_spec"]) == ("기본 장부", "B0001=4")

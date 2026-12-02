@@ -307,7 +307,7 @@ def _journal(c: TxContext, p) -> TxResult:
         journal, balanced = q.event_journal(c.conn, p["seq"], c.account_id)
     except KeyError as e:
         raise TxError(str(e)) from e
-    return TxResult({"journal": _as(journal, JOURNAL_VIEW_COLUMNS)},
+    return TxResult({"journal": _numbered(_as(journal, JOURNAL_VIEW_COLUMNS), _exec_labels(c))},
                     {"balanced": balanced, "view": _view_label(None, None)})
 
 
@@ -1921,7 +1921,29 @@ def _book_events(c: TxContext, p, bl, want) -> TxResult:
 EVENT_LIST_COLUMNS = ("seq", "event_type", "date", "symbol", "entries", "lines", "amount", "book")
 
 
-JOURNAL_VIEW_COLUMNS = ("entry_id", "date", "kind_name", "book_name", "source_id", "account_code", "account_name",
+def _exec_labels(c: TxContext) -> dict[str, tuple[dt.date, str]]:
+    """원장 체결 ID → (체결일, 체결번호 E0001-01). 화면은 체결 ID 대신 이 번호를 보여요(12/1 사용자 규칙)."""
+    from ..ledger import ExecutionEvent
+    from ..numbering import exec_numbers
+    fills = [(ev.trade_date, ev.exec_id) for ev in c.books.ledger.events if isinstance(ev, ExecutionEvent)]
+    numbers = exec_numbers(fills)
+    return {x: (d, numbers[x]) for d, x in fills}
+
+
+def _numbered(ds: Dataset, labels: dict[str, tuple[dt.date, str]]) -> Dataset:
+    """분개의 원천이 체결이면 체결일 칸을 채우고 원천을 체결번호로 바꿔요. 평가일·종목코드 같은 원천은 그대로."""
+    i, t = ds.columns.index("source_id"), ds.columns.index("trade_date")
+    rows = []
+    for r in ds.rows:
+        hit = labels.get(r[i])
+        if hit:
+            r = tuple(hit[0] if k == t else hit[1] if k == i else v for k, v in enumerate(r))
+        rows.append(r)
+    return Dataset(ds.columns, tuple(rows))
+
+
+JOURNAL_VIEW_COLUMNS = ("entry_id", "date", "kind_name", "book_name", "trade_date", "source_id", "account_code",
+                        "account_name",
                         "debit", "credit", "reverses_entry_id", "company_account", "company_account_name")
 
 
@@ -1938,9 +1960,9 @@ def _book_event_journal(c: TxContext, p, bl, want) -> TxResult:
             continue
         for ln in e.lines:
             rows.append((no, e.date, BOOK_ENTRY_KINDS.get(e.kind, e.kind), f"{e.book_id} {bl.books[e.book_id].name}",
-                         e.source_id, ln.code, ACCOUNTS.get(ln.code, ln.code), ln.debit, ln.credit, None, None, None))
-    ok = sum(r[7] for r in rows) == sum(r[8] for r in rows)
-    return TxResult({"journal": Dataset(JOURNAL_VIEW_COLUMNS, tuple(rows))},
+                         None, e.source_id, ln.code, ACCOUNTS.get(ln.code, ln.code), ln.debit, ln.credit, None, None, None))
+    ok = sum(r[8] for r in rows) == sum(r[9] for r in rows)
+    return TxResult({"journal": _numbered(Dataset(JOURNAL_VIEW_COLUMNS, tuple(rows)), _exec_labels(c))},
                     {"balanced": ok, "view": _view_label(bl, want)})
 
 

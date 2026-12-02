@@ -224,7 +224,6 @@
 | `journal_entries.entry_id` | 전표 번호 | STP-3200 journal |
 | `journal_entries.kind` | 전표 유형 | STP-4500 templates |
 | `journal_entries.reverses_entry_id` | 역분개 대상 전표 번호 | STP-3200 journal |
-| `journal_entries.source_id` | 원천 참조 | STP-3200 journal |
 | `journal_lines.account_code` | 계정코드 | STP-3200 journal |
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
