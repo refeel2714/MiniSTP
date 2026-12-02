@@ -57,8 +57,6 @@ class CostRuleMachine(RuleBasedStateMachine):
         self.cost_out = defaultdict(int)
         self.corrected = defaultdict(int)
         self.v1_partials = defaultdict(int)    # 옛 규칙으로 한 일부 매도 건수
-        self.fixed_then_sold = defaultdict(bool)   # 정정한 뒤 일부 매도가 있었는지 (아래 xfail 참고)
-        self.ever_fixed = defaultdict(bool)
 
     @rule(data=st.data(), sym=symbols, price=prices)
     def buy(self, data, sym, price):
@@ -81,12 +79,9 @@ class CostRuleMachine(RuleBasedStateMachine):
         left = held - qty
         if left and self.day < SELL_COST_V2_FROM:
             self.v1_partials[sym] += 1
-        if left and self.ever_fixed[sym]:
-            self.fixed_then_sold[sym] = True
         self.v2[sym] = self.v2[sym] * left / held if left else Fraction(0)
         if not left:      # 전량 매도는 남은 원가 전부(R-33): 차이도 함께 사라져요
             self.v1_partials[sym] = 0
-            self.ever_fixed[sym] = self.fixed_then_sold[sym] = False
         self.qty[sym] = left
         self.cost_out[sym] += r.cost_of_sale
 
@@ -109,8 +104,6 @@ class CostRuleMachine(RuleBasedStateMachine):
         for sym, amount in booked.items():
             self.corrected[sym] += amount
             self.v1_partials[sym] = 0
-            self.ever_fixed[sym] = True
-            self.fixed_then_sold[sym] = False
 
     # ----- 불변식 -----
 
@@ -135,8 +128,7 @@ class CostRuleMachine(RuleBasedStateMachine):
         want = {s: math.floor(self.v2[s]) - self.led.position(s).book_cost for s in SYMBOLS if self.qty[s]}
         assert self.led.cost_gaps() == {s: g for s, g in want.items() if g}
         for s, g in want.items():
-            if not self.fixed_then_sold[s]:
-                assert abs(g) <= self.v1_partials[s]          # 옛 규칙 매도 1건에 1원 미만
+            assert abs(g) <= self.v1_partials[s]              # 옛 규칙 매도 1건에 1원 미만, 정정 뒤에는 0
 
     @invariant()
     def replay_rebuilds_the_same_ledger(self):
@@ -157,11 +149,8 @@ CostRuleMachine.TestCase.settings = settings(
 TestCostRuleInvariants = CostRuleMachine.TestCase
 
 
-# ---------- 찾은 문제 (고치지 않고 기록) ----------
+# ---------- 정정 뒤에도 증권사 규칙 그대로 (12/2 고침) ----------
 
-@pytest.mark.xfail(strict=True, reason=(
-    "R-32 v2 정정(CostCorrectionEvent)이 원 미만 취득원가를 정수로 버려요. 정정 뒤 더 사고 일부 팔면 "
-    "증권사(평균단가 그대로)와 다시 1원 차이가 날 수 있어요. 고치면 이 시험이 통과해 strict xfail이 실패로 알려 줘요."))
 def test_after_cost_fix_later_sells_stay_on_the_broker_rule():
     led = Ledger(CAL, FEES, INSTRUMENTS)
     led.deposit(START, 10_000_000)
@@ -170,7 +159,18 @@ def test_after_cost_fix_later_sells_stay_on_the_broker_rule():
     led.execute("S1", dt.date(2026, 12, 1), "069500", Side.SELL, 1, 83_370)   # v1: 잔여 154,201, v2: 154,200.67
     assert led.cost_gaps() == {"069500": -1}
     led.correct_costs(SELL_COST_V2_FROM, "R-32 v2 정정")              # 154,200, 원 미만 0.67은 사라짐
-    assert led.position("069500").exact_cost == 154_200
-    led.execute("B3", SELL_COST_V2_FROM, "069500", Side.BUY, 2, 77_777)       # 4주: 장부 309,754 / 증권사 309,754.67
-    led.execute("S2", dt.date(2026, 12, 3), "069500", Side.SELL, 1, 80_000)   # 잔여: 232,315 / 증권사 232,316
+    assert led.position("069500").book_cost == 154_200
+    assert led.position("069500").exact_cost == Fraction(462_602, 3)  # 원 미만 0.67을 증권사처럼 남겨요
+    led.execute("B3", SELL_COST_V2_FROM, "069500", Side.BUY, 2, 77_777)       # 4주: 309,754.67
+    led.execute("S2", dt.date(2026, 12, 3), "069500", Side.SELL, 1, 80_000)   # 잔여: 232,316 (증권사와 같음)
     assert led.cost_gaps() == {}
+    assert led.position("069500").book_cost == 232_316
+
+
+def test_a_correction_that_differs_from_the_new_rule_keeps_the_corrected_amount():
+    from ministp.ledger import CostCorrectionEvent
+    led = Ledger(CAL, FEES, INSTRUMENTS)
+    led.deposit(START, 10_000_000)
+    led.execute("B1", START, "069500", Side.BUY, 3, 77_001)
+    led._record(CostCorrectionEvent(SELL_COST_V2_FROM, "069500", 5, "수기 정정"))
+    assert (led.position("069500").book_cost, led.position("069500").exact_cost) == (231_008, 231_008)
