@@ -705,3 +705,42 @@ def test_the_erp_journal_of_a_book_account_is_the_book_journal_with_fvoci_accoun
     assert rev and all(r.reverses.startswith("MSTP-") for r in rev)    # 평가 환입은 그 장부의 직전 평가 전표를 가리켜요
     head = erp.render_csv(result).decode("utf-8-sig").splitlines()[0].split(",")
     assert head[-3:] == ["장부", "장부명", "보유목적"]
+
+
+def test_the_basket_splits_each_book_amount_and_hands_the_books_to_the_book_order_screen(team):
+    """바스켓 장부 금액 (R-120, R-97): 장부마다 금액을 나눠 수량을 내리고, 주문 줄에 장부별 수량을 실어 1230으로."""
+    from ministp.ui.transactions import TxContext, TxError, run_tx
+    from db.test_ops import CAL, FEES
+    from ministp.ops import _snapshot
+    from ministp.quotes import KIND
+    _snapshot(team, DAY, KIND, {"at": NOW.isoformat(), "prices": {"069500": 80_000}})   # 장중 현재가
+    ctx = TxContext(team, CAL, FEES, DAY)
+    plain = run_tx("STP1310R02", ctx, {"amount": 1_000_000, "basket": "069500:100", "books": "B0001=500000"})
+    assert plain.meta["books"] is None and plain.datasets["main"].records()[0]["books"] == ""   # 배분 N: 장부 금액은 안 봐요
+    _three_books(team)
+    plan = run_tx("STP1310R02", ctx, {"amount": 1, "basket": "069500:100", "books": "B0001=600000/B0003=250000/B0002=150000"})
+    ln = plan.datasets["main"].records()[0]
+    assert plan.meta["books"] == "직접 입력 3개"
+    assert plan.datasets["summary"].records()[0]["total_amount"] == 1_000_000
+    parts = ln["book_parts"]
+    assert [r[0][1] for r in parts["rows"]] == ["B0001", "B0003", "B0002 · FVOCI"] and ln["books"] == "장부 3개"
+    qtys = [int(r[2]) for r in parts["rows"]]
+    assert sum(qtys) == ln["qty"] and parts["foot"][2] == f"{ln['qty']:,}"
+    assert ln["line"] == f"069500:BUY:{ln['qty']}:{ln['order_price']}:B0001={qtys[0]}/B0003={qtys[1]}/B0002={qtys[2]}:BK"
+    got = run_tx("STP1230R01", ctx, {"lines": "N1:" + ln["line"]}).datasets["main"].records()[0]
+    assert got["alloc_spec"] == f"B0001={qtys[0]}/B0003={qtys[1]}/B0002={qtys[2]}"   # 1230이 그대로 받아요
+    with pytest.raises(TxError, match="장부가 아니에요"):
+        run_tx("STP1310R02", ctx, {"amount": 1, "basket": "069500:100", "books": "B0009=100000"})
+    books_ = run_tx("STP1310R03", ctx, {"amount": 1_000_000}).datasets["main"].records()
+    assert [b["book_id"] for b in books_] == ["B0001", "B0002", "B0003"] and not any(b["default_amount"] for b in books_)
+    with as_("kim"):
+        allocation.add_ratio(team, "A0001", "기본 운용", {"B0001": 60, "B0003": 40}, make_default=True)
+    filled = {b["book_id"]: b["default_amount"] for b in run_tx("STP1310R03", ctx, {"amount": 1_000_000}).datasets["main"].records()}
+    assert filled == {"B0001": 600_000, "B0002": None, "B0003": 400_000}         # 기본 비율표로 채우기
+    by_ratio = run_tx("STP1310R02", ctx, {"amount": 1_000_000, "basket": "069500:100"})
+    assert by_ratio.meta["books"] == "기본 비율표 P0001"                # 비우면 매수는 기본 비율표로 나눠요
+    assert [r[0][1] for r in by_ratio.datasets["main"].records()[0]["book_parts"]["rows"]] == ["B0001", "B0003"]
+    sell = run_tx("STP1310R02", ctx, {"amount": 1, "side": "SELL", "basket": "069500:100",
+                                      "books": "B0003=1000000"}).datasets["main"].records()[0]
+    assert "장부가 가진 수량보다" in sell["check_text"] and not sell["ok"]          # B0003은 이 종목이 없어요
+    assert sell["book_parts"]["head"][-1] == "팔 수 있는 수량"

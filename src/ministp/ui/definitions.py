@@ -25,9 +25,11 @@ COLORS = {None, "sign", "side", "status", "verdict", "check"}  # verdict: the ro
 #   pill   상태 표시: 색 규칙이 고른 색의 둥근 표시
 #   steps  진행 단계: 단계마다 점 하나 (끝 · 진행 중 · 멈춤 · 전), 값은 단계별 상태의 목록
 #   link   바깥 원문 링크: http(s) 주소만 새 창으로 열어요 (공시 원문, 회사 홈페이지). 다른 값은 글자 그대로
-DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps", "link"}
+DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps", "link", "pop"}
 DISPLAY_FORMATS = {"badge": {"text"}, "bar": {"number", "money"}, "meter": {"rate", "number"}, "spark": {"series"},
-                   "pill": {"text", "code"}, "steps": {"steps"}, "link": {"text"}}
+                   "pill": {"text", "code"}, "steps": {"steps"}, "link": {"text"}, "pop": {"text"}}
+# pop: 칸에는 요약('장부 3개')만 적고, 누르면 `pop` 열(json: title, head, num, rows, foot)의 작은 표가 떠요.
+# 여러 값을 한 칸에 늘어놓지 않으려고 써요.
 DRAWN_ONLY = {"series": "spark", "steps": "steps"}   # formats that have no text form: they are always drawn
 STEP_STATES = {"done", "now", "stop", "wait"}
 MAX_STEPS = 6
@@ -95,6 +97,7 @@ class Column:
     codes: str | None = None
     help: str | None = None     # 열 머리에 머물면 뜨는 설명. 없으면 DB 주석을 써요(화면 계산 값은 여기에 적어요)
     feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
+    pop: str | None = None      # display: pop의 작은 창 내용이 든 숨긴 json 열
 
     @property
     def align(self) -> str:
@@ -162,6 +165,12 @@ class Lookup:
     split_unit: str = "주"
     jump: bool = True           # 바로 가기 창에 코드로 나오나 (계좌마다 다른 선택지, 예: 배분 비율표는 아니에요)
     from_form: dict[str, str] = field(default_factory=dict)   # tx param -> 같은 입력 창의 다른 항목 (예: 종목)
+    # 합계가 정해지지 않은 나눠 담기 (장부 금액): 적은 값의 합계가 곧 전체예요. 행마다 값을 꼭 적고, 입력 칸 대신
+    # '장부 N개 · 합계' 요약과 '설정' 버튼이 보여요. sum_to는 그 합계를 넣고 잠그는 같은 화면의 다른 조건,
+    # split_fill은 '기본 비율표로 채우기'가 넣을 값이 든 열이에요.
+    split_free: bool = False
+    sum_to: str | None = None
+    split_fill: str | None = None
 
 
 @dataclass
@@ -506,7 +515,7 @@ def _feature_problems(s: Screen, where: str) -> list[str]:
         named += [(f"그리드 {g.id} 버튼 {b.id}.{f.name}", f.feature) for b in g.actions for f in b.fields]
         gone = {c.name for c in g.columns if c.feature}
         errs += [f"{where} 그리드 {g.id}.{c.name}: 기능을 끈 계좌에서 사라지는 열을 칸 안에 그려요"
-                 for c in g.columns if not c.feature and {c.code, c.shape, c.of, c.sub} & gone]
+                 for c in g.columns if not c.feature and {c.code, c.shape, c.of, c.sub, c.pop} & gone]
     return errs + [f"{where} {what}: 없는 기능 {f} ({', '.join(FEATURES)} 가운데 하나)" for what, f in named
                    if f and f not in FEATURES]
 
@@ -710,6 +719,12 @@ def lookup_problems(lookups: dict[str, Lookup], catalog: dict) -> list[str]:
             errs.append(f"{where}: 고르는 값 {lk.value}가 열에 없어요")
         if lk.shows and lk.shows not in names:
             errs.append(f"{where}: 함께 보여 줄 열 {lk.shows}가 열에 없어요")
+        if (lk.split_free or lk.sum_to or lk.split_fill) and not lk.split:
+            errs.append(f"{where}: split_free·sum_to·split_fill은 나눠 담기(split)에만 써요")
+        if lk.split_free and lk.split_total is not None:
+            errs.append(f"{where}: 합계가 정해지지 않은 나눠 담기(split_free)에는 split_total을 쓰지 않아요")
+        if lk.split_fill and lk.split_fill not in names:
+            errs.append(f"{where}: 채울 값 열 {lk.split_fill}가 열에 없어요")
         for c in lk.columns:
             errs += _column_problems(c, where, catalog)
             if c.display:
@@ -943,6 +958,10 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                     errs.append(f"{gw}.{c.name}: 아래에 적는 열(sub)은 표시 유형이 없는 칸에만 써요")
                 if c.of and c.of not in {x.name for x in g.columns if x.format == "number" and x.name != c.name}:
                     errs.append(f"{gw}.{c.name}: 전체가 되는 열 {c.of}가 이 그리드의 다른 수량(number) 열이 아니에요")
+                if (c.display == "pop") != bool(c.pop):
+                    errs.append(f"{gw}.{c.name}: 작은 창(display: pop)과 그 내용 열(pop)은 함께 써요")
+                if c.pop and c.pop not in {x.name for x in g.columns if x.hidden and x.format == "json"}:
+                    errs.append(f"{gw}.{c.name}: 작은 창 내용 열 {c.pop}가 이 그리드의 숨긴 json 열이 아니에요")
                 if c.hidden and g.view != "grid":
                     errs.append(f"{gw}.{c.name}: 숨긴 열은 표 보기에만 써요")
             if all(c.hidden or any(c.name in (x.code, x.shape, x.of, x.sub) for x in g.columns) for c in g.columns):
@@ -1013,6 +1032,11 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             if not (c.source or c.label):
                 errs.append(f"{where} 조회조건 {c.name}: source나 label이 필요해요")
             errs += _lookup_use_problems(c.lookup, c.lookup_params, f"{where} 조회조건 {c.name}", lookups)
+            lk = lookups.get(c.lookup) if c.lookup else None
+            if lk and lk.sum_to and lk.sum_to not in {x.name for x in s.conditions if x.type == "number"}:
+                errs.append(f"{where} 조회조건 {c.name}: 합계를 넣을 조건 {lk.sum_to}가 이 화면의 숫자 조건이 아니에요")
+            if lk and lk.from_form and set(lk.from_form.values()) - {x.name for x in s.conditions}:
+                errs.append(f"{where} 조회조건 {c.name}: 찾기 {c.lookup}가 읽을 조건이 이 화면에 없어요")
     return errs
 
 

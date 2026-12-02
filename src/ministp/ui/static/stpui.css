@@ -727,3 +727,23 @@ tfoot td.bad { color: var(--bad); }
 .nkinds { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; font-size: 12px; }
 .nos { display: block; font-size: 12px; margin-bottom: 4px; }
 .dlg.lookup input.qty { width: 72px; text-align: right; padding: 3px 6px; border: 1px solid var(--line, #cfd5dd); border-radius: 4px; font: inherit; }   /* 나눠 담기 팝업의 수량 (R-120) */
+/* 장부 금액 (R-120): 조건 칸에는 요약만, '설정'으로 창을 열어요. 합계가 들어간 총 주문금액은 잠겨요 */
+.lk.free .lksum { all: unset; box-sizing: border-box; flex: 1 1 150px; min-width: 150px; height: 28px; padding: 4px 8px; font-size: 13px; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lk.free .lksum.none { color: var(--muted); }
+.lk.free .lksum:hover { border-color: var(--sel-line); }
+.lk.free .lksum:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
+.cond input.summed { background: var(--head); color: var(--muted); }
+.dlg .dnote { margin: 0; padding: 8px 14px 10px; font-size: 12px; color: var(--muted); }
+.dlg.lookup input.qty.amt { width: 120px; background: color-mix(in srgb, #f7c948 14%, var(--panel)); }
+.dlg.lookup .grid tfoot td { font-weight: 600; border-top: 1px solid var(--line-strong); }
+/* 작은 창 칸 (display: pop): 요약 글자를 누르면 딸린 표 */
+button.poplink { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline dotted; text-underline-offset: 3px; }
+button.poplink:hover { text-decoration-style: solid; }
+button.poplink:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
+.pop:has(.popt) { width: auto; max-width: min(560px, calc(100vw - 16px)); }
+.popt .grid { font-size: 12px; min-width: 380px; }
+.popt .grid td, .popt .grid th { padding: 5px 8px; white-space: nowrap; }
+.popt .grid td .csub { display: block; }
+.popt .grid tfoot td { font-weight: 600; border-top: 1px solid var(--line-strong); }
+dialog.dlg.lookup.wide { width: min(860px, calc(100vw - 32px)); }

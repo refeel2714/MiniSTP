@@ -123,3 +123,22 @@ ledger_book:
     - {name: name, source: ledger_books.name}
     - {name: purpose, source: ledger_books.purpose, format: code}
     - {name: fund_source, source: ledger_books.fund_source, format: code}
+basket_books:
+  # 바스켓 장부 금액 (R-120): 장부마다 이번 바스켓에 쓸 금액을 적어요. 합계가 총 주문금액이 돼요.
+  title: 장부 금액
+  tx: STP1310R03
+  value: book_id
+  shows: name
+  split: amount
+  split_free: true
+  split_unit: 원
+  sum_to: amount
+  split_fill: default_amount
+  from_form: {amount: amount}
+  jump: false
+  columns:
+    - {name: book_id, source: ledger_books.book_id, format: code}
+    - {name: name, source: ledger_books.name}
+    - {name: purpose, source: ledger_books.purpose, format: code}
+    - {name: fund_source, source: ledger_books.fund_source, format: code}
+    - {name: default_amount, label: 기본 비율표 몫, format: money}

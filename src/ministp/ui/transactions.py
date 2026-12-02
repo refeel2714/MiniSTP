@@ -640,7 +640,37 @@ def parse_basket(text: str):
 
 
 PLAN_COLUMNS = ("symbol", "instrument_name", "asset_type", "order_price", "tick_text", "order_kind", "target_amount",
-                "qty", "amount", "actual_weight", "weight_gap", "costs", "post_weight", "ok", "check_text", "line")
+                "qty", "books", "book_parts", "amount", "actual_weight", "weight_gap", "costs", "post_weight", "ok",
+                "check_text", "line")
+
+
+def _book_parts(ln, side: str, names: dict) -> dict | None:
+    """주문안 '장부' 칸의 작은 창: 이 종목의 장부별 배분 금액·수량·주문금액 (R-120). 장부를 정하지 않은 줄은 없음."""
+    if not ln.books:
+        return None
+    sell = side == "SELL"
+    head = ["장부명", "배분 금액", "수량", "주문금액"] + (["팔 수 있는 수량"] if sell else [])
+    rows = []
+    for x in ln.books:
+        b = names.get(x.book_id)
+        sub = x.book_id + (" · FVOCI" if b and b.purpose == "FVOCI" else "")
+        rows.append([[b.name if b else x.book_id, sub], f"{x.target_amount:,}", f"{x.qty:,}", f"{x.amount:,}"]
+                    + ([f"{x.held:,}"] if sell else []))
+    foot = ["합계", f"{sum(x.target_amount for x in ln.books):,}", f"{ln.qty:,}", f"{ln.amount:,}"] + ([""] if sell else [])
+    return {"title": f"{ln.name or ln.symbol} · {'매도' if sell else '매수'} {ln.qty:,}주의 장부별 몫",
+            "head": head, "num": [False] + [True] * (len(head) - 1), "rows": rows, "foot": foot}
+
+
+def _basket_books(c: TxContext, p) -> TxResult:
+    """장부 금액 창 (R-120): 이 계좌의 장부와, 총 주문금액을 기본 비율표로 나눈 금액(기본 비율표로 채우기)."""
+    from ..allocation import books as list_books, default_ratio, split_by
+    amount = p.get("amount") or 0
+    r = default_ratio(c.conn, c.account_id)
+    fill = split_by(amount, {b: int(x * 100) for b, x in r.books.items()}) if r and amount > 0 else {}
+    rows = tuple((b.book_id, b.name, b.purpose, b.fund_source, fill.get(b.book_id) or None, b.is_default)
+                 for b in sorted(list_books(c.conn, account_id=c.account_id), key=lambda b: (not b.is_default, b.book_id)))
+    return TxResult({"main": Dataset(("book_id", "name", "purpose", "fund_source", "default_amount", "is_default"), rows)},
+                    {"ratio": f"{r.ratio_id} {r.name}" if r else ""})
 SUMMARY_COLUMNS = ("total_amount", "allocated", "leftover", "costs", "required_cash", "available_cash", "ok", "verdict")
 
 
@@ -663,7 +693,7 @@ def _basket_plan(c: TxContext, p) -> TxResult:
         amount = p.get("amount") or 0
         return TxResult({"main": Dataset(PLAN_COLUMNS, ()), "summary": Dataset(SUMMARY_COLUMNS, (
             (amount, 0, amount, 0, 0, pf.available_cash, False, "왼쪽에서 종목을 추가해 주세요"),))},
-            {"basis": pf.price_basis or "가격 없음", "ok": False, "limit": _weight_text(
+            {"basis": pf.price_basis or "가격 없음", "ok": False, "books": None, "limit": _weight_text(
                 Decimal(str(p["limit"])) if p.get("limit") not in (None, "") else pf.guide.weight_pct,
                 p.get("limit") not in (None, "")), "zero": "없음"})
     side = (p.get("side") or "BUY").upper()
@@ -672,24 +702,39 @@ def _basket_plan(c: TxContext, p) -> TxResult:
     basis = BASKET_BASES.get(p.get("basis") or "현재가 지정가")
     if basis is None:
         raise TxError(f"주문가 기준은 {', '.join(BASKET_BASES)} 가운데 하나예요")
+    from ..allocation import AllocationError, basket_book_amounts, book_sellable, books as list_books
+    try:
+        amounts, book_basis = basket_book_amounts(c.conn, c.account_id, p.get("books"), p.get("amount") or 0,
+                                                  side == "BUY")
+        sellable = book_sellable(c.conn, c.books.ledger, c.account_id) if amounts and side == "SELL" else None
+    except AllocationError as e:
+        raise TxError(str(e)) from e
     try:
         from ..fee_rates import for_account
         r = simulate(pf, targets, p.get("amount") or 0, Side(side), PriceBasis(basis),
                      for_account(c.conn, c.fees, c.account_id).on(c.today),
-                     Decimal(str(p["limit"])) if p.get("limit") not in (None, "") else None)
+                     Decimal(str(p["limit"])) if p.get("limit") not in (None, "") else None,
+                     book_amounts=amounts, book_sellable=sellable)
     except BasketError as e:
         raise TxError(str(e)) from e
+    names = {b.book_id: b for b in list_books(c.conn, account_id=c.account_id)} if amounts else {}
+
+    def handoff(ln) -> str | None:   # STP-1230이 받는 줄: 장부별 수량이 있으면 `B0001=49/B0003=20`을 붙여요
+        if ln.qty <= 0:
+            return None
+        alloc = "/".join(f"{x.book_id}={x.qty}" for x in ln.books if x.qty)
+        return f"{ln.symbol}:{side}:{ln.qty}:{ln.limit_price or ''}:" + (f"{alloc}:BK" if alloc else "BK")
     lines = tuple((ln.symbol, ln.name, ln.asset_type, ln.order_price, f"호가 {ln.tick:,}원" if ln.tick else "",
                    "지정가" if ln.limit_price else ("시장가" if ln.order_price else ""), ln.target_amount, ln.qty,
+                   f"장부 {sum(1 for x in ln.books if x.qty)}개" if ln.books else "", _book_parts(ln, side, names),
                    ln.amount, ln.actual_weight, ln.weight_gap, ln.commission + ln.taxes, ln.post_weight,
-                   not ln.blocked, issue_text(ln.issues),
-                   f"{ln.symbol}:{side}:{ln.qty}:{ln.limit_price or ''}:BK" if ln.qty > 0 else None)
+                   not ln.blocked, issue_text(ln.issues), handoff(ln))
              for ln in r.lines)
     zero = [ln for ln in r.lines if ln.qty == 0 and ln.weight > 0]   # 배분 금액이 1주 값에 못 미친 줄
     summary = ((r.total_amount, r.allocated, r.leftover, r.commission + r.taxes, r.required_cash, r.available_cash,
                 r.ok, issue_text(r.issues) if r.issues else ("결재로 넘길 수 있어요" if r.ok else "검사에 걸린 종목이 있어요")),)
     return TxResult({"main": Dataset(PLAN_COLUMNS, lines), "summary": Dataset(SUMMARY_COLUMNS, summary)},
-                    {"basis": pf.price_basis or "가격 없음", "ok": r.ok,
+                    {"basis": pf.price_basis or "가격 없음", "ok": r.ok, "books": book_basis or None,   # 배분 N 계좌는 칸이 없어요
                      "limit": _weight_text(r.weight_limit, p.get("limit") not in (None, "")),
                      "zero": f"{len(zero)}종목, 배분 금액 {sum(ln.target_amount for ln in zero):,}원" if zero else "없음"})
 
@@ -2161,7 +2206,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1300R03", "종목 찾기 (원장 + 종목 마스터)", {}, _listed_symbols),
     Tx("STP1310R01", "바스켓 (처음 구성)", {"start": "text"}, _basket_current),
     Tx("STP1310R02", "종목별 주문안", {"amount": "int", "side": "text", "basis": "text", "limit": "int",
-                                   "basket": "text", "start": "text"}, _basket_plan),
+                                   "basket": "text", "start": "text", "books": "text"}, _basket_plan),
+    Tx("STP1310R03", "장부 금액 고르기", {"amount": "int"}, _basket_books),
     Tx("STP1200R01", "주문·체결 블로터", {"day": "date"}, _blotter),
     Tx("STP1200R02", "주문의 접수와 체결별 결제, 나간 요청과 그 줄", {"client_id": "text"}, _order),
     Tx("STP2100R01", "대사 결과", {"date_from": "date", "date_to": "date", "kind": "text", "only_breaks": "bool"},

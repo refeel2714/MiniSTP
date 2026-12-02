@@ -173,6 +173,46 @@ def check_allocations(conn: psycopg.Connection, account_id: str, lines, allocati
             raise AllocationError(f"{i}번 줄 {ln.symbol}: 배분 합계 {total:,}주가 주문 수량 {ln.qty:,}주와 달라요.")
 
 
+def pending_sells(conn: psycopg.Connection, account_id: str) -> dict[tuple[str, str], int]:
+    """(장부, 종목)마다 결재 중이거나 승인된(아직 나가지 않은) 매도 요청 수량."""
+    pending: dict[tuple[str, str], int] = {}
+    for book, sym, q in conn.execute(
+            "select v.book_id, l.symbol, v.qty from order_line_books_v v"
+            " join order_request_lines l using (trade_date, request_no, line_no)"
+            " join order_requests_v q using (trade_date, request_no)"
+            " where q.account_id = %s and l.side = 'SELL' and q.status in ('PENDING', 'APPROVED')", (account_id,)):
+        pending[(book, sym)] = pending.get((book, sym), 0) + q
+    return pending
+
+
+def book_sellable(conn: psycopg.Connection, ledger, account_id: str) -> dict[tuple[str, str], int]:
+    """(장부, 종목)마다 팔 수 있는 수량 = 장부 보유 − 결재 중인 매도 (장부 간 공매도 막기, 바스켓 매도에 써요)."""
+    bl = book_ledger(conn, ledger, account_id)
+    pending = pending_sells(conn, account_id)
+    return {(b, sym): max(p.qty - pending.get((b, sym), 0), 0)
+            for b, pos in bl.positions.items() for sym, p in pos.items() if p.qty > 0}
+
+
+def basket_book_amounts(conn: psycopg.Connection, account_id: str, text: str | None, total: int,
+                        buy: bool) -> tuple[dict[str, int] | None, str]:
+    """바스켓의 장부 금액 (R-120). 적은 값이 있으면 그 장부들(계좌의 장부여야), 비우면 매수는 총 주문금액을 기본 비율표로
+    나눈 값, 매도나 기본 비율표가 없으면 None(장부를 정하지 않은 줄). (장부별 금액, 근거 설명)."""
+    if not uses_allocation(conn, account_id):
+        return None, ""
+    given = parse_allocation(text or "")
+    if given:
+        mine = {b.book_id for b in books(conn, account_id=account_id)}
+        other = [b for b in given if b not in mine]
+        if other:
+            raise AllocationError(f"계좌 {account_id}의 장부가 아니에요: {', '.join(other)}")
+        return given, f"직접 입력 {len(given)}개"
+    r = default_ratio(conn, account_id) if buy else None
+    if r is None or total <= 0:
+        return None, "정하지 않음"
+    got = {b: a for b, a in split_by(total, {b: int(p * 100) for b, p in r.books.items()}).items() if a}
+    return got, f"기본 비율표 {r.ratio_id}"
+
+
 def resolve_sells(conn: psycopg.Connection, ledger, account_id: str, lines, allocations) -> list:
     """매도 줄의 장부를 정해요. 장부 배분이 없으면 그 종목을 가진 장부가 하나일 때 그 장부로, 둘 이상이면 장부 배분을 받아요.
     장부 배분이 있으면 장부마다 (보유 - 아직 나가지 않은 매도 요청) 안에서만 (장부 간 공매도 막기)."""
@@ -181,13 +221,7 @@ def resolve_sells(conn: psycopg.Connection, ledger, account_id: str, lines, allo
     if not any(ln.side is Side.SELL for ln in lines):
         return allocs
     bl = book_ledger(conn, ledger, account_id)
-    pending: dict[tuple[str, str], int] = {}
-    for book, sym, q in conn.execute(
-            "select v.book_id, l.symbol, v.qty from order_line_books_v v"
-            " join order_request_lines l using (trade_date, request_no, line_no)"
-            " join order_requests_v q using (trade_date, request_no)"
-            " where q.account_id = %s and l.side = 'SELL' and q.status in ('PENDING', 'APPROVED')", (account_id,)):
-        pending[(book, sym)] = pending.get((book, sym), 0) + q
+    pending = pending_sells(conn, account_id)
     used: dict[tuple[str, str], int] = {}
     for i, (ln, al) in enumerate(zip(lines, allocs), 1):
         if ln.side is not Side.SELL:
