@@ -329,6 +329,15 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     # 체결일은 따로, 체결번호 E + 그날 주문 순번 4자리 + 체결 순번 2자리, 요청 번호 R0001-01 (12/1 사용자 규칙)
     assert {(r["trade_date"], r["exec_no"], r["request"], r["order_no"], r["fund_source"]) for r in fills} == {
         (DAY, "E0001-01", "R0001-01", no, "GENERAL")}
+    # 다른 화면도 같은 번호: 체결번호 E0001-01, 요청 R0001-01, 주문 ID S0001 (키는 숨긴 칸으로 그대로)
+    (order,) = run_tx("STP1200R01", ctx, {"day": DAY.isoformat()}).datasets["main"].records()
+    assert (order["request_label"], order["order_seq"]) == ("R0001-01", "S0001")
+    got = run_tx("STP1200R02", ctx, {"client_id": order["client_id"]}).datasets
+    assert {r["exec_no"] for r in got["fills"].records()} == {"E0001-01"}
+    assert got["order"].records()[0]["request_label"] == "R0001"
+    (req,) = run_tx("STP5100R01", ctx, {"status": "SENT"}).datasets["main"].records()
+    head = run_tx("STP5101R01", ctx, {"request_key": req["request_key"]}).datasets["head"].records()[0]
+    assert (req["request_label"], head["request_day"], head["request_label"]) == ("R0001", DAY, "R0001")
     prog = run_tx("STP1220R02", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
     assert [(r["book_id"], r["spec_qty"], r["filled_qty"]) for r in prog] == [("B0001", 6, 3), ("B0002", 4, 2)]
     assert {(r["order_date"], r["request"]) for r in prog} == {(DAY, "R0001-01")}

@@ -1,5 +1,6 @@
 """Read transactions by id. Every one only reads; the DB session is read-only too."""
 import datetime as dt
+import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import cached_property
@@ -2198,7 +2199,60 @@ def run_tx(tx_id: str, ctx: TxContext, raw: dict) -> TxResult:
             params[name] = COERCE[kind](v)
         except (TypeError, ValueError) as e:
             raise TxError(f"{name} 값이 올바르지 않아요: {v}") from e
-    return tx.run(ctx, params)
+    res = tx.run(ctx, params)
+    return TxResult({k: _with_numbers(ctx, ds) for k, ds in res.datasets.items()}, res.meta)
+
+
+_CLIENT_ID = re.compile(r"^(?P<kind>[A-Z])\d{8}-(?P<seq>\d+)$")
+_REQUEST_KEY = re.compile(r"^(?P<day>\d{8})-(?P<rno>\d+)$")
+
+
+def _with_numbers(ctx: TxContext, ds: Dataset) -> Dataset:
+    """화면 표기 규칙(12/1 사용자): 날마다 매기는 번호는 날짜를 따로 두고 글자 + 4자리(+ 하이픈 2자리)로.
+    원장·OMS의 키(체결 ID, 주문 ID, 요청 키)는 링크·증권사 대조에 그대로 두고, 보이는 번호 칸을 더해요.
+      exec_id → exec_no E0001-01, ref_id(체결이면) → ref_no, client_id S20261120-0001 → order_seq S0001,
+      request_no(+ line_no) → request_label R0001(-01), request_key 20261120-1 → request_day + request_label."""
+    cols = ds.columns
+    add: list[tuple[str, object]] = []
+    labels = {}
+    if ("exec_id" in cols or "ref_id" in cols) and ds.rows:
+        try:
+            labels = _exec_labels(ctx)
+        except Exception:   # noqa: BLE001 - 원장을 읽지 못하는 화면(원장 내부 대사)도 열려야 해요: 번호 없이 ID 그대로
+            labels = {}
+    if "exec_id" in cols and "exec_no" not in cols:
+        i = cols.index("exec_id")
+        add.append(("exec_no", lambda r: labels.get(r[i], (None, r[i]))[1] if r[i] else None))
+    if "ref_id" in cols and "ref_no" not in cols:
+        i = cols.index("ref_id")
+        add.append(("ref_no", lambda r: labels.get(r[i], (None, r[i]))[1] if r[i] else None))
+    if "client_id" in cols and "order_seq" not in cols:
+        i = cols.index("client_id")
+
+        def seq(r, i=i):
+            m = _CLIENT_ID.match(r[i] or "")
+            return f"{m['kind']}{int(m['seq']):04d}" if m else r[i]
+        add.append(("order_seq", seq))
+    if "request_label" not in cols:
+        if "request_no" in cols:
+            i, j = cols.index("request_no"), cols.index("line_no") if "line_no" in cols else None
+            from ..numbering import request_number
+            add.append(("request_label", lambda r: request_number(r[i], r[j] if j is not None else None)))
+        elif "request_key" in cols:
+            i = cols.index("request_key")
+            from ..numbering import request_number
+
+            def label(r, i=i):
+                m = _REQUEST_KEY.match(r[i] or "")
+                return request_number(int(m["rno"])) if m else r[i]
+
+            def day(r, i=i):
+                m = _REQUEST_KEY.match(r[i] or "")
+                return dt.datetime.strptime(m["day"], "%Y%m%d").date() if m else None  # noqa: DTZ007
+            add += [("request_day", day), ("request_label", label)]
+    if not add:
+        return ds
+    return Dataset(cols + tuple(n for n, _ in add), tuple(r + tuple(f(r) for _, f in add) for r in ds.rows))
 
 
 def _example_params(screen, grid, rows: dict[str, list[dict]]) -> dict:

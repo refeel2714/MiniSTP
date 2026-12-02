@@ -32,7 +32,7 @@ grids:
     drill: {screen: STP-3100, params: {symbol: symbol}}
     columns:
       - {name: created_at, source: oms_orders.created_at, format: time}
-      - {name: request, label: 요청, format: code}
+      - {name: request_label, label: 요청 번호, format: code}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: symbol, source: oms_orders.symbol, format: code}
       - {name: asset_type, source: instruments.asset_type, format: code}
@@ -42,6 +42,7 @@ grids:
       - {name: progress, label: 진행 단계, format: steps, display: steps, steps: [전송, 접수, 체결, 결제]}
       - {name: stage, label: 진행 상태, color: status, display: pill}
       - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
+      - {name: order_seq, label: 주문 ID, format: code, hidden: true}
   - id: order
     title: 접수 내용
     tx: STP1200R02
@@ -49,6 +50,7 @@ grids:
     load: master
     master: orders
     link: {client_id: client_id}
+    about: [order_seq]
     view: cards
     columns:
       - {name: outcome, source: oms_order_acks.outcome, format: code, color: status}
@@ -57,7 +59,7 @@ grids:
       - {name: notices, label: 체결통보 건수, format: number}
       - {name: max_booking_ms, label: 통보 반영 지연(ms), format: number}
       - {name: detail, source: oms_order_acks.detail}
-      - {name: request_no, source: order_requests.request_no, format: number}
+      - {name: request_label, label: 요청 번호, format: code}
       - {name: order_type, source: order_requests.order_type, format: code}
       - {name: request_status, label: 요청 상태, format: code, codes: REQUEST_STATUS, color: status}
       - {name: request_amount, label: 요청 금액, format: money}
@@ -69,6 +71,7 @@ grids:
     load: master
     master: orders
     link: {client_id: client_id}
+    about: [order_seq]
     key: exec_id
     totals: [qty, fees, net]
     columns:
@@ -79,7 +82,8 @@ grids:
       - {name: settle_date, label: 결제 예정일, format: date}
       - {name: settled_on, label: 결제일, format: date}
       - {name: settle_state, label: 결제 상태, color: status, display: pill}
-      - {name: exec_id, source: position_ledger.exec_id, format: code}
+      - {name: exec_no, label: 체결번호, format: code}
+      - {name: exec_id, source: position_ledger.exec_id, format: code, hidden: true}
   - id: lines
     title: 같은 요청의 줄
     tx: STP1200R02
@@ -87,6 +91,7 @@ grids:
     load: master
     master: orders
     link: {client_id: client_id}
+    about: [order_seq]
     key: line_no
     totals: [filled_amount]
     columns:
@@ -103,3 +108,4 @@ grids:
       - {name: stage, label: 진행 상태, color: status, display: pill}
       - {name: reason, label: 사유}
       - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
+      - {name: order_seq, label: 주문 ID, format: code, hidden: true}

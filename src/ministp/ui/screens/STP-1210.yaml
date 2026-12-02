@@ -61,8 +61,8 @@ grids:
       - {name: alone, label: 단건, display: pill, color: check}
       - {name: together, label: 묶음, display: pill, color: check}
       - {name: status, source: order_requests_v.status, display: pill, color: status}
-      - {name: request_no, source: order_requests.request_no, format: number, sub: line_no}
-      - {name: line_no, source: order_request_lines.line_no, format: number}
+      - {name: request_label, label: 요청 번호, format: code}
+      - {name: line_no, source: order_request_lines.line_no, format: number, hidden: true}
       - {name: order_type, source: order_requests.order_type, format: code}
       - {name: request_key, label: 요청 키, format: code, hidden: true}
       - {name: group, label: 묶음, format: code, hidden: true}
@@ -97,6 +97,7 @@ grids:
     load: master
     master: lines
     link: {request_key: request_key}
+    about: [request_label]
     weight: 2
     columns:
       - {name: at, source: order_approvals.at, format: datetime}
@@ -104,5 +105,5 @@ grids:
       - {name: actor, source: order_approvals.actor}
       - {name: self_approved, source: order_approvals.self_approved}
       - {name: line_no, source: order_sends.line_no, format: number}
-      - {name: client_id, source: order_sends.client_id, format: code}
+      - {name: order_seq, label: 주문 ID, format: code}
       - {name: reason, source: order_approvals.reason}

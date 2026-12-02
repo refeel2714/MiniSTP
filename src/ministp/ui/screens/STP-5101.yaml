@@ -25,7 +25,8 @@ grids:
     load: input
     view: cards
     columns:
-      - {name: request_key, label: 요청 키, format: code}
+      - {name: request_day, label: 주문일, format: date}
+      - {name: request_label, label: 요청 번호, format: code}
       - {name: order_type, source: order_requests.order_type, format: code}
       - {name: status, source: order_requests_v.status, color: status}
       - {name: line_count, source: order_requests_v.line_count, format: number}
@@ -43,7 +44,7 @@ grids:
       - {name: actor, source: order_approvals.actor}
       - {name: self_approved, source: order_approvals.self_approved}
       - {name: line_no, source: order_sends.line_no, format: number}
-      - {name: client_id, source: order_sends.client_id, format: code}
+      - {name: order_seq, label: 주문 ID, format: code}
       - {name: reason, source: order_approvals.reason}
   - id: lines
     title: 줄
@@ -63,7 +64,7 @@ grids:
       - {name: amount, label: 주문금액, format: money}
       - {name: share, label: 요청 안 비중, format: rate, display: meter}
       - {name: send_outcome, source: order_sends.outcome, format: code}
-      - {name: client_id, source: order_sends.client_id, format: code}
+      - {name: order_seq, label: 주문 ID, format: code}
       - {name: broker_answer, label: 증권사 답}
       - {name: order_no, source: oms_order_acks.order_no, format: code}
       - {name: send_reason, label: 사유}

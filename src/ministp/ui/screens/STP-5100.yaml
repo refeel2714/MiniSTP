@@ -39,7 +39,7 @@ grids:
     columns:
       - {name: request_key, label: 요청 키, format: code, hidden: true}
       - {name: pickable, label: 체크 가능, hidden: true}
-      - {name: request_no, source: order_requests.request_no, format: number, sub: trade_date}
+      - {name: request_label, label: 요청 번호, format: code, sub: trade_date}
       - {name: trade_date, source: order_requests.trade_date, format: date}
       - {name: order_type, source: order_requests.order_type, format: code, sub: line_count}
       - {name: line_count, source: order_requests_v.line_count, format: number}
@@ -92,6 +92,7 @@ grids:
     load: master
     master: requests
     link: {request_key: request_key}
+    about: [request_label]
     weight: 3
     totals: [amount]
     columns:

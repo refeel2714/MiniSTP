@@ -48,7 +48,7 @@ grids:
     columns:
       - {name: trade_date, source: position_ledger.trade_date, format: date}
       - {name: symbol, source: position_ledger.symbol, format: code}
-      - {name: exec_id, source: position_ledger.exec_id, format: code}
+      - {name: exec_no, label: 체결번호, format: code}
       - {name: qty_delta, source: position_ledger.qty_delta, format: number, color: sign}
       - {name: cost_delta, source: position_ledger.cost_delta, format: money, color: sign}
       - {name: realized_pnl, source: position_ledger.realized_pnl, format: money, color: sign}
@@ -63,4 +63,4 @@ grids:
       - {name: date, source: cash_ledger.date, format: date}
       - {name: reason, source: cash_ledger.reason, format: code}
       - {name: amount, source: cash_ledger.amount, format: money, color: sign}
-      - {name: ref_id, source: cash_ledger.ref_id, format: code}
+      - {name: ref_no, label: 참조 (체결번호), format: code}

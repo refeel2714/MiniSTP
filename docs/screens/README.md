@@ -121,7 +121,6 @@
 | `cash_ledger.amount` | 금액 | STP-3100 cash |
 | `cash_ledger.date` | 일자 | STP-3100 cash |
 | `cash_ledger.reason` | 사유 | STP-3100 cash |
-| `cash_ledger.ref_id` | 참조 ID | STP-3100 cash |
 | `code_groups.description` | 코드 그룹 설명 | STP-4600 groups 버튼 group_add |
 | `code_groups.group_id` | 코드 그룹 ID | STP-4600 groups, STP-4600 groups 버튼 group_add |
 | `code_groups.name` | 코드 그룹명 | STP-4600 groups, STP-4600 groups 버튼 group_add |
@@ -273,18 +272,16 @@
 | `order_request_lines.symbol` | 종목코드 | STP-1200 lines, STP-1210 lines, STP-1230 lines, STP-5100 requests, STP-5100 lines, STP-5101 lines |
 | `order_requests.created_by` | 작성자 | STP-5100 requests |
 | `order_requests.order_type` | 주문 유형 | STP-1200 order, STP-1210 lines, STP-1230 lines, STP-5100 requests, STP-5101 head |
-| `order_requests.request_no` | 요청 번호 | STP-1200 order, STP-1210 lines, STP-1230 lines, STP-5100 requests |
 | `order_requests.trade_date` | 주문일 | STP-5100 requests, STP-5100 조회조건 |
 | `order_requests_v.approved_by` | 승인자 | STP-5100 requests |
 | `order_requests_v.last_reason` | 마지막 사유 | STP-5100 requests |
 | `order_requests_v.line_count` | 줄 수 | STP-5100 requests, STP-5101 head |
 | `order_requests_v.status` | 상태 | STP-1210 lines, STP-1230 lines, STP-5100 requests, STP-5100 조회조건, STP-5101 head |
-| `order_sends.client_id` | 주문 ID | STP-1210 history, STP-1230 history, STP-5101 history, STP-5101 lines |
 | `order_sends.line_no` | 줄 번호 | STP-1210 history, STP-1230 history, STP-5101 history |
 | `order_sends.outcome` | 전송 결과 | STP-5100 lines, STP-5101 lines |
 | `position_ledger.cost_delta` | 장부금액 증감 | STP-3100 positions, STP-3301 moves |
 | `position_ledger.event_seq` | 원장 이벤트 순번 | STP-3301 moves |
-| `position_ledger.exec_id` | 체결 ID | STP-1200 fills, STP-3100 positions |
+| `position_ledger.exec_id` | 체결 ID | STP-1200 fills |
 | `position_ledger.qty_delta` | 수량 증감 | STP-3100 positions, STP-3301 moves |
 | `position_ledger.realized_pnl` | 실현손익 | STP-3100 positions, STP-3301 moves |
 | `position_ledger.symbol` | 종목코드 | STP-3100 positions |

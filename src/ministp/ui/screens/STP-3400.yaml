@@ -55,8 +55,8 @@ grids:
     load: open
     totals: [amount]
     columns:
-      - {name: exec_id, label: 체결ID, format: code}
       - {name: trade_date, label: 체결일, format: date}
+      - {name: exec_no, label: 체결번호, format: code}
       - {name: settle_date, label: 결제일, format: date}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: symbol, source: instruments.symbol, format: code}
