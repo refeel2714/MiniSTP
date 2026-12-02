@@ -218,7 +218,7 @@ grids:
       - {name: basis, label: 계산}
   - id: budgets
     tab: books
-    title: 장부별 지침 (오늘)
+    title: 장부별 지침
     feature: allocation
     tx: STP5300R08
     load: open
@@ -254,7 +254,7 @@ grids:
           - {name: reason, source: book_guides.reason}
   - id: book_usage
     tab: books
-    title: 이 장부의 오늘 한도와 지금 사용
+    title: 한도 사용
     feature: allocation
     tx: STP5300R09
     dataset: usage
@@ -266,13 +266,13 @@ grids:
       - {name: measure, source: guide_limits.limit_kind, format: code, hidden: true}
       - {name: measure_name, label: 계산 방식}
       - {name: limit, label: 한도, format: money}
-      - {name: used, label: 지금 사용, format: money}
+      - {name: used, label: 사용, format: money}
       - {name: left, label: 여유, format: money}
       - {name: rate, label: 사용률, format: rate, display: meter}
       - {name: basis, label: 계산}
   - id: book_history
     tab: books
-    title: 이 장부의 지침 매핑 이력
+    title: 매핑 이력
     feature: allocation
     tx: STP5300R09
     dataset: history

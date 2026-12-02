@@ -1355,7 +1355,13 @@
     // while its tab is hidden, so switching shows the rows and the picked row as they were.
     function tabbed() {
       const key = "tab." + def.id, panes = {}, buttons = {};
+      // 탭에 딸린 조건(tab)은 그 탭에서만 보여요. 값은 그대로 두고, 그 조건을 받는 트랜잭션만 읽어요.
+      const condsFor = id => def.conditions.forEach(c => {
+        const box = condEls[c.name] && condEls[c.name].closest("[data-cond]");
+        if (box) box.style.display = c.tab && c.tab !== id ? "none" : "";
+      });
       const show = id => {
+        condsFor(id);
         def.tabs.forEach(t => {
           panes[t.id].hidden = t.id !== id;
           buttons[t.id].setAttribute("aria-selected", String(t.id === id));
@@ -1379,6 +1385,7 @@
         def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
       const saved = prefs.get(key);
       const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
+      condsFor(first);
       def.tabs.forEach(t => { panes[t.id].hidden = t.id !== first; buttons[t.id].setAttribute("aria-selected", String(t.id === first));
         buttons[t.id].tabIndex = t.id === first ? 0 : -1; });
       return [strip, ...out];

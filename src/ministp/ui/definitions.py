@@ -230,6 +230,8 @@ class Condition:
     # 지금 계좌가 맞지 않으면 other 화면으로 같은 조회조건을 들고 옮겨 가요 (주식 주문 ↔ 장부 배분 주문).
     accounts: str | None = None
     other: str | None = None
+    # 탭 화면만: 이 탭에서만 보이는 조건(12/3, 예 1220 체결의 장부별 몫 탭의 기간·종목·장부). 비우면 모든 탭에서 보여요.
+    tab: str | None = None
 
 
 @dataclass
@@ -460,7 +462,8 @@ def split_sides(screen: Screen, grids: list[Grid] | None = None) -> tuple[list[G
 
 def _tab_problems(s: Screen, where: str) -> list[str]:
     if not s.tabs:
-        return [f"{where} 그리드 {g.id}: 탭이 없는 화면에서 tab을 썼어요" for g in s.grids if g.tab]
+        return ([f"{where} 그리드 {g.id}: 탭이 없는 화면에서 tab을 썼어요" for g in s.grids if g.tab]
+                + [f"{where} 조건 {c.name}: 탭이 없는 화면에서 tab을 썼어요" for c in s.conditions if c.tab])
     errs = []
     ids = [t.get("id") for t in s.tabs]
     if any(not isinstance(t, dict) or not {"id", "title"} <= set(t) <= {"id", "title", "layout"} or not t["id"]
@@ -474,6 +477,11 @@ def _tab_problems(s: Screen, where: str) -> list[str]:
             errs.append(f"{where} 그리드 {g.id}: tab은 {ids} 중 하나여야 해요")
         elif g.load == "master" and g.master in by_id and by_id[g.master].tab != g.tab:
             errs.append(f"{where} 그리드 {g.id}: 마스터 그리드 {g.master}와 같은 탭에 있어야 해요")
+    for c in s.conditions:
+        if c.tab is None:
+            continue
+        if c.tab not in ids:
+            errs.append(f"{where} 조건 {c.name}: tab은 {ids} 중 하나여야 해요")
     for t, grids in tab_groups(s):
         if not grids:
             errs.append(f"{where}: 탭 {t.get('id')}에 그리드가 없어요")
@@ -1099,7 +1107,8 @@ def jump_targets(screens: dict[str, Screen], catalog: dict, lookups: dict[str, L
     for s in screens.values():
         for c in s.conditions:
             # a list that needs a fixed parameter is not one list; a list marked jump: false is a choice, not a code to open
-            if c.lookup in lookups and not c.lookup_params and lookups[c.lookup].jump:
+            # a condition of one tab is left out: the screen may open on another tab, where it is not shown
+            if c.lookup in lookups and not c.lookup_params and lookups[c.lookup].jump and not c.tab:
                 into.setdefault(c.lookup, []).append({"id": s.id, "title": s.title, "param": c.name})
     out = []
     for name, targets in into.items():

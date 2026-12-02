@@ -305,7 +305,7 @@ def test_cumulative_split_never_overshoots_and_ends_on_the_spec():
 def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     from ministp.ops import session_for
     from ministp.ui.actions import ActionContext, run_action
-    from ministp.ui.transactions import TxContext, parse_lines, run_tx
+    from ministp.ui.transactions import TxContext, TxError, parse_lines, run_tx
     from db.test_ops import CAL, FEES
     with as_("kim"):
         assert "Y로 바꿨어요" in run_action("STP4400U03", ActionContext(team, CAL, FEES, DAY),
@@ -322,8 +322,14 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     _partial(broker, no, 5, 80_000)
     session.sync(DAY)
     ctx = TxContext(team, CAL, FEES, DAY)
-    fills = run_tx("STP1220R01", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
+    fills = run_tx("STP1220R01", ctx, {"date_from": DAY.isoformat(), "date_to": DAY.isoformat()}).datasets["main"].records()
     assert [(r["book_id"], r["qty"], r["basis"]) for r in fills] == [("B0001", 3, "장부 배분"), ("B0002", 2, "장부 배분")]
+    only = run_tx("STP1220R01", ctx, {"date_from": DAY.isoformat(), "date_to": DAY.isoformat(), "book": "b0002"})
+    assert [r["book_id"] for r in only.datasets["main"].records()] == ["B0002"]   # 12/3 체결 탭 조건: 기간·종목·장부
+    assert run_tx("STP1220R01", ctx, {"date_from": DAY.isoformat(), "date_to": DAY.isoformat(),
+                                      "symbol": "005930"}).datasets["main"].rows == ()
+    with pytest.raises(TxError, match="시작일"):
+        run_tx("STP1220R01", ctx, {"date_from": "2026-11-21", "date_to": "2026-11-20"})
     # 체결일은 따로, 체결번호 E + 그날 주문 순번 4자리 + 체결 순번 2자리, 요청 번호 R0001-01 (12/1 사용자 규칙)
     assert {(r["trade_date"], r["exec_no"], r["request"], r["order_no"], r["fund_source"]) for r in fills} == {
         (DAY, "E0001-01", "R0001-01", no, "GENERAL")}
@@ -624,7 +630,7 @@ def test_a_fill_without_a_request_waits_unallocated_until_an_approver_assigns_it
     bl = allocation.book_ledger(team, books(team).ledger, "A0001")
     assert allocation.UNALLOCATED not in bl.books
     assert bl.positions["B0001"]["069500"].qty == books(team).ledger.position("069500").qty     # 기본 장부에 전부
-    fills = run_tx("STP1220R01", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
+    fills = run_tx("STP1220R01", ctx, {"date_from": DAY.isoformat(), "date_to": DAY.isoformat()}).datasets["main"].records()
     assert {r["basis"] for r in fills if r["exec_id"] == u.exec_id} == {"확정 kim · 요청 없이 나간 주문"}
 
     def unmatched(side, qty):
@@ -759,7 +765,7 @@ def test_an_allocation_fix_moves_a_book_share_only_after_someone_else_approves_i
     assert sum(f.commission for f in mine) == r.commission                      # 수수료는 바뀐 수량 비율로 다시 나눠요
     assert allocation.close_blocker(team, led(), "A0001", DAY) is None
     ctx = TxContext(team, CAL, FEES, DAY)
-    fills = run_tx("STP1220R01", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
+    fills = run_tx("STP1220R01", ctx, {"date_from": DAY.isoformat(), "date_to": DAY.isoformat()}).datasets["main"].records()
     assert {r["basis"] for r in fills if r["exec_id"] == x} == {"장부 배분 · 정정 F0001"}
 
     with as_("kim"):                                          # 요청한 사람은 승인하지 못해요 (반려는 할 수 있어요)

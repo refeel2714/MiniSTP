@@ -56,7 +56,7 @@ grids:
       - {name: books, source: allocation_ratios_v.books}
       - {name: is_default, source: allocation_ratios_v.is_default}
       - {name: in_use, source: allocation_ratios_v.in_use}
-      - {name: used_lines, label: 나눈 요청 줄, format: number, help: "이 비율표로 나눠 결재 요청한 주문 줄 수"}
+      - {name: used_lines, label: 사용 줄 수, format: number, help: "이 비율표로 나눠 결재 요청한 주문 줄 수"}
       - {name: created_by, source: allocation_ratios.created_by}
       - {name: created_at, source: allocation_ratios.created_at, format: datetime}
     actions:

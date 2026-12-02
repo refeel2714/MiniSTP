@@ -125,7 +125,7 @@
 | `allocation_ratios.ratio_id` | 비율표 ID | STP-4410 ratios, STP-4410 ratios 버튼 default, STP-4410 ratios 버튼 stop |
 | `allocation_ratios_v.books` | 구성 | STP-4410 ratios |
 | `allocation_ratios_v.in_use` | 사용 여부 | STP-4410 ratios |
-| `allocation_ratios_v.is_default` | 계좌 기본 비율표 여부 | STP-4410 ratios |
+| `allocation_ratios_v.is_default` | 기본 비율표 여부 | STP-4410 ratios |
 | `app_users.created_at` | 등록 시각 | STP-5200 users |
 | `app_users.created_by` | 등록한 사람 | STP-5200 users |
 | `app_users.name` | 이름 | STP-5200 users, STP-5200 users 버튼 add |
@@ -234,7 +234,7 @@
 | `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-1410 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-7200 issuers, STP-7300 quotes |
 | `instruments.market` | 시장 | STP-4300 fees, STP-7100 조회조건, STP-7200 issuers |
 | `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-1410 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-7200 issuers, STP-7300 quotes |
-| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 fixes, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1410 positions, STP-2120 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes |
+| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 fixes, STP-1220 조회조건, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1410 positions, STP-2120 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes |
 | `investment_guides.created_at` | 등록 시각 | STP-5300 guides |
 | `investment_guides.created_by` | 만든 사람 | STP-5300 guides |
 | `investment_guides.description` | 설명 | STP-5300 guides, STP-5300 guides 버튼 add |
@@ -249,7 +249,7 @@
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
 | `ledger_books.book_id` | 장부 ID | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1410 books, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves, STP-4410 books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.fund_source` | 자금 출처·사업부 | STP-1220 progress, STP-1220 fills, STP-1230 books, STP-1410 books, STP-4410 books, STP-4410 books 버튼 add, STP-5100 books, STP-5300 budgets |
-| `ledger_books.is_default` | 계좌 기본 장부 여부 | STP-1410 books, STP-4410 books |
+| `ledger_books.is_default` | 기본 장부 여부 | STP-1410 books, STP-4410 books |
 | `ledger_books.name` | 장부명 | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1410 books, STP-4410 books, STP-4410 books 버튼 add, STP-5100 books, STP-5300 budgets |
 | `ledger_books.opened_on` | 개설일 | STP-1410 books, STP-4410 books |
 | `ledger_books.purpose` | 보유 목적 | STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1410 books, STP-4410 books, STP-4410 books 버튼 add, STP-5100 books, STP-5300 budgets |

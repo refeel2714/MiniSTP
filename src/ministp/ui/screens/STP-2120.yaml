@@ -1,15 +1,15 @@
 id: STP-2120
 title: 장부 대사
-purpose: 증권사 계좌의 보유가 장부(R-120) 합과 같은지 종목마다 맞춰요. 증권사와 맞추는 일일 대사(STP-2100), 원장 안의 원장 내부 대사(STP-2110)에 이어 계좌와 장부 사이의 대사예요. 수량은 반드시 같아야 해요. 장부금액은 장부마다 평단이 달라 판 만큼 차이 날 수 있는데, 그 차이는 매도원가 차이(장부 실현손익으로 감)와 FVOCI 장부가 원가에 넣은 매수 수수료로 모두 설명돼야 해요. 설명 안 된 차이가 0이 아니거나 수량이 다르면 그날 마감이 막혀요(마감 점검 STP-2400의 장부 배분 단계, 일 마감 조건 BOOK_TIE). 위쪽에서 고른 계좌를 보고, 읽기만 해요. 장부별 보유는 STP-1410이에요.
+purpose: 증권사 계좌의 보유가 장부(R-120) 합과 같은지 종목마다 맞춰요. 증권사와 맞추는 일일 대사(STP-2100), 원장 안의 원장 내부 대사(STP-2110)에 이어 계좌와 장부 사이의 대사예요. 수량은 반드시 같아야 해요. 장부금액은 장부마다 평단이 달라 판 만큼 차이 날 수 있는데, 그 차이는 매도원가 차이(장부 실현손익으로 감)와 FVOCI 장부가 원가에 넣은 매수 수수료로 모두 설명돼야 해요. 미설명 차이가 0이 아니거나 수량이 다르면 그날 마감이 막혀요(마감 점검 STP-2400의 장부 배분 단계, 일 마감 조건 BOOK_TIE). 위쪽에서 고른 계좌를 보고, 읽기만 해요. 장부별 보유는 STP-1410이에요.
 summary: 계좌 보유와 장부 합을 종목마다 맞춰요(수량 같음, 장부금액 차이는 모두 설명돼야 함).
 guide:
   - target: grid.recon
-    title: 계좌와 장부 합 대사
-    text: 증권사 계좌 보유와 장부 합을 종목마다 맞춰요. 수량은 반드시 같아야 해요. 장부금액은 장부마다 평단이 달라서 판 만큼 차이 날 수 있는데, 그 차이는 매도원가 차이(장부 실현손익)와 FVOCI 수수료로 모두 설명돼야 해요. **설명 안 된 차이**가 0이 아니거나 수량이 다르면 그날 마감이 막혀요(마감 점검의 장부 배분 단계).
+    title: 장부 대사
+    text: 증권사 계좌 보유와 장부 합을 종목마다 맞춰요. 수량은 반드시 같아야 해요. 장부금액은 장부마다 평단이 달라서 판 만큼 차이 날 수 있는데, 그 차이는 매도원가 차이(장부 실현손익)와 FVOCI 수수료로 모두 설명돼야 해요. **미설명 차이**가 0이 아니거나 수량이 다르면 그날 마감이 막혀요(마감 점검의 장부 배분 단계).
     rule: R-120
 grids:
   - id: recon
-    title: 계좌와 장부 합 대사
+    title: 장부 대사
     tx: STP2120R01
     live: true
     load: open
@@ -21,11 +21,11 @@ grids:
       - {name: account_qty, label: 계좌 수량, format: number}
       - {name: books_qty, label: 장부 합 수량, format: number}
       - {name: qty_diff, label: 수량 차이, format: number}
-      - {name: account_cost, label: 계좌 장부금액, format: money}
-      - {name: books_cost, label: 장부 합 장부금액, format: money}
-      - {name: cost_diff, label: 장부금액 차이, format: money}
+      - {name: account_cost, label: 계좌 금액, format: money}
+      - {name: books_cost, label: 장부 합 금액, format: money}
+      - {name: cost_diff, label: 금액 차이, format: money}
       - {name: sold_diff, label: 매도원가 차이, format: money, help: "장부 합 매도원가 − 계좌 매도원가. 장부마다 평단이 달라 생기고, 그만큼 장부금액 차이와 반대로 움직여요."}
       - {name: fvoci_fee, label: FVOCI 수수료, format: money, help: "FVOCI 장부가 원가에 넣은 매수 수수료예요. 계좌는 비용으로 봐요."}
-      - {name: unexplained, label: 설명 안 된 차이, format: money, help: "장부금액 차이 + 매도원가 차이 − FVOCI 수수료. 0이어야 하고, 아니면 그날 마감이 막혀요."}
+      - {name: unexplained, label: 미설명 차이, format: money, help: "장부금액 차이 + 매도원가 차이 − FVOCI 수수료. 0이어야 하고, 아니면 그날 마감이 막혀요."}
       - {name: result, label: 결과, display: pill, color: verdict}
       - {name: ok, label: 일치, hidden: true}

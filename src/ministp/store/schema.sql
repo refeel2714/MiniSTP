@@ -2488,7 +2488,7 @@ comment on column ledger_books.account_id is '거래 계좌 ID';
 comment on column ledger_books.purpose is '보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함)';
 comment on column ledger_books.fund_source is '자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL)';
 comment on column ledger_books.name is '장부명';
-comment on column ledger_books.is_default is '계좌 기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)';
+comment on column ledger_books.is_default is '기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)';
 comment on column ledger_books.opened_on is '개설일';
 comment on column ledger_books.created_by is '만든 사람';
 comment on column ledger_books.created_at is '기록 시각';
@@ -2609,7 +2609,7 @@ comment on column allocation_ratios_v.account_id is '계좌 ID';
 comment on column allocation_ratios_v.name is '비율표명';
 comment on column allocation_ratios_v.books is '구성 (장부명 비율)';
 comment on column allocation_ratios_v.in_use is '사용 여부';
-comment on column allocation_ratios_v.is_default is '계좌 기본 비율표 여부';
+comment on column allocation_ratios_v.is_default is '기본 비율표 여부';
 comment on column allocation_ratios_v.created_by is '만든 사람';
 comment on column allocation_ratios_v.created_at is '기록 시각';
 

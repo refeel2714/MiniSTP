@@ -1838,10 +1838,14 @@ def _order_id_of(ids: dict, exec_id: str) -> str | None:
 
 
 def _fill_allocations(c: TxContext, p) -> TxResult:
-    """STP-1220 체결 배분: 그날 체결마다 장부별 몫 (수량·체결가·수수료·세금, 매도면 장부 원가와 실현손익)."""
+    """STP-1220 체결의 장부별 몫 탭: 체결 기간(비우면 오늘)·종목·장부로 고른 체결마다 장부별 몫
+    (수량·체결가·수수료·세금, 매도면 장부 원가와 실현손익). 12/3 사용자: 그날 전체만이 아니라 조회조건으로."""
     from ..numbering import exec_numbers, exec_parts, request_line_label
     bl = _book_ledger(c)
-    day = p.get("date") or c.today
+    start, end = p.get("date_from") or c.today, p.get("date_to") or c.today
+    if start > end:
+        raise TxError("체결 기간의 시작일이 끝일보다 늦어요")
+    sym, book = (p.get("symbol") or "").strip().upper(), (p.get("book") or "").strip().upper()
     from ..allocation import UNALLOCATED
     ids = _order_ids(c)
     numbers = exec_numbers(((f.trade_date, f.exec_id) for f in bl.fills), _order_seqs(ids))
@@ -1850,7 +1854,7 @@ def _fill_allocations(c: TxContext, p) -> TxResult:
         " where account_id = %s and assigned_by is not null", (c.account_id,))}
     rows = []
     for f in bl.fills:
-        if f.trade_date != day:
+        if not start <= f.trade_date <= end or (sym and f.symbol != sym) or (book and f.book_id != book):
             continue
         b = bl.books[f.book_id]
         basis = ("미배분 · 확정 전" if f.book_id == UNALLOCATED else
@@ -2567,7 +2571,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP4400R03", "계좌 배분 여부 이력", {"account_id": "text"}, _account_allocation_history),
     Tx("STP1400R01", "법인 목록", {}, _companies),
     Tx("STP1400R02", "법인 보유 합산", {"company_id": "text"}, _company_positions),
-    Tx("STP1220R01", "체결의 장부별 몫", {"date": "date"}, _fill_allocations),
+    Tx("STP1220R01", "체결의 장부별 몫", {"date_from": "date", "date_to": "date", "symbol": "text", "book": "text"},
+       _fill_allocations),
     Tx("STP1220R02", "주문지 줄의 배분 진행", {"date": "date", "request_key": "text"}, _line_progress),
     Tx("STP1220R03", "미배분 체결", {}, _unallocated_fills),
     Tx("STP1220R04", "배분 정정", {}, _fixes),
