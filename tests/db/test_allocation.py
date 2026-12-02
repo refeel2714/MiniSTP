@@ -339,9 +339,16 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     recon = run_tx("STP1410R03", ctx, {})
     assert recon.meta["verdict"] == "계좌 = 장부 합"
     assert recon.datasets["main"].records()[0]["result"] == "일치 (FVOCI 수수료 원가 포함)"
-    j = run_tx("STP3210R01", ctx, {"book_id": "B0002"})
-    assert j.meta["balanced"] and {r["account_code"] for r in j.datasets["main"].records()} == {"1120", "2010"}
-    assert {(r["trade_date"], r["source_id"]) for r in j.datasets["main"].records()} == {(DAY, "E0001-01")}
+    # 분개 조회(STP-3200) 장부 보기: 장부 B0002 전표를 만든 이벤트와 그 전표
+    evs = run_tx("STP3200R01", ctx, {"book": "B0002"})
+    (ev,) = evs.datasets["main"].records()
+    assert ev["event_type"] == "ExecutionEvent" and ev["book"] == "B0002" and evs.meta["view"] == "장부 보기: B0002 전략적 지분"
+    j = run_tx("STP3200R02", ctx, {"seq": ev["seq"], "book": "B0002"})
+    assert j.meta["balanced"] and {r["account_code"] for r in j.datasets["journal"].records()} == {"1120", "2010"}
+    both = run_tx("STP3200R02", ctx, {"seq": ev["seq"], "book": "ALL"}).datasets["journal"].records()
+    assert {r["book_name"] for r in both} == {"B0001 기본 장부", "B0002 전략적 지분"}      # 체결 하나, 장부마다 전표 한 장
+    official = run_tx("STP3200R02", ctx, {"seq": ev["seq"]})
+    assert official.meta["view"] == "계좌 공식 전표" and {r["book_name"] for r in official.datasets["journal"].records()} == {None}
     lines = run_tx("STP1230R01", ctx, {"lines": "N1:069500:BUY:4:80000:B0001=4"}).datasets["main"].records()
     # 주문 줄에는 장부 이름 하나나 '장부 N개'만, 나눔은 오른쪽 장부 배분 표에서
     assert (lines[0]["alloc"], lines[0]["alloc_spec"]) == ("기본 장부", "B0001=4")
@@ -504,19 +511,29 @@ def test_each_book_values_its_holdings_fvpl_to_profit_and_fvoci_to_oci(team, bro
     assert acct == bal_sum(bl, day2) + fee_in_cost
 
     ctx = TxContext(team, CAL, FEES, day2)
-    j = run_tx("STP3210R01", ctx, {"from": day2.isoformat(), "to": day2.isoformat()}).datasets["main"].records()
-    assert {r["kind"] for r in j} == {"평가", "평가 환입"} and {r["source_id"] for r in j} == {DAY.isoformat(),
-                                                                                         day2.isoformat()}
-    # 장부별 시산표 (STP-3300 모양): 차감 계정의 반대 잔액은 정상 쪽에 음수로, 당일증감은 그날 차변·대변 합계
-    res = run_tx("STP3210R02", ctx, {"to": day2.isoformat(), "book_id": "B0002"})
+    (ev,) = run_tx("STP3200R01", ctx, {"date_from": day2.isoformat(), "book": "ALL"}).datasets["main"].records()
+    j = run_tx("STP3200R02", ctx, {"seq": ev["seq"], "book": "ALL"}).datasets["journal"].records()
+    assert ev["event_type"] == "RevaluationEvent" and {r["kind_name"] for r in j} == {"평가", "평가 환입"}
+    assert {r["source_id"] for r in j} == {DAY.isoformat(), day2.isoformat()}
+    # 시산표(STP-3300) 장부 보기: 차감 계정의 반대 잔액은 정상 쪽에 음수로, 당일증감은 그날 차변·대변 합계
+    res = run_tx("STP3300R01", ctx, {"day": day2.isoformat(), "book": "B0002"})
     rows = {r["code"]: r for r in res.datasets["main"].records()}
     assert rows["1130"]["d_now"] == d2b and rows["1130"]["d_prev"] == d1b and rows["3110"]["c_now"] == d2b
     assert rows["3120"]["c_now"] == sale.realized and rows["1000"]["level"] == "class"
     assert rows[""]["name"] == "총합계" and rows[""]["d_now"] == rows[""]["c_now"]
-    assert res.meta["balanced"] and res.meta["valued"] == day2 and res.meta["oci"] == f"{d2b:+,}원"
-    assert res.meta["book"] == "B0002 전략적 지분"
-    every = {r["code"]: r for r in run_tx("STP3210R02", ctx, {"to": day2.isoformat()}).datasets["main"].records()}
-    assert every["1110"]["d_now"] == d2a and every["1130"]["d_now"] == d2b
+    assert res.meta["balanced"] == "예" and res.meta["oci"] == f"{d2b:+,}원"
+    assert res.meta["view"] == "장부 보기: B0002 전략적 지분" and rows["1130"]["opens"] == "STP-3301"
+    every = {r["code"]: r for r in run_tx("STP3300R01", ctx, {"day": day2.isoformat(), "book": "ALL"}).datasets["main"].records()}
+    assert every["1110"]["d_now"] == d2a and every["1130"]["d_now"] == d2b and every["1110"]["opens"] is None
+    # 종목별 보조원장(STP-3301) 장부 보기: FVOCI 장부는 1120·1130을 종목으로 나눠 장부 시산표와 맞춰요
+    sub = run_tx("STP3301R01", ctx, {"day": day2.isoformat(), "book": "B0002"})
+    (row,) = sub.datasets["main"].records()
+    assert (row["qty"], row["book_cost"], row["valuation"]) == (3, b.cost, d2b) and row["book"] == "B0002"
+    assert sub.meta["tie_1100"] == f"1120 일치 {b.cost:,}" and sub.meta["tie_1110"] == f"1130 일치 {d2b:,}"
+    moves = run_tx("STP3301R02", ctx, {"symbol": "069500", "day": day2.isoformat(), "book": "B0002"})
+    assert [(m["qty_delta"], m["qty_after"]) for m in moves.datasets["main"].records()] == [(-1, 3), (4, 4)]
+    with pytest.raises(Exception, match="장부를 하나"):
+        run_tx("STP3301R01", ctx, {"day": day2.isoformat(), "book": "ALL"})
 
 
 def bal_sum(bl, day):

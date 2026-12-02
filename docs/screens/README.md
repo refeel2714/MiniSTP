@@ -17,7 +17,7 @@
 |  | 23 시세 | [STP-2300](STP-2300.md) 시세 추이 |
 |  | 24 마감 점검 | [STP-2400](STP-2400.md) 마감 점검 |
 | **3 원장·회계**<br>기록된 이벤트와 그 분개, 거기서 나온 계좌 현황 (ABOR) | 31 원장 | [STP-3100](STP-3100.md) 원장 조회 |
-|  | 32 분개 | [STP-3200](STP-3200.md) 분개 조회, [STP-3210](STP-3210.md) 장부별 분개 |
+|  | 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |
 |  | 33 시산표 | [STP-3300](STP-3300.md) 시산표 (딸린 화면 [STP-3301](STP-3301.md) 종목별 보조원장) |
 |  | 34 계좌 현황 | [STP-3400](STP-3400.md) 예수금·결제 현황 |
 | **4 기준정보**<br>위 세 단계가 함께 쓰는, 내가 정해 코드로 둔 거래 기준과 분개 모형, 계좌 등록 정보, 공통코드, 기관 (보유와 잔액은 1~3에 있어요) | 43 거래 기준 | [STP-4300](STP-4300.md) 거래 기준 |
@@ -55,7 +55,6 @@
 | [STP-2400](STP-2400.md) | 마감 점검 | 2 | `STP2400R01`, `STP2400R02` |
 | [STP-3100](STP-3100.md) | 원장 조회 | 3 | `STP3100R01`, `STP3100R02` |
 | [STP-3200](STP-3200.md) | 분개 조회 | 2 | `STP3200R01`, `STP3200R02` |
-| [STP-3210](STP-3210.md) | 장부별 분개 | 2 | `STP3210R01`, `STP3210R02` |
 | [STP-3300](STP-3300.md) | 시산표 | 1 | `STP3300R01` |
 | [STP-3301](STP-3301.md) | 종목별 보조원장 | 2 | `STP3301R01`, `STP3301R02` |
 | [STP-3400](STP-3400.md) | 예수금·결제 현황 | 3 | `STP3400R01`, `STP3400R02`, `STP3400R03` |
@@ -81,7 +80,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 37개 모두 |
+| 화면 | - | 화면 36개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -215,7 +214,7 @@
 | `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 fills, STP-1220 progress, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-1410 positions, STP-1410 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-5100 requests, STP-5100 lines, STP-5101 lines, STP-7200 issuers, STP-7300 quotes |
 | `instruments.market` | 시장 | STP-4300 fees, STP-7100 조회조건, STP-7200 issuers |
 | `instruments.name` | 종목명 | STP-1100 holdings, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 fills, STP-1220 progress, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-1410 positions, STP-1410 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-5100 requests, STP-5100 lines, STP-5101 lines, STP-7200 issuers, STP-7300 quotes |
-| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1220 fills, STP-1220 progress, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1410 positions, STP-1410 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3210 journal, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes |
+| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1220 fills, STP-1220 progress, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1410 positions, STP-1410 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes |
 | `investment_guides.created_at` | 등록 시각 | STP-5300 guides |
 | `investment_guides.created_by` | 만든 사람 | STP-5300 guides |
 | `investment_guides.description` | 설명 | STP-5300 guides, STP-5300 guides 버튼 add |
@@ -229,10 +228,10 @@
 | `journal_lines.account_code` | 계정코드 | STP-3200 journal |
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
-| `ledger_books.book_id` | 장부 ID | STP-1220 fills, STP-1220 progress, STP-1230 books, STP-1410 books, STP-3210 journal, STP-3210 조회조건 |
+| `ledger_books.book_id` | 장부 ID | STP-1220 fills, STP-1220 progress, STP-1230 books, STP-1410 books, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves |
 | `ledger_books.fund_source` | 자금 출처·사업부 | STP-1220 fills, STP-1220 progress, STP-1230 books, STP-1410 books, STP-1410 books 버튼 add |
 | `ledger_books.is_default` | 계좌 기본 장부 여부 | STP-1410 books |
-| `ledger_books.name` | 장부명 | STP-1220 fills, STP-1220 progress, STP-1230 books, STP-1410 books, STP-1410 books 버튼 add, STP-3210 journal |
+| `ledger_books.name` | 장부명 | STP-1220 fills, STP-1220 progress, STP-1230 books, STP-1410 books, STP-1410 books 버튼 add |
 | `ledger_books.opened_on` | 개설일 | STP-1410 books |
 | `ledger_books.purpose` | 보유 목적 | STP-1220 fills, STP-1230 books, STP-1410 books, STP-1410 books 버튼 add |
 | `ledger_events.event_type` | 이벤트 유형 | STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 moves, STP-4500 templates |

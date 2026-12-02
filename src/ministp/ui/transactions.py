@@ -283,33 +283,59 @@ def _trace(c: TxContext, p) -> TxResult:
     return TxResult({"event": t.event, "positions": t.positions, "cash": t.cash})   # its journal: STP3200R02
 
 
+def _as(ds: Dataset, columns: tuple[str, ...]) -> Dataset:
+    """같은 화면이 계좌 보기와 장부 보기를 함께 쓰도록 열을 맞춰요: 없는 열은 빈 값."""
+    return Dataset(columns, tuple(tuple(r.get(k) for k in columns) for r in ds.records()))
+
+
 def _journal_events(c: TxContext, p) -> TxResult:
-    return TxResult({"main": q.journal_events(c.conn, p.get("date_from"), p.get("date_to"),
-                                              p.get("event_type"), p.get("symbol"), p.get("seq"), c.account_id)})
+    bl, want = _book_view(c, p)
+    if bl is not None:
+        return _book_events(c, p, bl, want)
+    ds = q.journal_events(c.conn, p.get("date_from"), p.get("date_to"), p.get("event_type"), p.get("symbol"),
+                          p.get("seq"), c.account_id)
+    return TxResult({"main": _as(ds, EVENT_LIST_COLUMNS)}, {"view": _view_label(None, None)})
 
 
 def _journal(c: TxContext, p) -> TxResult:
     if p.get("seq") is None:
         raise TxError("seq가 필요해요")
+    bl, want = _book_view(c, p)
+    if bl is not None:
+        return _book_event_journal(c, p, bl, want)
     try:
         journal, balanced = q.event_journal(c.conn, p["seq"], c.account_id)
     except KeyError as e:
         raise TxError(str(e)) from e
-    return TxResult({"journal": journal}, {"balanced": balanced})
+    return TxResult({"journal": _as(journal, JOURNAL_VIEW_COLUMNS)},
+                    {"balanced": balanced, "view": _view_label(None, None)})
 
 
 def _trial(c: TxContext, p) -> TxResult:
-    ds, meta = q.trial_balance(c.conn, p.get("day") or c.today, c.account_id)
-    return TxResult({"main": ds}, meta)
+    day = p.get("day") or c.today
+    bl, want = _book_view(c, p)
+    if bl is not None:
+        return _book_trial(c, day, bl, want)
+    ds, meta = q.trial_balance(c.conn, day, c.account_id)
+    return TxResult({"main": _as(ds, TRIAL_COLUMNS)}, {**meta, "view": _view_label(None, None), "oci": None})
 
 
 def _subledger(c: TxContext, p) -> TxResult:
-    ds, meta = q.fvpl_subledger(c.books.ledger, c.conn, p.get("day") or c.today, c.account_id)
-    return TxResult({"main": ds}, meta)
+    day = p.get("day") or c.today
+    bl, want = _book_view(c, p, upto=day, one=True)
+    if bl is not None:
+        return _book_subledger(c, day, bl, want)
+    ds, meta = q.fvpl_subledger(c.books.ledger, c.conn, day, c.account_id)
+    return TxResult({"main": _as(ds, SUBLEDGER_COLUMNS)}, {**meta, "view": _view_label(None, None)})
 
 
 def _subledger_moves(c: TxContext, p) -> TxResult:
-    return TxResult({"main": q.symbol_cost_moves(c.conn, p["symbol"], p.get("day") or c.today, c.account_id)})
+    day = p.get("day") or c.today
+    bl, want = _book_view(c, p, upto=day, one=True)
+    if bl is not None:
+        return _book_cost_moves(c, p["symbol"], bl, want)
+    ds = q.symbol_cost_moves(c.conn, p["symbol"], day, c.account_id)
+    return TxResult({"main": _as(ds, ds.columns + ("book",))})
 
 
 def _journal_templates(c: TxContext, p) -> TxResult:
@@ -1821,49 +1847,108 @@ def _book_recon(c: TxContext, p) -> TxResult:
                     {"verdict": "계좌 = 장부 합" if not bad else f"차이 {bad}종목"})
 
 
+# ---------- 장부 보기 (R-120): 분개 조회·시산표·종목별 보조원장의 '장부' 조건 ----------
+# 비우면 계좌의 공식 전표(저장되고 ERP로 나가는 분개), 장부를 고르면 장부별 원장에서 다시 계산한 장부 분개예요.
+
+ALL_BOOKS = "ALL"
 BOOK_ENTRY_KINDS = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제", "COST_CORRECTION": "장부금액 정정",
-                    "VALUATION": "평가",
-                    "VALUATION_REVERSAL": "평가 환입"}
-BOOK_JOURNAL_COLUMNS = ("entry_no", "date", "book_id", "book_name", "kind", "trade_date", "source_id", "symbol", "account_code", "account_name",
-                        "debit", "credit")
+                    "VALUATION": "평가", "VALUATION_REVERSAL": "평가 환입"}
+BOOK_ASSETS = {"FVPL": ("1100", "1110"), "FVOCI": ("1120", "1130")}   # 보유 목적별 금융자산·평가조정 계정
 
 
-def _book_journal(c: TxContext, p) -> TxResult:
-    """STP-3210 장부별 분개: 장부마다 기초·체결·결제·평가 분개 (계좌 원장 이벤트와 체결 배분에서 다시 계산, 저장하지 않음)."""
-    from ..allocation import ACCOUNTS
-    bl = _book_ledger(c)
-    lo, hi = p.get("from") or dt.date(2000, 1, 1), p.get("to") or c.today
-    want = p.get("book_id") or None
-    from ..numbering import exec_numbers
-    kinds = BOOK_ENTRY_KINDS
-    numbers = exec_numbers((f.trade_date, f.exec_id) for f in bl.fills)
-    traded = {f.exec_id: f.trade_date for f in bl.fills}
+def _book_view(c: TxContext, p, *, upto: dt.date | None = None, one: bool = False):
+    """조건 '장부'를 읽어요: (None, None)이면 계좌 공식 전표, 아니면 (장부별 원장, 장부 ID 또는 None=모든 장부)."""
+    want = (p.get("book") or "").strip()
+    if not want:
+        return None, None
+    from ..allocation import book_ledger
+    bl = book_ledger(c.conn, c.books.ledger, c.account_id, upto=upto)
+    if want == ALL_BOOKS:
+        if one:
+            raise TxError("장부를 하나 골라 주세요 (종목별 보조원장은 장부 하나씩 봐요)")
+        return bl, None
+    if want not in bl.books:
+        raise TxError(f"이 계좌의 장부가 아니에요: {want}")
+    return bl, want
+
+
+def _view_label(bl, want) -> str:
+    if bl is None:
+        return "계좌 공식 전표"
+    return "장부 보기: 모든 장부" if want is None else f"장부 보기: {want} {bl.books[want].name}"
+
+
+def _event_seqs(c: TxContext) -> list[int] | None:
+    """계좌 원장 이벤트 차례 → 이벤트 번호(seq). 원장은 계좌 이벤트를 seq 순으로 다시 읽으므로 n번째가 n번째예요."""
+    seqs = [s for (s,) in c.conn.execute("select seq from ledger_events where account_id = %s order by seq",
+                                         (c.account_id,))]
+    return seqs if len(seqs) == len(c.books.ledger.events) else None
+
+
+def _pick_ledger_books(c: TxContext, p) -> TxResult:
+    """장부 고르기 (찾기 팝업): 계좌의 장부, all=Y면 맨 위에 '모든 장부'."""
+    from ..allocation import books as list_books
+    rows = [(ALL_BOOKS, "모든 장부", None, None)] if (p.get("all") or "") == "Y" else []
+    rows += [(b.book_id, b.name, b.purpose, b.fund_source) for b in list_books(c.conn, account_id=c.account_id)]
+    return TxResult({"main": Dataset(("book_id", "name", "purpose", "fund_source"), tuple(rows))})
+
+
+def _book_events(c: TxContext, p, bl, want) -> TxResult:
+    """STP-3200 장부 보기의 왼쪽: 장부 전표를 만든 계좌 원장 이벤트."""
+    seqs = _event_seqs(c) or []
+    evs = c.books.ledger.events
+    groups: dict[int, list] = {}
+    for e in bl.entries:
+        if want and e.book_id != want:
+            continue
+        groups.setdefault(e.event, []).append(e)
+    lo, hi = p.get("date_from"), p.get("date_to")
     rows = []
-    for no, e in enumerate(bl.entries, 1):     # 전표 번호: 계좌의 장부 전표를 처음부터 센 순번 (원장은 추가만 되므로 그대로)
-        if not (lo <= e.date <= hi) or (want and e.book_id != want):
+    for n, es in groups.items():
+        if n < 0 or n >= len(seqs):
+            continue
+        ev = evs[n]
+        day, sym = es[0].date, next((e.symbol for e in es if e.symbol), None) or getattr(ev, "symbol", None)
+        if (lo and day < lo) or (hi and day > hi) or (p.get("event_type") and type(ev).__name__ != p["event_type"]) \
+                or (p.get("symbol") and sym != p["symbol"]) or (p.get("seq") is not None and seqs[n] != p["seq"]):
+            continue
+        rows.append((seqs[n], type(ev).__name__, day, sym, len(es), sum(len(e.lines) for e in es),
+                     sum(ln.debit for e in es for ln in e.lines), want or ALL_BOOKS))
+    rows.sort(key=lambda r: -r[0])
+    return TxResult({"main": Dataset(EVENT_LIST_COLUMNS, tuple(rows))}, {"view": _view_label(bl, want)})
+
+
+EVENT_LIST_COLUMNS = ("seq", "event_type", "date", "symbol", "entries", "lines", "amount", "book")
+
+
+JOURNAL_VIEW_COLUMNS = ("entry_id", "date", "kind_name", "book_name", "source_id", "account_code", "account_name",
+                        "debit", "credit", "reverses_entry_id", "company_account", "company_account_name")
+
+
+def _book_event_journal(c: TxContext, p, bl, want) -> TxResult:
+    """STP-3200 장부 보기의 오른쪽: 이벤트 하나가 만든 장부 전표들 (장부마다 한 장). 전표 번호는 계좌의 장부 전표 순번."""
+    from ..allocation import ACCOUNTS
+    seqs = _event_seqs(c) or []
+    if p["seq"] not in seqs:
+        raise TxError(f"이 계좌의 원장 이벤트가 아니에요: {p['seq']}")
+    n = seqs.index(p["seq"])
+    rows = []
+    for no, e in enumerate(bl.entries, 1):
+        if e.event != n or (want and e.book_id != want):
             continue
         for ln in e.lines:
-            rows.append((no, e.date, e.book_id, bl.books[e.book_id].name, kinds.get(e.kind, e.kind), traded.get(e.source_id),
-                         numbers.get(e.source_id, e.source_id), e.symbol or None, ln.code,
-                         ACCOUNTS.get(ln.code, ln.code), ln.debit, ln.credit))
-    return TxResult({"main": Dataset(BOOK_JOURNAL_COLUMNS, tuple(rows))},
-                    {"lines": f"{len(rows)}줄", "balanced": sum(r[-2] for r in rows) == sum(r[-1] for r in rows)})
+            rows.append((no, e.date, BOOK_ENTRY_KINDS.get(e.kind, e.kind), f"{e.book_id} {bl.books[e.book_id].name}",
+                         e.source_id, ln.code, ACCOUNTS.get(ln.code, ln.code), ln.debit, ln.credit, None, None, None))
+    ok = sum(r[7] for r in rows) == sum(r[8] for r in rows)
+    return TxResult({"journal": Dataset(JOURNAL_VIEW_COLUMNS, tuple(rows))},
+                    {"balanced": ok, "view": _view_label(bl, want)})
 
 
-BOOK_BALANCE_COLUMNS = ("d_now", "d_change", "d_prev", "code", "name", "c_prev", "c_change", "c_now", "level")
-
-
-def _book_balances(c: TxContext, p) -> TxResult:
-    """STP-3210 장부별 시산표: 시산표(STP-3300)와 같은 합계잔액시산표 모양으로 장부 분개를 더해요.
-    차변(당일잔액·당일증감·전일잔액) | 계정 | 대변(전일잔액·당일증감·당일잔액), 계정 분류마다 합계 줄이 먼저, 맨 아래 총합계.
-    장부를 고르면 그 장부, 비우면 계좌의 모든 장부 합. FVOCI 장부의 3110 대변 잔액이 그날 보유의 기타포괄손익 누계예요."""
+def _book_trial(c: TxContext, day: dt.date, bl, want) -> TxResult:
+    """STP-3300 장부 보기: 시산표와 같은 합계잔액시산표 모양으로 장부 분개를 더해요(고른 장부, 또는 모든 장부 합).
+    FVOCI 장부의 3110 대변 잔액이 그날 보유의 기타포괄손익 누계예요. 금융자산·평가조정 줄은 장부 보기 보조원장으로 열려요."""
     from ..allocation import ACCOUNTS
     from ..queries import ACCOUNT_CLASSES
-    bl = _book_ledger(c)
-    day = p.get("to") or c.today
-    want = p.get("book_id") or None
-    if want and want not in bl.books:
-        raise TxError(f"이 계좌의 장부가 아니에요: {want}")
     sums: dict[str, list[int]] = {}           # 계정 -> [전일잔액(차−대), 당일 차변, 당일 대변]
     for e in bl.entries:
         if e.date > day or (want and e.book_id != want):
@@ -1875,22 +1960,22 @@ def _book_balances(c: TxContext, p) -> TxResult:
             else:
                 t[1] += ln.debit
                 t[2] += ln.credit
-
-    def side(code):
-        return "D" if code[0] in "15" else "C"
+    opens_codes = {"1100", "1110", "1120", "1130"} if want else set()
 
     def line(code, name, sd, prev, dr, cr, level):
         now = prev + dr - cr
         d_now, d_prev = (now, prev) if sd == "D" else (None, None)
         c_prev, c_now = (-prev, -now) if sd == "C" else (None, None)
-        return (d_now, dr or None, d_prev, code, name, c_prev, cr or None, c_now, level)
+        opens = "STP-3301" if code in opens_codes else None
+        return (d_now, dr or None, d_prev, code, name, c_prev, cr or None, c_now, level, opens,
+                day if opens else None, want if opens else None)
 
     out, totals = [], {"D": [0, 0, 0, 0], "C": [0, 0, 0, 0]}
     for cls, cls_name in ACCOUNT_CLASSES.items():
         mine = sorted((k, v) for k, v in sums.items() if k.startswith(cls) and any(v))
         if not mine:
             continue
-        sd = side(cls)
+        sd = "D" if cls in "15" else "C"
         prev, dr, cr = (sum(v[i] for _, v in mine) for i in range(3))
         out.append(line(cls + "000", f"{cls_name} 합계", sd, prev, dr, cr, "class"))
         out.extend(line(k, ACCOUNTS.get(k, k), sd, *v, "account") for k, v in mine)
@@ -1898,15 +1983,66 @@ def _book_balances(c: TxContext, p) -> TxResult:
         for i, v in enumerate((prev + dr - cr, dr, prev, cr)):
             t[i] += v
     d, cc = totals["D"], totals["C"]
-    out.append((d[0], (d[1] + cc[1]) or None, d[2], "", "총합계", -cc[2], (d[3] + cc[3]) or None, -cc[0], "total"))
-    last = max((e.date for e in bl.entries if e.kind == "VALUATION" and e.date <= day
-                and (not want or e.book_id == want)), default=None)
+    out.append((d[0], (d[1] + cc[1]) or None, d[2], "", "총합계", -cc[2], (d[3] + cc[3]) or None, -cc[0], "total",
+                None, None, None))
     oci = sums.get("3110")
     oci_now = -(oci[0] + oci[1] - oci[2]) if oci else 0
-    book = bl.books[want] if want else None
-    return TxResult({"main": Dataset(BOOK_BALANCE_COLUMNS, tuple(out))},
-                    {"day": day, "book": f"{book.book_id} {book.name}" if book else "모든 장부 합", "valued": last,
-                     "oci": f"{oci_now:+,}원" if oci_now else None, "balanced": d[0] == -cc[0]})
+    return TxResult({"main": Dataset(TRIAL_COLUMNS, tuple(out))},
+                    {"day": day.isoformat(), "balanced": "예" if d[0] == -cc[0] else "아니요",
+                     "view": _view_label(bl, want), "oci": f"{oci_now:+,}원" if oci_now else None})
+
+
+TRIAL_COLUMNS = ("d_now", "d_change", "d_prev", "code", "name", "c_prev", "c_change", "c_now", "level", "opens", "day",
+                 "book")
+
+
+def _book_subledger(c: TxContext, day: dt.date, bl, want) -> TxResult:
+    """STP-3301 장부 보기: 장부 하나의 금융자산(FVPL 1100, FVOCI 1120)과 평가조정(1110·1130) 잔액을 종목으로 나누고
+    장부 시산표 잔액과 맞춰 봐요. 평가조정은 계좌와 같이 마지막 평가 때의 수량 × 종가 − 장부금액이에요."""
+    asset, adj = BOOK_ASSETS.get(bl.books[want].purpose, BOOK_ASSETS["FVPL"])
+    held = bl.holdings(want)
+    val_date, at_val = bl.valued.get(want, (None, {}))
+    names = {s: (n, a) for s, n, a in c.conn.execute("select symbol, name, asset_type from instruments")}
+    rows = []
+    for s in set(held) | set(at_val):
+        x = held.get(s)
+        qty, cost = (x.qty, x.cost) if x else (0, 0)
+        vq, close, vcost = at_val.get(s, (0, None, 0))
+        v = vq * close - vcost if close is not None else 0
+        name, kind = names.get(s, (s, None))
+        rows.append((s, name, kind, qty, cost, vq, close, v, cost + v, f"{v / cost * 100:+.2f}%" if cost else None,
+                     "평가 뒤 매매" if qty != vq else "", want))
+    rows.sort(key=lambda r: (-r[8], r[0]))
+    gl = {code: v for (_, code), v in bl.balances(day, want).items()}
+    sub = {asset: sum(r[4] for r in rows), adj: sum(r[7] for r in rows)}
+
+    def tie(code):
+        g = gl.get(code, 0)
+        return f"{code} 일치 {g:,}" if g == sub[code] else f"{code} 차이 {g - sub[code]:,} (시산표 {g:,})"
+    return TxResult({"main": Dataset(SUBLEDGER_COLUMNS, tuple(rows))},
+                    {"day": day.isoformat(), "tie_1100": tie(asset), "tie_1110": tie(adj),
+                     "val_date": val_date.isoformat() if val_date else "평가 전",
+                     "ok": "예" if all(gl.get(k, 0) == v for k, v in sub.items()) else "아니요",
+                     "view": _view_label(bl, want)})
+
+
+SUBLEDGER_COLUMNS = ("symbol", "instrument_name", "asset_type", "qty", "book_cost", "val_qty", "close", "valuation",
+                     "carrying", "val_rate", "note", "book")
+
+
+def _book_cost_moves(c: TxContext, symbol: str, bl, want) -> TxResult:
+    """STP-3301 장부 보기의 오른쪽: 장부 하나에서 한 종목의 수량·장부금액 변동과 쌓인 잔고, 최근 것부터."""
+    seqs = _event_seqs(c) or []
+    rows, q, k = [], 0, 0
+    for m in bl.moves:
+        if m.book_id != want or m.symbol != symbol:
+            continue
+        q, k = q + m.qty_delta, k + m.cost_delta
+        rows.append((m.date, seqs[m.event] if 0 <= m.event < len(seqs) else None, m.kind, m.qty_delta, m.cost_delta,
+                     q, k, m.realized, want))
+    rows.reverse()
+    return TxResult({"main": Dataset(("trade_date", "seq", "event_type", "qty_delta", "cost_delta", "qty_after",
+                                      "cost_after", "realized_pnl", "book"), tuple(rows))})
 
 
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
@@ -1939,11 +2075,12 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
                                        "symbol": "text", "seq": "int"}, _events),
     Tx("STP3100R02", "이벤트의 보유·예수금 변동", {"seq": "int"}, _trace),
     Tx("STP3200R01", "분개를 만든 이벤트 목록", {"date_from": "date", "date_to": "date", "event_type": "text",
-                                            "symbol": "text", "seq": "int"}, _journal_events),
-    Tx("STP3200R02", "이벤트의 분개", {"seq": "int"}, _journal),
-    Tx("STP3300R01", "시산표", {"day": "date"}, _trial),
-    Tx("STP3301R01", "종목별 보조원장 (1100·1110)", {"day": "date"}, _subledger),
-    Tx("STP3301R02", "종목의 장부금액 변동", {"symbol": "text", "day": "date"}, _subledger_moves),
+                                            "symbol": "text", "seq": "int", "book": "text"}, _journal_events),
+    Tx("STP3200R02", "이벤트의 분개", {"seq": "int", "book": "text"}, _journal),
+    Tx("STP3200R03", "장부 고르기", {"all": "text"}, _pick_ledger_books),
+    Tx("STP3300R01", "시산표", {"day": "date", "book": "text"}, _trial),
+    Tx("STP3301R01", "종목별 보조원장 (1100·1110)", {"day": "date", "book": "text"}, _subledger),
+    Tx("STP3301R02", "종목의 장부금액 변동", {"symbol": "text", "day": "date", "book": "text"}, _subledger_moves),
     Tx("STP4500R01", "분개 모형", {}, _journal_templates),
     Tx("STP4500R02", "분개 모형의 줄", {"code": "text"}, _journal_template_lines),
     Tx("STP3400R01", "계좌 요약", {}, _account),
@@ -1982,8 +2119,6 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1410R02", "장부의 보유", {"book_id": "text"}, _book_positions),
     Tx("STP1410R03", "계좌와 장부 합 대사", {}, _book_recon),
     Tx("STP1410R04", "배분 비율표", {}, _ratio_list),
-    Tx("STP3210R01", "장부별 분개", {"from": "date", "to": "date", "book_id": "text"}, _book_journal),
-    Tx("STP3210R02", "장부별 시산표", {"to": "date", "book_id": "text"}, _book_balances),
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),

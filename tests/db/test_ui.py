@@ -116,7 +116,7 @@ def test_every_page_carries_the_menu_tree_and_a_screen_its_place_in_it(client, c
     assert sub["path"] == ["시장 데이터", "종목"] and "crumbLine" in client.get("/static/stpui.js").text
     script, index = client.get("/static/stpui.js").text, all_docs(load_screens(), erd.read_catalog(conn, "public"))
     assert "DATA.tree" in script and 'class: "tree"' in script
-    assert "| **3 원장·회계**" in index["README.md"] and "| 32 분개 | [STP-3200](STP-3200.md) 분개 조회, [STP-3210](STP-3210.md) 장부별 분개 |" in index["README.md"]
+    assert "| **3 원장·회계**" in index["README.md"] and "| 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |" in index["README.md"]
     assert "분류: 원장·회계 > 분개" in index["STP-3200.md"]
     assert "[STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력)" in index["README.md"]
     assert "딸린 화면: [STP-7100](STP-7100.md)에서 들어와요" in index["STP-7101.md"]

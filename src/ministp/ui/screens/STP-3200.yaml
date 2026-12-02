@@ -11,6 +11,10 @@ guide:
   - target: grid.journal
     title: 분개
     text: 차변(계정·과목·금액)과 대변을 나란히 놓고, 전표 번호·회계일·유형·원천은 맨 왼쪽 칸에 적어요. **T계정**이나 표로도 바꿔 볼 수 있어요. 법인이 매핑 표를 올렸으면 줄마다 ERP로 낼 법인 계정도 보여요(R-109).
+  - target: cond.book
+    title: 장부 보기
+    text: 배분 여부가 Y인 계좌에만 보여요. 비우면 계좌의 공식 전표(저장되고 ERP로 나가는 분개), 장부를 고르면 장부별 원장에서 다시 계산한 그 장부의 분개예요(R-120). **ALL**은 모든 장부예요. 표 위 '보기'에 지금 보는 것이 적혀요.
+    rule: R-120
   - target: grid.journal.meta.balanced
     title: 차대 일치
     text: 차변 합계와 대변 합계가 맞는지 여기와 합계 줄에 보여 줘요.
@@ -21,12 +25,14 @@ conditions:
      options: [DepositEvent, OpeningPositionEvent, ExecutionEvent, SettlementEvent, RevaluationEvent, LateExecutionEvent, DividendAccrualEvent, DividendPaymentEvent, DividendCancelEvent, WithdrawalEvent, TransferOutEvent, TransferInEvent, AdjustmentEvent, AdjustmentCancelEvent]}
   - {name: symbol, type: text, source: instruments.symbol, lookup: symbol}
   - {name: seq, type: number, source: ledger_events.seq}
+  - {name: book, type: text, label: 장부, lookup: ledger_book, lookup_params: {all: "Y"}, feature: allocation}
 grids:
   - id: events
     title: 분개를 만든 이벤트
     live: true
     tx: STP3200R01
     load: open
+    meta: {view: 보기}
     drill: {screen: STP-3100, params: {seq: seq}}
     columns:
       - {name: seq, source: ledger_events.seq, format: number}
@@ -36,6 +42,7 @@ grids:
       - {name: entries, label: 전표 수, format: number}
       - {name: lines, label: 줄 수, format: number}
       - {name: amount, label: 차변 합계, format: money}
+      - {name: book, source: ledger_books.book_id, format: code, hidden: true}
   - id: journal
     title: 분개
     tx: STP3200R02
@@ -44,13 +51,15 @@ grids:
     view: taccount
     taccount: {entry: entry_id, account: account_code, name: account_name, debit: debit, credit: credit}
     master: events
-    link: {seq: seq}
+    link: {seq: seq, book: book}
+    about: [seq]
     totals: [debit, credit]
-    meta: {balanced: 차대 일치}
+    meta: {view: 보기, balanced: 차대 일치}
     columns:
       - {name: entry_id, source: journal_entries.entry_id, format: number}
       - {name: date, source: journal_entries.date, format: date}
       - {name: kind_name, label: 전표 유형}
+      - {name: book_name, label: 장부, feature: allocation}
       - {name: source_id, source: journal_entries.source_id, format: code}
       - {name: account_code, source: journal_lines.account_code, format: code}
       - {name: account_name, source: accounts_chart.name}

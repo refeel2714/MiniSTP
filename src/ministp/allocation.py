@@ -13,8 +13,8 @@
 import datetime as dt
 import re
 from dataclasses import dataclass, field
-from fractions import Fraction
 from decimal import Decimal
+from fractions import Fraction
 
 import psycopg
 
@@ -572,6 +572,20 @@ class BookEntry:
     source_id: str
     symbol: str
     lines: tuple[BookLine, ...]
+    event: int = -1      # 이 전표를 만든 계좌 원장 이벤트의 차례 (ledger.events 안 위치)
+
+
+@dataclass(frozen=True)
+class BookMove:
+    """장부 하나의 종목 수량·장부금액 변동 (계좌의 position_ledger와 같은 뜻, STP-3301 장부 보기)."""
+    book_id: str
+    symbol: str
+    date: dt.date
+    kind: str            # 이벤트 유형 이름 (ExecutionEvent 등)
+    qty_delta: int
+    cost_delta: int
+    realized: int | None
+    event: int = -1
 
 
 @dataclass(frozen=True)
@@ -600,6 +614,9 @@ class BookLedger:
     entries: list[BookEntry]
     closes: dict[str, int]                          # 마지막 평가 종가
     last_valuation: dict[str, BookEntry] = field(default_factory=dict)   # 다음 평가 때 되돌릴 전표
+    moves: list[BookMove] = field(default_factory=list)
+    valued: dict[str, tuple[dt.date, dict[str, tuple[int, int, int]]]] = field(default_factory=dict)
+    # 장부 -> (마지막 평가일, 종목 -> (그때 수량, 종가, 장부금액))
 
     def balances(self, upto: dt.date | None = None, book_id: str | None = None) -> dict[tuple[str, str], int]:
         """(장부, 계정) -> 차변 − 대변 잔액, upto까지."""
@@ -628,12 +645,11 @@ def _lines(*ls):
     return tuple(ln for ln in ls if ln.debit or ln.credit)
 
 
-def book_ledger(conn: psycopg.Connection, ledger, account_id: str) -> BookLedger:
+def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.date | None = None) -> BookLedger:
     """계좌 원장(`ledger`)의 이벤트를 차례로 읽어 장부별 보유·평단·실현손익·분개를 만들어요.
     기초 보유와 배분 기록이 없는 체결은 기본 장부 몫이에요. FVPL은 수수료를 비용으로, FVOCI는 원가에 넣고
-    처분손익을 기타포괄손익에서 이익잉여금으로 옮겨요(재순환 없음)."""
-    from .ledger import (CostCorrectionEvent, ExecutionEvent, OpeningPositionEvent, RevaluationEvent,
-                         SettlementEvent, Side)
+    처분손익을 기타포괄손익에서 이익잉여금으로 옮겨요(재순환 없음). upto를 주면 그날까지의 이벤트만(기준일 보기)."""
+    import dataclasses
     bks = {b.book_id: b for b in books(conn, account_id=account_id)}
     default = next((b.book_id for b in bks.values() if b.is_default), None)
     stored: dict[str, list[tuple]] = {}
@@ -650,76 +666,99 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str) -> BookLedger
     def pos(book, sym):
         return bl.positions.setdefault(book, {}).setdefault(sym, BookPosition())
 
-    for ev in ledger.events:
-        if isinstance(ev, OpeningPositionEvent) and default:
-            p = pos(default, ev.symbol)
-            p.exact = p.exact_cost + ev.book_cost
-            p.qty += ev.qty
-            p.cost += ev.book_cost
-            asset = "1120" if bks[default].purpose == "FVOCI" else "1100"
-            bl.entries.append(BookEntry(default, ev.date, "OPENING", ev.symbol, ev.symbol,
-                                        _lines(_dr(asset, ev.book_cost), _cr("3010", ev.book_cost))))
-        elif isinstance(ev, ExecutionEvent):
-            r = ledger.execution_result(ev.exec_id)
-            parts = stored.get(ev.exec_id) or ([(default, ev.qty, r.commission, r.tx_tax + r.rural_tax, None)]
-                                               if default else [])
-            sell = ev.side is Side.SELL
-            for book, q, comm, tax, req in parts:
-                fvoci = bks[book].purpose == "FVOCI"
-                asset = "1120" if fvoci else "1100"
-                gross = q * ev.price
-                p = pos(book, ev.symbol)
-                cos = real = None
-                if not sell:
-                    cost = gross + (comm if fvoci else 0)
-                    p.exact = p.exact_cost + cost
-                    p.qty += q
-                    p.cost += cost
-                    net = gross + comm
-                    lines = _lines(_dr(asset, cost), _dr("5030", 0 if fvoci else comm), _cr("2010", net))
-                else:
-                    cos = p.sell(q, ev.trade_date, ledger.sell_cost_v2_from)
-                    net = gross - comm - tax
-                    if fvoci:   # 처분 대가(순액)와 장부금액의 차이는 기타포괄손익, 곧바로 이익잉여금으로
-                        real = net - cos
-                        lines = _lines(_dr("1020", net), _cr(asset, cos), _cr("3110", max(real, 0)),
-                                       _dr("3110", max(-real, 0)), _dr("3110", max(real, 0)),
-                                       _cr("3110", max(-real, 0)), _cr("3120", max(real, 0)), _dr("3120", max(-real, 0)))
-                    else:
-                        real = gross - cos
-                        lines = _lines(_dr("1020", net), _dr("5030", comm), _dr("5040", tax), _cr(asset, cos),
-                                       _cr("4010", max(real, 0)), _dr("5010", max(-real, 0)))
-                    bl.realized[book] = bl.realized.get(book, 0) + real
-                pay.setdefault(ev.exec_id, []).append((book, net, not sell))
-                bl.entries.append(BookEntry(book, ev.trade_date, "EXECUTION", ev.exec_id, ev.symbol, lines))
-                bl.fills.append(BookFill(book, ev.exec_id, ev.trade_date, ev.symbol, ev.side.value, q, ev.price, comm,
-                                         tax, cos, real, req, req in specified if req else False))
-        elif isinstance(ev, SettlementEvent):
-            for book, net, side_buy in pay.get(ev.exec_id, ()):
-                lines = (_lines(_dr("2010", net), _cr("1010", net)) if side_buy
-                         else _lines(_dr("1010", net), _cr("1020", net)))
-                bl.entries.append(BookEntry(book, ev.date, "SETTLEMENT", ev.exec_id, "", lines))
-        elif isinstance(ev, CostCorrectionEvent):
-            # R-32 v2 정정(cost-fix)은 계좌의 종목 하나에 대한 금액이라, 그 종목을 가진 기본 장부에, 기본 장부가
-            # 없으면 가장 많이 가진 장부에 반영해요. 장부금액을 고치고 차이는 처분손익(FVOCI는 이익잉여금)으로.
-            holders = [(b, x) for b, held in bl.positions.items() for sym, x in held.items()
-                       if sym == ev.symbol and x.qty]
-            if not holders:
-                continue
-            book, p = max(holders, key=lambda h: (h[0] == default, h[1].qty, h[0]))
-            p.cost += ev.amount
-            p.exact = None
-            fvoci = bks[book].purpose == "FVOCI"
-            asset, gain, loss = ("1120", "3120", "3120") if fvoci else ("1100", "4010", "5010")
-            amt = ev.amount
-            bl.entries.append(BookEntry(book, ev.date, "COST_CORRECTION", ev.symbol, ev.symbol,
-                                        _lines(_dr(asset, max(amt, 0)), _cr(gain, max(amt, 0)),
-                                               _dr(loss, max(-amt, 0)), _cr(asset, max(-amt, 0)))))
-            bl.realized[book] = bl.realized.get(book, 0) + amt
-        elif isinstance(ev, RevaluationEvent):
-            bl.closes = dict(ev.closes)
-            _revalue_books(bl, ev.date, bl.closes)
+    for n, ev in enumerate(ledger.events):
+        if upto and (getattr(ev, "trade_date", None) or ev.date) > upto:
+            continue
+        e0, m0 = len(bl.entries), len(bl.moves)
+        _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos)
+        bl.entries[e0:] = [dataclasses.replace(e, event=n) for e in bl.entries[e0:]]
+        bl.moves[m0:] = [dataclasses.replace(m, event=n) for m in bl.moves[m0:]]
     return bl
+
+
+def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) -> None:
+    """계좌 원장 이벤트 하나를 장부에 반영해요 (book_ledger의 한 걸음)."""
+    from .ledger import (
+        CostCorrectionEvent,
+        ExecutionEvent,
+        OpeningPositionEvent,
+        RevaluationEvent,
+        SettlementEvent,
+        Side,
+    )
+    kind = type(ev).__name__
+    if isinstance(ev, OpeningPositionEvent) and default:
+        p = pos(default, ev.symbol)
+        p.exact = p.exact_cost + ev.book_cost
+        p.qty += ev.qty
+        p.cost += ev.book_cost
+        bl.moves.append(BookMove(default, ev.symbol, ev.date, kind, ev.qty, ev.book_cost, None))
+        asset = "1120" if bks[default].purpose == "FVOCI" else "1100"
+        bl.entries.append(BookEntry(default, ev.date, "OPENING", ev.symbol, ev.symbol,
+                                    _lines(_dr(asset, ev.book_cost), _cr("3010", ev.book_cost))))
+    elif isinstance(ev, ExecutionEvent):
+        r = ledger.execution_result(ev.exec_id)
+        parts = stored.get(ev.exec_id) or ([(default, ev.qty, r.commission, r.tx_tax + r.rural_tax, None)]
+                                           if default else [])
+        sell = ev.side is Side.SELL
+        for book, q, comm, tax, req in parts:
+            fvoci = bks[book].purpose == "FVOCI"
+            asset = "1120" if fvoci else "1100"
+            gross = q * ev.price
+            p = pos(book, ev.symbol)
+            cos = real = None
+            if not sell:
+                cost = gross + (comm if fvoci else 0)
+                p.exact = p.exact_cost + cost
+                p.qty += q
+                p.cost += cost
+                bl.moves.append(BookMove(book, ev.symbol, ev.trade_date, kind, q, cost, None))
+                net = gross + comm
+                lines = _lines(_dr(asset, cost), _dr("5030", 0 if fvoci else comm), _cr("2010", net))
+            else:
+                cos = p.sell(q, ev.trade_date, ledger.sell_cost_v2_from)
+                net = gross - comm - tax
+                if fvoci:   # 처분 대가(순액)와 장부금액의 차이는 기타포괄손익, 곧바로 이익잉여금으로
+                    real = net - cos
+                    lines = _lines(_dr("1020", net), _cr(asset, cos), _cr("3110", max(real, 0)),
+                                   _dr("3110", max(-real, 0)), _dr("3110", max(real, 0)),
+                                   _cr("3110", max(-real, 0)), _cr("3120", max(real, 0)), _dr("3120", max(-real, 0)))
+                else:
+                    real = gross - cos
+                    lines = _lines(_dr("1020", net), _dr("5030", comm), _dr("5040", tax), _cr(asset, cos),
+                                   _cr("4010", max(real, 0)), _dr("5010", max(-real, 0)))
+                bl.realized[book] = bl.realized.get(book, 0) + real
+                bl.moves.append(BookMove(book, ev.symbol, ev.trade_date, kind, -q, -cos, real))
+            pay.setdefault(ev.exec_id, []).append((book, net, not sell))
+            bl.entries.append(BookEntry(book, ev.trade_date, "EXECUTION", ev.exec_id, ev.symbol, lines))
+            bl.fills.append(BookFill(book, ev.exec_id, ev.trade_date, ev.symbol, ev.side.value, q, ev.price, comm,
+                                     tax, cos, real, req, req in specified if req else False))
+    elif isinstance(ev, SettlementEvent):
+        for book, net, side_buy in pay.get(ev.exec_id, ()):
+            lines = (_lines(_dr("2010", net), _cr("1010", net)) if side_buy
+                     else _lines(_dr("1010", net), _cr("1020", net)))
+            bl.entries.append(BookEntry(book, ev.date, "SETTLEMENT", ev.exec_id, "", lines))
+    elif isinstance(ev, CostCorrectionEvent):
+        # R-32 v2 정정(cost-fix)은 계좌의 종목 하나에 대한 금액이라, 그 종목을 가진 기본 장부에, 기본 장부가
+        # 없으면 가장 많이 가진 장부에 반영해요. 장부금액을 고치고 차이는 처분손익(FVOCI는 이익잉여금)으로.
+        holders = [(b, x) for b, held in bl.positions.items() for sym, x in held.items()
+                   if sym == ev.symbol and x.qty]
+        if not holders:
+            return
+        book, p = max(holders, key=lambda h: (h[0] == default, h[1].qty, h[0]))
+        p.cost += ev.amount
+        p.exact = None
+        fvoci = bks[book].purpose == "FVOCI"
+        asset, gain, loss = ("1120", "3120", "3120") if fvoci else ("1100", "4010", "5010")
+        amt = ev.amount
+        bl.entries.append(BookEntry(book, ev.date, "COST_CORRECTION", ev.symbol, ev.symbol,
+                                    _lines(_dr(asset, max(amt, 0)), _cr(gain, max(amt, 0)),
+                                           _dr(loss, max(-amt, 0)), _cr(asset, max(-amt, 0)))))
+        bl.realized[book] = bl.realized.get(book, 0) + amt
+        bl.moves.append(BookMove(book, ev.symbol, ev.date, kind, 0, amt, amt))
+    elif isinstance(ev, RevaluationEvent):
+        bl.closes = dict(ev.closes)
+        _revalue_books(bl, ev.date, bl.closes)
 
 
 def valuation_lines(purpose: str, diff: int) -> tuple[BookLine, ...]:
@@ -745,6 +784,7 @@ def _revalue_books(bl: "BookLedger", day: dt.date, closes: dict[str, int]) -> No
         if not held or any(s not in closes for s in held):
             continue
         diff = sum(x.qty * closes[s] - x.cost for s, x in held.items())
+        bl.valued[book_id] = (day, {s: (x.qty, closes[s], x.cost) for s, x in held.items()})
         if diff:
             e = BookEntry(book_id, day, "VALUATION", day.isoformat(), "", valuation_lines(book.purpose, diff))
             bl.entries.append(e)
