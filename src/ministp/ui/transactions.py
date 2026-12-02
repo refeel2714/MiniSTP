@@ -1730,8 +1730,8 @@ LINE_BOOK_COLUMNS = ("book_id", "book_name", "purpose", "fund_source", "qty", "r
 
 def _line_books(c: TxContext, p) -> TxResult:
     """STP-1210 장부 배분: 고른 주문 줄이 어느 장부에 몇 주씩 들어가는지. 비워 둔 줄은 매수면 기본 장부,
-    매도면 그 종목을 가진 장부(하나일 때)예요 (R-120)."""
-    from ..allocation import AllocationError, book_ledger, books as list_books, parse_allocation
+    매도면 기본 매도 규칙(FVOCI 아닌 장부의 팔 수 있는 수량 비율, 12/2 '9번')이에요 (R-120)."""
+    from ..allocation import AllocationError, book_ledger, books as list_books, parse_allocation, pending_sells, sell_rule
     qty = p.get("qty") or 0
     bks = {b.book_id: b for b in list_books(c.conn, account_id=c.account_id)}
     try:
@@ -1741,13 +1741,17 @@ def _line_books(c: TxContext, p) -> TxResult:
     note = p.get("basis") or "장부 배분"
     if not alloc:
         if (p.get("side") or "").upper() == "SELL":
+            sym = p.get("symbol")
             bl = book_ledger(c.conn, c.books.ledger, c.account_id)
-            holders = [b for b in bks if (x := bl.positions.get(b, {}).get(p.get("symbol"))) and x.qty > 0]
-            if len(holders) > 1:
+            pending = pending_sells(c.conn, c.account_id)
+            free = {b: x.qty - pending.get((b, sym), 0) for b in bks
+                    if (x := bl.positions.get(b, {}).get(sym)) and x.qty > 0}
+            try:
+                alloc, note = sell_rule(bks, free, sym, qty)
+            except AllocationError as e:
                 return TxResult({"main": Dataset(LINE_BOOK_COLUMNS, tuple(
-                    (b, bks[b].name, bks[b].purpose, bks[b].fund_source, None, None, "어느 장부에서 팔지 골라야 해요")
-                    for b in holders))}, {"total": "장부를 고르세요"})
-            alloc, note = ({holders[0]: qty}, "가진 장부가 하나라 그 장부") if holders else ({}, "")
+                    (b, bks[b].name, bks[b].purpose, bks[b].fund_source, q, None, str(e)) for b, q in free.items()))},
+                    {"total": "장부를 직접 적어 주세요"})
         else:
             d = next((b for b in bks.values() if b.is_default), None)
             alloc, note = ({d.book_id: qty}, "비워 둠: 계좌 기본 장부") if d else ({}, "")
@@ -1936,11 +1940,37 @@ def _unallocated_fills(c: TxContext, p) -> TxResult:
 
 
 LINE_PROGRESS_COLUMNS = ("order_date", "request", "symbol", "instrument_name", "asset_type", "side", "book_id",
-                         "book_name", "fund_source", "spec_qty", "filled_qty", "progress", "basis", "client_id")
+                         "book_name", "fund_source", "spec_qty", "filled_qty", "progress", "short_qty", "state", "basis",
+                         "client_id")
+
+LINE_STATES = {"DONE": "완료", "WORKING": "체결 중", "SHORT": "부족 확정", "WAITING": "전송 전", "NOT_SENT": "나가지 않음"}
+
+
+def _line_state(spec: int, got: int, status: str | None, send: tuple | None, day: dt.date, today: dt.date) -> tuple:
+    """요청 줄의 장부 몫 하나가 어디까지 왔는지 (12/2 '10번' 부분 체결 부족 보고). 국내 주식 주문은 그날 장이 끝나면
+    없어지니 지난 날의 덜 찬 몫은 부족 확정이에요. 취소를 요청했거나 증권사가 거부한 주문도 더 채워지지 않아요.
+    (부족 수량, 상태, 까닭). 부족은 누적 목표 방식으로 나눴으니 장부마다 배분 비율대로 생겨요."""
+    if got >= spec:
+        return None, LINE_STATES["DONE"], ""
+    short = spec - got
+    if send is None:
+        if status in ("PENDING", "APPROVED") and day >= today:
+            return short, LINE_STATES["WAITING"], ""
+        return short, LINE_STATES["NOT_SENT"], {"REJECTED": "반려", "CANCELED": "요청 취소", "EXPIRED": "만료",
+                                                "SEND_FAILED": "전송 실패"}.get(status or "", "장 종료")
+    outcome, cancel = send
+    if outcome == "REJECTED":
+        return short, LINE_STATES["SHORT"], "증권사 거부"
+    if cancel:
+        return short, LINE_STATES["SHORT"], "주문 취소"
+    if day < today:
+        return short, LINE_STATES["SHORT"], "장 종료"
+    return short, LINE_STATES["WORKING"], ""
 
 
 def _line_progress(c: TxContext, p) -> TxResult:
-    """STP-1220 주문지 줄의 배분 진행: 배분 수량 대비 지금까지 그 장부에 나뉜 체결 수량."""
+    """STP-1220 주문지 줄의 배분 진행: 배분 수량 대비 지금까지 그 장부에 나뉜 체결 수량, 덜 찼으면 장부별 부족 수량과
+    그 까닭(체결 중, 장 종료·주문 취소·증권사 거부로 부족 확정, 나가지 않음). 12/2 '10번'."""
     from ..allocation import books as list_books
     day = p.get("date") or c.today
     from ..numbering import request_number
@@ -1948,11 +1978,17 @@ def _line_progress(c: TxContext, p) -> TxResult:
     filled = {(td, rno, lno, b): int(q) for td, rno, lno, b, q in c.conn.execute(
         "select trade_date, request_no, line_no, book_id, sum(qty) from execution_allocations where account_id = %s"
         " and trade_date = %s group by 1, 2, 3, 4", (c.account_id, day))}
-    sent = {(td, rno, lno): cid for td, rno, lno, cid in c.conn.execute(
-        "select s.trade_date, s.request_no, s.line_no, s.client_id from order_sends s join order_requests q"
-        " using (trade_date, request_no) where q.account_id = %s and s.trade_date = %s and s.outcome = 'SENT'",
-        (c.account_id, day))}
-    rows = []
+    sent = {(td, rno, lno): (cid, outcome, cancel) for td, rno, lno, cid, outcome, cancel in c.conn.execute(
+        "select s.trade_date, s.request_no, s.line_no, s.client_id, k.outcome,"
+        " exists (select 1 from broker_snapshots b where b.kind = 'CANCEL_REQUEST' and b.date = s.trade_date"
+        "         and b.account_id = q.account_id and b.payload->>'client_id' = s.client_id)"
+        " from order_sends s join order_requests q using (trade_date, request_no)"
+        " left join oms_order_acks k on k.client_id = s.client_id"
+        " where q.account_id = %s and s.trade_date = %s and s.outcome = 'SENT'", (c.account_id, day))}
+    status = dict(((td, rno), st) for td, rno, st in c.conn.execute(
+        "select trade_date, request_no, status from order_requests_v where account_id = %s and trade_date = %s",
+        (c.account_id, day)))
+    rows, short_lines, short_qty = [], 0, 0
     for td, rno, lno, book, qty, spec, sym, side in c.conn.execute(
             "select v.trade_date, v.request_no, v.line_no, v.book_id, v.qty, v.specified, l.symbol, l.side"
             " from order_line_books_v v join order_request_lines l using (trade_date, request_no, line_no)"
@@ -1960,18 +1996,25 @@ def _line_progress(c: TxContext, p) -> TxResult:
             " order by v.request_no, v.line_no, v.book_id", (c.account_id, day)):
         got = filled.get((td, rno, lno, book), 0)
         bk = names.get(book)
+        snd = sent.get((td, rno, lno))
+        short, state, why = _line_state(qty, got, status.get((td, rno)), snd[1:] if snd else None, td, c.today)
+        if state == LINE_STATES["SHORT"]:
+            short_lines += 1
+            short_qty += short
         rows.append((td, request_number(rno, lno), sym, *_inst(c, sym), side, book, bk.name if bk else "",
                      bk.fund_source if bk else None, qty, got,
-                     Decimal(got) / qty if qty else None, "장부 배분" if spec else "기본 장부", sent.get((td, rno, lno))))
-    return TxResult({"main": Dataset(LINE_PROGRESS_COLUMNS, tuple(rows))})
+                     Decimal(got) / qty if qty else None, short, f"{state} ({why})" if why else state,
+                     "장부 배분" if spec else "기본 장부", snd[0] if snd else None))
+    return TxResult({"main": Dataset(LINE_PROGRESS_COLUMNS, tuple(rows))},
+                    {"short": f"장부 몫 {short_lines}줄 · {short_qty:,}주" if short_lines else "없음"})
 
 
 BOOK_COLUMNS = ("company_id", "company_alias", "account_id", "account_alias", "book_id", "name", "purpose", "fund_source",
-                "is_default", "opened_on", "symbols", "cost", "value", "unrealized", "realized")
+                "is_default", "opened_on", "symbols", "cost", "value", "unrealized", "realized", "dividends")
 
 
 def _book_list(c: TxContext, p) -> TxResult:
-    """STP-1410 장부: 계좌의 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 실현손익."""
+    """STP-1410 장부: 계좌의 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 실현손익, 배당수익."""
     bl = _book_ledger(c)
     who = c.conn.execute("select a.company_id, c.alias, a.account_id, a.alias from trading_accounts a"
                          " join companies c using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
@@ -1982,7 +2025,8 @@ def _book_list(c: TxContext, p) -> TxResult:
         priced = all(s in bl.closes for s in held)
         value = sum(x.qty * bl.closes[s] for s, x in held.items()) if priced else None
         rows.append((*who, b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on, len(held), cost,
-                     value, value - cost if value is not None else None, bl.realized.get(b.book_id, 0)))
+                     value, value - cost if value is not None else None, bl.realized.get(b.book_id, 0),
+                     bl.dividends.get(b.book_id, 0)))
     from ..allocation import uses_allocation
     lock = "" if uses_allocation(c.conn, c.account_id) else \
         "이 계좌는 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾸면 장부를 더할 수 있어요"

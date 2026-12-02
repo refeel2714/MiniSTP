@@ -24,7 +24,7 @@ guide:
     rule: R-120
   - target: grid.progress
     title: 주문지 줄의 배분 진행
-    text: 주문지 번호는 주문일과 따로 보여요(R0001-01 = 그날 첫 주문지의 첫 줄). 배분 수량 가운데 지금까지 체결돼 그 장부에 들어간 수량이에요. 부분 체결이어도 비율이 유지되고, 다 체결되면 배분 수량과 정확히 같아요.
+    text: 주문지 번호는 주문일과 따로 보여요(R0001-01 = 그날 첫 주문지의 첫 줄). 배분 수량 가운데 지금까지 체결돼 그 장부에 들어간 수량이에요. 부분 체결이어도 비율이 유지되고, 다 체결되면 배분 수량과 정확히 같아요. 덜 찬 몫은 **부족 수량**과 **상태**로 보여요. 국내 주식 주문은 그날 장이 끝나면 없어지니 지난 날의 덜 찬 몫, 취소를 요청했거나 증권사가 거부한 주문의 몫은 부족 확정이에요. 부족도 배분 비율대로 장부마다 생겨서 한 장부만 비지 않아요. 다시 채우려면 새 주문지로 요청해요(12/2 '10번').
 conditions:
   - {name: date, type: date, label: 체결일, default: today}
 grids:
@@ -163,6 +163,8 @@ grids:
     tx: STP1220R02
     load: open
     weight: 2
+    totals: [spec_qty, filled_qty, short_qty]
+    meta: {short: 부족 확정}
     columns:
       - {name: order_date, label: 주문일, format: date}
       - {name: request, label: 주문지 번호, format: code}
@@ -176,6 +178,8 @@ grids:
       - {name: spec_qty, source: order_request_allocations.qty, format: number}
       - {name: filled_qty, label: 체결 배분 수량, format: number}
       - {name: progress, label: 진행, format: rate, display: meter}
+      - {name: short_qty, label: 부족 수량, format: number, help: "배분 수량 − 체결 배분 수량. 누적 목표 방식이라 장부마다 배분 비율대로 생겨요"}
+      - {name: state, label: 상태, help: "체결 중, 부족 확정(장 종료·주문 취소·증권사 거부), 전송 전, 나가지 않음(반려·만료·전송 실패), 완료"}
       - {name: basis, label: 배분 근거}
       - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
       - {name: order_seq, label: 주문 ID, format: code}

@@ -266,7 +266,7 @@ def test_fills_are_split_by_the_cumulative_target_and_each_book_keeps_its_own_co
         assert sum(ln.debit for ln in e.lines) == sum(ln.credit for ln in e.lines)
 
 
-def test_a_sell_names_its_book_when_more_than_one_book_holds_the_symbol(team, broker):
+def test_a_sell_stays_inside_each_book_holding(team, broker):
     from ministp.ops import session_for
     books_on(team)
     allocation.add_book(team, "A0001", "FVPL", "신사업부", opened_on=DAY)                  # B0002
@@ -279,8 +279,6 @@ def test_a_sell_names_its_book_when_more_than_one_book_holds_the_symbol(team, br
     broker.fill(no, 80_000)
     session.sync(DAY)
     with as_("kim"):
-        with pytest.raises(AllocationError, match="가진 장부가 2개"):      # 기초 보유(B0001)와 B0002가 둘 다 가짐
-            approval.submit(books(team), DAY, DAY, [Line("069500", SELL, 1, 80_000)], now=NOW)
         with pytest.raises(AllocationError, match="장부 B0002에서 팔 수 있는 수량은 2주"):
             approval.submit(books(team), DAY, DAY, [Line("069500", SELL, 3, 80_000)], now=NOW,
                             allocations=[{"B0002": 3}])
@@ -341,6 +339,12 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     prog = run_tx("STP1220R02", ctx, {"date": DAY.isoformat()}).datasets["main"].records()
     assert [(r["book_id"], r["spec_qty"], r["filled_qty"]) for r in prog] == [("B0001", 6, 3), ("B0002", 4, 2)]
     assert {(r["order_date"], r["request"]) for r in prog} == {(DAY, "R0001-01")}
+    # 12/2 '10번' 부분 체결 부족 보고: 그날은 체결 중, 다음 날 보면 장 종료로 부족 확정 (장부마다 비율대로 3주·2주)
+    assert [(r["short_qty"], r["state"]) for r in prog] == [(3, "체결 중"), (2, "체결 중")]
+    import datetime as dt
+    later = run_tx("STP1220R02", TxContext(team, CAL, FEES, DAY + dt.timedelta(days=3)), {"date": DAY.isoformat()})
+    assert [(r["short_qty"], r["state"]) for r in later.datasets["main"].records()] == [
+        (3, "부족 확정 (장 종료)"), (2, "부족 확정 (장 종료)")] and later.meta["short"] == "장부 몫 2줄 · 5주"
     # 주문지(12/2 사용자): 체결에서 주문지 번호 → 주문 ID → 증권사 주문번호로 거슬러 가요
     assert {(r["request"], r["order_seq"], r["order_no"], r["exec_no"]) for r in fills} == {("R0001-01", "S0001", no, "E0001-01")}
     assert {r["order_seq"] for r in prog} == {"S0001"} and order["order_no"] == no
@@ -375,7 +379,8 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     empty = run_tx("STP1230R04", ctx, {"qty": 3, "symbol": "069500", "side": "BUY"}).datasets["main"].records()
     assert [(r["book_id"], r["qty"], r["note"]) for r in empty] == [("B0001", 3, "비워 둠: 계좌 기본 장부")]
     two = run_tx("STP1230R04", ctx, {"qty": 1, "symbol": "069500", "side": "SELL"}).datasets["main"].records()
-    assert {r["book_id"] for r in two} == {"B0001", "B0002"} and two[0]["note"] == "어느 장부에서 팔지 골라야 해요"
+    assert [(r["book_id"], r["qty"]) for r in two] == [("B0001", 1)]      # 기본 매도 규칙: FVOCI(B0002)는 직접 적을 때만
+    assert two[0]["note"] == "가진 장부(FVOCI 아님)가 하나라 그 장부"
     picks = run_tx("STP1230R05", ctx, {"symbol": "069500"}).datasets["main"].records()
     assert [(r["book_id"], r["held"]) for r in picks] == [("B0001", 4), ("B0002", 2)]      # 기본 장부 먼저
     bk = run_tx("STP1410R01", ctx, {})
@@ -914,3 +919,97 @@ def test_the_basket_splits_each_book_amount_and_hands_the_books_to_the_book_orde
                                       "books": "B0003=1000000"}).datasets["main"].records()[0]
     assert "장부가 가진 수량보다" in sell["check_text"] and not sell["ok"]          # B0003은 이 종목이 없어요
     assert sell["book_parts"]["head"][-1] == "팔 수 있는 수량"
+
+
+def test_a_dividend_is_split_by_each_book_settled_holding_on_the_record_date(team, broker):
+    """12/2 '6번': 배당은 배당기준일에 장부마다 결제된 보유(R-58) 비율로 나눠요. 세전 금액·원천징수도 같은 비율, FVOCI 장부도
+    배당은 당기손익(분배금수익 4050). 장부 전표 합이 계좌 전표와 같고, ERP 공식 전표에서 입출금은 장부 칸이 빈 계좌 공통 줄."""
+    import datetime as dt
+    from ministp import erp, rights
+    from ministp.journal_templates import fitting
+    books_on(team)
+    allocation.add_book(team, "A0001", "FVOCI", "전략적 지분", opened_on=DAY)            # B0002
+    _trade(team, broker, BUY, 10, 80_000, {"B0001": 6, "B0002": 4})
+    _trade(team, broker, SELL, 1, 81_000, {"B0002": 1})
+    led = books(team).ledger
+    buy = next(e for e in led.events if getattr(e, "exec_id", None))
+    record = led.execution_result(buy.exec_id).settle_date             # 매수가 결제된 날이 기준일
+    a = rights.add_dividend(team, "069500", record, record + dt.timedelta(days=7), 450)
+    qty = led.settled_qty("069500", record)
+    accrue_on = record + dt.timedelta(days=1)
+    led.accrue_dividend(accrue_on, a.action_id, "069500", qty, qty * 450)
+    led.deposit(accrue_on, 1_000_000)
+
+    bl = allocation.book_ledger(team, books(team).ledger, "A0001")
+    want = {"B0001": qty - 3, "B0002": 3}                               # B0002는 4주 사서 1주 팔았어요
+    assert {b: bl.settled(b, "069500", record) for b in want} == want
+    acc = {e.book_id: e for e in bl.entries if e.kind == "DIVIDEND_ACCRUAL"}
+    assert {b: e.lines for b, e in acc.items()} == {
+        b: (allocation.BookLine("1030", debit=q * 450), allocation.BookLine("4050", credit=q * 450)) for b, q in want.items()}
+    assert bl.dividends == {b: q * 450 for b, q in want.items()}
+
+    led.pay_dividend(record + dt.timedelta(days=7), a.action_id, "069500", qty * 450 + 1, 69)   # 1원 더, 세금 69원
+    bl = allocation.book_ledger(team, books(team).ledger, "A0001")
+    paid = [e for e in bl.entries if e.kind == "DIVIDEND"]
+    assert sum(ln.debit for e in paid for ln in e.lines if ln.code == "1040") == 69
+    assert sum(ln.debit - ln.credit for e in paid for ln in e.lines if ln.code == "1010") == qty * 450 + 1 - 69
+    assert sum(bl.dividends.values()) == qty * 450 + 1
+    for e in bl.entries:                    # 분배금수익 4050은 계좌 전표처럼 배당 모형(JT-16~18)의 4030 자리
+        lines = [("4030" if ln.code == "4050" else ln.code, ln.debit > 0) for ln in e.lines]
+        assert e.kind == "VALUATION_REVERSAL" or fitting(e.kind, lines), e
+    bal = bl.balances()
+    assert sum(v for (b, c), v in bal.items() if c == "1030") == 0     # 미수배당금은 지급으로 다 지워져요
+
+    result = erp.export(team, None, DAY, record + dt.timedelta(days=7), "entry", "A0001",
+                        ledger_of=lambda x: books(team).ledger)
+    team.rollback()
+    assert result.debit == result.credit
+    dep = [ln for ln in result.lines if ln.debit == 1_000_000]
+    assert dep and all(ln.book_id == "" for ln in dep)                  # 입금은 계좌 공통
+    assert {ln.book_id for ln in result.lines if ln.ministp_accounts == "4050"} == {"B0001", "B0002"}
+
+
+def test_a_sell_line_without_books_takes_the_non_fvoci_books_by_their_holding(team, broker):
+    """12/2 '9번': 장부를 비운 매도 줄은 FVOCI 아닌 장부들의 (보유 − 결재 중인 매도) 비율로 나눠요. FVOCI 장부 처분은
+    장부를 직접 적어야 하고, FVOCI 아닌 장부 몫이 모자라면 요청을 받지 않아요. 1230 줄 보기도 같은 규칙을 보여요."""
+    from ministp.ui.transactions import TxContext, run_tx
+    from db.test_ops import CAL, FEES
+    _three_books(team)
+    _trade(team, broker, BUY, 10, 80_000, {"B0001": 3, "B0002": 4, "B0003": 3})
+    held = allocation.book_ledger(team, books(team).ledger, "A0001")
+    b1 = held.positions["B0001"]["069500"].qty                          # 기초 보유 + 3
+    with as_("kim"):
+        (s,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", SELL, 4, 80_000)], now=NOW)
+    assert allocation.line_books(team, s.trade_date, s.request_no) == {
+        1: {b: q for b, q in allocation.split_by(4, {"B0001": b1, "B0003": 3}).items() if q}}
+    left = b1 + 3 - 4                                                   # FVOCI 아닌 장부에 남은 팔 수 있는 수량
+    with as_("kim"):
+        with pytest.raises(AllocationError, match=f"FVOCI 아닌 장부가 팔 수 있는 069500은 {left}주예요. FVOCI 장부"):
+            approval.submit(books(team), DAY, DAY, [Line("069500", SELL, left + 1, 80_000)], now=NOW)
+        (f,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", SELL, 2, 80_000)], now=NOW,
+                                  allocations=[{"B0002": 2}])                      # FVOCI는 직접 적으면 돼요
+    assert allocation.line_books(team, f.trade_date, f.request_no) == {1: {"B0002": 2}}
+
+    ctx = TxContext(team, CAL, FEES, DAY)
+    rows = run_tx("STP1230R04", ctx,
+                  {"side": "SELL", "symbol": "069500", "qty": 1}).datasets["main"].records()
+    assert sum(r["qty"] for r in rows) == 1 and all(r["purpose"] != "FVOCI" for r in rows)
+    assert "FVOCI 아닌" in rows[0]["note"]
+    mine = {b.book_id: b for b in allocation.books(team, account_id="A0001")}
+    with pytest.raises(AllocationError, match="FVOCI 장부\\(B0002\\)만 가지고 있어요"):
+        allocation.sell_rule(mine, {"B0002": 2}, "069500", 1)
+    assert allocation.sell_rule(mine, {}, "069500", 1) == ({}, "")
+
+
+def test_a_book_share_left_short_says_why():
+    """12/2 '10번': 덜 찬 장부 몫의 상태와 까닭."""
+    import datetime as dt
+    from ministp.ui.transactions import _line_state
+    d = dt.date(2026, 11, 20)
+    assert _line_state(5, 5, "SENT", ("ACCEPTED", False), d, d) == (None, "완료", "")
+    assert _line_state(5, 2, "SENT", ("ACCEPTED", False), d, d) == (3, "체결 중", "")
+    assert _line_state(5, 2, "SENT", ("ACCEPTED", True), d, d) == (3, "부족 확정", "주문 취소")
+    assert _line_state(5, 0, "SENT", ("REJECTED", False), d, d) == (5, "부족 확정", "증권사 거부")
+    assert _line_state(5, 0, "PENDING", None, d, d) == (5, "전송 전", "")
+    assert _line_state(5, 0, "PENDING", None, d, d + dt.timedelta(1)) == (5, "나가지 않음", "장 종료")
+    assert _line_state(5, 0, "REJECTED", None, d, d) == (5, "나가지 않음", "반려")

@@ -218,8 +218,14 @@ def _book_rows(conn, account_id: str, ledger, date_from: dt.date, date_to: dt.da
     return rows, entries, books
 
 
+ACCOUNT_COMMON = frozenset({"DEPOSIT", "WITHDRAWAL", "TRANSFER_OUT", "TRANSFER_IN", "ADJUSTMENT", "ADJUSTMENT_CANCEL"})
+# 장부 배분 계좌에서도 장부로 나누지 않는 계좌 원장 전표 (12/2 '6번'): 투자원금이 들고 나는 것과 수동 조정(예탁금 이용료,
+# 증권사와의 차이)은 계좌 전체의 일이라 장부 칸을 비워 공식 전표 그대로 내보내요. 장부별 원장은 이 이벤트로 전표를 만들지 않아요.
+
+
 def _journal_rows(conn, date_from: dt.date, date_to: dt.date, account_id: str | None, openings: bool, ledger_of):
     """전표 줄: 계좌 공식 전표(`journal_entries`), 장부 배분 계좌는 장부별 원장의 전표로 바꿔서 (R-120, 12/2).
+    단 입출금·대체·조정(ACCOUNT_COMMON)은 장부 배분 계좌도 계좌 공식 전표 그대로(장부 칸 빈칸).
     (행, 다시 계산한 전표의 _Entry, 전표 ID → 장부)."""
     rows = conn.execute(_LINES_SQL, {"f": date_from, "t": date_to, "a": account_id, "o": openings}).fetchall()
     accounts = {r[11] for r in rows} | ({account_id} if account_id else set())
@@ -228,7 +234,7 @@ def _journal_rows(conn, date_from: dt.date, date_to: dt.date, account_id: str | 
         return rows, {}, {}
     if ledger_of is None:
         raise ErpError(f"장부 배분 계좌({', '.join(sorted(by_book))})는 장부 단위로 내보내는데 원장을 불러오지 못했어요.")
-    rows = [r for r in rows if r[11] not in by_book]
+    rows = [r for r in rows if r[11] not in by_book or r[4] in ACCOUNT_COMMON]   # 입출금·대체·조정은 계좌 공통
     entries, books = {}, {}
     for a in sorted(by_book):
         brows, bents, bks = _book_rows(conn, a, ledger_of(a), date_from, date_to, openings)

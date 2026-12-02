@@ -24,7 +24,7 @@ grids:
     tx: STP1410R01
     load: open
     key: book_id
-    totals: [cost, value, unrealized, realized]
+    totals: [cost, value, unrealized, realized, dividends]
     meta: {company: 법인, account: 계좌}
     columns:
       - {name: company_id, source: companies.company_id, format: code, hidden: true}
@@ -42,6 +42,7 @@ grids:
       - {name: value, label: 평가금액, format: money}
       - {name: unrealized, label: 평가손익, format: money}
       - {name: realized, label: 처분손익, format: money}
+      - {name: dividends, label: 배당수익, format: money, help: "배당기준일에 장부마다 결제된 보유 비율로 나눈 배당·분배금. FVOCI 장부도 당기손익이에요"}
     actions:
       - id: add
         label: 장부 추가
