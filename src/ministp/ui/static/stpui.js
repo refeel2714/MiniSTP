@@ -38,7 +38,7 @@
     "높음": "bad", "보통": "warn", "낮음": "info", "철회": "warn",   // 공시 우선순위 (R-117)
     "받는 중": "ok", "갱신 멈춤": "warn", "직전 거래일": "info", "못 받음": "bad",   // 지수 (R-119)
     "정상": "ok", "주의": "warn", "확인 필요": "bad", "평가 전": "info",
-    "완료": "ok", "대기": "info", "누락": "miss", "점검 완료": "ok", "진행 중": "info",
+    "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info",
     RENAMED: "warn", DIFFERENT: "bad", DELISTED: "bad", MISSING: "miss",   // 종목 마스터 대조 (R-95)
     "등록": "info", "신규": "info", "변경": "warn", "빠짐": "miss", "상장폐지": "miss",
     "거래정지": "bad", "정리매매": "bad", "관리종목": "warn", "투자주의": "warn", "투자경고": "warn", "투자위험": "bad",

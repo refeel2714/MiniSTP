@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "27개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "29개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -218,12 +218,19 @@ def _an_erp_export_voided(conn, tmp):
     erp.void(conn, done.export_id, "점검용")
 
 
+def _a_close_check(conn, tmp):
+    day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+    cli.run(["close-check", "--date", day.isoformat()], environ={"MINISTP_DATABASE_URL": URL},
+            now=lambda: dt.datetime.combine(day, dt.time(18)))   # kept in the history whatever it found
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
                        **dict.fromkeys(("app_users", "user_rights", "order_requests", "order_request_lines",
                                         "order_approvals", "order_sends"), _an_approval_flow),
-                       **dict.fromkeys(("erp_exports", "erp_export_docs", "erp_export_voids"), _an_erp_export_voided)}
+                       **dict.fromkeys(("erp_exports", "erp_export_docs", "erp_export_voids"), _an_erp_export_voided),
+                       **dict.fromkeys(("close_checks", "close_check_steps"), _a_close_check)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
