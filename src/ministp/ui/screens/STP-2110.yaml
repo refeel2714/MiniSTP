@@ -11,7 +11,7 @@ guide:
     text: 고른 항목의 결과와 판정 내용이에요.
   - target: grid.compared
     title: 값 비교
-    text: 저장된 값과 맞아야 하는 값을 나란히 놓고 차이와 근거를 보여 줘요. 읽기만 해요.
+    text: 저장값과 기대값(맞아야 하는 값)을 나란히 놓고 차이와 근거를 보여 줘요. 읽기만 해요.
 layout: split
 left: 30
 grids:
@@ -48,8 +48,8 @@ grids:
     weight: 4
     columns:
       - {name: item, label: 비교 항목}
-      - {name: stored, label: 저장된 값, format: number}
-      - {name: expected, label: 맞아야 하는 값, format: number}
+      - {name: stored, label: 저장값, format: number}
+      - {name: expected, label: 기대값, format: number}
       - {name: diff, label: 차이, format: number, color: sign}
       - {name: result, label: 결과, color: status, display: pill}
-      - {name: basis, label: 맞아야 하는 값의 근거}
+      - {name: basis, label: 근거}
