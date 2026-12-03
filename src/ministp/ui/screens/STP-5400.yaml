@@ -1,0 +1,266 @@
+id: STP-5400
+title: 공시 보고 일정
+purpose: 법인의 지분율이 공시 기준선을 넘거나 내려간 날과 그 보고 기한을 챙겨요(R-123). 지분율은 법인의 모든 계좌 보유 + 특별관계자 보유를 그날 상장주식수(종목 마스터, 천 주 단위)로 나눈 값이고 주식만 봐요. 사건일은 체결일(계약체결일)이에요. 일 마감(`daily`)이 그날 체결로 사건을 찾고 우측 하단 알림(공시)을 띄워요. 기한은 그날 적용 중인 기준선·보유 목적의 기한 행으로 계산해요(N영업일은 휴장일 달력으로 세요). 보고 기한 3영업일 안이면 '기한 임박', 지나면 '기한 지남'이에요. DART에 제출한 뒤 '보고함 기록'으로 접수번호(14자리)와 제출일을 적으면 닫혀요. 보고하지 않아도 되면 까닭과 함께 '보고 불필요 기록'으로 닫아요. 같은 날을 다시 찾아(다른 계좌 체결이 늦게 들어온 경우 등) 값이 달라지면 앞 사건을 대체하는 새 사건이 생겨요. 주문은 막지 않아요. 주문을 막는 지분율 한도는 투자 지침(STP-5300)이고, 주식 주문(STP-1210)은 체결되면 사건이 생길 줄에 '공시 보고 대상'을 보여 줘요. 둘째 탭에서는 기준선과 기한을 사용자가 관리해요. 기준선마다 프로그램이 아는 계산 방식 하나(넘음·내려감 + 변동폭, 넘음·내려감 + 수량 변동, 넘을 때만)를 고르고 바꾸지 않아요. 이름·기준선·변동폭·근거·사용과 보유 목적별 기한은 적용시작일 이력이라, 제도가 바뀌면 시행일을 적용시작일로 새 행을 더해요. 지난 사건은 그때 행을 가리켜서 기한이 바뀌지 않아요. 기준선과 기한을 바꾸는 일은 모든 계좌의 권한 관리 권한이 있어야 해요(결재 사용자가 아직 없으면 누구나). 법인 보유 목적이 없으면 가장 짧은 기한(목적 무관)을 써요. 특별관계자(계열사·임원) 보유는 MiniSTP가 모르는 수량이라 손으로 넣어요. 같은 일을 `disclose list`, `disclose rules`, `disclose rule-add`, `disclose rule-set`, `disclose due`, `disclose purpose`, `disclose related`, `disclose scan`, `disclose file`, `disclose skip` 명령으로도 해요.
+summary: 법인 지분율이 공시 기준선을 넘거나 내려간 날과 보고 기한을 챙기고, 기준선과 기한을 관리해요.
+guide:
+  - target: grid.events
+    title: 보고 사건
+    text: 일 마감(`daily`)이 그날 체결로 사건을 찾아요. 지분율은 법인의 모든 계좌와 특별관계자 보유를 상장주식수로 나눈 값이고, 기한 3영업일 안이면 '기한 임박'이에요.
+    rule: R-113
+  - target: grid.events.tools
+    title: 보고함·보고 불필요
+    text: DART에 제출한 뒤 접수번호(14자리)와 제출일을 적으면 닫혀요. 보고하지 않아도 되면 까닭과 함께 닫아요. 주문은 막지 않아요.
+  - target: grid.basis
+    title: 계산 근거
+    text: 고른 사건의 지분율과 기한을 어떤 기준선·보유 목적 행으로 계산했는지예요.
+  - target: grid.rules
+    title: 공시 기준선
+    text: 기준선마다 계산 방식 하나를 고르고 바꾸지 않아요. 이름·기준선·변동폭은 적용시작일 이력이라, 제도가 바뀌면 시행일로 새 행을 더해요.
+  - target: grid.related
+    title: 특별관계자 보유
+    text: 계열사·임원 보유는 MiniSTP가 모르는 수량이라 손으로 넣어요.
+layout: split
+left: 58
+tabs:
+  - {id: schedule, title: 보고 일정}
+  - {id: rules, title: 기준선·보유 목적}
+grids:
+  - id: events
+    tab: schedule
+    title: 보고 사건
+    tx: STP5400R01
+    load: open
+    key: event_no
+    live: true
+    meta: {day: 기준일, open: 보고 대기}
+    columns:
+      - {name: event_no, label: 사건 번호, format: code}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: symbol, source: disclosure_events.symbol, format: code, hidden: true}
+      - {name: asset_type, source: instruments.asset_type, format: code, hidden: true}
+      - {name: title, label: 사건명}
+      - {name: event_date, source: disclosure_events.event_date, format: date}
+      - {name: due_date, source: disclosure_events.due_date, format: date, sub: due_text}
+      - {name: due_text, label: 기한 방식}
+      - {name: days_left, label: 남은 영업일, format: number}
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: pct_text, label: 지분율 전→후}
+      - {name: company_id, source: disclosure_events.company_id, format: code, sub: purpose}
+      - {name: purpose, label: 보유 목적}
+      - {name: dart_no, source: disclosure_filings.dart_no, format: code}
+      - {name: filed_on, source: disclosure_filings.filed_on, format: date}
+    actions:
+      - id: file
+        label: 보고함 기록
+        tx: STP5400U01
+        needs_row: true
+        shows: [event_no, title, due_date]
+        note: DART 접수번호(숫자 14자리, 하이픈은 빼도 돼요)와 제출일을 적으면 이 사건이 닫혀요. 다시 적으면 마지막 행이 이겨요. 이름은 감사 로그에 남아요.
+        fields:
+          - {name: event_no, label: 사건 번호, column: event_no, readonly: true}
+          - {name: dart_no, source: disclosure_filings.dart_no}
+          - {name: filed_on, source: disclosure_filings.filed_on, type: date, default: today}
+          - {name: note, source: disclosure_filings.note}
+      - id: skip
+        label: 보고 불필요 기록
+        tx: STP5400U02
+        needs_row: true
+        shows: [event_no, title, pct_text]
+        note: 보고하지 않아도 되는 까닭을 적어요(예 특별관계자 합산 착오, 신주 발행으로 비율만 바뀜). 까닭은 처리 이력에 남아요.
+        fields:
+          - {name: event_no, label: 사건 번호, column: event_no, readonly: true}
+          - {name: note, label: 까닭}
+      - id: scan
+        label: 지금 다시 찾기
+        tx: STP5400U03
+        note: 체결일(시작~끝)의 사건을 다시 찾아요. daily가 그날 자동으로 하니, 지난 날 특별관계자 보유를 넣었거나 기준선을 바꾼 뒤에 써요. 비우면 오늘이에요.
+        fields:
+          - {name: date_from, label: 시작일, type: date, default: today}
+          - {name: date_to, label: 종료일, type: date, default: today}
+  - id: basis
+    tab: schedule
+    title: 계산 근거
+    tx: STP5400R02
+    load: master
+    master: events
+    link: {event_no: event_no}
+    weight: 2
+    meta: {basis: 기준}
+    columns:
+      - {name: date, label: 날짜, format: date}
+      - {name: change, label: 변동 내용}
+      - {name: qty_delta, label: 수량 변화, format: number, color: sign}
+      - {name: own_qty, label: 법인 보유, format: number}
+      - {name: related_qty, label: 특별관계자, format: number}
+      - {name: total_qty, label: 합계, format: number}
+      - {name: pct, label: 지분율}
+  - id: history
+    tab: schedule
+    title: 처리 이력
+    tx: STP5400R03
+    load: master
+    master: events
+    link: {event_no: event_no}
+    columns:
+      - {name: at, label: 시각, format: datetime}
+      - {name: action, label: 처리}
+      - {name: actor, label: 처리 주체}
+      - {name: memo, label: 메모}
+  - id: rules
+    tab: rules
+    title: 공시 기준선 (오늘)
+    tx: STP5400R04
+    load: open
+    key: rule_code
+    meta: {day: 기준일}
+    columns:
+      - {name: rule_code, source: disclosure_rules.rule_code, format: code}
+      - {name: name, source: disclosure_rule_versions.name}
+      - {name: threshold_text, label: 기준선}
+      - {name: step_text, label: 변동폭}
+      - {name: method_name, label: 계산 방식}
+      - {name: dues, label: 보고 기한}
+      - {name: in_use, source: disclosure_rule_versions.in_use}
+      - {name: effective_from, source: disclosure_rule_versions.effective_from, format: date}
+      - {name: basis, source: disclosure_rule_versions.basis}
+      - {name: reason, source: disclosure_rule_versions.reason}
+      - {name: set_by, source: disclosure_rule_versions.set_by}
+      - {name: method, source: disclosure_rules.method, format: code, hidden: true}
+      - {name: threshold_pct, label: 기준선 값, hidden: true}
+      - {name: step_pct, label: 변동폭 값, hidden: true}
+    actions:
+      - id: add
+        label: 기준선 추가
+        tx: STP5400U04
+        lock: rule_lock
+        note: 계산 방식은 셋 가운데 하나를 골라요(나중에 바꾸지 않아요). 변동폭은 '넘음·내려감 + 변동폭'에만 적어요. 목적 무관 기한이 함께 생기고, 보유 목적별 기한은 오른쪽 '기한 변경'으로 더해요. 새 계산(예 금액 합산)이 필요하면 프로그램을 고쳐야 해요.
+        fields:
+          - {name: rule_code, source: disclosure_rules.rule_code}
+          - {name: method, source: disclosure_rules.method, lookup: code, lookup_params: {group_id: DISCLOSE_METHOD}}
+          - {name: name, source: disclosure_rule_versions.name}
+          - {name: threshold_pct, source: disclosure_rule_versions.threshold_pct}
+          - {name: step_pct, source: disclosure_rule_versions.step_pct}
+          - {name: basis, source: disclosure_rule_versions.basis}
+          - {name: due_kind, source: disclosure_dues.due_kind, lookup: code, lookup_params: {group_id: DUE_KIND}}
+          - {name: due_n, source: disclosure_dues.due_n}
+          - {name: effective_from, source: disclosure_rule_versions.effective_from, type: date, default: today}
+          - {name: reason, source: disclosure_rule_versions.reason}
+      - id: edit
+        label: 기준선 변경
+        tx: STP5400U05
+        lock: rule_lock
+        needs_row: true
+        shows: [rule_code, name, method_name]
+        note: 고치지 않고 적용시작일(제도 시행일)로 새 행을 더해요. 비운 칸은 그날 값 그대로예요. 지난 사건은 그때 행을 가리켜 그대로예요. 사용 안 함으로 끄면 그날부터 사건을 찾지 않고 주문 표시도 하지 않아요.
+        fields:
+          - {name: rule_code, source: disclosure_rules.rule_code, column: rule_code, readonly: true}
+          - {name: name, source: disclosure_rule_versions.name, column: name}
+          - {name: threshold_pct, source: disclosure_rule_versions.threshold_pct, column: threshold_pct}
+          - {name: step_pct, source: disclosure_rule_versions.step_pct, column: step_pct}
+          - {name: basis, source: disclosure_rule_versions.basis, column: basis}
+          - {name: in_use, source: disclosure_rule_versions.in_use, type: select, options: [사용, 사용 안 함], column: in_use}
+          - {name: effective_from, source: disclosure_rule_versions.effective_from, type: date, default: today}
+          - {name: reason, source: disclosure_rule_versions.reason}
+  - id: dues
+    tab: rules
+    title: 보유 목적별 보고 기한
+    tx: STP5400R06
+    load: master
+    master: rules
+    link: {rule_code: rule_code}
+    columns:
+      - {name: purpose_name, label: 보유 목적}
+      - {name: due_text, label: 보고 기한}
+      - {name: effective_from, source: disclosure_dues.effective_from, format: date}
+      - {name: state, label: 적용, display: pill, color: status}
+      - {name: reason, source: disclosure_dues.reason}
+      - {name: set_by, source: disclosure_dues.set_by}
+      - {name: rule_code, source: disclosure_dues.rule_code, format: code, hidden: true}
+      - {name: purpose, source: disclosure_dues.purpose, format: code, hidden: true}
+      - {name: due_kind, source: disclosure_dues.due_kind, format: code, hidden: true}
+      - {name: due_n, source: disclosure_dues.due_n, hidden: true}
+    actions:
+      - id: due
+        label: 기한 변경
+        tx: STP5400U06
+        lock: rule_lock
+        note: 기준선·보유 목적의 기한에 새 행을 더해요. 목적 무관(ANY)은 목적별 행이 없을 때 쓰는 기본 기한이에요. 다음 달 N일은 31 이하예요.
+        fields:
+          - {name: rule_code, source: disclosure_dues.rule_code, column: rule_code, readonly: true}
+          - {name: purpose, source: disclosure_dues.purpose, lookup: code, lookup_params: {group_id: HOLD_PURPOSE}}
+          - {name: due_kind, source: disclosure_dues.due_kind, lookup: code, lookup_params: {group_id: DUE_KIND}}
+          - {name: due_n, source: disclosure_dues.due_n}
+          - {name: effective_from, source: disclosure_dues.effective_from, type: date, default: today}
+          - {name: reason, source: disclosure_dues.reason}
+  - id: rule_history
+    tab: rules
+    title: 기준선 이력
+    tx: STP5400R05
+    load: master
+    master: rules
+    link: {rule_code: rule_code}
+    columns:
+      - {name: effective_from, source: disclosure_rule_versions.effective_from, format: date}
+      - {name: name, source: disclosure_rule_versions.name}
+      - {name: threshold_text, label: 기준선}
+      - {name: step_text, label: 변동폭}
+      - {name: in_use, source: disclosure_rule_versions.in_use}
+      - {name: state, label: 적용, display: pill, color: status}
+      - {name: reason, source: disclosure_rule_versions.reason}
+      - {name: set_by, source: disclosure_rule_versions.set_by}
+      - {name: created_at, source: disclosure_rule_versions.created_at, format: datetime}
+      - {name: id, source: disclosure_rule_versions.id, hidden: true}
+      - {name: basis, source: disclosure_rule_versions.basis, hidden: true}
+  - id: purposes
+    tab: rules
+    title: 법인 보유 목적 (오늘)
+    tx: STP5400R07
+    load: open
+    key: company_id
+    columns:
+      - {name: company_id, source: company_hold_purposes.company_id, format: code}
+      - {name: symbol, source: company_hold_purposes.symbol, format: code}
+      - {name: purpose_name, label: 보유 목적}
+      - {name: effective_from, source: company_hold_purposes.effective_from, format: date}
+      - {name: reason, source: company_hold_purposes.reason}
+      - {name: set_by, source: company_hold_purposes.set_by}
+      - {name: purpose, source: company_hold_purposes.purpose, format: code, hidden: true}
+    actions:
+      - id: purpose
+        label: 보유 목적 변경
+        tx: STP5400U07
+        note: 법인 전체(종목 비움) 또는 법인·종목의 보유 목적에 새 행을 더해요. 종목 행이 법인 행보다 먼저예요. 그날부터 생기는 사건의 기한에 쓰여요.
+        fields:
+          - {name: company_id, source: company_hold_purposes.company_id, lookup: company}
+          - {name: symbol, source: company_hold_purposes.symbol, lookup: symbol}
+          - {name: purpose, source: company_hold_purposes.purpose, lookup: code, lookup_params: {group_id: HOLD_PURPOSE}}
+          - {name: effective_from, source: company_hold_purposes.effective_from, type: date, default: today}
+          - {name: reason, source: company_hold_purposes.reason}
+  - id: related
+    tab: rules
+    title: 특별관계자 보유 (오늘)
+    tx: STP5400R08
+    load: open
+    key: holder
+    columns:
+      - {name: company_id, source: related_holdings.company_id, format: code}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: symbol, source: related_holdings.symbol, format: code, hidden: true}
+      - {name: asset_type, source: instruments.asset_type, format: code, hidden: true}
+      - {name: holder, source: related_holdings.holder}
+      - {name: qty, source: related_holdings.qty, format: number}
+      - {name: effective_from, source: related_holdings.effective_from, format: date}
+      - {name: reason, source: related_holdings.reason}
+      - {name: set_by, source: related_holdings.set_by}
+    actions:
+      - id: related
+        label: 특별관계자 보유 입력
+        tx: STP5400U08
+        note: 관계자 한 명(곳)의 보유 수량에 새 행을 더해요. 0이면 그날부터 없음이에요. 지난 날로 넣으면 '지금 다시 찾기'로 그날을 다시 찾아요.
+        fields:
+          - {name: company_id, source: related_holdings.company_id, lookup: company}
+          - {name: symbol, source: related_holdings.symbol, lookup: symbol}
+          - {name: holder, source: related_holdings.holder}
+          - {name: qty, source: related_holdings.qty}
+          - {name: effective_from, source: related_holdings.effective_from, type: date, default: today}
+          - {name: reason, source: related_holdings.reason}

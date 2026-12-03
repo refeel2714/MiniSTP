@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.25 · 스키마 해시: `758ac7a6a4e9`
+ERD 버전: v2.26 · 스키마 해시: `c14f4f8c5787`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -699,6 +699,90 @@ erDiagram
         text created_by "올린 사람"
         timestamptz created_at "기록 시각"
     }
+    disclosure_rules {
+        text rule_code PK "기준선 코드"
+        text method "계산 방식 (CROSS_STEP 넘음·내려감 + 변동폭 / CROSS_ANY 넘음·내려감 + 수량 변동 / CROSS_UP 넘을 때만)"
+        integer sort_order "순서"
+        text created_by "만든 사람"
+        timestamptz created_at "만든 시각"
+    }
+    disclosure_rule_versions {
+        bigint id PK "행 번호"
+        text rule_code FK "기준선 코드"
+        date effective_from "적용시작일 (제도 시행일)"
+        text name "보고 이름"
+        numeric(7,4) threshold_pct "기준선 (지분율 %)"
+        numeric(7,4) step_pct "다시 보고하는 변동폭 (%p, CROSS_STEP만)"
+        text basis "근거 (법령·조문)"
+        boolean in_use "사용 여부"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz created_at "기록 시각"
+    }
+    disclosure_dues {
+        bigint id PK "행 번호"
+        text rule_code FK "기준선 코드"
+        text purpose "보유 목적 (ANY 목적 무관 / CONTROL 경영권 영향 / GENERAL 일반투자 / PASSIVE 단순투자)"
+        date effective_from "적용시작일"
+        text due_kind "기한 방식 (BUSINESS_DAYS N영업일 / CALENDAR_DAYS N일 / NEXT_MONTH_DAY 다음 달 N일)"
+        integer due_n "기한 숫자 N"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz created_at "기록 시각"
+    }
+    company_hold_purposes {
+        bigint id PK "행 번호"
+        text company_id FK "법인 ID"
+        text symbol "종목코드 (비우면 그 법인의 모든 종목)"
+        text purpose "보유 목적 (CONTROL 경영권 영향 / GENERAL 일반투자 / PASSIVE 단순투자)"
+        date effective_from "적용시작일"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz created_at "기록 시각"
+    }
+    related_holdings {
+        bigint id PK "행 번호"
+        text company_id FK "법인 ID"
+        text symbol "종목코드"
+        text holder "관계자 (예 대표이사, 계열사명)"
+        bigint qty "보유 수량 (0이면 그날부터 없음)"
+        date effective_from "적용시작일"
+        text reason "사유"
+        text set_by "입력한 사람"
+        timestamptz created_at "기록 시각"
+    }
+    disclosure_events {
+        bigint event_id PK "사건 번호"
+        text company_id FK "법인 ID"
+        text symbol "종목코드"
+        text rule_code FK "기준선 코드"
+        bigint version_id FK "계산한 기준선 이력 행"
+        bigint due_id FK "계산한 기한 이력 행"
+        text purpose "그날 보유 목적 (비우면 정하지 않음)"
+        text kind "사건 종류 (UP 넘음 / DOWN 아래로 / STEP 변동폭 / CHANGE 수량 변동 / NONE 사유 없음)"
+        date event_date "사건일 (체결일)"
+        bigint before_qty "전날까지 수량 (법인 전체 + 특별관계자)"
+        bigint after_qty "그날 수량 (법인 전체 + 특별관계자)"
+        bigint related_qty "그중 특별관계자 수량"
+        bigint listed_shares "상장주식수 (그날 종목 마스터)"
+        numeric(9,4) before_pct "전 지분율 (%)"
+        numeric(9,4) after_pct "후 지분율 (%)"
+        numeric(9,4) base_pct "마지막 보고 지분율 (%)"
+        date due_date "보고 기한"
+        bigint supersedes_id FK,UK "대체한 사건 번호 (같은 날을 다시 찾음)"
+        text detected_by "찾은 곳 (daily, disclose scan, 화면)"
+        timestamptz detected_at "찾은 시각"
+    }
+    disclosure_filings {
+        bigint id PK "행 번호"
+        bigint event_id FK "사건 번호"
+        text status "처리 (FILED 보고함 / NOT_REQUIRED 보고 불필요)"
+        date filed_on "제출일"
+        text dart_no "DART 접수번호 (14자리)"
+        text note "메모 (보고 불필요면 까닭)"
+        text recorded_by "처리 주체"
+        timestamptz recorded_at "기록 시각"
+    }
     code_groups {
         text group_id PK "코드 그룹 ID"
         text name "코드 그룹명"
@@ -818,6 +902,16 @@ erDiagram
     companies ||--o{ company_erp_settings : "company_id"
     trading_accounts ||--o{ account_openings : "account_id"
     trading_accounts ||--o{ account_fee_rates : "account_id"
+    disclosure_rules ||--o{ disclosure_rule_versions : "rule_code"
+    disclosure_rules ||--o{ disclosure_dues : "rule_code"
+    companies ||--o{ company_hold_purposes : "company_id"
+    companies ||--o{ related_holdings : "company_id"
+    companies ||--o{ disclosure_events : "company_id"
+    disclosure_rules ||--o{ disclosure_events : "rule_code"
+    disclosure_rule_versions ||--o{ disclosure_events : "version_id"
+    disclosure_dues ||--o{ disclosure_events : "due_id"
+    disclosure_events ||--o{ disclosure_events : "supersedes_id"
+    disclosure_events ||--o{ disclosure_filings : "event_id"
     code_groups ||--o{ common_codes : "group_id"
 ```
 
@@ -1727,6 +1821,111 @@ erDiagram
 | `created_by` | 올린 사람 | text | Y |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
 
+### disclosure_rules — 공시 기준선 (사용자가 만듦, 계산 방식은 바꾸지 않음, 값은 이력에) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `rule_code` | 기준선 코드 | text | Y | PK |
+| `method` | 계산 방식 (CROSS_STEP 넘음·내려감 + 변동폭 / CROSS_ANY 넘음·내려감 + 수량 변동 / CROSS_UP 넘을 때만) | text | Y |  |
+| `sort_order` | 순서 | integer | Y |  |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 만든 시각 | timestamp with time zone | Y |  |
+
+### disclosure_rule_versions — 공시 기준선 이력 (적용시작일마다 이름·기준선·변동폭·근거·사용, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `rule_code` | 기준선 코드 | text | Y | FK → disclosure_rules.rule_code |
+| `effective_from` | 적용시작일 (제도 시행일) | date | Y |  |
+| `name` | 보고 이름 | text | Y |  |
+| `threshold_pct` | 기준선 (지분율 %) | numeric(7,4) | Y |  |
+| `step_pct` | 다시 보고하는 변동폭 (%p, CROSS_STEP만) | numeric(7,4) |  |  |
+| `basis` | 근거 (법령·조문) | text | Y |  |
+| `in_use` | 사용 여부 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### disclosure_dues — 보고 기한 이력 (기준선·보유 목적마다, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `rule_code` | 기준선 코드 | text | Y | FK → disclosure_rules.rule_code |
+| `purpose` | 보유 목적 (ANY 목적 무관 / CONTROL 경영권 영향 / GENERAL 일반투자 / PASSIVE 단순투자) | text | Y |  |
+| `effective_from` | 적용시작일 | date | Y |  |
+| `due_kind` | 기한 방식 (BUSINESS_DAYS N영업일 / CALENDAR_DAYS N일 / NEXT_MONTH_DAY 다음 달 N일) | text | Y |  |
+| `due_n` | 기한 숫자 N | integer | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### company_hold_purposes — 법인 보유 목적 이력 (법인 전체 또는 법인·종목, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `symbol` | 종목코드 (비우면 그 법인의 모든 종목) | text |  |  |
+| `purpose` | 보유 목적 (CONTROL 경영권 영향 / GENERAL 일반투자 / PASSIVE 단순투자) | text | Y |  |
+| `effective_from` | 적용시작일 | date | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### related_holdings — 특별관계자 보유 이력 (MiniSTP 밖 계열사·임원 보유를 수기로, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `symbol` | 종목코드 | text | Y |  |
+| `holder` | 관계자 (예 대표이사, 계열사명) | text | Y |  |
+| `qty` | 보유 수량 (0이면 그날부터 없음) | bigint | Y |  |
+| `effective_from` | 적용시작일 | date | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 입력한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### disclosure_events — 공시 보고 사건 (체결일 기준으로 기준선을 넘은 날, 다시 찾으면 앞 행을 대체하는 새 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `event_id` | 사건 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `symbol` | 종목코드 | text | Y |  |
+| `rule_code` | 기준선 코드 | text | Y | FK → disclosure_rules.rule_code |
+| `version_id` | 계산한 기준선 이력 행 | bigint | Y | FK → disclosure_rule_versions.id |
+| `due_id` | 계산한 기한 이력 행 | bigint |  | FK → disclosure_dues.id |
+| `purpose` | 그날 보유 목적 (비우면 정하지 않음) | text |  |  |
+| `kind` | 사건 종류 (UP 넘음 / DOWN 아래로 / STEP 변동폭 / CHANGE 수량 변동 / NONE 사유 없음) | text | Y |  |
+| `event_date` | 사건일 (체결일) | date | Y |  |
+| `before_qty` | 전날까지 수량 (법인 전체 + 특별관계자) | bigint | Y |  |
+| `after_qty` | 그날 수량 (법인 전체 + 특별관계자) | bigint | Y |  |
+| `related_qty` | 그중 특별관계자 수량 | bigint | Y |  |
+| `listed_shares` | 상장주식수 (그날 종목 마스터) | bigint | Y |  |
+| `before_pct` | 전 지분율 (%) | numeric(9,4) | Y |  |
+| `after_pct` | 후 지분율 (%) | numeric(9,4) | Y |  |
+| `base_pct` | 마지막 보고 지분율 (%) | numeric(9,4) |  |  |
+| `due_date` | 보고 기한 | date |  |  |
+| `supersedes_id` | 대체한 사건 번호 (같은 날을 다시 찾음) | bigint |  | UK, FK → disclosure_events.event_id |
+| `detected_by` | 찾은 곳 (daily, disclose scan, 화면) | text | Y |  |
+| `detected_at` | 찾은 시각 | timestamp with time zone | Y |  |
+
+### disclosure_filings — 공시 처리 기록 (보고함·보고 불필요, 마지막 행이 이김, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `event_id` | 사건 번호 | bigint | Y | FK → disclosure_events.event_id |
+| `status` | 처리 (FILED 보고함 / NOT_REQUIRED 보고 불필요) | text | Y |  |
+| `filed_on` | 제출일 | date |  |  |
+| `dart_no` | DART 접수번호 (14자리) | text |  |  |
+| `note` | 메모 (보고 불필요면 까닭) | text | Y |  |
+| `recorded_by` | 처리 주체 | text | Y |  |
+| `recorded_at` | 기록 시각 | timestamp with time zone | Y |  |
+
 ### code_groups — 공통코드 그룹 (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -2157,3 +2356,4 @@ erDiagram
 | v2.24 | 2026-12-01 | 배분 장부와 주문 줄 배분(스펙 R-120, 12/1 사용자 결정: 비금융 법인의 세 가지 활용(보유 목적별, 사업부·자금 출처별, 그룹 공동 매수)을 위한 배분 층, 그룹 공동 매수는 법인별 계좌로 주문 전 분할, 초안). 장부 `ledger_books`(장부 ID B+숫자 4자리, 법인, 거래 계좌, 보유 목적 FVPL·FVOCI, 자금 출처·사업부 코드, 장부명, 기본 장부 여부, 개설일: 장부 법인 = 계좌 법인은 트리거 `ministp_book_company`, 계좌마다 기본 장부 하나는 부분 유일 인덱스, 기본 장부는 FVPL)와 장부 배분 `order_request_allocations`(요청 줄 × 장부 × 수량: 요청 계좌의 장부만(`ministp_allocation_book`), 결재 요청 뒤에는 더하지 못함(줄과 같은 `ministp_order_lines_fixed`), 결재 요청 때 장부 배분이 있는 줄은 합계 = 줄 수량(`order_approvals`의 `ministp_allocation_complete`)) 신설, 체결 배분 `execution_allocations`(체결 × 장부: 수량·수수료·세금과 근거 요청 줄, 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로 남김) 신설, 배분 비율표 `allocation_ratios`(비율표 ID P+숫자 4자리, 계좌, 비율표명)와 비율표 장부별 비율 `allocation_ratio_books`(장부 × %: 비율표 계좌의 장부만(`ministp_ratio_book`), 합계 100%는 트랜잭션 끝에 확인하는 지연 트리거 `ministp_ratio_total`), 비율표 이력 `allocation_ratio_events`(DEFAULT 기본으로·NO_DEFAULT 기본 없앰·STOP 사용 중지, 그 계좌의 비율표만) 신설, 장부 배분에 근거 비율표 `ratio_id`(장부를 정하지 않은 매수 줄을 결재 요청 때 비율표로 나눠 수량을 고정한 줄). 계좌 배분 여부 이력 `account_allocation_history`(계좌 × Y/N × 사유: 행이 없으면 N, 마지막 행이 지금 값, 기본 장부가 아닌 장부와 비율표는 Y 계좌에만(`ministp_allocation_on`), 뷰 `account_allocation_v`) 신설. 일곱 테이블 모두 수정·삭제·비우기 금지(테이블 61개). 뷰 `order_line_books_v`(줄마다 실제로 나눌 장부별 수량, 장부 배분이 없으면 기본 장부에 전부)와 `allocation_ratios_v`(비율표 구성, 사용 여부, 계좌 기본 여부: 그 계좌의 마지막 DEFAULT·NO_DEFAULT 이벤트). 공통코드 그룹 BOOK_PURPOSE(보유 목적)와 FUND_SOURCE(자금 출처·사업부, 법인이 코드 관리에서 더하는 그룹, 시작은 GENERAL 일반 자금)와 RATIO_EVENT(비율표 이벤트), 감사 행위 `BOOK_ADD`·`RATIO_ADD`·`RATIO_DEFAULT`·`RATIO_STOP`·`ACCOUNT_ALLOCATION`. 마이그레이션 `0024_books`가 있는 계좌마다 기본 장부(B0001부터 계좌 ID 순)를 만든다. 장부별 보유·분개는 계좌 원장 이벤트와 체결 배분에서 다시 계산하는 보기라 테이블이 없다. 기존 행은 그대로. 12/2 추가(12/2 사용자 결정, 적용 전 초안이라 같은 버전): 미배분 체결 `unallocated_executions`(배분 계좌에서 결재 요청 줄을 찾지 못한 체결, 체결 ID·체결일·종목·매매구분·수량, 수정·삭제 금지)와 체결 배분의 지정자 `assigned_by`·지정 사유 `assign_reason`(둘 다 있거나 둘 다 비고, 요청 줄과 함께 있을 수 없음), 감사 행위 `FILL_ASSIGN`. 12/2 '4번' 추가(같은 버전): 배분 정정 `allocation_fixes`(요청일·정정 번호, 체결, 빼는 장부·받는 장부, 수량, 사유, 요청한 사람: 두 장부는 그 계좌의 것, 받는 장부는 FVOCI가 아님(`ministp_fix_books`))와 배분 정정 결정 `allocation_fix_decisions`(승인·반려, 결정한 사람, 사유(반려는 필수): 승인은 요청한 사람이 아닌 사람만(`ministp_fix_decider`)) 신설, 둘 다 수정·삭제 금지(테이블 70개), 뷰 `allocation_fixes_v`(결정이 없으면 요청). 공통코드 그룹 ALLOC_FIX_STATUS와 감사 행위 `FIX_REQUEST`·`FIX_APPROVE`·`FIX_REJECT`. 마감 점검 단계 `BOOKS`(장부 배분)를 증권사 대사 다음에 더하고 뒤 단계 순서를 하나씩 민다. 12/2 '7번' 추가(같은 버전): 장부 지침 매핑 `book_guides`(장부 × 투자 지침 × 적용 시작일 × 사유 × 정한 사람, 장부 예산: 투자 합계·하루 매수 한도를 장부별로, 행이 없거나 G00이면 장부 한도 없음, 수정·삭제 금지, 테이블 71개), 감사 행위 `BOOK_GUIDE`. 12/3 주석만: ledger_books.is_default '기본 장부 여부', allocation_ratios_v.is_default '기본 비율표 여부'(화면 컬럼명 짧게). |
 | v2.24 | 2026-12-01 | 배분 장부와 주문 줄 배분(스펙 R-120, 12/1 사용자 결정: 비금융 법인의 세 가지 활용(보유 목적별, 사업부·자금 출처별, 그룹 공동 매수)을 위한 배분 층, 그룹 공동 매수는 법인별 계좌로 주문 전 분할, 초안). 장부 `ledger_books`(장부 ID B+숫자 4자리, 법인, 거래 계좌, 보유 목적 FVPL·FVOCI, 자금 출처·사업부 코드, 장부명, 기본 장부 여부, 개설일: 장부 법인 = 계좌 법인은 트리거 `ministp_book_company`, 계좌마다 기본 장부 하나는 부분 유일 인덱스, 기본 장부는 FVPL)와 장부 배분 `order_request_allocations`(요청 줄 × 장부 × 수량: 요청 계좌의 장부만(`ministp_allocation_book`), 결재 요청 뒤에는 더하지 못함(줄과 같은 `ministp_order_lines_fixed`), 결재 요청 때 장부 배분이 있는 줄은 합계 = 줄 수량(`order_approvals`의 `ministp_allocation_complete`)) 신설, 체결 배분 `execution_allocations`(체결 × 장부: 수량·수수료·세금과 근거 요청 줄, 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로 남김) 신설, 배분 비율표 `allocation_ratios`(비율표 ID P+숫자 4자리, 계좌, 비율표명)와 비율표 장부별 비율 `allocation_ratio_books`(장부 × %: 비율표 계좌의 장부만(`ministp_ratio_book`), 합계 100%는 트랜잭션 끝에 확인하는 지연 트리거 `ministp_ratio_total`), 비율표 이력 `allocation_ratio_events`(DEFAULT 기본으로·NO_DEFAULT 기본 없앰·STOP 사용 중지, 그 계좌의 비율표만) 신설, 장부 배분에 근거 비율표 `ratio_id`(장부를 정하지 않은 매수 줄을 결재 요청 때 비율표로 나눠 수량을 고정한 줄). 계좌 배분 여부 이력 `account_allocation_history`(계좌 × Y/N × 사유: 행이 없으면 N, 마지막 행이 지금 값, 기본 장부가 아닌 장부와 비율표는 Y 계좌에만(`ministp_allocation_on`), 뷰 `account_allocation_v`) 신설. 일곱 테이블 모두 수정·삭제·비우기 금지(테이블 61개). 뷰 `order_line_books_v`(줄마다 실제로 나눌 장부별 수량, 장부 배분이 없으면 기본 장부에 전부)와 `allocation_ratios_v`(비율표 구성, 사용 여부, 계좌 기본 여부: 그 계좌의 마지막 DEFAULT·NO_DEFAULT 이벤트). 공통코드 그룹 BOOK_PURPOSE(보유 목적)와 FUND_SOURCE(자금 출처·사업부, 법인이 코드 관리에서 더하는 그룹, 시작은 GENERAL 일반 자금)와 RATIO_EVENT(비율표 이벤트), 감사 행위 `BOOK_ADD`·`RATIO_ADD`·`RATIO_DEFAULT`·`RATIO_STOP`·`ACCOUNT_ALLOCATION`. 마이그레이션 `0024_books`가 있는 계좌마다 기본 장부(B0001부터 계좌 ID 순)를 만든다. 장부별 보유·분개는 계좌 원장 이벤트와 체결 배분에서 다시 계산하는 보기라 테이블이 없다. 기존 행은 그대로. |
 | v2.25 | 2026-12-01 | 목표 자산배분(스펙 R-122, D10, 12/1 사용자 결정: 목표는 계좌의 투자 지침 단위, 자산군 안에서는 대표 종목, 파생은 공정가치 비중, 초안). 장부 배분과 다른 포트폴리오 층이다. 종목별 자산군 이력 `instrument_asset_classes`(종목, 자산군, 상세분류: 상세분류 코드는 자산군 코드와 밑줄로 시작, 적용 시작일, 사유, 정한 사람, 정하지 않은 주권은 국내주식으로 셈), 목표 한 벌 `allocation_target_sets`(지침, 적용 시작일, 사유, 지침 없음 G00 금지)와 자산군별 목표 `allocation_targets`(목표·하한·상한 %, 하한 ≤ 목표 ≤ 상한, 상한 초과 매수 NONE·WARN·BLOCK, 대표 종목, 한 벌의 목표 합계 100은 트랜잭션 끝 트리거 `ministp_target_total`) 신설, 셋 다 수정·삭제·비우기 금지(테이블 63개). 공통코드 그룹 셋(ASSET_CLASS 자산군 6개·ASSET_SUBCLASS 상세분류 27개는 법인이 더하는 그룹, TARGET_OVER_BUY)과 감사 행위 둘. 기존 행은 그대로(마이그레이션 `0025_asset_allocation`). |
+| v2.26 | 2026-12-01 | 공시 기준선과 보고 일정(R-123, 12/1 제도·컴플라이언스 C-2·C-3, 초안). 지분율 공시 기준선은 사용자가 만들고 바꾼다: `disclosure_rules`(기준선 코드, 계산 방식: 넘음·내려감 + 변동폭 / 넘음·내려감 + 수량 변동 / 넘을 때만), `disclosure_rule_versions`(적용시작일마다 이름·기준선 %·변동폭 %p·근거·사용·사유), `disclosure_dues`(기준선·보유 목적마다 기한 방식 N영업일·N일·다음 달 N일과 N). 법인 보유 목적 `company_hold_purposes`(법인 전체 또는 법인·종목)와 MiniSTP 밖 특별관계자 보유 `related_holdings`도 적용시작일 이력. 일 마감이 체결일 기준으로 찾은 보고 사건 `disclosure_events`(전후 수량·지분율, 상장주식수, 계산한 기준선·기한 행, 보고 기한, 같은 날을 다시 찾으면 앞 행을 대체)와 처리 기록 `disclosure_filings`(보고함 + DART 접수번호 14자리·제출일, 또는 보고 불필요 + 까닭). 일곱 다 수정·삭제 금지. 변동폭은 넘음·내려감 + 변동폭 기준선에만(트리거). 처음 기준선 셋(대량보유 5%·1%p, 주요주주 10%, 기업결합 15% 꺼 둠), 공통코드 그룹 다섯과 감사 행위 여덟. 주문은 막지 않는다(막는 한도는 R-107). 기존 행은 그대로. 마이그레이션 `0026_disclosures`. |

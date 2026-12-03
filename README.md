@@ -325,6 +325,8 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 
 공통코드명 일괄 변경 (ERD v2.22부터, R-112): 법인 용어로 코드명을 바꾸려면 `upload template --current`로 받은 양식의 공통코드 시트(지금 코드가 모두 채워져 있음)에서 코드명·설명만 고쳐 다시 올립니다. 프로그램이 정한 그룹은 이름만 바뀌고, `code group-add`로 만든 그룹은 코드 추가와 사용 여부도 됩니다. 같은 그룹에 같은 이름이 둘이면 거부됩니다.
 
+공시 보고 일정 (ERD v2.26부터, R-123): 법인 전체 보유 + 특별관계자 보유가 공시 기준선(대량보유 5%, 주요주주 10% 등)을 넘거나 내려간 체결일을 `daily`가 찾아 보고 기한과 함께 STP-5400에 남기고 알림을 띄웁니다. DART에 제출한 뒤 `disclose file E00001 <접수번호14자리> --filed-on 2026-12-03`(또는 화면 '보고함 기록')으로 닫습니다. 주문은 막지 않고 주식 주문 화면에 '공시 보고 대상'만 보여 줍니다. 기준선·기한은 `disclose rule-set`·`disclose due`로 제도 시행일부터 새 행을 더하고, 보유 목적·특별관계자 보유는 `disclose purpose`·`disclose related`로 넣습니다. 지난 날은 `disclose scan --from 2026-11-01 --to 2026-11-30`으로 찾습니다.
+
 ```bat
 .venv\Scripts\python -m ministp erp mapping check --company C0001 --as-of 2026-12-21   :: 계정·모형 줄마다 어느 법인 계정으로 가는지, 빈 줄이 있으면 종료코드 3
 ```

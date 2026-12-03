@@ -171,6 +171,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts) -> SampleSu
                    summary.last_day)
     _sample_approvals(conn, calendar, fees, summary.last_day)
     _sample_institutions(conn, summary.first_day, summary.last_day)
+    _sample_disclosures(conn, calendar, summary.first_day, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
     for x in others:
         x.summary.streak = clean_streak(conn, calendar, summary.last_day, x.spec.account_id)
@@ -291,6 +292,28 @@ def _sample_institutions(conn, first: dt.date, last: dt.date) -> None:
             load_id, _ = inst.stage(conn, kept, day)
             if source == "DART" and load_id is not None:
                 inst.apply(conn, load_id, first)
+
+
+def _sample_disclosures(conn, calendar, first: dt.date, last: dt.date) -> None:
+    """공시 보고 일정 (R-123): 기본 법인의 특별관계자(대표이사)가 삼성전자를 들고 있어 법인 보유와 합쳐 5%를 넘은 날과
+    1%p 더 늘어난 날을 찾아요. 첫 사건은 DART 접수번호로 닫고, 둘째는 보고 대기로 둬요. 상장주식수는 샘플 마스터의
+    100만 주예요. 실제 보유가 아니에요."""
+    from . import disclosures
+    company = disclosures.company_of(conn, DEFAULT_ACCOUNT)
+    up = calendar.add_business_days(first, 2)
+    step = max(up, calendar.add_business_days(last, -2))
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        disclosures.set_purpose(conn, company, "GENERAL", last, reason="샘플: 배당 확대 요구 (일반투자)",
+                                effective_from=first)
+        disclosures.set_related(conn, company, "005930", "대표이사", 52_000, last, reason="샘플: 임원 보유 신고",
+                                effective_from=up)
+        disclosures.set_related(conn, company, "005930", "대표이사", 63_000, last, reason="샘플: 임원 추가 매수",
+                                effective_from=step)
+        found = disclosures.scan_range(conn, calendar, first, last, company, by="sample").found
+        opened = [e for e in found if e.kind != "NONE" and e.event_date == up]
+        if opened:
+            disclosures.file(conn, opened[0].event_id, min(calendar.add_business_days(up, 3), last),
+                             up.strftime("%Y%m%d") + "000101", last, "샘플: 대량보유 보고 (일반투자)")
 
 
 # 시장 종목 마스터 (ERD v2.7): the three instruments the books use and a few made-up codes around them,

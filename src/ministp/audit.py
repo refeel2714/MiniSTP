@@ -99,6 +99,14 @@ ACTIONS = {
     "BOOK_GUIDE": "장부 지침 매핑",
     "ASSET_CLASS_SET": "종목 자산군 지정",
     "TARGET_SET": "목표 자산배분 지정",
+    "DISCLOSE_RULE_ADD": "공시 기준선 등록",
+    "DISCLOSE_RULE_SET": "공시 기준선 변경",
+    "DISCLOSE_DUE_SET": "보고 기한 변경",
+    "HOLD_PURPOSE_SET": "보유 목적 변경",
+    "RELATED_HOLDING_SET": "특별관계자 보유 입력",
+    "DISCLOSE_SCAN": "공시 사건 찾기",
+    "DISCLOSE_FILE": "공시 보고 기록",
+    "DISCLOSE_SKIP": "공시 보고 불필요 기록",
 }
 MESSAGE_MAX = 500
 

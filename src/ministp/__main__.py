@@ -126,6 +126,9 @@ def _print_recon(report) -> None:
         print(f"  이상: {a.kind} {a.ref} {a.detail}")
 
 
+DISCLOSE_ACTIONS = {"rule-add": "DISCLOSE_RULE_ADD", "rule-set": "DISCLOSE_RULE_SET", "due": "DISCLOSE_DUE_SET",
+                    "purpose": "HOLD_PURPOSE_SET", "related": "RELATED_HOLDING_SET", "scan": "DISCLOSE_SCAN",
+                    "file": "DISCLOSE_FILE", "skip": "DISCLOSE_SKIP"}
 CASH_ACTIONS = {"deposit": "CASH_DEPOSIT", "withdraw": "CASH_WITHDRAW", "transfer": "CASH_TRANSFER"}
 CODE_ACTIONS = {"rename": "CODE_RENAME", "group-add": "CODE_GROUP_ADD", "add": "CODE_ADD", "use": "CODE_USE"}
 REQUEST_ACTIONS = {"approve": "ORDER_APPROVE", "reject": "ORDER_REJECT", "cancel": "ORDER_REQUEST_CANCEL"}
@@ -244,6 +247,10 @@ def audited(args, today: dt.date):
             target = str(args.load_id)
         return INST_ACTIONS[what], None, target, {k: v for k, v in vars(args).items()
                                                    if k not in ("cmd", "what") and v not in (None, [], False)}
+    if cmd == "disclose" and what in DISCLOSE_ACTIONS:
+        target = {"rule-add": "code", "rule-set": "code", "due": "code", "purpose": "company", "related": "company",
+                  "file": "event", "skip": "event", "scan": None}[what]
+        return DISCLOSE_ACTIONS[what], None, getattr(args, target, None) if target else None, None
     if cmd == "request" and what == "add":
         return "ORDER_REQUEST", args.account, None, {"lines": args.line, "basket": args.basket or None,
                                                      "alloc": args.alloc or None}
@@ -525,6 +532,84 @@ def _guides(conn, args, today: dt.date) -> int:
     print(f"{args.account}: {gid}" + (" 지침 없음 (지침 한도를 걸지 않아요)" if gid == limits.NONE_GUIDE else "")
           + (f", {since}부터" if since else ""))
     return 0
+
+
+def _disclose(conn, args, today: dt.date, calendar) -> int:
+    """`disclose list | rules | rule-add | rule-set | due | purpose | related | scan | file | skip` (R-123)."""
+    from . import disclosures as ds
+    w = args.what
+    if w == "rules":
+        print(f"공시 기준선 ({today} 적용, 막지 않고 보고 기한만 남겨요)")
+        for r in ds.rules_on(conn, today, in_use_only=False):
+            step = f", 변동폭 {ds.fmt_pct(r.step)}%p" if r.step is not None else ""
+            print(f"  {r.code:14} {r.name} {ds.fmt_pct(r.threshold)}% · {ds.METHOD_TEXT[r.method]}{step}"
+                  f"{'' if r.in_use else ' · 사용 안 함'} · {r.effective_from}부터 · 근거 {r.basis}")
+            for purpose, d in sorted(ds.dues_on(conn, r.code, today).items()):
+                print(f"      기한 {ds.PURPOSE_TEXT[purpose]}: {d.text} ({d.effective_from}부터)")
+        return 0
+    if w == "rule-add":
+        r = ds.add_rule(conn, args.code, args.method, args.name, args.threshold, today, step=args.step,
+                        basis=args.basis, due_kind=args.due_kind, due_n=args.due_n,
+                        effective_from=args.effective_from, in_use=args.use != "off", reason=args.reason)
+        print(f"공시 기준선을 만들었어요: {r.code} {r.name} {ds.fmt_pct(r.threshold)}% ({r.effective_from}부터).")
+        return 0
+    if w == "rule-set":
+        kw = {} if args.step is None else {"step": args.step}
+        r = ds.set_rule(conn, args.code, today, reason=args.reason, effective_from=args.effective_from,
+                        name=args.name, threshold=args.threshold, basis=args.basis,
+                        in_use=None if args.use is None else args.use == "on", **kw)
+        print(f"공시 기준선을 바꿨어요: {r.code} {r.name} {ds.fmt_pct(r.threshold)}% ({r.effective_from}부터)."
+              " 지난 사건은 그때 행으로 남아요.")
+        return 0
+    if w == "due":
+        d = ds.set_due(conn, args.code, args.purpose, args.kind, args.n, today, reason=args.reason,
+                       effective_from=args.effective_from)
+        print(f"{args.code.upper()} {ds.PURPOSE_TEXT[d.purpose]} 기한: {d.text} ({d.effective_from}부터).")
+        return 0
+    if w == "purpose":
+        ds.set_purpose(conn, args.company, args.purpose, today, reason=args.reason, symbol=args.symbol,
+                       effective_from=args.effective_from)
+        print(f"{args.company.upper()}{' ' + args.symbol if args.symbol else ''} 보유 목적: "
+              f"{ds.PURPOSE_TEXT[args.purpose.upper()]} ({args.effective_from or today}부터).")
+        return 0
+    if w == "related":
+        ds.set_related(conn, args.company, args.symbol, args.holder, args.qty, today, reason=args.reason,
+                       effective_from=args.effective_from)
+        print(f"{args.company.upper()} {args.symbol} 특별관계자 {args.holder}: {int(str(args.qty).replace(',', '')):,}주"
+              f" ({args.effective_from or today}부터). 그날을 다시 찾으려면 disclose scan --from.")
+        return 0
+    if w == "scan":
+        start = args.date_from or today
+        found = ds.scan_range(conn, calendar, start, args.date_to or start, args.company, by="disclose scan")
+        for line in ds.summary(found.found) + found.notes:
+            print(line)
+        print(f"찾은 사건 {len(found.found)}건." if found.found else "새로 찾은 사건이 없어요.")
+        return 0
+    if w == "file":
+        e = ds.file(conn, ds.parse_event_no(args.event), args.filed_on, args.dart_no, today, args.note or "")
+        late = " (기한 지나서 제출)" if e.due_date and e.filed_on > e.due_date else ""
+        print(f"{e.no} {e.title}: 보고함, DART {e.dart_no}, 제출일 {e.filed_on}{late}.")
+        return 0
+    if w == "skip":
+        e = ds.skip(conn, ds.parse_event_no(args.event), args.note, today)
+        print(f"{e.no} {e.title}: 보고 불필요로 닫았어요.")
+        return 0
+    evs = ds.events(conn, company_id=args.company)
+    if not args.all:
+        evs = [e for e in evs if e.open]
+    print(f"공시 보고 사건 ({'전체' if args.all else '보고 대기'}, {len(evs)}건)")
+    for e in evs:
+        left = ds.business_days_left(calendar, today, e.due_date) if e.due_date else None
+        state = ds.FILING_TEXT.get(e.status, "보고 대기")
+        when = f"기한 {e.due_date}" + (f" (남은 영업일 {left})" if left is not None and e.open else "")
+        print(f"  {e.no} {e.company_id} {e.symbol} {e.title} {e.event_date} · {fmt_pct_pair(e)} · {when} · {state}"
+              + (f" · DART {e.dart_no}" if e.dart_no else ""))
+    return 0
+
+
+def fmt_pct_pair(e) -> str:
+    from .disclosures import fmt_pct
+    return f"{fmt_pct(e.before_pct)}% → {fmt_pct(e.after_pct)}%"
 
 
 def _approval(conn, args, today: dt.date, day: dt.date) -> int:
@@ -1148,6 +1233,65 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                         help="범위 밖 자산군의 목표까지 금액을 대표 종목 주문안으로. --request면 결재 요청(바스켓)으로 올려요")
     q.add_argument("--all", action="store_true", help="범위 안 자산군도 목표로 맞춰요")
     q.add_argument("--request", action="store_true", help="주문안을 결재 요청(바스켓) 한 건으로 올려요")
+    p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%·10% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("list", help="보고 대기 사건 (--all이면 처리한 사건까지)")
+    q.add_argument("--all", action="store_true")
+    q.add_argument("--company", metavar="법인ID")
+    what.add_parser("rules", help="공시 기준선과 보유 목적별 기한 (오늘 적용)")
+    q = what.add_parser("rule-add", help="공시 기준선을 만들어요 (계산 방식은 바꾸지 않아요)")
+    q.add_argument("code", metavar="기준선코드")
+    q.add_argument("method", metavar="계산방식", choices=["CROSS_STEP", "CROSS_ANY", "CROSS_UP"])
+    q.add_argument("name", metavar="이름")
+    q.add_argument("threshold", metavar="기준선%")
+    q.add_argument("--step", metavar="변동폭%p", help="CROSS_STEP만")
+    q.add_argument("--basis", required=True, metavar="근거")
+    q.add_argument("--due-kind", default="BUSINESS_DAYS", choices=["BUSINESS_DAYS", "CALENDAR_DAYS", "NEXT_MONTH_DAY"])
+    q.add_argument("--due-n", type=int, default=5)
+    q.add_argument("--use", choices=["on", "off"], default="on")
+    q.add_argument("--reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("rule-set", help="기준선의 이름·기준선·변동폭·근거·사용을 바꿔요 (제도 시행일을 --from으로)")
+    q.add_argument("code", metavar="기준선코드")
+    q.add_argument("reason", metavar="사유")
+    q.add_argument("--name")
+    q.add_argument("--threshold", metavar="기준선%")
+    q.add_argument("--step", metavar="변동폭%p")
+    q.add_argument("--basis", metavar="근거")
+    q.add_argument("--use", choices=["on", "off"])
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("due", help="기준선·보유 목적의 보고 기한을 바꿔요")
+    q.add_argument("code", metavar="기준선코드")
+    q.add_argument("purpose", metavar="보유목적", choices=["ANY", "CONTROL", "GENERAL", "PASSIVE"])
+    q.add_argument("kind", metavar="기한방식", choices=["BUSINESS_DAYS", "CALENDAR_DAYS", "NEXT_MONTH_DAY"])
+    q.add_argument("n", metavar="N", type=int)
+    q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat)
+    q = what.add_parser("purpose", help="법인(또는 법인·종목)의 보유 목적")
+    q.add_argument("company", metavar="법인ID")
+    q.add_argument("purpose", metavar="보유목적", choices=["CONTROL", "GENERAL", "PASSIVE"])
+    q.add_argument("reason", metavar="사유")
+    q.add_argument("--symbol", metavar="종목코드", help="비우면 법인의 모든 종목")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat)
+    q = what.add_parser("related", help="특별관계자(계열사·임원) 보유 수량. 0이면 그날부터 없음")
+    q.add_argument("company", metavar="법인ID")
+    q.add_argument("symbol", metavar="종목코드")
+    q.add_argument("holder", metavar="관계자")
+    q.add_argument("qty", metavar="수량")
+    q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat)
+    q = what.add_parser("scan", help="체결일의 사건을 찾아요 (daily가 그날 자동으로 해요, 지난 날은 --from)")
+    q.add_argument("--from", dest="date_from", type=dt.date.fromisoformat)
+    q.add_argument("--to", dest="date_to", type=dt.date.fromisoformat)
+    q.add_argument("--company", metavar="법인ID")
+    q = what.add_parser("file", help="보고함: DART 접수번호(14자리)와 제출일")
+    q.add_argument("event", metavar="사건번호", help="E00001")
+    q.add_argument("dart_no", metavar="접수번호")
+    q.add_argument("--filed-on", type=dt.date.fromisoformat, required=True)
+    q.add_argument("--note")
+    q = what.add_parser("skip", help="보고 불필요로 닫아요 (까닭)")
+    q.add_argument("event", metavar="사건번호")
+    q.add_argument("note", metavar="까닭")
     p = sub.add_parser("request", help="주문 결재: 요청 올리기·목록·승인·반려·취소. 승인된 요청은 run이 보내요 (R-100)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("add", parents=[by_account])
@@ -1416,6 +1560,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "inst":
                 require_current_schema(conn)    # 기관은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _institutions(conn, args, today, environ)
+
+            if args.cmd == "disclose":
+                require_current_schema(conn)    # 공시 기준선·사건은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _disclose(conn, args, today, calendar)
 
             if args.cmd == "guide":
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요

@@ -311,7 +311,8 @@ def snapshot(result: SetCheck) -> dict:
             "required_cash": result.required_cash,
             "lines": [{"key": ln.item.key, "alone": list(ln.alone), "together": list(ln.together),
                        **({"warnings": list(ln.warnings)} if ln.warnings else {}),
-                       "post_weight": None if ln.post_weight is None else str(ln.post_weight)} for ln in result.lines]}
+                       "post_weight": None if ln.post_weight is None else str(ln.post_weight),
+                       **({"marks": list(ln.marks)} if ln.marks else {})} for ln in result.lines]}
 
 
 def describe(result: SetCheck) -> str:

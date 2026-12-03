@@ -11,7 +11,8 @@ step of `daily`), 입출금 (a deposit; withdrawals come with #46), 주문 (an o
 대사 (a reconciliation run) and 시세 (a price that moved past a new step from the previous close, R-121:
 `run` writes it as a PRICE_MOVE broker record). 장부 마감 (R-77, a DayClosedEvent) is a 마감 notice too, and a fill
 learned after its day closed (R-78) a 체결 notice that says so. 결재 (R-99~102) is every step of an
-order request (요청, 승인, 반려, 취소, 만료) and a line the sender could not send. An order sent with no usable
+order request (요청, 승인, 반려, 취소, 만료) and a line the sender could not send. 공시 (R-123) is a disclosure
+event `daily` found (the corporation's ownership crossed a disclosure line): warn, so it stays until closed. An order sent with no usable
 answer (R-103) has no ack row on purpose; its audit row (ORDER FAILED, unknown) is the 주문 notice that says so.
 
 A notice is a dict: id (stable, so a browser can remember it read), kind, level
@@ -50,7 +51,8 @@ def head_cursor(conn) -> dict:
         "       (select coalesce(max(id), 0) from order_sends),"
         "       (select coalesce(max(snapshot_id), 0) from broker_snapshots where kind = %s)", (MOVE_KIND,)).fetchone()
     return {"seq": seq, "ack": ack, "recon": recon, "appr": appr, "send": send, "move": move,
-            "audit": conn.execute("select coalesce(max(id), 0) from audit_log").fetchone()[0]}
+            "audit": conn.execute("select coalesce(max(id), 0) from audit_log").fetchone()[0],
+            "disc": conn.execute("select coalesce(max(event_id), 0) from disclosure_events").fetchone()[0]}
 
 
 def since(conn, cursor: dict) -> tuple[list[dict], dict]:
@@ -69,9 +71,10 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
     steps = _approvals(conn, "o.id > %s order by o.id", (cursor.get("appr", 0),))
     fails = _failed_sends(conn, "x.id > %s order by x.id", (cursor.get("send", 0),))
     unknown = _unknowns(conn, "l.id > %s order by l.id", (cursor.get("audit", 0),))
+    disc = _disclosures(conn, "e.event_id > %s order by e.event_id", (cursor.get("disc", 0),))
     out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
            + [_from_step(s) for s in steps] + [_from_fail(conn, f) for f in fails]
-           + [_from_unknown(conn, u) for u in unknown]
+           + [_from_unknown(conn, u) for u in unknown] + [_from_disclosure(conn, d) for d in disc]
            + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"])
     nxt = dict(cursor)
@@ -87,6 +90,7 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
     if fails:
         nxt["send"] = fails[-1][0]
     nxt["audit"] = conn.execute("select coalesce(max(id), 0) from audit_log").fetchone()[0]
+    nxt["disc"] = conn.execute("select coalesce(max(event_id), 0) from disclosure_events").fetchone()[0]
     if moves:
         nxt["move"] = moves[-1][0]
     return out, nxt
@@ -118,9 +122,11 @@ def recent(conn, limit: int = 60) -> list[dict]:
                                 " order by x.id", (limit,))
     unknown = _unknowns(conn, "l.id in (select id from audit_log where action = 'ORDER' and detail->>'unknown' = 'true'"
                               " order by id desc limit %s) order by l.id", (limit,))
+    disc = _disclosures(conn, "e.event_id in (select event_id from disclosure_events order by event_id desc limit %s)"
+                              " order by e.event_id", (limit,))
     out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
            + [_from_step(s) for s in steps] + [_from_fail(conn, f) for f in fails]
-           + [_from_unknown(conn, u) for u in unknown]
+           + [_from_unknown(conn, u) for u in unknown] + [_from_disclosure(conn, d) for d in disc]
            + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"], reverse=True)
     return out[:limit]
@@ -364,3 +370,24 @@ def _from_move(conn, m) -> dict:
             "detail": f"현재가 {won(p['price'])} · {p['ref_source']} {won(p['ref'])} 대비 "
                       f"(기준선 {float(p['threshold']):g}%마다 알림)",
             "screen": "STP-1100", "params": {"row": sym}}
+
+
+# ---------- 공시 (R-123) ----------
+
+def _disclosures(conn, where: str, args) -> list:
+    """(event_id, detected_at, company, symbol, rule name, threshold, kind, before %, after %, due date) of disclosure
+    events with a reason to report (a re-scan that found none is not news)."""
+    return conn.execute(
+        "select e.event_id, e.detected_at, e.company_id, e.symbol, v.name, v.threshold_pct, e.kind, e.before_pct,"
+        " e.after_pct, e.due_date from disclosure_events e join disclosure_rule_versions v on v.id = e.version_id"
+        " where e.kind <> 'NONE' and " + where, args).fetchall()
+
+
+def _from_disclosure(conn, row) -> dict:
+    from ..disclosures import KIND_TEXT, event_no, fmt_pct
+    eid, at, company, symbol, rule, threshold, kind, before, after, due = row
+    name = _names(conn, [symbol]).get(symbol, symbol)
+    return {"id": f"d{eid}", "kind": "공시", "level": "warn", "at": _iso(at), "account": None,
+            "title": f"{name} {rule.split()[0]} {fmt_pct(threshold)}% {KIND_TEXT.get(kind, kind)}",
+            "detail": f"{company} 지분율 {fmt_pct(before)}% → {fmt_pct(after)}%, 보고 기한 {_iso(due)} ({event_no(eid)})",
+            "screen": "STP-5400", "params": {"row": event_no(eid)}}

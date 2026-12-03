@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.25  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.26  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -1045,6 +1045,109 @@ create table if not exists account_fee_rates (
     created_at      timestamptz not null default now()
 );
 create index if not exists account_fee_rates_key_idx on account_fee_rates (account_id, effective_from);
+
+-- v2.26 공시 기준선과 보고 일정 (R-123): 사용자가 관리하는 지분율 기준선·기한 이력, 보유 목적, 특별관계자 보유, 보고 사건·처리.
+create table if not exists disclosure_rules (
+    rule_code  text primary key check (rule_code ~ '^[A-Z][A-Z0-9_]{1,29}$'),
+    method     text not null check (method in ('CROSS_STEP', 'CROSS_ANY', 'CROSS_UP')),
+    sort_order integer not null check (sort_order > 0),
+    created_by text not null check (created_by <> ''),
+    created_at timestamptz not null default now()
+);
+
+create table if not exists disclosure_rule_versions (
+    id             bigserial primary key,
+    rule_code      text not null references disclosure_rules (rule_code),
+    effective_from date not null,
+    name           text not null check (length(btrim(name)) between 1 and 30),
+    threshold_pct  numeric(7, 4) not null check (threshold_pct > 0 and threshold_pct <= 100),
+    step_pct       numeric(7, 4) check (step_pct > 0 and step_pct <= 100),
+    basis          text not null check (length(btrim(basis)) > 0),
+    in_use         boolean not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now()
+);
+create index if not exists disclosure_rule_versions_key_idx on disclosure_rule_versions (rule_code, effective_from);
+
+create table if not exists disclosure_dues (
+    id             bigserial primary key,
+    rule_code      text not null references disclosure_rules (rule_code),
+    purpose        text not null check (purpose in ('ANY', 'CONTROL', 'GENERAL', 'PASSIVE')),
+    effective_from date not null,
+    due_kind       text not null check (due_kind in ('BUSINESS_DAYS', 'CALENDAR_DAYS', 'NEXT_MONTH_DAY')),
+    due_n          integer not null check (due_n between 1 and 366),
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now(),
+    check (due_kind <> 'NEXT_MONTH_DAY' or due_n <= 31)
+);
+create index if not exists disclosure_dues_key_idx on disclosure_dues (rule_code, purpose, effective_from);
+
+create table if not exists company_hold_purposes (
+    id             bigserial primary key,
+    company_id     text not null references companies (company_id),
+    symbol         text,                                         -- 비우면 그 법인의 모든 종목
+    purpose        text not null check (purpose in ('CONTROL', 'GENERAL', 'PASSIVE')),
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now()
+);
+create index if not exists company_hold_purposes_key_idx on company_hold_purposes (company_id, effective_from);
+
+create table if not exists related_holdings (
+    id             bigserial primary key,
+    company_id     text not null references companies (company_id),
+    symbol         text not null check (symbol ~ '^[0-9A-Z]{6}$'),
+    holder         text not null check (length(btrim(holder)) between 1 and 50),
+    qty            bigint not null check (qty >= 0),             -- 0이면 그날부터 보유 없음
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now()
+);
+create index if not exists related_holdings_key_idx on related_holdings (company_id, symbol, effective_from);
+
+create table if not exists disclosure_events (
+    event_id       bigserial primary key,
+    company_id     text not null references companies (company_id),
+    symbol         text not null,
+    rule_code      text not null references disclosure_rules (rule_code),
+    version_id     bigint not null references disclosure_rule_versions (id),
+    due_id         bigint references disclosure_dues (id),        -- 다시 찾아 사유가 없어진 행(NONE)은 비움
+    purpose        text check (purpose in ('CONTROL', 'GENERAL', 'PASSIVE')),   -- 비우면 보유 목적을 정하지 않음
+    kind           text not null check (kind in ('UP', 'DOWN', 'STEP', 'CHANGE', 'NONE')),
+    event_date     date not null,                                 -- 체결일 (계약체결일)
+    before_qty     bigint not null check (before_qty >= 0),
+    after_qty      bigint not null check (after_qty >= 0),
+    related_qty    bigint not null check (related_qty >= 0),
+    listed_shares  bigint not null check (listed_shares > 0),
+    before_pct     numeric(9, 4) not null,
+    after_pct      numeric(9, 4) not null,
+    base_pct       numeric(9, 4),                                 -- 마지막으로 보고한 지분율 (변동폭의 기준)
+    due_date       date,
+    supersedes_id  bigint unique references disclosure_events (event_id),
+    detected_by    text not null check (detected_by <> ''),
+    detected_at    timestamptz not null default now(),
+    check ((kind = 'NONE') = (due_date is null)),
+    check (kind = 'NONE' or due_id is not null)
+);
+create index if not exists disclosure_events_key_idx on disclosure_events (company_id, symbol, rule_code, event_date);
+
+create table if not exists disclosure_filings (
+    id          bigserial primary key,
+    event_id    bigint not null references disclosure_events (event_id),
+    status      text not null check (status in ('FILED', 'NOT_REQUIRED')),
+    filed_on    date,
+    dart_no     text check (dart_no ~ '^[0-9]{14}$'),
+    note        text not null default '',
+    recorded_by text not null check (recorded_by <> ''),
+    recorded_at timestamptz not null default now(),
+    check (status <> 'FILED' or (filed_on is not null and dart_no is not null)),
+    check (status <> 'NOT_REQUIRED' or length(btrim(note)) > 0)
+);
+create index if not exists disclosure_filings_event_idx on disclosure_filings (event_id);
 -- 공통코드 (v2.1): 코드와 코드명. 원장이 직접 참조하는 코드(계정과목)는 전용 테이블에 둔다.
 create table if not exists code_groups (
     group_id    text primary key check (group_id ~ '^[A-Z][A-Z0-9_]{1,39}$'),
@@ -1111,7 +1214,10 @@ begin
                              'execution_allocations', 'unallocated_executions', 'allocation_ratios', 'allocation_ratio_books',
                              'allocation_ratio_events', 'account_allocation_history', 'allocation_fixes',
                              'allocation_fix_decisions', 'book_guides', 'instrument_asset_classes',
-                             'allocation_target_sets', 'allocation_targets'] loop
+                             'allocation_target_sets', 'allocation_targets',
+                             'disclosure_rules', 'disclosure_rule_versions', 'disclosure_dues',
+                             'company_hold_purposes', 'related_holdings', 'disclosure_events',
+                             'disclosure_filings'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1382,6 +1488,50 @@ insert into limit_kinds (kind_code, name, measure, breach_value, breach_basis, s
      '거래정지·정리매매·관리종목·투자경고·투자위험 종목은 사지 않음', 'migration'),
     ('VOLUME_SHARE', '거래량 대비 비율', 'VOLUME_SHARE', null, null, 8, '전일 거래량의 몇 %까지 사고파나 (v2.17)', 'migration')
 on conflict (kind_code) do nothing;
+
+-- R-123: 변동폭은 CROSS_STEP 기준선에만 있고 반드시 있어야 한다.
+create or replace function ministp_disclosure_step() returns trigger language plpgsql as $$
+declare m text;
+begin
+    select method into m from disclosure_rules where rule_code = new.rule_code;
+    if (m = 'CROSS_STEP') = (new.step_pct is not null) then
+        return new;
+    end if;
+    raise exception 'disclosure_rule_versions: step_pct is required for CROSS_STEP and only for it (rule %, method %)',
+        new.rule_code, m using errcode = 'check_violation';
+end $$;
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'disclosure_rule_versions_step') then
+        create trigger disclosure_rule_versions_step before insert on disclosure_rule_versions
+            for each row execute function ministp_disclosure_step();
+    end if;
+end $$;
+
+-- 처음 공시 기준선 셋 (마이그레이션 0026과 같아요). 기준선이 하나라도 있으면 넣지 않아요(사용자가 관리).
+do $$
+begin
+    if not exists (select 1 from disclosure_rules) then
+        insert into disclosure_rules (rule_code, method, sort_order, created_by) values
+            ('LARGE_HOLDING', 'CROSS_STEP', 1, 'migration'),
+            ('MAJOR_HOLDER', 'CROSS_ANY', 2, 'migration'),
+            ('MERGER_FILING', 'CROSS_UP', 3, 'migration');
+        insert into disclosure_rule_versions (rule_code, effective_from, name, threshold_pct, step_pct, basis, in_use, reason, set_by)
+        values
+            ('LARGE_HOLDING', '2000-01-01', '대량보유 보고', 5, 1, '자본시장법 147조, 시행령 154조 (5% 이상 보유, 1%p 이상 변동)',
+             true, '처음 기준선', 'migration'),
+            ('MAJOR_HOLDER', '2000-01-01', '주요주주 소유상황 보고', 10, null, '자본시장법 173조 (10% 이상 주요주주, 변동마다)',
+             true, '처음 기준선', 'migration'),
+            ('MERGER_FILING', '2000-01-01', '기업결합 신고', 15, null, '공정거래법 기업결합 신고 (상장사 15%, 회사 규모 요건 확인)',
+             false, '처음 기준선 (회사 규모 요건이 있어 끈 채로 시작)', 'migration');
+        insert into disclosure_dues (rule_code, purpose, effective_from, due_kind, due_n, reason, set_by) values
+            ('LARGE_HOLDING', 'ANY', '2000-01-01', 'BUSINESS_DAYS', 5, '처음 기한 (경영권 영향 목적·목적 미지정)', 'migration'),
+            ('LARGE_HOLDING', 'GENERAL', '2000-01-01', 'BUSINESS_DAYS', 10, '처음 기한 (단순투자 아님, 시행령 154조 3항 2호)', 'migration'),
+            ('LARGE_HOLDING', 'PASSIVE', '2000-01-01', 'NEXT_MONTH_DAY', 10, '처음 기한 (단순투자, 시행령 154조 3항 1호)', 'migration'),
+            ('MAJOR_HOLDER', 'ANY', '2000-01-01', 'BUSINESS_DAYS', 5, '처음 기한', 'migration'),
+            ('MERGER_FILING', 'ANY', '2000-01-01', 'CALENDAR_DAYS', 30, '처음 기한 (사후 신고)', 'migration');
+    end if;
+end $$;
 
 -- 계정과목표 v2 (ERD v2.13): 사용 중지한 계정으로는 새 분개 줄이 들어가지 않는다.
 create or replace function ministp_account_in_use() returns trigger language plpgsql as $$
@@ -2233,6 +2383,83 @@ comment on column account_fee_rates.commission_unit is '수수료 절사 단위 
 comment on column account_fee_rates.reason is '사유';
 comment on column account_fee_rates.created_by is '올린 사람';
 comment on column account_fee_rates.created_at is '기록 시각';
+comment on table disclosure_rules is '공시 기준선 (사용자가 만듦, 계산 방식은 바꾸지 않음, 값은 이력에)';
+comment on column disclosure_rules.rule_code is '기준선 코드';
+comment on column disclosure_rules.method is '계산 방식 (CROSS_STEP 넘음·내려감 + 변동폭 / CROSS_ANY 넘음·내려감 + 수량 변동 / CROSS_UP 넘을 때만)';
+comment on column disclosure_rules.sort_order is '순서';
+comment on column disclosure_rules.created_by is '만든 사람';
+comment on column disclosure_rules.created_at is '만든 시각';
+comment on table disclosure_rule_versions is '공시 기준선 이력 (적용시작일마다 이름·기준선·변동폭·근거·사용, 수정·삭제 불가)';
+comment on column disclosure_rule_versions.id is '행 번호';
+comment on column disclosure_rule_versions.rule_code is '기준선 코드';
+comment on column disclosure_rule_versions.effective_from is '적용시작일 (제도 시행일)';
+comment on column disclosure_rule_versions.name is '보고 이름';
+comment on column disclosure_rule_versions.threshold_pct is '기준선 (지분율 %)';
+comment on column disclosure_rule_versions.step_pct is '다시 보고하는 변동폭 (%p, CROSS_STEP만)';
+comment on column disclosure_rule_versions.basis is '근거 (법령·조문)';
+comment on column disclosure_rule_versions.in_use is '사용 여부';
+comment on column disclosure_rule_versions.reason is '사유';
+comment on column disclosure_rule_versions.set_by is '바꾼 사람';
+comment on column disclosure_rule_versions.created_at is '기록 시각';
+comment on table disclosure_dues is '보고 기한 이력 (기준선·보유 목적마다, 수정·삭제 불가)';
+comment on column disclosure_dues.id is '행 번호';
+comment on column disclosure_dues.rule_code is '기준선 코드';
+comment on column disclosure_dues.purpose is '보유 목적 (ANY 목적 무관 / CONTROL 경영권 영향 / GENERAL 일반투자 / PASSIVE 단순투자)';
+comment on column disclosure_dues.effective_from is '적용시작일';
+comment on column disclosure_dues.due_kind is '기한 방식 (BUSINESS_DAYS N영업일 / CALENDAR_DAYS N일 / NEXT_MONTH_DAY 다음 달 N일)';
+comment on column disclosure_dues.due_n is '기한 숫자 N';
+comment on column disclosure_dues.reason is '사유';
+comment on column disclosure_dues.set_by is '바꾼 사람';
+comment on column disclosure_dues.created_at is '기록 시각';
+comment on table company_hold_purposes is '법인 보유 목적 이력 (법인 전체 또는 법인·종목, 수정·삭제 불가)';
+comment on column company_hold_purposes.id is '행 번호';
+comment on column company_hold_purposes.company_id is '법인 ID';
+comment on column company_hold_purposes.symbol is '종목코드 (비우면 그 법인의 모든 종목)';
+comment on column company_hold_purposes.purpose is '보유 목적 (CONTROL 경영권 영향 / GENERAL 일반투자 / PASSIVE 단순투자)';
+comment on column company_hold_purposes.effective_from is '적용시작일';
+comment on column company_hold_purposes.reason is '사유';
+comment on column company_hold_purposes.set_by is '바꾼 사람';
+comment on column company_hold_purposes.created_at is '기록 시각';
+comment on table related_holdings is '특별관계자 보유 이력 (MiniSTP 밖 계열사·임원 보유를 수기로, 수정·삭제 불가)';
+comment on column related_holdings.id is '행 번호';
+comment on column related_holdings.company_id is '법인 ID';
+comment on column related_holdings.symbol is '종목코드';
+comment on column related_holdings.holder is '관계자 (예 대표이사, 계열사명)';
+comment on column related_holdings.qty is '보유 수량 (0이면 그날부터 없음)';
+comment on column related_holdings.effective_from is '적용시작일';
+comment on column related_holdings.reason is '사유';
+comment on column related_holdings.set_by is '입력한 사람';
+comment on column related_holdings.created_at is '기록 시각';
+comment on table disclosure_events is '공시 보고 사건 (체결일 기준으로 기준선을 넘은 날, 다시 찾으면 앞 행을 대체하는 새 행, 수정·삭제 불가)';
+comment on column disclosure_events.event_id is '사건 번호';
+comment on column disclosure_events.company_id is '법인 ID';
+comment on column disclosure_events.symbol is '종목코드';
+comment on column disclosure_events.rule_code is '기준선 코드';
+comment on column disclosure_events.version_id is '계산한 기준선 이력 행';
+comment on column disclosure_events.due_id is '계산한 기한 이력 행';
+comment on column disclosure_events.purpose is '그날 보유 목적 (비우면 정하지 않음)';
+comment on column disclosure_events.kind is '사건 종류 (UP 넘음 / DOWN 아래로 / STEP 변동폭 / CHANGE 수량 변동 / NONE 사유 없음)';
+comment on column disclosure_events.event_date is '사건일 (체결일)';
+comment on column disclosure_events.before_qty is '전날까지 수량 (법인 전체 + 특별관계자)';
+comment on column disclosure_events.after_qty is '그날 수량 (법인 전체 + 특별관계자)';
+comment on column disclosure_events.related_qty is '그중 특별관계자 수량';
+comment on column disclosure_events.listed_shares is '상장주식수 (그날 종목 마스터)';
+comment on column disclosure_events.before_pct is '전 지분율 (%)';
+comment on column disclosure_events.after_pct is '후 지분율 (%)';
+comment on column disclosure_events.base_pct is '마지막 보고 지분율 (%)';
+comment on column disclosure_events.due_date is '보고 기한';
+comment on column disclosure_events.supersedes_id is '대체한 사건 번호 (같은 날을 다시 찾음)';
+comment on column disclosure_events.detected_by is '찾은 곳 (daily, disclose scan, 화면)';
+comment on column disclosure_events.detected_at is '찾은 시각';
+comment on table disclosure_filings is '공시 처리 기록 (보고함·보고 불필요, 마지막 행이 이김, 수정·삭제 불가)';
+comment on column disclosure_filings.id is '행 번호';
+comment on column disclosure_filings.event_id is '사건 번호';
+comment on column disclosure_filings.status is '처리 (FILED 보고함 / NOT_REQUIRED 보고 불필요)';
+comment on column disclosure_filings.filed_on is '제출일';
+comment on column disclosure_filings.dart_no is 'DART 접수번호 (14자리)';
+comment on column disclosure_filings.note is '메모 (보고 불필요면 까닭)';
+comment on column disclosure_filings.recorded_by is '처리 주체';
+comment on column disclosure_filings.recorded_at is '기록 시각';
 
 create table if not exists schema_migrations (
     version     integer primary key check (version > 0),

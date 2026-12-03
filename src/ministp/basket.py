@@ -74,6 +74,7 @@ class Portfolio:
     company_held: dict[str, int] = field(default_factory=dict)     # 같은 법인 다른 계좌의 보유 (지분율용)
     bought_qty_today: dict[str, int] = field(default_factory=dict)  # 오늘 체결된 매수 수량 (거래량 비율용)
     sold_qty_today: dict[str, int] = field(default_factory=dict)    # 오늘 체결된 매도 수량 (거래량 비율용)
+    watch: object | None = None     # 그날 공시 기준선과 특별관계자 보유 (disclosures.Watch, R-123)
     halted_symbols: frozenset[str] = frozenset()   # 종목 마스터의 거래정지 종목 (R-115)
     classes: object = None          # 목표 자산배분의 자산군 상한 (precheck.ClassCaps, R-122)
 
@@ -104,7 +105,7 @@ class Portfolio:
                             business_day=self.business_day, guide=self.guide, bought_today=self.bought_today,
                             market=self.market, open_buy_qty=self.open_buy_qty, company_held=self.company_held,
                             bought_qty_today=self.bought_qty_today, sold_qty_today=self.sold_qty_today,
-                            halted_symbols=self.halted_symbols, classes=self.classes)
+                            watch=self.watch, halted_symbols=self.halted_symbols, classes=self.classes)
 
 
 @dataclass(frozen=True)
@@ -441,13 +442,17 @@ def load_portfolio(books, conn, today: dt.date, now: dt.datetime | None = None) 
     for e in today_fills:
         traded[e.side][e.symbol] = traded[e.side].get(e.symbol, 0) + e.qty
     guide = guide_on(conn, books.account_id, today)
-    external = guide.ownership_pct is not None or guide.block_flagged or guide.volume_pct is not None
+    from .disclosures import company_of, watch_on
+    watch = watch_on(conn, company_of(conn, books.account_id), today)
+    external = (guide.ownership_pct is not None or guide.block_flagged or guide.volume_pct is not None
+                or watch is not None)
+    owners = guide.ownership_pct is not None or watch is not None
     from .asset_allocation import class_caps
-    return Portfolio(guide=guide, bought_today=bought, classes=class_caps(conn, guide, instruments, today), bought_qty_today=traded[Side.BUY],
+    return Portfolio(guide=guide, watch=watch, bought_today=bought, classes=class_caps(conn, guide, instruments, today), bought_qty_today=traded[Side.BUY],
                      sold_qty_today=traded[Side.SELL], business_day=books.ledger.calendar.is_business_day(today),
                      open_buy_value=buying, open_buy_qty=buying_qty,
                      market=market_facts(conn, instruments, today) if external else {},
-                     company_held=company_held(conn, books.account_id) if guide.ownership_pct is not None else {},
+                     company_held=company_held(conn, books.account_id) if owners else {},
                      instruments=instruments, prices=prices, held_qty=held,
                      halted_symbols=frozenset(s for s, r in listing.rows.items() if r.halted),
                      sellable_qty={s: max(q - selling.get(s, 0), 0) for s, q in held.items()},

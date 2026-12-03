@@ -474,10 +474,21 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyRepor
     problems = books.store.verify(ledger)
     if problems:
         raise OpsError(f"DB 원장 검증 실패: {problems}")
+    # 6. disclosure events: the corporation's ownership crossing a disclosure line on the trade date (R-123).
+    #    Never blocks; a late fill of an earlier day is looked at on its own trade date too.
+    from . import disclosures   # disclosures builds on this module
+    company = disclosures.company_of(books.conn, books.account_id)
+    disclosed = []
+    for d in sorted({day} | {e.trade_date for e in ledger.events[-len(booked):] if booked
+                              and isinstance(e, LateExecutionEvent)}):
+        found = disclosures.scan(books.conn, ledger.calendar, d, company, by="daily")
+        disclosed += found.found
+        notes += disclosures.summary(found.found) + found.notes
     breaks = sum(r.status is not Status.MATCH for r in results)
     audit.record(books.conn, "DAILY", account_id=books.account_id, target=day.isoformat(),
                  detail={"run_id": run_id, "settled": len(settled), "booked": len(booked), "breaks": breaks,
                          "dividends": len(dividends) or None,
+                         "disclosures": [e.no for e in disclosed] or None,
                          "closed": closed, "nav_per_1000": nav.nav_per_1000 if nav else None})
     return DailyReport(day, settled, booked, nav, results, session.anomalies, run_id, notes, closed)
 

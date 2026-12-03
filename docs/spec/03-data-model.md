@@ -299,6 +299,13 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 |---|---|---|
 | account_openings | account_id, opening_date, cash, positions, first_seq, last_seq, created_by, created_at | R-110. 법인 장부가로 올린 계좌의 원장 첫날, 계좌마다 한 행. 원장에는 입금·기초 보유 이벤트(증권사 매입금액이 다르면 payload `broker_cost`)로 들어가고, 이 이벤트 범위의 전표는 ERP로 내보내지 않음. 수정·삭제 금지 |
 | account_fee_rates | id, account_id, effective_from, commission_rate, commission_unit, reason, created_by, created_at | R-111. 계좌별 위탁수수료율·절사 단위 이력. 원장은 체결일에 적용 중인 행으로 수수료 계산, 같은 계좌·같은 날은 나중 행이 이김, 이미 체결이 있는 날에는 더하지 못함. 행이 없으면 시스템 기본값. 수정·삭제 금지 |
+| disclosure_rules | rule_code, method, sort_order, created_by, created_at | R-123. 공시 기준선. 사용자가 만들고 계산 방식(CROSS_STEP·CROSS_ANY·CROSS_UP)은 바꾸지 않음. 수정·삭제 금지 |
+| disclosure_rule_versions | id, rule_code, effective_from, name, threshold_pct, step_pct, basis, in_use, reason, set_by, created_at | R-123. 기준선 이력(적용시작일 = 제도 시행일). 변동폭은 CROSS_STEP에만(트리거). 수정·삭제 금지 |
+| disclosure_dues | id, rule_code, purpose, effective_from, due_kind, due_n, reason, set_by, created_at | R-123. 기준선·보유 목적별 보고 기한 이력(ANY = 목적 무관 기본). 수정·삭제 금지 |
+| company_hold_purposes | id, company_id, symbol, purpose, effective_from, reason, set_by, created_at | R-123. 법인(또는 법인·종목) 보유 목적 이력. 종목 행이 먼저. 수정·삭제 금지 |
+| related_holdings | id, company_id, symbol, holder, qty, effective_from, reason, set_by, created_at | R-123. MiniSTP 밖 특별관계자 보유 이력(관계자마다 마지막 행, 0이면 없음). 수정·삭제 금지 |
+| disclosure_events | event_id, company_id, symbol, rule_code, version_id, due_id, purpose, kind, event_date, before_qty, after_qty, related_qty, listed_shares, before_pct, after_pct, base_pct, due_date, supersedes_id, detected_by, detected_at | R-123. 보고 사건(체결일 기준). 계산한 기준선·기한 행을 가리킴. 같은 날을 다시 찾으면 앞 행을 대체하는 새 행(NONE = 사유 없어짐). 수정·삭제 금지 |
+| disclosure_filings | id, event_id, status, filed_on, dart_no, note, recorded_by, recorded_at | R-123. 처리 기록(보고함 + DART 접수번호·제출일 / 보고 불필요 + 까닭), 마지막 행이 이김. 수정·삭제 금지 |
 ## 기관 마스터 (v1.58, ERD v2.23, 초안)
 
 | 테이블 | 주요 컬럼 | 비고 |

@@ -48,6 +48,7 @@ class CodeGroup:
 # 0012 the close check states (v2.12), 0014 the company audit actions (v2.14), 0015 one more (v2.15),
 # 0016 the investment limit measures and the guide actions (v2.16), 0017 one more measure (v2.17),
 # 0023 the institution groups and actions (v2.23).
+# 0026 the disclosure groups and actions (v2.26).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -477,7 +478,15 @@ SEED: tuple[CodeGroup, ...] = (
         ("FIX_REJECT", "배분 정정 반려", "배분 정정을 반영하지 않고 사유와 함께 끝냄"),
         ("BOOK_GUIDE", "장부 지침 매핑", "장부에 투자 지침을 매핑(장부 예산: 투자 합계·하루 매수 한도)"),
         ("ASSET_CLASS_SET", "종목 자산군 지정", "종목의 자산군·상세분류를 적용 시작일과 함께 정함"),
-        ("TARGET_SET", "목표 자산배분 지정", "투자 지침의 자산군별 목표·하한·상한·대표 종목을 한 벌로 정함"))),
+        ("TARGET_SET", "목표 자산배분 지정", "투자 지침의 자산군별 목표·하한·상한·대표 종목을 한 벌로 정함"),
+        ("DISCLOSE_RULE_ADD", "공시 기준선 등록", "계산 방식 하나를 골라 공시 기준선을 만듦"),
+        ("DISCLOSE_RULE_SET", "공시 기준선 변경", "공시 기준선의 이름·기준선·변동폭·근거·사용에 새 행을 더함"),
+        ("DISCLOSE_DUE_SET", "보고 기한 변경", "기준선·보유 목적의 보고 기한에 새 행을 더함"),
+        ("HOLD_PURPOSE_SET", "보유 목적 변경", "법인(또는 법인·종목)의 보유 목적에 새 행을 더함"),
+        ("RELATED_HOLDING_SET", "특별관계자 보유 입력", "법인의 특별관계자 보유 수량에 새 행을 더함"),
+        ("DISCLOSE_SCAN", "공시 사건 찾기", "체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김"),
+        ("DISCLOSE_FILE", "공시 보고 기록", "찾은 사건에 보고함(DART 접수번호)을 적음"),
+        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -502,6 +511,29 @@ SEED: tuple[CodeGroup, ...] = (
     CodeGroup("UPLOAD_OUTCOME", "업로드 결과", "일괄 업로드 파일 하나의 결과.", "upload_batches.outcome", (
         ("APPLIED", "적용", "오류 행이 없어 파일 전체를 넣음"),
         ("REFUSED", "거부", "오류 행이 있어 아무것도 넣지 않음"))),
+    CodeGroup("DISCLOSE_METHOD", "공시 기준선 계산 방식", "기준선이 고르는 계산 (R-123). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요. 기준선은 STP-5400에서 만들어요.",
+              "disclosure_rules.method", (
+        ("CROSS_STEP", "넘음·내려감 + 변동폭", "기준선을 넘거나 내려갈 때, 기준선 이상에서 마지막 보고보다 변동폭 이상 바뀔 때 (예 대량보유 5%, 1%p)"),
+        ("CROSS_ANY", "넘음·내려감 + 수량 변동", "기준선을 넘거나 내려갈 때, 기준선 이상에서 수량이 바뀔 때마다 (예 주요주주 10%)"),
+        ("CROSS_UP", "넘을 때만", "기준선을 넘을 때만 (예 기업결합 15%)"))),
+    CodeGroup("DUE_KIND", "보고 기한 방식", "보고 기한을 세는 방식 (R-123). 숫자 N은 기준선마다 정해요.", "disclosure_dues.due_kind", (
+        ("BUSINESS_DAYS", "N영업일", "사건일 다음 영업일부터 N번째 영업일 (휴장일 달력)"),
+        ("CALENDAR_DAYS", "N일", "사건일부터 N일 뒤, 휴장일이면 다음 영업일"),
+        ("NEXT_MONTH_DAY", "다음 달 N일", "사건일이 속한 달의 다음 달 N일, 휴장일이면 다음 영업일"))),
+    CodeGroup("HOLD_PURPOSE", "보유 목적", "대량보유 보고의 보유 목적 (자본시장법 147조). 목적마다 기한이 달라요.", "disclosure_dues.purpose", (
+        ("ANY", "목적 무관", "보유 목적에 맞는 기한 행이 없을 때 쓰는 기본 기한 (기한 행에만)"),
+        ("CONTROL", "경영권 영향", "발행회사 경영권에 영향을 주려는 목적"),
+        ("GENERAL", "일반투자", "경영권 영향은 아니지만 단순투자도 아님 (배당·지배구조 요구 등)"),
+        ("PASSIVE", "단순투자", "법률상 보장된 주주 권리만 행사"))),
+    CodeGroup("DISCLOSE_KIND", "공시 사건 종류", "기준선에 대해 일어난 일 (R-123).", "disclosure_events.kind", (
+        ("UP", "기준선 넘음", "기준선 아래에서 기준선 이상으로"),
+        ("DOWN", "기준선 아래로", "마지막 보고가 기준선 이상이었는데 기준선 아래로"),
+        ("STEP", "변동폭 넘음", "기준선 이상에서 마지막 보고보다 변동폭 이상 바뀜"),
+        ("CHANGE", "수량 변동", "기준선 이상에서 수량이 바뀜"),
+        ("NONE", "사유 없음 (다시 찾음)", "같은 날을 다시 찾아 보니 보고 사유가 없어짐 (앞 행을 대체)"))),
+    CodeGroup("FILING_STATUS", "공시 처리", "찾은 사건을 어떻게 닫았나 (R-123).", "disclosure_filings.status", (
+        ("FILED", "보고함", "DART 접수번호와 제출일을 적음"),
+        ("NOT_REQUIRED", "보고 불필요", "보고하지 않아도 되는 까닭을 적음"))),
 )
 
 
@@ -555,7 +587,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import allocation, asset_allocation, upload
+    from . import allocation, asset_allocation, disclosures, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -591,6 +623,11 @@ def program_codes() -> dict[str, set[str]]:
         "RATIO_EVENT": set(allocation.RATIO_EVENTS),
         "ALLOC_FIX_STATUS": set(allocation.FIX_STATUSES),
         "TARGET_OVER_BUY": set(asset_allocation.OVER_BUY),
+        "DISCLOSE_METHOD": set(disclosures.METHODS),
+        "DUE_KIND": set(disclosures.DUE_KINDS),
+        "HOLD_PURPOSE": set(disclosures.PURPOSES) | {"ANY"},
+        "DISCLOSE_KIND": set(disclosures.KINDS),
+        "FILING_STATUS": set(disclosures.FILING_STATUSES),
     }
 
 
@@ -721,6 +758,8 @@ SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": 
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",
               "allocation_targets.class_code": "ASSET_CLASS"}
+# Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
+SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE"}
 
 
 def check(conn: psycopg.Connection) -> list[str]:
@@ -731,11 +770,11 @@ def check(conn: psycopg.Connection) -> list[str]:
     for g, code in conn.execute("select group_id, code from common_codes").fetchall():
         codes[g].add(code)
 
-    def diff(gid: str, where: str, expected: set[str]) -> None:
+    def diff(gid: str, where: str, expected: set[str], subset: bool = False) -> None:
         missing, extra = sorted(expected - codes[gid]), sorted(codes[gid] - expected)
         if missing:
             problems.append(f"{gid}: {where}에는 있는데 공통코드에 없는 코드 {', '.join(missing)}")
-        if extra and groups[gid][3]:
+        if extra and groups[gid][3] and not subset:
             problems.append(f"{gid}: 공통코드에는 있는데 {where}에 없는 코드 {', '.join(extra)}")
 
     for gid, expected in program_codes().items():
@@ -745,6 +784,7 @@ def check(conn: psycopg.Connection) -> list[str]:
             diff(gid, "프로그램", expected)
     where = [(gid, used_by) for gid, (_, _, used_by, _) in sorted(groups.items()) if used_by]
     where += [(gid, col) for col, gid in sorted(SAME_CODES.items()) if gid in groups]
+    where += [(gid, col) for col, gid in sorted(SUBSET_CODES.items()) if gid in groups]
     for gid, used_by in where:
         table, _, column = used_by.partition(".")
         exists = conn.execute(
@@ -755,7 +795,7 @@ def check(conn: psycopg.Connection) -> list[str]:
             continue
         allowed = _check_list(conn, table, column)
         if allowed is not None:
-            diff(gid, f"스키마 제약({used_by})", allowed)
+            diff(gid, f"스키마 제약({used_by})", allowed, used_by in SUBSET_CODES)
         stored = {r[0] for r in conn.execute(
             sql.SQL("select distinct {}::text from {} where {} is not null").format(
                 sql.Identifier(column), sql.Identifier(table), sql.Identifier(column)))}

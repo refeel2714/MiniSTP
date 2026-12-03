@@ -216,6 +216,11 @@ GROUPS = [
      "한 벌로 쌓아요(목표 합계 100). 현황은 보유 평가 + 예수금을 자산군으로 나눠 목표와 비교하고, 범위 밖 자산군의 목표까지 금액을 "
      "대표 종목 주문안으로 바꿔 결재 요청(바스켓)으로 넘겨요.",
      ["instrument_asset_classes", "allocation_target_sets", "allocation_targets"]),
+    ("공시 보고", "지분율 공시 기준선(대량보유 5%·주요주주 10% 등)과 기준선·보유 목적별 기한은 사용자가 적용시작일 이력으로 "
+     "관리해요. 일 마감이 체결일 기준으로 법인 전체 보유 + 특별관계자 보유를 상장주식수로 나눠 넘은 날을 사건으로 남기고, "
+     "DART 접수번호를 적으면 닫혀요. 주문은 막지 않아요(막는 한도는 투자 지침).",
+     ["disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
+      "related_holdings", "disclosure_events", "disclosure_filings"]),
 ]
 
 
@@ -251,6 +256,8 @@ LAYOUT = [
                 "allocation_fix_decisions"]]),
     ("목표 자산배분", [["investment_guides"], ["allocation_target_sets"], ["allocation_targets"],
                  ["instrument_asset_classes"]]),
+    ("공시 보고", [["disclosure_rules"], ["disclosure_rule_versions", "disclosure_dues"],
+                ["disclosure_events", "company_hold_purposes"], ["disclosure_filings", "related_holdings"]]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22
