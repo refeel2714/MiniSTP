@@ -20,9 +20,10 @@
 |  | 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |
 |  | 33 시산표 | [STP-3300](STP-3300.md) 시산표, [STP-3301](STP-3301.md) 종목별 보조원장 |
 |  | 34 계좌 현황 | [STP-3400](STP-3400.md) 예수금·결제 현황 |
-| **4 기준정보**<br>위 세 단계가 함께 쓰는, 내가 정해 코드로 둔 거래 기준과 분개 모형 | 43 거래 기준 | [STP-4300](STP-4300.md) 거래 기준 |
+| **4 기준정보**<br>위 세 단계가 함께 쓰는, 내가 정해 코드로 둔 거래 기준과 분개 모형, 계좌 등록 정보, 공통코드 (보유와 잔액은 1~3에 있어요) | 43 거래 기준 | [STP-4300](STP-4300.md) 거래 기준 |
 |  | 44 계좌 관리 | [STP-4400](STP-4400.md) 계좌 목록 |
 |  | 45 회계 기준 | [STP-4500](STP-4500.md) 분개 모형 |
+|  | 46 공통코드 | [STP-4600](STP-4600.md) 코드 조회 |
 | **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 |
 |  | 72 공시·기업 | [STP-7200](STP-7200.md) 공시·기업 |
 |  | 73 시세·지수 | [STP-7300](STP-7300.md) 시세·지수 |
@@ -51,6 +52,7 @@
 | [STP-4300](STP-4300.md) | 거래 기준 | 5 | `STP4300R01`, `STP4300R02`, `STP4300R03`, `STP4300R04`, `STP4300R05` |
 | [STP-4400](STP-4400.md) | 계좌 목록 | 2 | `STP4400R01`, `STP4400R02` |
 | [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
+| [STP-4600](STP-4600.md) | 코드 조회 | 2 | `STP4600R01`, `STP4600R02` |
 | [STP-6100](STP-6100.md) | 수익률 | 2 | `STP6100R01`, `STP6100R02` |
 | [STP-7100](STP-7100.md) | 종목정보 | 2 | `STP7100R01`, `STP7100R02` |
 | [STP-7200](STP-7200.md) | 공시·기업 | 4 | `STP7200R01`, `STP7200R03`, `STP7200R02`, `STP7200R04` |
@@ -62,7 +64,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 23개 모두 |
+| 화면 | - | 화면 24개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -83,6 +85,13 @@
 | `cash_ledger.date` | 일자 | STP-3100 cash |
 | `cash_ledger.reason` | 사유 | STP-3100 cash |
 | `cash_ledger.ref_id` | 참조 ID | STP-3100 cash |
+| `code_groups.group_id` | 코드 그룹 ID | STP-4600 groups |
+| `code_groups.name` | 코드 그룹명 | STP-4600 groups |
+| `code_groups.used_by` | 쓰는 곳 | STP-4600 groups |
+| `common_codes.code` | 코드 | STP-4600 codes |
+| `common_codes.description` | 코드 설명 | STP-4600 codes |
+| `common_codes.in_use` | 사용 여부 | STP-4600 codes |
+| `common_codes.name` | 코드명 | STP-4600 codes |
 | `customer_positions_v.book_cost` | 장부금액 | STP-1400 positions |
 | `customer_positions_v.qty` | 보유수량 | STP-1400 positions |
 | `customer_positions_v.symbol` | 종목코드 | STP-1400 positions |
