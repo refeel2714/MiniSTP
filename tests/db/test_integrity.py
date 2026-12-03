@@ -230,6 +230,12 @@ def _an_erp_code(conn, tmp):
     set_erp_code(conn, company, "CHK1", dt.date(2026, 11, 2), "점검용")
 
 
+def _a_profile(conn, tmp):
+    from ministp.accounts import set_profile
+    company = conn.execute("select min(company_id) from companies").fetchone()[0]
+    set_profile(conn, company, dt.date(2026, 11, 2), "점검용", legal_name="점검 법인")
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -237,7 +243,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                                         "order_approvals", "order_sends"), _an_approval_flow),
                        **dict.fromkeys(("erp_exports", "erp_export_docs", "erp_export_voids"), _an_erp_export_voided),
                        **dict.fromkeys(("close_checks", "close_check_steps"), _a_close_check),
-                       "company_erp_codes": _an_erp_code}
+                       "company_erp_codes": _an_erp_code, "company_profiles": _a_profile}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
