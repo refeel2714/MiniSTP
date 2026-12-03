@@ -158,6 +158,11 @@ class PostgresLedgerStore:
                 "insert into account_guides (account_id, guide_id, effective_from, reason, set_by)"
                 " values (%s, 'G01', coalesce(%s, date '2000-01-01'), '지침 전의 동작 그대로', 'migration')",
                 (DEFAULT_ACCOUNT, opened_on))
+            # The default account's default book, as the 0024 migration leaves it (R-120).
+            self.conn.execute(
+                "insert into ledger_books (book_id, company_id, account_id, purpose, fund_source, name, is_default,"
+                " opened_on, created_by) values ('B0001', %s, %s, 'FVPL', 'GENERAL', '기본 장부', true,"
+                " coalesce(%s, current_date), 'migration')", (DEFAULT_COMPANY, DEFAULT_ACCOUNT, opened_on))
             # The default company and the broker as institutions, as the 0023 migration leaves them (R-113).
             from ..institutions import SEED_EXISTING_SQL
             self.conn.execute(SEED_EXISTING_SQL)
@@ -217,6 +222,11 @@ class PostgresLedgerStore:
                     "insert into position_ledger (event_seq, trade_date, symbol, exec_id,"
                     " qty_delta, cost_delta, realized_pnl, account_id) values (%s, %s, %s, %s, %s, %s, %s, %s)",
                     (seq, *row, acct))
+            if isinstance(ev, ExecutionEvent):   # R-120: 체결을 장부에 나눈 몫도 같은 트랜잭션에서
+                from ..allocation import allocate_execution
+                r = ledger.execution_result(ev.exec_id)
+                allocate_execution(self.conn, acct, seq, ev.exec_id, ev.qty, r.commission, r.tx_tax + r.rural_tax,
+                                   symbol=ev.symbol, side=ev.side.value, trade_date=ev.trade_date)
             if isinstance(ev, DayClosedEvent):   # ERD v2.2: from here the database itself refuses entries on that day
                 self.conn.execute(
                     "insert into day_closes (account_id, date, event_seq, net_assets, units, nav_per_1000)"

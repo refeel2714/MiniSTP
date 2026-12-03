@@ -87,7 +87,7 @@ def test_code_buttons_refuse_what_the_command_refuses_and_write_nothing(press, c
         assert status == 400 and problem in said, (tx, params, said)
     assert conn.execute("select count(*), max(updated_at) from common_codes").fetchone() == before
     assert conn.execute("select name from accounts_chart where code = '1010'").fetchone()[0] == "증권예치금"
-    assert conn.execute("select count(*) from code_groups").fetchone()[0] == 50
+    assert conn.execute("select count(*) from code_groups").fetchone()[0] == 54
 
 
 def test_account_buttons_are_the_company_and_account_commands(press, conn):
@@ -143,7 +143,8 @@ def test_management_screens_put_their_buttons_on_the_grid_they_act_on(conn):
     assert buttons("STP-4600") == {
         "groups": [("그룹 추가", "STP4600U01", False)],
         "codes": [("코드 추가", "STP4600U02", False), ("코드명 변경", "STP4600U03", True), ("사용 여부", "STP4600U04", True)]}
-    assert buttons("STP-4400") == {"accounts": [("계좌 등록", "STP4400U01", False), ("상태 변경", "STP4400U02", True)]}
+    assert buttons("STP-4400") == {"accounts": [("계좌 등록", "STP4400U01", False), ("상태 변경", "STP4400U02", True),
+                                                ("배분 여부 변경", "STP4400U03", True)]}
     assert buttons("STP-1400") == {"companies": [("법인 등록", "STP1400U01", False), ("법인 정보 변경", "STP1400U03", True),
                                                 ("ERP 회사코드 지정", "STP1400U02", True)]}
 

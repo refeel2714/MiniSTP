@@ -1,6 +1,6 @@
 id: STP-1200
 title: 주문·체결 블로터
-purpose: 왼쪽에서 주문마다 전송 → 접수 → 체결 → 결제 가운데 어디까지 왔는지 한 줄로 보고, 주문을 고르면 오른쪽에 접수 내용과 체결별 결제 예정일·결제일이 나와요. 결재 요청으로 나간 주문은 요청 번호(바스켓은 3-2처럼 줄 번호까지)가 붙고, 오른쪽 아래에 그 요청의 모든 줄과 체결률이 나와요. 결제는 예수금 화면과 같은 원장에서 읽어요.
+purpose: 왼쪽에서 주문마다 전송 → 접수 → 체결 → 결제 가운데 어디까지 왔는지 한 줄로 보고, 주문을 고르면 오른쪽에 접수 내용과 체결별 결제 예정일·결제일이 나와요. 결재 요청으로 나간 주문은 주문지 번호(R0001-02 = 그날 첫 주문지의 둘째 줄, 날짜는 따로)가 붙고, 오른쪽 아래에 그 주문지의 모든 줄과 체결률이 나와요. 주문지 번호 → 주문 ID(이 시스템이 낸 주문, S0003) → 증권사 주문번호 → 체결번호(E0003-01, 주문 순번을 따라감) 순서로 이어져요. 결제는 예수금 화면과 같은 원장에서 읽어요.
 summary: 주문마다 전송 → 접수 → 체결 → 결제 가운데 어디까지 왔는지 봐요.
 guide:
   - target: conditions
@@ -16,8 +16,8 @@ guide:
     title: 체결·결제
     text: 체결마다 수수료·세금, 정산금액, **결제 예정일과 결제일**이에요. 결제는 예수금 화면과 같은 원장에서 읽어요.
   - target: grid.lines
-    title: 같은 요청의 줄
-    text: 결재 요청으로 나간 주문은 요청 번호(바스켓은 3-2처럼 줄 번호까지)가 붙어요. 여기에 그 요청의 모든 줄과 체결률이 나와요.
+    title: 주문지 줄
+    text: 결재 요청으로 나간 주문은 주문지 번호가 붙어요(R0001-02 = 그날 첫 주문지의 둘째 줄). 단건이든 바스켓이든 결재 요청 한 번이 주문지 하나예요. 여기에 그 주문지의 모든 줄과 체결률이 나와요.
 layout: split
 left: 58
 conditions:
@@ -32,7 +32,9 @@ grids:
     drill: {screen: STP-3100, params: {symbol: symbol}}
     columns:
       - {name: created_at, source: oms_orders.created_at, format: time}
-      - {name: request, label: 요청, format: code}
+      - {name: request_label, label: 주문지 번호, format: code, help: "결재 요청 한 번이 주문지 하나예요(단건·바스켓). R 다음 4자리는 그날 주문지 순번, 하이픈 뒤는 그 주문지의 줄이에요. 결재 없이 나간 주문은 비어 있어요."}
+      - {name: order_seq, label: 주문 ID, format: code, sub: order_no, help: "이 시스템이 증권사로 보낸 주문이에요. 주문지의 줄 하나가 주문 하나가 돼요. 아래 작은 숫자는 증권사가 접수하며 준 주문번호예요."}
+      - {name: order_no, source: oms_order_acks.order_no, format: code}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: symbol, source: oms_orders.symbol, format: code}
       - {name: asset_type, source: instruments.asset_type, format: code}
@@ -49,6 +51,7 @@ grids:
     load: master
     master: orders
     link: {client_id: client_id}
+    about: [order_seq]
     view: cards
     columns:
       - {name: outcome, source: oms_order_acks.outcome, format: code, color: status}
@@ -57,11 +60,11 @@ grids:
       - {name: notices, label: 체결통보 건수, format: number}
       - {name: max_booking_ms, label: 반영 지연(ms), format: number}
       - {name: detail, source: oms_order_acks.detail}
-      - {name: request_no, source: order_requests.request_no, format: number}
+      - {name: request_label, label: 주문지 번호, format: code}
       - {name: order_type, source: order_requests.order_type, format: code}
-      - {name: request_status, label: 요청 상태, format: code, codes: REQUEST_STATUS, color: status}
-      - {name: request_amount, label: 요청 금액, format: money}
-      - {name: fill_rate, label: 요청 체결률(%), format: rate}
+      - {name: request_status, label: 주문지 상태, format: code, codes: REQUEST_STATUS, color: status}
+      - {name: request_amount, label: 주문지 금액, format: money}
+      - {name: fill_rate, label: 체결률(%), format: rate}
   - id: fills
     title: 체결·결제
     tx: STP1200R02
@@ -69,6 +72,7 @@ grids:
     load: master
     master: orders
     link: {client_id: client_id}
+    about: [order_seq]
     key: exec_id
     totals: [qty, fees, net]
     columns:
@@ -79,14 +83,16 @@ grids:
       - {name: settle_date, label: 결제 예정일, format: date}
       - {name: settled_on, label: 결제일, format: date}
       - {name: settle_state, label: 결제 상태, color: status, display: pill}
-      - {name: exec_id, source: position_ledger.exec_id, format: code}
+      - {name: exec_no, label: 체결번호, format: code}
+      - {name: exec_id, source: position_ledger.exec_id, format: code, hidden: true}
   - id: lines
-    title: 같은 요청의 줄
+    title: 주문지 줄
     tx: STP1200R02
     dataset: lines
     load: master
     master: orders
     link: {client_id: client_id}
+    about: [order_seq]
     key: line_no
     totals: [filled_amount]
     columns:
@@ -103,3 +109,4 @@ grids:
       - {name: stage, label: 진행 상태, color: status, display: pill}
       - {name: reason, label: 사유}
       - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
+      - {name: order_seq, label: 주문 ID, format: code, hidden: true}

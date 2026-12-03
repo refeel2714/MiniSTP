@@ -25,9 +25,11 @@ COLORS = {None, "sign", "side", "status", "verdict", "check"}  # verdict: the ro
 #   pill   상태 표시: 색 규칙이 고른 색의 둥근 표시
 #   steps  진행 단계: 단계마다 점 하나 (끝 · 진행 중 · 멈춤 · 전), 값은 단계별 상태의 목록
 #   link   바깥 원문 링크: http(s) 주소만 새 창으로 열어요 (공시 원문, 회사 홈페이지). 다른 값은 글자 그대로
-DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps", "link"}
+DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps", "link", "pop"}
 DISPLAY_FORMATS = {"badge": {"text"}, "bar": {"number", "money"}, "meter": {"rate", "number"}, "spark": {"series"},
-                   "pill": {"text", "code"}, "steps": {"steps"}, "link": {"text"}}
+                   "pill": {"text", "code"}, "steps": {"steps"}, "link": {"text"}, "pop": {"text"}}
+# pop: 칸에는 요약('장부 3개')만 적고, 누르면 `pop` 열(json: title, head, num, rows, foot)의 작은 표가 떠요.
+# 여러 값을 한 칸에 늘어놓지 않으려고 써요.
 DRAWN_ONLY = {"series": "spark", "steps": "steps"}   # formats that have no text form: they are always drawn
 STEP_STATES = {"done", "now", "stop", "wait"}
 MAX_STEPS = 6
@@ -57,14 +59,20 @@ EDIT_NEEDS = {"column", "base", "param"}
 EDIT_KEYS = EDIT_NEEDS | {"reset", "add"}
 LAYOUTS = {"stack", "split"}   # stack: grids one under another · split: 목록 왼쪽, 상세 오른쪽
 MAX_DETAILS = 3                # a split screen shows at most this many detail grids next to its list
-CONDITION_TYPES = {"date", "text", "select", "bool", "number"}
-FIELD_TYPES = CONDITION_TYPES  # an input window takes the same kinds of value as a search condition
+CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
+# account: 화면이 보는 계좌(맨 위 계좌 선택과 같은 값)를 조회조건 맨 앞에 둬요. 트랜잭션 조건이 아니고 바꾸면 화면을 다시 열어요.
+FIELD_TYPES = CONDITION_TYPES - {"account"}  # an input window takes the same kinds of value as a search condition
 FIELD_KINDS = {"date": {"date"}, "text": {"text", "select"}, "int": {"number", "text", "select"}, "bool": {"bool"}}
 SCREEN_ID = re.compile(r"^STP-\d{4}$")
 
 
 class DefinitionError(ValueError):
     pass
+
+
+# 계좌가 쓰는 기능: 화면의 조건·그리드·열·입력 항목에 `feature`를 적으면 그 기능을 쓰는 계좌에서만 보여요.
+#   allocation  배분 장부 (R-120): 계좌에 기본 장부 말고 장부가 있거나 배분 비율표가 있을 때
+FEATURES = {"allocation": "배분 장부 (계좌 마스터의 배분 여부가 Y인 계좌)"}
 
 
 @dataclass
@@ -88,6 +96,8 @@ class Column:
     # is stored in (code_groups.used_by) gets it by itself; write it only for a value that has no such source.
     codes: str | None = None
     help: str | None = None     # 열 머리에 머물면 뜨는 설명. 없으면 DB 주석을 써요(화면 계산 값은 여기에 적어요)
+    feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
+    pop: str | None = None      # display: pop의 작은 창 내용이 든 숨긴 json 열
 
     @property
     def align(self) -> str:
@@ -117,6 +127,7 @@ class Field:
     lookup: str | None = None   # 찾기 팝업: a name in lookups.yaml
     lookup_params: dict[str, str] = field(default_factory=dict)   # fixed parameters of that list
     optional: bool = False      # 화면에서 쓰는 줄의 항목만: 비워도 돼요 (예: 지정가가 비면 시장가)
+    feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
 
 
 @dataclass
@@ -146,6 +157,20 @@ class Lookup:
     value: str                  # the column that goes into the field
     columns: list[Column]
     shows: str | None = None    # the column shown next to the field once a row is picked (the code's name)
+    # 나눠 담기 팝업: 행 여러 개를 체크하고 행마다 수량을 적어 `ID=수량/ID=수량`을 넣어요. 값은 같은 입력 창의
+    # 이 항목(수량)을 나눈 것이고, 하나만 체크하면 그 수량 전부예요 (장부 배분 R-120).
+    split: str | None = None
+    # 나눠 담기의 합계가 입력 항목이 아니라 정해진 값일 때 (비율표: 100%). 그러면 split은 단위 글자예요.
+    split_total: int | None = None
+    split_unit: str = "주"
+    jump: bool = True           # 바로 가기 창에 코드로 나오나 (계좌마다 다른 선택지, 예: 배분 비율표는 아니에요)
+    from_form: dict[str, str] = field(default_factory=dict)   # tx param -> 같은 입력 창의 다른 항목 (예: 종목)
+    # 합계가 정해지지 않은 나눠 담기 (장부 금액): 적은 값의 합계가 곧 전체예요. 행마다 값을 꼭 적고, 입력 칸 대신
+    # '장부 N개 · 합계' 요약과 '설정' 버튼이 보여요. sum_to는 그 합계를 넣고 잠그는 같은 화면의 다른 조건,
+    # split_fill은 '기본 비율표로 채우기'가 넣을 값이 든 열이에요.
+    split_free: bool = False
+    sum_to: str | None = None
+    split_fill: str | None = None
 
 
 @dataclass
@@ -159,6 +184,7 @@ class Grid:
                                 # · input: again on every condition change (주문가능 재계산)
     master: str | None = None
     link: dict[str, str] = field(default_factory=dict)   # tx param -> master column
+    about: list[str] = field(default_factory=list)       # 상세 제목 옆에 보일 마스터 열 (없으면 link 열)
     totals: list[str] = field(default_factory=list)
     view: str = "grid"          # VIEWS: grid | cards (one-row summaries) | calendar (a cell a day) | taccount
     calendar: dict | None = None  # view: calendar: {date: column, state: column}; the rest show on hover
@@ -185,6 +211,7 @@ class Grid:
     bands: list[dict] = field(default_factory=list)
     emphasis: str | None = None   # a column whose value is the row's level: class and total rows are drawn bold
     tab: str | None = None        # 탭: the id of the screen tab this grid is on (screens with `tabs`)
+    feature: str | None = None    # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
 
 
 @dataclass
@@ -198,6 +225,13 @@ class Condition:
     required: bool = False      # grids are not loaded until it has a value
     lookup: str | None = None   # 찾기 팝업: a name in lookups.yaml
     lookup_params: dict[str, str] = field(default_factory=dict)
+    feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
+    # 계좌 조건(type account)만: 콤보에 둘 계좌. 기능 이름이면 그 기능을 쓰는 계좌만, '!기능'이면 쓰지 않는 계좌만.
+    # 지금 계좌가 맞지 않으면 other 화면으로 같은 조회조건을 들고 옮겨 가요 (주식 주문 ↔ 장부 배분 주문).
+    accounts: str | None = None
+    other: str | None = None
+    # 탭 화면만: 이 탭에서만 보이는 조건(12/3, 예 1220 체결의 장부별 몫 탭의 기간·종목·장부). 비우면 모든 탭에서 보여요.
+    tab: str | None = None
 
 
 @dataclass
@@ -223,7 +257,8 @@ class Screen:
     file: str = ""
     layout: str = "stack"       # split: the list that has details on the left, its details on the right
     left: int = 45              # split: width of the left side in percent
-    # 탭: [{id, title}]. Each grid names its tab; each tab is laid out on its own (split: its list left, details right)
+    # 탭: [{id, title[, layout: stack]}]. Each grid names its tab; each tab is laid out on its own (split: its list left,
+    # details right; a tab with layout stack is laid out top to bottom, its last list reaching the bottom of the window)
     tabs: list[dict] = field(default_factory=list)
     summary: str = ""           # 제목 아래 한 줄. 있으면 purpose 대신 보이고, purpose는 화면정의서 본문으로 남아요
     guide: list[GuideStep] = field(default_factory=list)   # 설명 보기 단계
@@ -427,11 +462,13 @@ def split_sides(screen: Screen, grids: list[Grid] | None = None) -> tuple[list[G
 
 def _tab_problems(s: Screen, where: str) -> list[str]:
     if not s.tabs:
-        return [f"{where} 그리드 {g.id}: 탭이 없는 화면에서 tab을 썼어요" for g in s.grids if g.tab]
+        return ([f"{where} 그리드 {g.id}: 탭이 없는 화면에서 tab을 썼어요" for g in s.grids if g.tab]
+                + [f"{where} 조건 {c.name}: 탭이 없는 화면에서 tab을 썼어요" for c in s.conditions if c.tab])
     errs = []
     ids = [t.get("id") for t in s.tabs]
-    if any(not isinstance(t, dict) or set(t) != {"id", "title"} or not t["id"] or not t["title"] for t in s.tabs):
-        errs.append(f"{where}: tabs의 탭마다 id와 title이 있어야 해요")
+    if any(not isinstance(t, dict) or not {"id", "title"} <= set(t) <= {"id", "title", "layout"} or not t["id"]
+           or not t["title"] or t.get("layout", "split") not in ("split", "stack") for t in s.tabs):
+        errs.append(f"{where}: tabs의 탭마다 id와 title이 있어야 해요 (더 적을 수 있는 건 layout: stack뿐)")
     if len(set(ids)) != len(ids) or len(ids) < 2:
         errs.append(f"{where}: 탭은 둘 이상이고 id가 겹치지 않아야 해요")
     by_id = {g.id: g for g in s.grids}
@@ -440,6 +477,11 @@ def _tab_problems(s: Screen, where: str) -> list[str]:
             errs.append(f"{where} 그리드 {g.id}: tab은 {ids} 중 하나여야 해요")
         elif g.load == "master" and g.master in by_id and by_id[g.master].tab != g.tab:
             errs.append(f"{where} 그리드 {g.id}: 마스터 그리드 {g.master}와 같은 탭에 있어야 해요")
+    for c in s.conditions:
+        if c.tab is None:
+            continue
+        if c.tab not in ids:
+            errs.append(f"{where} 조건 {c.name}: tab은 {ids} 중 하나여야 해요")
     for t, grids in tab_groups(s):
         if not grids:
             errs.append(f"{where}: 탭 {t.get('id')}에 그리드가 없어요")
@@ -453,6 +495,8 @@ def _layout_problems(s: Screen, where: str) -> list[str]:
         return []
     errs = []
     for t, grids in tab_groups(s):
+        if t and t.get("layout") == "stack":   # 좌우 화면의 한 탭만 위아래로 (상세가 딸리지 않은 넓은 목록, 예 1220 체결의 장부별 몫)
+            continue
         at = f"{where}" + (f" 탭 {t.get('id')}" if t else "")
         left, right, _ = split_sides(s, grids)
         if len(left) != 1:
@@ -471,6 +515,21 @@ def visible_columns(g: Grid) -> list[str]:
     """The columns drawn as their own column: not hidden, not drawn inside another (code, shape, sub)."""
     inside = {x for c in g.columns for x in (c.code, c.shape, c.of, c.sub) if x}
     return [c.name for c in g.columns if not c.hidden and c.name not in inside]
+
+
+def _feature_problems(s: Screen, where: str) -> list[str]:
+    """`feature`는 FEATURES 가운데 하나. 기능을 끈 계좌에서 사라지는 열은 같은 그리드의 다른 칸이 기대지 않아야 해요."""
+    errs, named = [], [(f"조건 {c.name}", c.feature) for c in s.conditions]
+    for g in s.grids:
+        named.append((f"그리드 {g.id}", g.feature))
+        named += [(f"그리드 {g.id}.{c.name}", c.feature) for c in g.columns]
+        named += [(f"그리드 {g.id} 줄 항목 {f.name}", f.feature) for f in (g.draft or {}).get("fields", [])]
+        named += [(f"그리드 {g.id} 버튼 {b.id}.{f.name}", f.feature) for b in g.actions for f in b.fields]
+        gone = {c.name for c in g.columns if c.feature}
+        errs += [f"{where} 그리드 {g.id}.{c.name}: 기능을 끈 계좌에서 사라지는 열을 칸 안에 그려요"
+                 for c in g.columns if not c.feature and {c.code, c.shape, c.of, c.sub, c.pop} & gone]
+    return errs + [f"{where} {what}: 없는 기능 {f} ({', '.join(FEATURES)} 가운데 하나)" for what, f in named
+                   if f and f not in FEATURES]
 
 
 def _guide_problems(s: Screen, where: str) -> list[str]:
@@ -672,6 +731,12 @@ def lookup_problems(lookups: dict[str, Lookup], catalog: dict) -> list[str]:
             errs.append(f"{where}: 고르는 값 {lk.value}가 열에 없어요")
         if lk.shows and lk.shows not in names:
             errs.append(f"{where}: 함께 보여 줄 열 {lk.shows}가 열에 없어요")
+        if (lk.split_free or lk.sum_to or lk.split_fill) and not lk.split:
+            errs.append(f"{where}: split_free·sum_to·split_fill은 나눠 담기(split)에만 써요")
+        if lk.split_free and lk.split_total is not None:
+            errs.append(f"{where}: 합계가 정해지지 않은 나눠 담기(split_free)에는 split_total을 쓰지 않아요")
+        if lk.split_fill and lk.split_fill not in names:
+            errs.append(f"{where}: 채울 값 열 {lk.split_fill}가 열에 없어요")
         for c in lk.columns:
             errs += _column_problems(c, where, catalog)
             if c.display:
@@ -686,7 +751,8 @@ def _lookup_use_problems(name: str | None, params: dict, where: str, lookups: di
     if lk is None:
         return [f"{where}: 없는 찾기 팝업 {name}"]
     tx = TRANSACTIONS.get(lk.tx)
-    return [f"{where}: 찾기 {name}의 {lk.tx}에 없는 조건 {p}" for p in params if tx and p not in tx.params]
+    return [f"{where}: 찾기 {name}의 {lk.tx}에 없는 조건 {p}" for p in list(params) + list(lk.from_form)
+            if tx and p not in tx.params]
 
 
 def _edit_problems(g: Grid, s: Screen, gw: str, lookups: dict[str, Lookup]) -> list[str]:
@@ -867,6 +933,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
         errs += _tab_problems(s, where)
         errs += _layout_problems(s, where)
         errs += _guide_problems(s, where)
+        errs += _feature_problems(s, where)
         for g in s.grids:
             gw = f"{where} 그리드 {g.id}"
             tx = TRANSACTIONS.get(g.tx)
@@ -883,6 +950,10 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                 for param in g.link:
                     if param not in tx.params:
                         errs.append(f"{gw}: {g.tx}에 없는 조회조건 {param}")
+                master_cols = {c.name for x in s.grids if x.id == g.master for c in x.columns}
+                for col in list(g.link.values()) + g.about:
+                    if master_cols and col not in master_cols:
+                        errs.append(f"{gw}: 마스터 그리드 {g.master}에 없는 열 {col}")
             else:  # search and open grids both take the screen conditions
                 search_params |= set(tx.params)
             ids.add(g.id)
@@ -899,6 +970,10 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                     errs.append(f"{gw}.{c.name}: 아래에 적는 열(sub)은 표시 유형이 없는 칸에만 써요")
                 if c.of and c.of not in {x.name for x in g.columns if x.format == "number" and x.name != c.name}:
                     errs.append(f"{gw}.{c.name}: 전체가 되는 열 {c.of}가 이 그리드의 다른 수량(number) 열이 아니에요")
+                if (c.display == "pop") != bool(c.pop):
+                    errs.append(f"{gw}.{c.name}: 작은 창(display: pop)과 그 내용 열(pop)은 함께 써요")
+                if c.pop and c.pop not in {x.name for x in g.columns if x.hidden and x.format == "json"}:
+                    errs.append(f"{gw}.{c.name}: 작은 창 내용 열 {c.pop}가 이 그리드의 숨긴 json 열이 아니에요")
                 if c.hidden and g.view != "grid":
                     errs.append(f"{gw}.{c.name}: 숨긴 열은 표 보기에만 써요")
             if all(c.hidden or any(c.name in (x.code, x.shape, x.of, x.sub) for x in g.columns) for c in g.columns):
@@ -949,9 +1024,19 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             if g.chart and not {g.chart.get("x"), g.chart.get("y")} <= {c.name for c in g.columns}:
                 errs.append(f"{gw}: 차트 열 {g.chart}이 열에 없어요")
         search_params -= edit_params(s)   # filled by an 입력 그리드, not by a condition
-        for c in s.conditions:
+        for i, c in enumerate(s.conditions):
             if c.type not in CONDITION_TYPES:
                 errs.append(f"{where} 조회조건 {c.name}: 없는 형식 {c.type}")
+            if c.type == "account":
+                if i != 0 or c.name != "account" or c.lookup or c.feature:
+                    errs.append(f"{where} 조회조건 {c.name}: 계좌 조건은 이름 account로 맨 앞에 하나, 찾기·기능 없이")
+                if c.accounts and c.accounts.lstrip("!") not in FEATURES:
+                    errs.append(f"{where} 조회조건 {c.name}: accounts는 기능 이름이나 '!기능' ({', '.join(FEATURES)})")
+                if bool(c.accounts) != bool(c.other) or (c.other and (c.other not in screens or c.other == s.id)):
+                    errs.append(f"{where} 조회조건 {c.name}: accounts를 쓰면 맞지 않는 계좌가 갈 다른 화면 other가 있어야 해요")
+                continue
+            if c.accounts or c.other:
+                errs.append(f"{where} 조회조건 {c.name}: accounts·other는 계좌 조건에만")
             if c.name not in search_params:
                 errs.append(f"{where} 조회조건 {c.name}: 이 화면 트랜잭션 어디에도 없는 조건")
             if c.source and column_comment(catalog, c.source) is None:
@@ -959,6 +1044,11 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             if not (c.source or c.label):
                 errs.append(f"{where} 조회조건 {c.name}: source나 label이 필요해요")
             errs += _lookup_use_problems(c.lookup, c.lookup_params, f"{where} 조회조건 {c.name}", lookups)
+            lk = lookups.get(c.lookup) if c.lookup else None
+            if lk and lk.sum_to and lk.sum_to not in {x.name for x in s.conditions if x.type == "number"}:
+                errs.append(f"{where} 조회조건 {c.name}: 합계를 넣을 조건 {lk.sum_to}가 이 화면의 숫자 조건이 아니에요")
+            if lk and lk.from_form and set(lk.from_form.values()) - {x.name for x in s.conditions}:
+                errs.append(f"{where} 조회조건 {c.name}: 찾기 {c.lookup}가 읽을 조건이 이 화면에 없어요")
     return errs
 
 
@@ -1016,7 +1106,9 @@ def jump_targets(screens: dict[str, Screen], catalog: dict, lookups: dict[str, L
     into: dict[str, list[dict]] = {}
     for s in screens.values():
         for c in s.conditions:
-            if c.lookup in lookups and not c.lookup_params:      # a list that needs a fixed parameter is not one list
+            # a list that needs a fixed parameter is not one list; a list marked jump: false is a choice, not a code to open
+            # a condition of one tab is left out: the screen may open on another tab, where it is not shown
+            if c.lookup in lookups and not c.lookup_params and lookups[c.lookup].jump and not c.tab:
                 into.setdefault(c.lookup, []).append({"id": s.id, "title": s.title, "param": c.name})
     out = []
     for name, targets in into.items():

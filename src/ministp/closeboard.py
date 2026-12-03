@@ -50,10 +50,12 @@ STEP_DEFAULTS: tuple[StepDef, ...] = (
     StepDef("PRICES", "시세", 4, screen="STP-2300", description="보유 종목 종가를 받았고 크게 튄 값이 없는지"),
     StepDef("NAV", "순자산", 5, screen="STP-2210", description="순자산을 냈고 그 변동이 분개로 설명되는지"),
     StepDef("RECON", "증권사 대사", 6, screen="STP-2100", description="일 마감 대사의 불일치를 모두 판단했는지"),
-    StepDef("DAY_CLOSE", "일 마감", 7, screen="STP-2200", description="장부를 그날까지 마감했는지 (R-77)"),
-    StepDef("ERP_EXPORT", "ERP 전송", 8, required=False,
+    StepDef("BOOKS", "장부 배분", 7, screen="STP-2120",
+            description="배분 계좌만: 미배분 체결을 모두 확정했고 계좌 보유 = 장부 보유 합인지 (R-120)"),
+    StepDef("DAY_CLOSE", "일 마감", 8, screen="STP-2200", description="장부를 그날까지 마감했는지 (R-77)"),
+    StepDef("ERP_EXPORT", "ERP 전송", 9, required=False,
             description="그날 전표를 ERP로 내보냈는지 (R-104). 기본은 선택 단계"),
-    StepDef("INTEGRITY", "원장 내부 대사", 9, screen="STP-2110", description="지금 원장이 이벤트를 다시 계산한 결과와 같은지"),
+    StepDef("INTEGRITY", "원장 내부 대사", 10, screen="STP-2110", description="지금 원장이 이벤트를 다시 계산한 결과와 같은지"),
 )
 STEP_CODES = tuple(s.code for s in STEP_DEFAULTS)
 STEPS = tuple(s.name for s in STEP_DEFAULTS)
@@ -72,6 +74,16 @@ class Step:
 
 
 @dataclass(frozen=True)
+class BookFacts:
+    """배분 계좌의 장부 배분 사실 (R-120): 체결일별 미배분·확정 건수와 지금 원장의 계좌 = 장부 합 대사."""
+    pending: dict           # trade date -> 아직 확정하지 않은 미배분 체결 수
+    assigned: dict          # trade date -> 승인 권한자가 규칙대로 확정한 미배분 체결 수
+    tie_bad: tuple = ()     # 계좌와 장부 합이 맞지 않는 종목
+    tie_n: int = 0          # 맞춰 본 종목 수
+    fixes: dict = field(default_factory=dict)   # trade date -> 승인·반려를 기다리는 배분 정정 수
+
+
+@dataclass(frozen=True)
 class Outside:
     """What the ledger alone does not know: the orders sent, the recon runs, the integrity checks,
     the dividends the register says are due, the days already sent to the ERP, the asset types held or traded."""
@@ -82,6 +94,7 @@ class Outside:
     dividends: list = field(default_factory=list)     # (accrued_on, pay_date, paid_on, status)
     erp_days: frozenset = frozenset()                  # dates of this account in an export not voided
     asset_types: frozenset | None = None               # None: unknown, every step applies
+    books: BookFacts | None = None                     # None: 배분 계좌가 아니라 장부 배분 단계를 보이지 않아요
 
 
 def day_state(steps: list[Step]) -> str:
@@ -357,6 +370,24 @@ def board(ledger: Ledger, calendar, today: dt.date, outside: Outside,
         said += [f"입금 {paid}건"] if paid else []
         return DONE, "배당 " + ", ".join(said) + "을 기록했어요"
 
+    def book_step(day):     # R-120: 배분 계좌는 미배분 0건, 계좌 = 장부 합이어야 마감해요 (ops._allocation_blocker)
+        b = outside.books
+        done = b.assigned.get(day, 0)
+        said = f" (미배분 체결 {done}건은 규칙대로 확정)" if done else ""
+        if ledger.is_closed(day):
+            return DONE, "마감 때 미배분 체결 0건, 계좌 = 장부 합을 확인했어요" + said
+        pending = sum(n for d, n in b.pending.items() if d <= day)
+        if pending:
+            return ((WAIT if day >= today else BAD),
+                    f"장부를 정하지 않은 미배분 체결 {pending}건이 있어요. 승인 권한자가 마감 전에 확정해요 (STP-1220)")
+        waiting = sum(n for d, n in b.fixes.items() if d <= day)
+        if waiting:
+            return ((WAIT if day >= today else BAD),
+                    f"승인하거나 반려하지 않은 배분 정정 {waiting}건이 있어요. 요청한 사람이 아닌 승인 권한자가 결정해요 (STP-1220)")
+        if b.tie_bad:
+            return BAD, f"계좌 보유와 장부 보유 합이 {len(b.tie_bad)}종목에서 맞지 않아요: {', '.join(b.tie_bad)}"
+        return DONE, f"미배분 체결이 없고 {b.tie_n}종목 모두 계좌 = 장부 합이에요" + said
+
     def erp_export(day):
         if day in outside.erp_days:
             return DONE, "이날 전표를 ERP로 내보냈어요"
@@ -365,9 +396,10 @@ def board(ledger: Ledger, calendar, today: dt.date, outside: Outside,
         return WAIT, "아직 ERP로 내보내지 않았어요 (erp export)"
 
     checks = {"SETTLEMENT": settlement, "ORDERS": orders, "DIVIDENDS": dividends, "PRICES": closes, "NAV": nav,
-              "RECON": recon, "DAY_CLOSE": close, "ERP_EXPORT": erp_export, "INTEGRITY": lambda day: _integrity(outside)}
+              "RECON": recon, "DAY_CLOSE": close, "BOOKS": book_step, "ERP_EXPORT": erp_export, "INTEGRITY": lambda day: _integrity(outside)}
     shown = [d for d in steps if d.in_use and d.code in checks
-             and (d.asset_type is None or outside.asset_types is None or d.asset_type in outside.asset_types)]
+             and (d.asset_type is None or outside.asset_types is None or d.asset_type in outside.asset_types)
+             and (d.code != "BOOKS" or outside.books is not None)]
 
     out, day = {}, today
     while day >= start:

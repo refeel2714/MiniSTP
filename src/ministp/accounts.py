@@ -241,6 +241,9 @@ def add_account(conn: psycopg.Connection, account_id: str, company_id: str, alia
         # 투자 지침(R-107): 새 계좌는 지침 없음(G00)으로 시작해요. 지침은 STP-5300·guide assign으로 붙여요.
         conn.execute("insert into account_guides (account_id, guide_id, effective_from, reason, set_by)"
                      " values (%s, 'G00', %s, '계좌 등록', %s)", (account_id, opened_on, audit.origin()[1]))
+        # 배분 장부(R-120): 새 계좌는 기본 장부(FVPL) 하나로 시작해요. 장부 배분 없는 요청은 이 장부 몫이에요.
+        from .allocation import add_default_book
+        add_default_book(conn, account_id, opened_on, audit.origin()[1])
         audit.record(conn, "ACCOUNT_ADD", account_id=account_id, target=account_id,
                      detail={"company_id": company_id, "alias": alias.strip(), "env": env,
                              "credential_ref": credential_ref, "opened_on": opened_on})

@@ -710,7 +710,30 @@ def _close_board(conn: psycopg.Connection, calendar, fees, today: dt.date,
         return {today: [cb.integrity_step(outside, steps)]}
     kinds = {instruments[s].asset_type.value for s in _symbols_had(ledger) if s in instruments}
     from dataclasses import replace
-    return cb.board(ledger, calendar, today, replace(outside, asset_types=frozenset(kinds)), steps)
+    return cb.board(ledger, calendar, today, replace(outside, asset_types=frozenset(kinds),
+                                                      books=_book_facts(conn, ledger, account_id)), steps)
+
+
+def _book_facts(conn: psycopg.Connection, ledger, account_id: str):
+    """배분 계좌의 장부 배분 단계 사실 (R-120), 배분 계좌가 아니면 None."""
+    from . import closeboard as cb
+    if not conn.execute("select to_regclass('unallocated_executions') is not null").fetchone()[0]:
+        return None
+    from .allocation import book_ledger, book_tie, fixes, uses_allocation
+    if not uses_allocation(conn, account_id):
+        return None
+    pending: dict = {}
+    assigned: dict = {}
+    for day, done, n in conn.execute(
+            "select u.trade_date, exists (select 1 from execution_allocations a where a.account_id = u.account_id"
+            " and a.exec_id = u.exec_id), count(*) from unallocated_executions u where u.account_id = %s"
+            " group by 1, 2", (account_id,)):
+        (assigned if done else pending)[day] = n
+    waiting: dict = {}
+    for f in fixes(conn, account_id, status="PENDING"):
+        waiting[f.trade_date] = waiting.get(f.trade_date, 0) + 1
+    ties = book_tie(ledger, book_ledger(conn, ledger, account_id))
+    return cb.BookFacts(pending, assigned, tuple(t.symbol for t in ties if not t.ok), len(ties), waiting)
 
 
 def _dividend_days(conn: psycopg.Connection, account_id: str) -> list:

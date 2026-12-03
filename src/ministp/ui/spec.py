@@ -16,7 +16,7 @@ FORMAT_TEXT = {"text": "문자", "code": "코드", "number": "수량", "money": 
                "date": "날짜", "datetime": "일시", "time": "시각", "json": "JSON", "series": "숫자열", "steps": "단계 상태"}
 DISPLAY_TEXT = {None: "", "badge": "배지(이름 첫 글자, 색은 코드·모양은 자산 유형)", "bar": "셀 안 막대(열의 최댓값 대비)",
                 "meter": "비율 막대(%)", "spark": "추세선(오래된 값부터)", "pill": "상태 표시(둥근 표시)",
-                "steps": "진행 단계", "link": "바깥 원문 링크(새 창)"}
+                "steps": "진행 단계", "link": "바깥 원문 링크(새 창)", "pop": "요약 글자, 누르면 딸린 표가 작은 창으로"}
 INSIDE_TEXT = {"badge": "배지", "meter": "막대"}
 COLOR_TEXT = {None: "", "sign": "부호(+빨강/-파랑)", "side": "매수 빨강/매도 파랑", "status": "상태", "verdict": "판단(가능 초록/불가 빨강)",
               "check": "검사(통과 초록/걸린 사유 빨강)"}

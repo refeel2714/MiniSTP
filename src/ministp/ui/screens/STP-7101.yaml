@@ -30,9 +30,9 @@ grids:
       - {name: rows_new, source: master_loads.rows_new, format: number}
       - {name: rows_changed, source: master_loads.rows_changed, format: number}
       - {name: rows_delisted, source: master_loads.rows_delisted, format: number}
-      - {name: files, label: 파일 해시 (코스피/코스닥), format: code}
+      - {name: files, label: 파일 해시, format: code, help: "코스피·코스닥 파일의 해시"}
   - id: changes
-    title: 이 적재에서 바뀐 종목
+    title: 변경 종목
     tx: STP7101R02
     load: master
     master: loads

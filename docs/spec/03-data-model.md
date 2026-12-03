@@ -318,6 +318,14 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | 뷰 | 주요 컬럼 | 비고 |
 |---|---|---|
 | institution_loads_v | load_id, source, as_of, status, new_count, change_count, unmatched_count, … | 상태는 끝 행이 없으면 PREVIEW |
+| ledger_books | book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by, created_at | R-120. 배분 장부(법인 × 보유 목적 FVPL·FVOCI × 자금 출처). 장부 법인 = 계좌 법인(트리거), 계좌마다 기본 장부 하나(FVPL). 수정·삭제 금지 |
+| account_allocation_history | id, account_id, uses_books, reason, actor, at | R-120. 계좌 배분 여부 이력(행이 없으면 N, 마지막 행이 지금 값). Y 계좌만 기본 장부가 아닌 장부와 비율표를 둠(DB 트리거). 수정·삭제 금지. 뷰 `account_allocation_v` |
+| allocation_ratios | ratio_id, account_id, name, created_by, created_at | R-120. 배분 비율표(계좌마다 여러 개). 수정·삭제 금지. 뷰 `allocation_ratios_v`가 구성·사용 여부·계좌 기본 여부를 보여 줌 |
+| allocation_ratio_books | ratio_id, book_id, pct | R-120. 비율표의 장부별 비율. 비율표 계좌의 장부만, 합계 100%(트랜잭션 끝에 확인). 수정·삭제 금지 |
+| allocation_ratio_events | id, account_id, ratio_id, event, actor, at | R-120. 비율표 이력: DEFAULT 기본으로 · NO_DEFAULT 기본 없앰(비율표 비움) · STOP 사용 중지. 수정·삭제 금지 |
+| order_request_allocations | trade_date, request_no, line_no, book_id, qty, ratio_id | R-120. 장부 배분(요청 줄마다 장부별 수량). 요청 계좌의 장부만, 결재 요청 때 합계 = 줄 수량, 요청 뒤에는 더하지 못함. 비율표로 나눈 줄은 근거 비율표. 수정·삭제 금지. 뷰 `order_line_books_v`는 장부 배분이 없으면 기본 장부에 전부 |
+| execution_allocations | event_seq, account_id, exec_id, book_id, qty, commission, taxes, trade_date, request_no, line_no, assigned_by, assign_reason | R-120. 체결 배분(체결 × 장부). 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로. 요청 없이 낸 주문은 요청 줄이 비고, 배분 여부 N 계좌는 기본 장부, Y 계좌는 미배분 체결로 남았다가 승인 권한자가 지정한 행(지정자·사유)으로 들어옴. 수정·삭제 금지 |
+| unallocated_executions | event_seq, account_id, exec_id, trade_date, symbol, side, qty, created_at | R-120 (12/2). 미배분 체결: 배분 계좌에서 결재 요청 줄을 찾지 못한 체결. 지정되면 체결 배분에 행이 생기고, 지정 전엔 그날 마감이 막힘. 수정·삭제 금지 |
 
 ## 원장 무결성 점검 (v1.11)
 

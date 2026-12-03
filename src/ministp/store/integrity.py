@@ -39,7 +39,9 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "institutions", "institution_profiles", "institution_roles", "institution_loads",
                       "institution_load_items", "institution_load_ends", "institution_ids", "institution_listings", "institution_industries",
                       "instrument_issuers",
-                      "company_institutions")
+                      "company_institutions", "ledger_books", "order_request_allocations", "execution_allocations", "unallocated_executions",
+                      "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
+                      "account_allocation_history", "allocation_fixes", "allocation_fix_decisions", "book_guides")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced")
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
 CLOSED_DAY_TRIGGERS = ("journal_entries_closed_day", "cash_ledger_closed_day", "day_closes_closed_day")

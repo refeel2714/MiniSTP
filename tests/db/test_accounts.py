@@ -190,7 +190,7 @@ def test_a_suspended_account_takes_no_orders_but_still_closes_the_day(conn, seco
 
     set_status(conn, "A0002", "OPEN", DAY, "정지 해제")
     _, cid = place_order(load_books(conn, CAL, FEES, "A0002"), broker, DAY, "069500", Side.BUY, 1)
-    assert cid == "A0002-S20261120-0001"                         # the account is part of the order id
+    assert cid == "S20261120-0001"           # 주문 ID는 계좌 접두어 없이 주문일마다 모든 계좌가 한 줄로 (12/2 채번 규칙)
     assert [r[0] for r in conn.execute("select status from account_status_history where account_id = 'A0002'"
                                        " order by id")] == ["OPEN", "SUSPENDED", "OPEN"]
 
@@ -251,7 +251,13 @@ def test_cli_two_accounts_from_registration_to_the_daily_close(conn, capsys):
     capsys.readouterr()
 
     assert conn.execute("select client_id, account_id from oms_orders order by 1").fetchall() == [
-        ("A0002-S20261120-0001", "A0002"), ("S20261120-0001", "A0001")]
+        ("S20261120-0001", "A0002"), ("S20261120-0002", "A0001")]   # 두 계좌가 같은 날 한 줄로 세요
+    from ministp.ui.transactions import TxContext, run_tx
+    for acct, want in (("A0001", ("S0002", "E0002-01")), ("A0002", ("S0001", "E0001-01"))):   # 체결번호는 주문 순번을 따라
+        ctx = TxContext(conn, CAL, FEES, DAY, account_id=acct)
+        (o,) = run_tx("STP1200R01", ctx, {"day": DAY.isoformat()}).datasets["main"].records()
+        got = run_tx("STP1200R02", ctx, {"client_id": o["client_id"]}).datasets["fills"].records()
+        assert (o["order_seq"], got[0]["exec_no"]) == want
     assert conn.execute("select account_id, exec_id, qty_delta from position_ledger order by 1").fetchall() == [
         ("A0001", "20261120-0000000001-1", 1), ("A0002", "20261120-0000000001-1", 2)]
     assert conn.execute("select account_id, count(*) from recon_results group by 1 order by 1").fetchall()[0][0] == "A0001"

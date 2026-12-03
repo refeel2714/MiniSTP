@@ -347,6 +347,25 @@ SEED: tuple[CodeGroup, ...] = (
               "institution_load_ends.outcome", (
         ("APPLIED", "적용", "차이를 DB에 넣음"),
         ("DISCARDED", "버림", "넣지 않고 끝냄"))),
+    CodeGroup("FUND_SOURCE", "자금 출처·사업부", "배분 장부의 자금 출처나 사업부 (R-120). 법인이 정하는 값이라 코드 관리"
+              "(STP-4600)에서 더하고 이름을 바꿔요. 장부를 만들 때 이 코드 가운데 하나를 골라요.",
+              "ledger_books.fund_source", (
+        ("GENERAL", "일반 자금", "따로 정하지 않은 자금 (계좌 기본 장부)"),), fixed=False),
+    CodeGroup("BOOK_PURPOSE", "장부 보유 목적", "배분 장부의 금융자산 분류 (R-120). 장부를 만들 때 정하고 바꾸지 않아요.",
+              "ledger_books.purpose", (
+        ("FVPL", "당기손익-공정가치", "평가손익과 처분손익을 당기손익으로 (기본 장부)"),
+        ("FVOCI", "기타포괄손익-공정가치", "평가손익은 기타포괄손익, 처분 때 이익잉여금으로 옮김 (최초 지정, 취소 불가)"))),
+    CodeGroup("RATIO_EVENT", "배분 비율표 이벤트", "배분 비율표 이력의 종류 (R-120). 비율표는 고치지 않고 새로 만들어요.",
+              "allocation_ratio_events.event", (
+        ("DEFAULT", "기본으로", "계좌의 기본 비율표로 정함 (장부를 정하지 않은 매수 줄에 자동 적용)"),
+        ("NO_DEFAULT", "기본 없앰", "계좌에 기본 비율표를 두지 않음 (장부를 정하지 않은 매수 줄은 기본 장부)"),
+        ("STOP", "사용 중지", "더는 쓰지 않음. 이미 나눈 요청 줄의 근거로는 남아요"))),
+    CodeGroup("ALLOC_FIX_STATUS", "배분 정정 상태",
+              "배분 정정의 진행 (R-120). 요청한 사람이 아닌 승인 권한자가 마감 전에 승인하거나 반려해요.",
+              "allocation_fixes_v.status", (
+        ("PENDING", "요청", "승인을 기다림. 그날 마감이 막혀요"),
+        ("APPROVED", "승인", "장부별 원장에 반영됨"),
+        ("REJECTED", "반려", "반영하지 않음"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -403,7 +422,17 @@ SEED: tuple[CodeGroup, ...] = (
         ("INST_INDUSTRY", "기관 업종", "업종(KSIC 코드·업종명)과 업태를 적용시작일과 함께 기록"),
         ("INST_LOAD", "기관 외부 적재", "받은 파일과 DB의 차이를 저장 (아직 넣지 않음)"),
         ("INST_LOAD_APPLY", "기관 적재 적용", "저장한 차이를 한 트랜잭션으로 넣음"),
-        ("INST_LOAD_DISCARD", "기관 적재 버림", "저장한 차이를 넣지 않고 끝냄"))),
+        ("INST_LOAD_DISCARD", "기관 적재 버림", "저장한 차이를 넣지 않고 끝냄"),
+        ("BOOK_ADD", "장부 등록", "계좌에 배분 장부(보유 목적·자금 출처)를 만듦"),
+        ("RATIO_ADD", "배분 비율표 등록", "계좌에 장부별 비율(합계 100%) 비율표를 만듦"),
+        ("RATIO_DEFAULT", "기본 비율표 지정", "계좌의 기본 비율표를 정하거나 없앰"),
+        ("RATIO_STOP", "배분 비율표 사용 중지", "비율표를 더는 쓰지 않음"),
+        ("ACCOUNT_ALLOCATION", "계좌 배분 여부 변경", "계좌가 장부 배분을 쓰는지(Y/N)를 바꿈"),
+        ("FILL_ASSIGN", "미배분 체결 규칙 확정", "결재 요청 없이 나간 주문의 체결을 규칙대로 장부에 나눠 확정"),
+        ("FIX_REQUEST", "배분 정정 요청", "체결의 장부 몫을 다른 장부로 옮기자고 사유와 함께 요청"),
+        ("FIX_APPROVE", "배분 정정 승인", "요청한 사람이 아닌 승인 권한자가 배분 정정을 승인해 장부에 반영"),
+        ("FIX_REJECT", "배분 정정 반려", "배분 정정을 반영하지 않고 사유와 함께 끝냄"),
+        ("BOOK_GUIDE", "장부 지침 매핑", "장부에 투자 지침을 매핑(장부 예산: 투자 합계·하루 매수 한도)"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -481,7 +510,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import upload
+    from . import allocation, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -513,6 +542,9 @@ def program_codes() -> dict[str, set[str]]:
         "UPLOAD_KIND": set(upload.KINDS),
         "UPLOAD_ACTION": set(upload.ACTIONS),
         "UPLOAD_OUTCOME": set(upload.OUTCOMES),
+        "BOOK_PURPOSE": set(allocation.PURPOSES),
+        "RATIO_EVENT": set(allocation.RATIO_EVENTS),
+        "ALLOC_FIX_STATUS": set(allocation.FIX_STATUSES),
     }
 
 
@@ -637,6 +669,7 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
+              "unallocated_executions.side": "ORDER_SIDE",
               "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",

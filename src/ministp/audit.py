@@ -87,6 +87,16 @@ ACTIONS = {
     "INST_LOAD": "기관 외부 적재",
     "INST_LOAD_APPLY": "기관 적재 적용",
     "INST_LOAD_DISCARD": "기관 적재 버림",
+    "BOOK_ADD": "장부 등록",
+    "RATIO_ADD": "배분 비율표 등록",
+    "RATIO_DEFAULT": "기본 비율표 지정",
+    "RATIO_STOP": "배분 비율표 사용 중지",
+    "ACCOUNT_ALLOCATION": "계좌 배분 여부 변경",
+    "FILL_ASSIGN": "미배분 체결 규칙 확정",
+    "FIX_REQUEST": "배분 정정 요청",
+    "FIX_APPROVE": "배분 정정 승인",
+    "FIX_REJECT": "배분 정정 반려",
+    "BOOK_GUIDE": "장부 지침 매핑",
 }
 MESSAGE_MAX = 500
 

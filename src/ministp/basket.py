@@ -50,7 +50,8 @@ class PriceBasis(StrEnum):
 BASIS_TEXT = {PriceBasis.CURRENT: "현재가 지정가", PriceBasis.TICK1: "현재가 +1호가", PriceBasis.MARKET: "시장가"}
 
 # 행 검사 결과. BLOCK이면 이 바스켓은 결재로 넘길 수 없어요. WARN은 보여 주기만 해요.
-ISSUE_TEXT = {**CHECK_TEXT, "ZERO_QTY": "배분 비율이 작아 1주도 살 수 없어요"}   # 묶음 검증(R-98)의 사유 그대로
+ISSUE_TEXT = {**CHECK_TEXT, "ZERO_QTY": "배분 비율이 작아 1주도 살 수 없어요",   # 묶음 검증(R-98)의 사유 그대로
+              "BOOK_SHORT": "장부가 가진 수량보다 많이 팔아요"}
 WARN = {"ZERO_QTY"}
 
 
@@ -131,6 +132,7 @@ class Line:
     taxes: int
     post_weight: Decimal | None     # 주문 후 비중(%) = (보유 평가금액 + 미체결 매수 + 앞 줄 ± 주문금액) ÷ 총자산
     issues: tuple[str, ...] = ()
+    books: tuple["BookPart", ...] = ()   # 장부 금액으로 나눴을 때 장부별 몫 (R-120). 없으면 장부를 정하지 않은 줄
 
     @property
     def weight_gap(self) -> Decimal:
@@ -139,6 +141,16 @@ class Line:
     @property
     def blocked(self) -> bool:
         return any(i not in WARN for i in self.issues)
+
+
+@dataclass(frozen=True)
+class BookPart:
+    """한 줄의 장부별 몫: 배분 금액 = 장부 금액 × 배분 비율, 수량 = 배분 금액 ÷ 주문가 (장부마다 1주 단위 내림)."""
+    book_id: str
+    target_amount: int
+    qty: int
+    amount: int
+    held: int | None = None         # 매도: 이 장부가 팔 수 있는 수량 (보유 − 결재 중인 매도)
 
 
 @dataclass(frozen=True)
@@ -258,8 +270,18 @@ def validate(targets: list[Target], total_amount: int) -> None:
 
 def simulate(pf: Portfolio, targets: list[Target], total_amount: int, side: Side = Side.BUY,
              basis: PriceBasis = PriceBasis.CURRENT, fees: FeeSchedule | None = None,
-             weight_limit: Decimal | None = None, limits: RiskLimits = RiskLimits()) -> Result:
-    """`weight_limit`: 종목당 비중 시험값. 없으면 계좌의 투자 지침(`pf.guide`)이에요."""
+             weight_limit: Decimal | None = None, limits: RiskLimits = RiskLimits(),
+             book_amounts: dict[str, int] | None = None,
+             book_sellable: dict[tuple[str, str], int] | None = None) -> Result:
+    """`weight_limit`: 종목당 비중 시험값. 없으면 계좌의 투자 지침(`pf.guide`)이에요.
+
+    `book_amounts`(장부별 금액, R-120)가 있으면 총 주문금액은 그 합계이고, 종목마다 장부별로 배분 금액과 수량을
+    따로 계산해 더해요(장부마다 1주 단위로 내려서 한 번에 계산한 것보다 조금 적을 수 있어요). 매도면 장부마다
+    `book_sellable[(장부, 종목)]` 안에서만 팔 수 있어요(넘으면 BOOK_SHORT)."""
+    if book_amounts:
+        if any(a <= 0 for a in book_amounts.values()):
+            raise BasketError("장부 금액은 1원 이상이에요")
+        total_amount = sum(book_amounts.values())
     validate(targets, total_amount)
     fees = fees or FeeSchedule.spec_v1()
     now_w = current_weights(pf)
@@ -278,7 +300,18 @@ def simulate(pf: Portfolio, targets: list[Target], total_amount: int, side: Side
                          ("NOT_REGISTERED" if inst is None else "NO_PRICE",), None))
             continue
         price, limit, tick = _order_price(cur, inst, side, basis)
-        qty = target_amount // price
+        parts: tuple[BookPart, ...] = ()
+        short = ()
+        if book_amounts:
+            parts = tuple(BookPart(b, ta, ta // price, ta // price * price,
+                                   (book_sellable or {}).get((b, t.symbol), 0) if side is Side.SELL else None)
+                          for b, a in book_amounts.items()
+                          for ta in [int((Decimal(a) * t.weight / HUNDRED).to_integral_value(rounding=ROUND_DOWN))])
+            base["target_amount"] = target_amount = sum(x.target_amount for x in parts)
+            qty = sum(x.qty for x in parts)
+            short = ("BOOK_SHORT",) if any(x.held is not None and x.qty > x.held for x in parts) else ()
+        else:
+            qty = target_amount // price
         amount = qty * price
         costs = fees.costs(inst, side is Side.SELL, amount)
         row = dict(base, name=inst.name, asset_type=inst.asset_type.value, order_price=price, limit_price=limit,
@@ -286,17 +319,18 @@ def simulate(pf: Portfolio, targets: list[Target], total_amount: int, side: Side
                    commission=costs.commission, taxes=costs.taxes,
                    post_weight=_pct(state.held_value(t.symbol) + state.open_buy_value.get(t.symbol, 0),
                                     state.total_assets) if state.total_assets else None)
+        row["books"] = parts
         if qty == 0:
             rows.append((row, ("ZERO_QTY",) if t.weight > 0 else (), None))
         else:   # 보낼 때와 같은 순서로, 앞 줄을 보냈다고 친 채로 (R-98)
-            rows.append((row, (), Proposed(t.symbol, side, qty, price, limit, key=str(len(rows) + 1))))
+            rows.append((row, short, Proposed(t.symbol, side, qty, price, limit, key=str(len(rows) + 1))))
     checked = check_set(state, [p for _, _, p in rows if p], limits=limits, weight_limit=weight_limit)
     found = iter(checked.lines)
     lines = []
     for row, issues, p in rows:
         if p is not None:
             ln = next(found)
-            row, issues = dict(row, post_weight=ln.post_weight), ln.together
+            row, issues = dict(row, post_weight=ln.post_weight), issues + ln.together
         lines.append(Line(**row, issues=issues))
     required = checked.required_cash if side is Side.BUY else 0
     issues = ("INSUFFICIENT_CASH",) if side is Side.BUY and required > pf.available_cash else ()

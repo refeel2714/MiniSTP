@@ -79,6 +79,25 @@
   // 실전 테두리: the shell's environment or the picked account's (trading_accounts.env), whichever is live.
   // The server could only write the shell's into the page, because the account is picked in this browser.
   // A sample stays a sample whatever its accounts say.
+  // 계좌가 쓰는 기능 (definitions.FEATURES): 화면에서 feature가 붙은 조건·그리드·열·입력 항목은 그 기능을 쓰는 계좌에서만 보여요.
+  // 배분 장부를 쓰지 않는 계좌(기본 장부 하나)는 장부 칸·장부 배분 표·비율표 선택이 없는 단순한 화면이에요.
+  const FEATURES = new Set(Object.entries((ACCOUNTS.find(a => a.account_id === ACCOUNT) || {}).features || {})
+    .filter(([, on]) => on).map(([f]) => f));
+  function featured(def) {
+    const on = x => !x.feature || FEATURES.has(x.feature);
+    const gone = [];
+    const keep = (list, name) => list.filter(x => on(x) || (gone.push(name(x)), false));
+    def.conditions = keep(def.conditions, c => "cond." + c.name);
+    def.grids = keep(def.grids, g => "grid." + g.id);
+    if (def.tabs) def.tabs = def.tabs.filter(t => def.grids.some(g => g.tab === t.id));   // 그리드가 모두 빠진 탭은 안 보여요
+    for (const g of def.grids) {
+      g.columns = keep(g.columns, c => `grid.${g.id}.col.${c.name}`);
+      if (g.draft) g.draft.fields = g.draft.fields.filter(on);
+      for (const b of g.actions || []) b.fields = b.fields.filter(on);
+    }
+    def.guide = (def.guide || []).filter(st => !gone.some(x => st.target === x || st.target.startsWith(x + ".")));
+    return def;
+  }
   const ACCOUNT_LIVE = DATA.env !== "sample" && (ACCOUNTS.find(a => a.account_id === ACCOUNT) || {}).env === "LIVE";
   if (ACCOUNT_LIVE && DATA.env !== "live") {
     DATA.env = "live";
@@ -86,16 +105,21 @@
     document.body.dataset.env = "live";
     document.title = "[실전] " + document.title;
   }
+  // 계좌는 하나뿐이어도 늘 보여요: 주문·잔고·원장 화면이 모두 이 계좌 것이라서 (12/1 사용자)
+  const accountLabel = a => `${a.account_id} ${a.alias}` + (a.company ? ` · ${a.company}` : "")
+    + (ACCOUNT_STATUS[a.status] ? ` · ${ACCOUNT_STATUS[a.status]}` : "");
   function accountPicker() {
-    if (ACCOUNTS.length < 2) return null;   // one account: nothing to pick, the bar stays as it was
+    if (!ACCOUNTS.length) return null;
+    const label = accountLabel;
+    const me = ACCOUNTS.find(a => a.account_id === ACCOUNT) || {};
+    const title = `법인 ${me.company_id || ""} ${me.company || ""} · 주문·잔고·원장 모든 화면이 이 계좌를 보여줘요`;
+    const cls = "acct" + (me.status && me.status !== "OPEN" ? " warn" : "");
+    if (ACCOUNTS.length < 2) return h("span", { class: cls, title }, h("span", { text: "계좌" }), h("b", { id: "acct", text: label(me) }));
     const el = h("select", { id: "acct", "aria-label": "조회할 계좌" }, ACCOUNTS.map(a => h("option", {
-      value: a.account_id, selected: a.account_id === ACCOUNT,
-      text: `${a.account_id} ${a.alias}` + (ACCOUNT_STATUS[a.status] ? ` · ${ACCOUNT_STATUS[a.status]}` : ""),
+      value: a.account_id, selected: a.account_id === ACCOUNT, text: label(a),
     })));
     el.addEventListener("change", () => { rememberAccount(el.value); location.reload(); });
-    const me = ACCOUNTS.find(a => a.account_id === ACCOUNT) || {};
-    return h("label", { class: "acct" + (me.status && me.status !== "OPEN" ? " warn" : ""), for: "acct",
-      title: `법인 ${me.company_id || ""} · 모든 화면이 이 계좌를 보여줘요` }, h("span", { text: "계좌" }), el);
+    return h("label", { class: cls, for: "acct", title }, h("span", { text: "계좌" }), el);
   }
 
   function h(tag, attrs, ...kids) {
@@ -202,6 +226,7 @@
   // ---------- formatting ----------
   function fmt(v, format) {
     if (v === null || v === undefined || v === "") return "";
+    if (typeof v === "boolean") return v ? "Y" : "N";   // 여부 칸은 Y/N (12/1 사용자 규칙)
     switch (format) {
       case "number": case "money": return nf.format(v);
       case "rate": return rf.format(v);
@@ -218,6 +243,25 @@
     if (!/^https?:\/\//i.test(s)) return document.createTextNode(s || "-");
     return h("a", { class: "olink", href: s, target: "_blank", rel: "noopener noreferrer", text: (text || s.replace(/^https?:\/\//i, "")) + " ↗",
       onclick: e => e.stopPropagation() });
+  }
+  // 작은 창 칸 (display: pop): 칸에는 요약만, 누르면 그 행의 딸린 표({title, head, num, rows, foot})가 떠요.
+  // 셀 하나는 글자이거나 [글자, 작은 글자]예요. 여러 값을 한 칸에 늘어놓지 않으려고 써요.
+  function popCell(text, data) {
+    if (!text || !data) return document.createTextNode(text || "");
+    const b = h("button", { type: "button", class: "poplink", text, "aria-haspopup": "dialog",
+      onclick: e => { e.stopPropagation(); const at = b.getBoundingClientRect(); popMenu(at.left, at.bottom + 4, [popTable(data)], { label: data.title, wide: true, above: at.height + 8 }); },
+      ondblclick: e => e.stopPropagation() });
+    return b;
+  }
+  function popTable(d) {
+    const num = d.num || [];
+    const cell = (v, i, tag) => h(tag, { class: num[i] ? "r" : null, scope: tag === "th" ? "col" : null },
+      Array.isArray(v) ? [h("span", { text: v[0] }), h("span", { class: "csub", text: v[1] })] : (v ?? ""));
+    return h("div", { class: "popt" }, h("div", { class: "psec", text: d.title || "" }),
+      h("table", { class: "grid", "aria-label": d.title || "" },
+        h("thead", {}, h("tr", {}, (d.head || []).map((v, i) => cell(v, i, "th")))),
+        h("tbody", {}, (d.rows || []).map(r => h("tr", {}, r.map((v, i) => cell(v, i, "td"))))),
+        d.foot ? h("tfoot", {}, h("tr", {}, d.foot.map((v, i) => cell(v, i, "td")))) : null));
   }
   function tone(v, rule, row) {
     if (rule === "verdict") return row && row.ok === true ? "st-ok" : row && row.ok === false ? "st-bad" : "";
@@ -305,20 +349,190 @@
   // ---------- 찾기 팝업 ----------
   // An input that takes a code gets a 찾기 button (F2): a list to pick from, narrowed as you type.
   // Typing the code directly still works; the list is help, not a gate.
-  function withLookup(input, lk, fixed) {
+  function withLookup(input, lk, fixed, form, els) {
     const name = h("span", { class: "lkname" });
-    const open = () => openLookup(lk, fixed || {}, input.value.trim(), row => {
-      input.value = row[lk.value] ?? "";
-      name.textContent = lk.shows ? (row[lk.shows] ?? "") : "";
+    if (lk.split_free) return freeSplit(input, lk, fixed, form, els);
+    const put = (value, shown) => {
+      input.value = value;
+      name.textContent = shown;
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.focus();
-    });
+    };
+    const open = () => lk.split
+      ? openSplit(lk, fixed || {}, form ? form() : {}, input.value.trim(), put)
+      : openLookup(lk, fixed || {}, input.value.trim(), row => put(row[lk.value] ?? "", lk.shows ? (row[lk.shows] ?? "") : ""));
     input.addEventListener("keydown", e => {
       if (e.key === "F2" || (e.altKey && e.key === "ArrowDown")) { e.preventDefault(); open(); }
     });
     input.addEventListener("input", e => { if (e.isTrusted) name.textContent = ""; });   // typed over: that name is gone
     return h("span", { class: "lk" }, input,
       h("button", { type: "button", class: "find", title: lk.title + " (F2)", onclick: open }, "찾기"), name);
+  }
+
+  // 합계가 정해지지 않은 나눠 담기 (장부 금액 R-120): 칸에는 'ID=금액/ID=금액' 대신 '장부 N개 · 합계' 요약만 보이고,
+  // '설정'으로 창을 열어 행마다 적어요. sum_to 조건에는 합계를 넣고 잠가요(비우면 다시 풀어요).
+  function splitText(text) {
+    return (text || "").split(/[\/,\s]+/).filter(Boolean).map(x => x.split("=")).filter(([k, v]) => k && v)
+      .map(([k, v]) => [k.toUpperCase(), Number(v)]);
+  }
+  function freeSplit(input, lk, fixed, form, els) {
+    input.hidden = true;
+    const unit = lk.split_unit || "";
+    const shown = h("button", { type: "button", class: "lksum", title: lk.title + " (F2)" });
+    const target = () => lk.sum_to && els ? els[lk.sum_to] : null;
+    function show() {
+      const got = splitText(input.value);
+      const total = got.reduce((a, [, v]) => a + v, 0);
+      shown.textContent = got.length ? `장부 ${got.length}개 · ${nf.format(total)}${unit === "원" ? "" : unit}` : "정하지 않음";
+      shown.classList.toggle("none", !got.length);
+      const t = target();
+      if (t) {
+        if (got.length) t.value = String(total);
+        t.readOnly = !!got.length;
+        t.classList.toggle("summed", !!got.length);
+        t.title = got.length ? `${lk.title} 합계예요. ${lk.title}을 비우면 다시 적을 수 있어요.` : "";
+      }
+    }
+    const put = value => {
+      input.value = value;
+      show();
+      (target() || input).dispatchEvent(new Event("input", { bubbles: true }));
+      shown.focus();
+    };
+    const open = () => openSplit(lk, fixed || {}, form ? form() : {}, input.value.trim(), put);
+    shown.addEventListener("click", open);
+    shown.addEventListener("keydown", e => { if (e.key === "F2" || (e.altKey && e.key === "ArrowDown")) { e.preventDefault(); open(); } });
+    show();
+    return h("span", { class: "lk free" }, input, shown,
+      h("button", { type: "button", class: "find", title: lk.title + " (F2)", onclick: open }, "설정"));
+  }
+
+  // 나눠 담기 팝업 (장부 배분 R-120): 행을 체크하고 행마다 수량을 적어요. 입력 창의 lk.split 항목(수량)을 나눈 값이
+  // `ID=수량/ID=수량`으로 들어가요. 하나만 체크하면 수량을 비워도 전부, 아무것도 체크하지 않으면 비움(기본값).
+  function openSplit(lk, fixed, form, typed, onPut) {
+    if (lk.split_free) return openFreeSplit(lk, fixed, form, typed, onPut);
+    const total = lk.split_total ?? Number(form[lk.split] || 0), unit = lk.split_unit || "주";
+    const same = (a, b) => Math.round(a * 100) === Math.round(b * 100);   // 비율은 소수 둘째 자리까지
+    const params = Object.assign({}, fixed);
+    Object.entries(lk.from_form || {}).forEach(([p, f]) => { if (form[f]) params[p] = form[f]; });
+    const had = Object.fromEntries(typed.split(/[\/,\s]+/).filter(Boolean).map(x => x.split("=")).map(([k, v]) => [k.toUpperCase(), Number(v)]));
+    let rows = [];
+    const checks = {}, qtys = {};
+    const sum = h("span", { class: "count" });
+    const err = h("div", { class: "ferr", role: "alert" });
+    const box = h("div", { class: "lkbody" }, h("div", { class: "empty", text: "불러오는 중이에요" }));
+    const ok = h("button", { type: "button", class: "primary", onclick: apply }, "적용");
+    const dlg = h("dialog", { class: "dlg lookup", "aria-label": lk.title },
+      h("div", { class: "dhead" }, h("h2", { text: lk.title + (total ? ` · ${nf.format(total)}${unit}` : "") }), sum,
+        h("span", { class: "txid", title: "조회 트랜잭션", text: lk.tx })),
+      box, err,
+      h("div", { class: "dfoot" }, h("span", { class: "hint", text: lk.split_total ? `둘 이상 체크하고 합계 ${total}${unit}가 되게 적어요` : "하나만 체크하면 수량 전부 · 둘 이상이면 수량을 적어요 · 아무것도 체크하지 않으면 비워 둠" }),
+        h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "닫기"), ok));
+    const picked = () => rows.filter(r => checks[r[lk.value]].checked);
+    function amounts() {
+      const on = picked();
+      if (on.length === 1 && !qtys[on[0][lk.value]].value.trim()) return [[on[0], total]];
+      return on.map(r => [r, Number(qtys[r[lk.value]].value || 0)]);
+    }
+    function recount() {
+      const got = amounts().reduce((a, [, q]) => a + q, 0);
+      const none = !picked().length;
+      sum.textContent = none ? "체크 없음 (비워 둠)" : `합계 ${nf.format(got)}${unit} / ${nf.format(total)}${unit}`;
+      const good = none || (same(got, total) && amounts().every(([, q]) => q > 0));
+      sum.className = "count " + (good ? "st-ok" : "st-bad");
+      ok.disabled = !good;
+    }
+    function apply() {
+      const on = amounts();
+      if (!on.length) { dlg.close(); return onPut("", ""); }
+      const text = on.map(([r, q]) => `${r[lk.value]}=${q}`).join("/");
+      dlg.close();
+      onPut(text, on.length === 1 ? (on[0][0][lk.shows] ?? "") : `장부 ${on.length}개`);
+    }
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    call(lk.tx, params).then(res => {
+      const ds = res.datasets.main;
+      rows = ds.rows.map(r => Object.fromEntries(ds.columns.map((c, i) => [c, r[i]])));
+      if (!rows.length) return box.replaceChildren(h("div", { class: "empty", text: "항목이 없어요" }));
+      box.replaceChildren(h("table", { class: "grid", "aria-label": lk.title },
+        h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "" }),
+          lk.columns.map(c => h("th", { scope: "col", class: c.align === "right" ? "r" : null, text: c.label })),
+          h("th", { scope: "col", class: "r", text: lk.split_total ? `비율(${unit})` : "넣을 수량" }))),
+        h("tbody", {}, rows.map(r => {
+          const id = r[lk.value];
+          checks[id] = h("input", { type: "checkbox", checked: id in had, "aria-label": id, onchange: recount });
+          qtys[id] = h("input", { type: "number", min: lk.split_total ? "0.01" : "1", step: lk.split_total ? "0.01" : "1", class: "qty", value: id in had && Object.keys(had).length > 1 ? had[id] : "",
+            oninput: () => { if (qtys[id].value) checks[id].checked = true; recount(); } });
+          return h("tr", {}, h("td", {}, checks[id]),
+            lk.columns.map(c => h("td", { class: c.align === "right" ? "r" : null, text: codeName(c, r[c.name]) ?? fmt(r[c.name], c.format) })),
+            h("td", { class: "r" }, qtys[id]));
+        }))));
+      recount();
+    }).catch(e => box.replaceChildren(h("div", { class: "err", role: "alert", text: e.message })));
+  }
+
+  // 합계가 정해지지 않은 나눠 담기 창: 행마다 값을 적고(비우면 빠짐), 적은 값의 합계가 곧 전체예요.
+  function openFreeSplit(lk, fixed, form, typed, onPut) {
+    const unit = lk.split_unit || "";
+    const params = Object.assign({}, fixed);
+    Object.entries(lk.from_form || {}).forEach(([p, f]) => { if (form[f]) params[p] = form[f]; });
+    const had = Object.fromEntries(splitText(typed));
+    let rows = [];
+    const vals = {};
+    const sum = h("span", { class: "count" });
+    const foot = h("td", { class: "r" });
+    const err = h("div", { class: "ferr", role: "alert" });
+    const box = h("div", { class: "lkbody" }, h("div", { class: "empty", text: "불러오는 중이에요" }));
+    const ok = h("button", { type: "button", class: "primary", onclick: apply }, "적용");
+    const fill = lk.split_fill ? h("button", { type: "button", class: "ghost", disabled: true, onclick: () => {
+      rows.forEach(r => { vals[r[lk.value]].value = r[lk.split_fill] ? nf.format(r[lk.split_fill]) : ""; }); recount();
+    } }, "기본 비율표로 채우기") : null;
+    const dlg = h("dialog", { class: "dlg lookup wide", "aria-label": lk.title },
+      h("div", { class: "dhead" }, h("h2", { text: lk.title }), sum, h("span", { class: "txid", title: "조회 트랜잭션", text: lk.tx })),
+      h("p", { class: "dnote", text: `행마다 이번에 쓸 ${lk.title}을 적어요. 비운 행은 빠지고, 적은 값의 합계가 전체예요. 모두 비우면 정하지 않은 채로 둬요.` }),
+      box, err,
+      h("div", { class: "dfoot" }, fill, h("span", { class: "hint", text: "" }),
+        h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "닫기"), ok));
+    const entered = () => rows.map(r => [r, vals[r[lk.value]].value.replaceAll(",", "").trim()]).filter(([, v]) => v !== "");
+    const comma = el => { const v = el.value.replaceAll(",", "").trim(); if (/^[0-9]+$/.test(v)) el.value = nf.format(Number(v)); };
+    function recount() {
+      const on = entered();
+      const bad = on.filter(([, v]) => !/^[0-9]+$/.test(v) || Number(v) <= 0);
+      const got = on.reduce((a, [, v]) => a + (Number(v) || 0), 0);
+      sum.textContent = on.length ? `${on.length}개 · 합계 ${nf.format(got)}${unit}` : "정하지 않음";
+      foot.textContent = nf.format(got);
+      sum.className = "count " + (bad.length ? "st-bad" : "st-ok");
+      err.textContent = bad.length ? `${unit || "값"}은 1 이상의 정수로 적어요: ${bad.map(([r]) => r[lk.shows] ?? r[lk.value]).join(", ")}` : "";
+      ok.disabled = !!bad.length;
+    }
+    function apply() {
+      const on = entered();
+      dlg.close();
+      onPut(on.map(([r, v]) => `${r[lk.value]}=${Number(v)}`).join("/"));
+    }
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    call(lk.tx, params).then(res => {
+      const ds = res.datasets.main;
+      rows = ds.rows.map(r => Object.fromEntries(ds.columns.map((c, i) => [c, r[i]])));
+      if (!rows.length) return box.replaceChildren(h("div", { class: "empty", text: "항목이 없어요" }));
+      if (fill) fill.disabled = !rows.some(r => r[lk.split_fill]);
+      box.replaceChildren(h("table", { class: "grid", "aria-label": lk.title },
+        h("thead", {}, h("tr", {}, lk.columns.map(c => h("th", { scope: "col", class: c.align === "right" ? "r" : null, text: c.label })),
+          h("th", { scope: "col", class: "r", text: `${lk.title}${unit ? `(${unit})` : ""}` }))),
+        h("tbody", {}, rows.map(r => {
+          const id = r[lk.value];
+          vals[id] = h("input", { type: "text", inputmode: "numeric", class: "qty amt", value: id in had ? nf.format(had[id]) : "",
+            "aria-label": `${r[lk.shows] ?? id} ${lk.title}`, placeholder: "0", oninput: recount, onblur: e => comma(e.target) });
+          return h("tr", {}, lk.columns.map(c => h("td", { class: c.align === "right" ? "r" : null, text: codeName(c, r[c.name]) ?? fmt(r[c.name], c.format) })),
+            h("td", { class: "r" }, vals[id]));
+        })),
+        h("tfoot", {}, h("tr", {}, h("td", { colspan: lk.columns.length, text: "합계" }), foot))));
+      recount();
+    }).catch(e => box.replaceChildren(h("div", { class: "err", role: "alert", text: e.message })));
   }
 
   function openLookup(lk, fixed, typed, onPick) {
@@ -534,7 +748,7 @@
       const lk = f.lookup && !f.readonly ? def.lookups[f.lookup] : null;
       return h("div", { class: "frow" },
         h("label", { class: "fl", for: id }, f.label, f.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
-        lk ? withLookup(el, lk, f.lookup_params) : el);
+        lk ? withLookup(el, lk, f.lookup_params, () => values()) : el);
     });
     function values() {
       const out = {};
@@ -922,6 +1136,7 @@
 
   // ---------- screen ----------
   function Screen(def) {
+    def = featured(def);
     const grids = {};
     const condEls = {};
     const status = h("div", { class: "status", role: "status", "aria-live": "polite" });
@@ -930,6 +1145,7 @@
     function condValues() {
       const out = {};
       for (const c of def.conditions) {
+        if (c.type === "account") continue;     // 계좌는 조건 값이 아니라 화면이 보는 계좌 (요청마다 따로 가요)
         const el = condEls[c.name];
         if (c.type === "bool") { if (el.checked) out[c.name] = true; }
         else if (el.value !== "") out[c.name] = el.value;
@@ -939,6 +1155,15 @@
 
     function condField(c) {
       const id = "c-" + c.name;
+      if (c.type === "account") {    // 계좌 조건: 맨 위 계좌 선택과 같은 값, 바꾸면 그 계좌로 화면을 다시 열어요
+        const mine = ACCOUNTS.filter(a => fits(c.accounts, a));     // 이 화면에서 주문하는 계좌만
+        const el = h("select", { id, disabled: mine.length < 2 }, mine.map(a => h("option", {
+          value: a.account_id, selected: a.account_id === ACCOUNT, text: accountLabel(a) })));
+        el.addEventListener("change", () => { rememberAccount(el.value); location.reload(); });
+        condEls[c.name] = el;
+        return [h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el),
+          def.conditions.length > 1 ? h("div", { class: "cond-break", "aria-hidden": "true" }) : null];   // 나머지 조건은 아래 줄
+      }
       let def0 = urlParams.get(c.name) ?? (c.default === "today" ? DATA.today : c.default);
       let el;
       if (c.type === "select") {
@@ -959,7 +1184,7 @@
       const lk = c.lookup ? def.lookups[c.lookup] : null;
       return h("label", { class: "cond" + (c.type === "bool" ? " bool" : ""), for: id, "data-cond": c.name },
         h("span", {}, c.label, c.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
-        lk ? withLookup(el, lk, c.lookup_params) : el);
+        lk ? withLookup(el, lk, c.lookup_params, condValues, condEls) : el);
     }
 
     // Grids that share a transaction and parameters share one call.
@@ -1041,7 +1266,9 @@
       if (!details.length || !row) return;
       const linked = g => Object.fromEntries(Object.entries(g.link).map(([p, col]) => [p, row[col]]));
       const said = col => codeName(master.columns.find(c => c.name === col), row[col]) ?? row[col];   // a code by its name
-      details.forEach(g => grids[g.id].about([...new Set(Object.values(g.link).map(said).filter(v => v != null && v !== ""))].join(" · ")));   // whose detail this is
+      const aboutCols = g => g.about && g.about.length ? g.about : Object.values(g.link);
+      details.forEach(g => grids[g.id].about([...new Set(aboutCols(g).map(said).filter(v => v != null && v !== ""))]
+        .map(v => typeof v === "number" ? nf.format(v) : v).join(" · ")));   // whose detail this is
       load(details, linked);
     }
 
@@ -1068,7 +1295,8 @@
     function onAction(g, b, row) {
       const ctx = Object.assign({}, grids[g.id].params || {}, row || {});
       const given = grids[g.id].given();
-      const extra = Object.fromEntries((b.params || []).filter(p => p in given).map(p => [p, given[p]]));
+      const cv = condValues();     // 이번 주문 배분처럼 조건 칸의 값도 받는 처리 (그리드가 주는 값이 먼저)
+      const extra = Object.fromEntries((b.params || []).filter(p => p in given || p in cv).map(p => [p, p in given ? given[p] : cv[p]]));
       const n = g.pick && b.params.includes(g.pick.param) ? grids[g.id].pickedKeys().length : 0;
       openForm(def, g, b, ctx, async res => {
         if (b.reload) {   // the top bar shows it too (계좌 선택): open the page again and say it there
@@ -1095,7 +1323,7 @@
     }
 
     const conds = def.conditions.length ? h("form", { class: "conds", onsubmit: e => { e.preventDefault(); search(); } },
-      def.conditions.map(condField),
+      def.conditions.flatMap(condField),
       h("button", { type: "submit", class: "primary", title: "Ctrl+Enter" }, "조회")) : null;
 
     const panels = def.grids.map(g => {
@@ -1127,7 +1355,13 @@
     // while its tab is hidden, so switching shows the rows and the picked row as they were.
     function tabbed() {
       const key = "tab." + def.id, panes = {}, buttons = {};
+      // 탭에 딸린 조건(tab)은 그 탭에서만 보여요. 값은 그대로 두고, 그 조건을 받는 트랜잭션만 읽어요.
+      const condsFor = id => def.conditions.forEach(c => {
+        const box = condEls[c.name] && condEls[c.name].closest("[data-cond]");
+        if (box) box.style.display = c.tab && c.tab !== id ? "none" : "";
+      });
       const show = id => {
+        condsFor(id);
         def.tabs.forEach(t => {
           panes[t.id].hidden = t.id !== id;
           buttons[t.id].setAttribute("aria-selected", String(t.id === id));
@@ -1148,9 +1382,10 @@
       });
       const list = t => def.grids.filter(g => g.tab === t.id);
       const out = def.tabs.map(t => panes[t.id] = h("div", { class: "tabpane", role: "tabpanel", "aria-labelledby": "tab-" + t.id },
-        def.layout === "split" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
+        def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
       const saved = prefs.get(key);
       const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
+      condsFor(first);
       def.tabs.forEach(t => { panes[t.id].hidden = t.id !== first; buttons[t.id].setAttribute("aria-selected", String(t.id === first));
         buttons[t.id].tabIndex = t.id === first ? 0 : -1; });
       return [strip, ...out];
@@ -1165,8 +1400,16 @@
     }
     // 위아래 구성: the last list reaches down to the bottom of the window, so a long list shows as many rows as fit
     // and scrolls in place (the others keep their 360px). It is worked out again when something above it grows.
-    const stacked = () => def.layout === "split" || (def.tabs && def.tabs.length) ? null
-      : [...app.querySelectorAll(".grids > .panel")].filter(p => !p.classList.contains("cards-panel")).pop();
+    // 탭이면 보이는 탭이 위아래 구성일 때(layout: stack) 그 탭의 마지막 목록이에요.
+    const lists = parent => [...parent.querySelectorAll(":scope > .panel")].filter(p => !p.classList.contains("cards-panel"));
+    const stacked = () => {
+      if (def.tabs && def.tabs.length) {
+        const pane = [...app.querySelectorAll(".tabpane")].find(p => !p.hidden);
+        return pane && !pane.querySelector(".split") ? lists(pane).pop() : null;
+      }
+      const all = app.querySelector(".grids");
+      return def.layout === "split" || !all ? null : lists(all).pop();
+    };
     function fitLast() {
       const last = stacked(), body = last && last.querySelector(".gbody");
       if (!body || window.innerWidth <= 900) { if (body) body.style.maxHeight = body.style.minHeight = ""; return; }
@@ -1174,7 +1417,7 @@
       const room = Math.max(360, Math.round(window.innerHeight - body.getBoundingClientRect().top - window.scrollY - below - 56));
       body.style.maxHeight = room + "px";
       // 맨 아래 목록이면 행이 적어도 창 끝까지 그리드 자리로 써요(좌우 구성과 같게). 아래에 다른 패널이 있으면 밀어내지 않아요.
-      body.style.minHeight = last === app.querySelector(".grids > .panel:last-child") ? room + "px" : "";
+      body.style.minHeight = last === last.parentElement.lastElementChild ? room + "px" : "";
     }
 
     // 설명 보기: 화면 정의의 guide 단계를 차례로, 화면의 한 곳을 밝히고 그 옆에 말풍선을 띄워요.
@@ -1783,7 +2026,7 @@
     }
 
     function renderMeta(meta) {
-      metaBox.replaceChildren(...Object.entries(g.meta || {}).filter(([k]) => k in meta).map(([k, label]) => {
+      metaBox.replaceChildren(...Object.entries(g.meta || {}).filter(([k]) => k in meta && meta[k] != null).map(([k, label]) => {
         const v = meta[k];
         const cls = typeof v === "boolean" ? (v ? "badge ok" : "badge bad") : "badge";
         const text = typeof v === "boolean" ? (v ? "예" : "아니오") : typeof v === "string" ? v : fmt(v, "number");
@@ -2143,6 +2386,7 @@
         else if (c.display === "spark") td.append(spark(v));
         else if (c.display === "pill" && text) td.append(h("span", { class: ("pill " + tone(v, c.color, r)).trim(), text }));
         else if (c.display === "link") td.append(outLink(v, "원문"));
+        else if (c.display === "pop") td.append(popCell(text, r[c.pop]));
         else if (c.display === "bar" && peak[c.name]) td.style.setProperty("--p", (Math.abs(Number(v) || 0) / peak[c.name] * 100).toFixed(1) + "%");
         if (NUMERIC.has(c.format) && !drawn && !c.sub && flashed(r, c.name)) {
           const was = previous.get(rowKey(r));
@@ -2467,7 +2711,14 @@
   // The tree starts shut where the viewer shut it, and on a narrow window (it would push the screen down).
   const narrow = window.matchMedia && window.matchMedia("(max-width: 900px)").matches;
   if ((prefs.get("nav") || (narrow ? "off" : "on")) === "off") document.body.dataset.nav = "off";
-  if (DATA.screen) Screen(DATA.screen); else home();
+  // 계좌 조건이 콤보의 계좌를 가르는 화면(주식 주문 ↔ 장부 배분 주문): 지금 계좌가 맞지 않으면 짝 화면으로
+  // 같은 조회조건(쓴 줄 포함)을 들고 옮겨 가요.
+  const fits = (want, a) => !want || (want.startsWith("!") ? !hasFeature(a, want.slice(1)) : hasFeature(a, want));
+  function hasFeature(a, f) { return !!((a || {}).features || {})[f]; }
+  const acctCond = DATA.screen && (DATA.screen.conditions || []).find(c => c.type === "account" && c.accounts);
+  if (acctCond && !fits(acctCond.accounts, ACCOUNTS.find(a => a.account_id === ACCOUNT)) && acctCond.other) {
+    location.replace("/screen/" + acctCond.other + location.search);
+  } else if (DATA.screen) Screen(DATA.screen); else home();
   try {
     const said = sessionStorage.getItem(TOAST_KEY);
     if (said) { sessionStorage.removeItem(TOAST_KEY); toast(said); }
