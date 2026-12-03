@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "65개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "68개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -313,6 +313,19 @@ def _an_allocation_flow(conn, tmp):
         allocation.decide_fix(conn, t.books(conn).ledger, "A0001", DAY, 1, True, "확인함", DAY)
 
 
+def _an_asset_allocation(conn, tmp):
+    """목표 자산배분 (R-122): 종목 자산군 하나와 지침의 목표 한 벌."""
+    from ministp import audit, limits
+    from ministp import asset_allocation as aa
+    day = dt.date(2026, 11, 2)
+    admin = conn.execute("select user_id from user_rights where right_code = 'RIGHTS_ADMIN' limit 1").fetchone()
+    with audit.acting_as("CLI", admin[0] if admin else "ops"):
+        limits.add_guide(conn, "G07", "자산배분 점검", day)
+        symbol = conn.execute("select min(symbol) from instruments").fetchone()[0]
+        aa.set_class(conn, symbol, "KR_EQ", None, day, "점검용", day)
+        aa.set_targets(conn, "G07", aa.parse_targets("KR_EQ=60:50:70:WARN,CASH=40:30:50"), day, "점검용", day)
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -328,7 +341,9 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
                                         "unallocated_executions", "allocation_fixes", "allocation_fix_decisions"),
-                                       _an_allocation_flow)}
+                                       _an_allocation_flow),
+                       **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),
+                                       _an_asset_allocation)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)

@@ -138,7 +138,8 @@ def test_tabs_split_a_long_screen_and_each_tab_is_laid_out_on_its_own():
     shipped = load_screens()["STP-5300"]
     assert [(t["id"], [g.id for g in gs]) for t, gs in tab_groups(shipped)] == [
         ("guides", ["guides", "limits", "history", "accounts", "kinds"]), ("accounts", ["mapping", "usage"]),
-        ("books", ["budgets", "book_usage", "book_history"])]
+        ("books", ["budgets", "book_usage", "book_history"]),
+            ("targets", ["target_guides", "targets", "target_history"])]
 
 
 def test_live_stream_says_what_finished_after_a_move_of_the_head_not_at_start():
@@ -516,7 +517,7 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each
     assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-1401", "STP-3301", "STP-4701", "STP-5101", "STP-7101"]   # 딸린 화면 under their parent
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
-    assert placed[:6] == ["STP-1100", "STP-1300", "STP-1310", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·장부 배분 주문이 블로터보다 먼저 (first)
+    assert placed[:7] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
     for a in tree:
         for g in a["groups"]:                                                    # the number says where a screen is
             assert g["id"].startswith(a["id"]) and all(s["id"][4:6] == g["id"] for s in g["screens"])

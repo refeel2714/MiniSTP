@@ -849,6 +849,7 @@ CHECK_SHORT = {   # 칸에 들어가는 짧은 말. 긴 설명은 묶음 검증 
     "TOTAL_STOCK_LIMIT": "총 투자한도", "DAILY_BUY_LIMIT": "일일 매수 한도",
     "OWNERSHIP_LIMIT": "지분율 한도", "NO_LISTED_SHARES": "상장주식수 없음", "PRICE_DEVIATION": "가격 괴리",
     "FLAGGED_ISSUE": "주의 종목", "VOLUME_LIMIT": "거래량 한도", "NO_VOLUME": "거래량 없음",
+    "CLASS_UPPER": "자산군 상한", "CLASS_UPPER_WARN": "자산군 상한 경고", "CLASS_UNKNOWN": "자산군 미분류",
 }
 NOT_PICKED = "선택 안 함"
 DRAFT = "작성 중"
@@ -856,6 +857,13 @@ DRAFT = "작성 중"
 
 def check_short(issues) -> str:
     return ", ".join(CHECK_SHORT.get(i, i) for i in issues) or "통과"
+
+
+def check_line(ln) -> str:
+    """묶음 검증 한 줄의 짧은 말: 막힌 사유, 통과면 경고(R-122 자산군 상한)를 덧붙여요."""
+    if ln.together or not ln.warnings:
+        return check_short(ln.together)
+    return "통과 (" + check_short(ln.warnings) + ")"
 
 
 @dataclass(frozen=True)
@@ -988,6 +996,17 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
         bad = "FLAGGED_ISSUE" in together
         rows.append(("주의 종목", "거래정지·정리매매·관리종목·투자경고·투자위험", "매수를 막아요 (종목 마스터)",
                      "걸림" if bad else ("통과" if any_buy else "없음"), False if bad else (True if any_buy else None)))
+    if state.classes is not None and state.classes.caps:      # 목표 자산배분의 자산군 상한 (R-122)
+        caps = state.classes.caps
+        sized = [ln for ln in lines if ln.post_class is not None]
+        big = max(sized, key=lambda ln: ln.post_class - caps[state.classes.class_of[ln.item.symbol]][0], default=None)
+        bad = "CLASS_UPPER" in together
+        warned = [w for ln in lines for w in ln.warnings]
+        rule = ", ".join(f"{name} {format(up.normalize(), 'f')}% {'막음' if how == 'BLOCK' else '경고'}" for up, how, name in caps.values())
+        rows.append(("자산군 상한", f"주문 후 {caps[state.classes.class_of[big.item.symbol]][2]} {big.post_class}%"
+                     if big else "상한 건 자산군 매수 없음", f"상한 {rule} (목표 자산배분)",
+                     "초과" if bad else (check_short(dict.fromkeys(warned)) if warned else ("통과" if big else "없음")),
+                     False if bad else (True if big else None)))
     sells = [ln for ln in lines if ln.item.side is Side.SELL]
     sell_bad = "SHORT_SELL" in together
     rows.append(("매도가능수량", f"매도 {len(sells)}줄" if sells else "매도 없음", "보유 − 미체결 매도 − 앞 줄 매도",
@@ -1000,7 +1019,7 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
     form = [i for i in dict.fromkeys([*result.issues, *together])
             if i not in ("INSUFFICIENT_CASH", "WEIGHT_LIMIT", "SHORT_SELL", "MAX_ORDER_VALUE", "GROUP_BLOCKED",
                          "TOTAL_STOCK_LIMIT", "DAILY_BUY_LIMIT", "OWNERSHIP_LIMIT", "NO_LISTED_SHARES",
-                         "PRICE_DEVIATION", "FLAGGED_ISSUE", "VOLUME_LIMIT", "NO_VOLUME")]
+                         "PRICE_DEVIATION", "FLAGGED_ISSUE", "VOLUME_LIMIT", "NO_VOLUME", "CLASS_UPPER")]
     rows.append(("주문 형식·계좌", "호가단위, 수량, 가격, 영업일, 계좌 상태, 킬 스위치",
                  check_short(form) if form else "모두 맞아요", check_short(form), not form))
     if not picked_n:
@@ -1108,7 +1127,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
         rows.append((d.key, True, d.line.symbol, inst.name if inst else "", inst.asset_type.value if inst else "",
                      d.line.side.value, "지정가" if d.line.limit_price else "시장가", d.line.qty, d.line.limit_price,
                      a.item.amount if a.item.ref_price else None, check_short(a.alone),
-                     check_short(t.together) if t else NOT_PICKED, DRAFT, None,
+                     check_line(t) if t else NOT_PICKED, DRAFT, None,
                      "BASKET" if d.group else "SINGLE", None, None, d.group or None, *cells))
     from ..allocation import line_books
     all_ratios = {r.ratio_id: r for r in list_ratios(c.conn, c.account_id)}
@@ -2449,6 +2468,213 @@ def _book_trial(c: TxContext, day: dt.date, bl, want) -> TxResult:
                      "view": _view_label(bl, want), "oci": f"{oci_now:+,}원" if oci_now else None})
 
 
+# ---------- 목표 자산배분 (R-122) ----------
+
+def _pct_text(v) -> str:
+    """40.00 → 40, 2.50 → 2.5"""
+    return format(v.normalize(), "f") if v is not None else ""
+
+
+def _rate(pct) -> float | None:
+    """% (Decimal) → 0~1 비율 (화면 rate 형식)."""
+    return None if pct is None else float(pct) / 100
+
+
+def _alloc_status(c: TxContext):
+    """STP-1120: 바스켓 시뮬레이션과 같은 계좌의 지금 모습(현재가, 보유, 결제 후 예수금)."""
+    from .. import asset_allocation as aa
+    from ..basket import load_portfolio
+    now = dt.datetime.now()
+    pf = load_portfolio(c.books, c.conn, c.today, now)
+    return aa.account_status(c.conn, c.books, pf, c.today), pf
+
+
+ALLOC_COLUMNS = ("class_code", "class_name", "value", "weight", "target_rate", "lower_rate", "upper_rate",
+                 "range_text", "diff_text", "to_target", "state", "over_buy", "rep_symbol", "rep_name", "symbols")
+
+
+def _alloc_classes(c: TxContext, p) -> TxResult:
+    """STP-1120 위: 자산군마다 평가금액, 비중, 목표·범위, 차이, 목표까지 금액, 상태."""
+    from .. import asset_allocation as aa
+    st, pf = _alloc_status(c)
+    nm = {s: i.name for s, i in pf.instruments.items()}
+    rows = []
+    for x in st.classes:
+        t = x.target
+        gap = st.to_target(x)
+        rep = t.rep_symbol if t else None
+        if rep and rep not in nm:
+            info = aa.known_symbol(c.conn, rep)
+            nm[rep] = info[0] if info else rep
+        rows.append((x.class_code or "", x.name, x.value, _rate(x.weight), _rate(t.target) if t else None,
+                     _rate(t.lower) if t else None, _rate(t.upper) if t else None,
+                     f"{_pct_text(t.lower)}~{_pct_text(t.upper)}%" if t else "",
+                     "" if x.diff is None else f"{x.diff:+}%p",
+                     gap, x.state, aa.OVER_BUY[t.over_buy] if t else "", rep or "", nm.get(rep or "", ""),
+                     len([s for s in x.symbols if s["symbol"]])))
+    out = sum(1 for x in st.classes if x.state in (aa.OVER, aa.UNDER))
+    meta = {"guide": st.guide_id + ("" if st.target_set else " (목표 없음)"), "total": f"{st.total:,}",
+            "cash": f"{st.cash:,}", "basis": pf.price_basis or "가격 없음",
+            "verdict": "미분류 종목 있음" if st.unclassified else (f"범위 밖 {out}개" if out else
+                                                                 ("범위 안" if st.target_set else "목표 없음")),
+            "drift": "" if st.drift is None else f"{st.drift}%p"}
+    return TxResult({"main": Dataset(ALLOC_COLUMNS, tuple(rows))}, meta)
+
+
+def _alloc_members(c: TxContext, p) -> TxResult:
+    """STP-1120 오른쪽: 고른 자산군에 담긴 종목 (예수금은 현금성에)."""
+    st, _ = _alloc_status(c)
+    want = p.get("class_code") or ""
+    rows = []
+    for x in st.classes:
+        if (x.class_code or "") != want:
+            continue
+        for s in x.symbols:
+            rows.append((s["symbol"], s["instrument_name"], s["asset_type"], s["subclass_name"], s["method"], s["qty"],
+                         s["price"], s["market_value"],
+                         round(s["market_value"] / x.value, 4) if x.value and s["market_value"] is not None else None,
+                         round(s["market_value"] * 100 / st.total, 2) if st.total and s["market_value"] is not None else None))
+    return TxResult({"main": Dataset(("symbol", "instrument_name", "asset_type", "subclass_name", "method", "qty", "price",
+                                      "market_value", "class_weight", "weight"), tuple(rows))})
+
+
+def _alloc_plan(c: TxContext, p) -> TxResult:
+    """STP-1120 아래: 리밸런싱 주문안 (범위 밖 자산군, 또는 전부). 계산만 하고 쓰지 않아요."""
+    from .. import asset_allocation as aa
+    from ..basket import load_portfolio
+    pf = load_portfolio(c.books, c.conn, c.today, dt.datetime.now())
+    try:
+        st, lines = aa.plan_for(c.conn, c.books, pf, c.today, all_classes=p.get("scope") == "전부")
+    except aa.AssetAllocationError as e:
+        return TxResult({"main": Dataset(ALLOC_PLAN_COLUMNS, ())}, {"verdict": str(e)})
+    after = aa.after_weights(st, lines)
+    rows = tuple((ln.class_code, ln.class_name, ln.side or "", ln.symbol or "", ln.instrument_name, ln.amount, ln.price,
+                  ln.qty, ln.order_value, float(after[ln.class_code]) if after.get(ln.class_code) is not None else None,
+                  ln.note) for ln in lines)
+    n = sum(1 for ln in lines if ln.side and ln.qty)
+    return TxResult({"main": Dataset(ALLOC_PLAN_COLUMNS, rows)},
+                    {"verdict": f"주문 {n}줄" if n else "낼 줄 없음"})
+
+
+ALLOC_PLAN_COLUMNS = ("class_code", "class_name", "side", "symbol", "instrument_name", "amount", "price", "qty", "order_value",
+                "after_weight", "note")
+
+
+def _asset_classes(c: TxContext, p) -> TxResult:
+    """STP-4310 왼쪽: 자산군과 그 아래 상세분류, 오늘 그 자산군인 종목 수."""
+    from .. import asset_allocation as aa
+    subs = aa.class_codes(c.conn, "ASSET_SUBCLASS")
+    counts = {code: n for code, n in c.conn.execute(
+        "select class_code, count(*) from (select distinct on (symbol) symbol, class_code from instrument_asset_classes"
+        " where effective_from <= %s order by symbol, effective_from desc, id desc) m group by class_code", (c.today,))}
+    rows = tuple((code, name, sum(1 for sc, _ in subs if sc.startswith(code + "_")), counts.get(code, 0))
+                 for code, name in aa.class_codes(c.conn))
+    return TxResult({"main": Dataset(("class_code", "class_name", "subclasses", "symbols"), rows)},
+                    {"guide_lock": _guide_lock(c)})
+
+
+def _asset_subclasses(c: TxContext, p) -> TxResult:
+    """STP-4310 자산군·상세분류 탭 오른쪽: 고른 자산군의 상세분류와 오늘 그 상세분류인 종목 수."""
+    want = (p.get("class_code") or "").upper()
+    counts = {code: n for code, n in c.conn.execute(
+        "select subclass_code, count(*) from (select distinct on (symbol) symbol, subclass_code"
+        " from instrument_asset_classes where effective_from <= %s order by symbol, effective_from desc, id desc) m"
+        " where subclass_code is not null group by subclass_code", (c.today,))}
+    rows = tuple((code, name, desc, counts.get(code, 0)) for code, name, desc in c.conn.execute(
+        "select code, name, description from common_codes where group_id = 'ASSET_SUBCLASS' and in_use"
+        " and code like %s order by sort_order, code", (want + "\\_%",))) if want else ()
+    return TxResult({"main": Dataset(("subclass_code", "subclass_name", "description", "symbols"), rows)})
+
+
+def _asset_symbols(c: TxContext, p) -> TxResult:
+    """STP-4310 오른쪽: 원장 종목과 자산군을 정한 종목마다 오늘의 자산군, 정한 방법, 이름으로 추정한 추천."""
+    from .. import asset_allocation as aa
+    nm = aa.names(c.conn)
+    known = {s: (n, t) for s, n, t in c.conn.execute("select symbol, name, asset_type from instruments")}
+    for (s,) in c.conn.execute("select distinct symbol from instrument_asset_classes"):
+        if s not in known:
+            known[s] = aa.known_symbol(c.conn, s) or (s, "")
+    found = aa.classify(c.conn, [(s, t) for s, (_, t) in known.items()], c.today)
+    rows = []
+    for s, (name, t) in sorted(known.items(), key=lambda kv: (found[kv[0]].method != aa.UNSET, kv[0])):
+        f = found[s]
+        hint = aa.suggest(name, t)
+        rows.append((s, name, t, f"{nm.get(hint[0], hint[0])} › {nm.get(hint[1], hint[1])}" if hint else "",
+                     hint[0] if hint else "", hint[1] if hint else "", f.class_code or "", f.subclass_code or "",
+                     f.method, f.effective_from, f.reason or "", f.set_by or ""))
+    return TxResult({"main": Dataset(("symbol", "instrument_name", "asset_type", "hint", "hint_class", "hint_subclass",
+                                      "class_code", "subclass_code", "method", "effective_from", "reason", "set_by"),
+                                     tuple(rows))}, {"guide_lock": _guide_lock(c)})
+
+
+def _asset_history(c: TxContext, p) -> TxResult:
+    """STP-4310 아래: 고른 종목의 자산군 이력 (고치지 않고 쌓인 행)."""
+    from .. import asset_allocation as aa
+    return TxResult({"main": Dataset(("class_code", "subclass_code", "effective_from", "reason", "set_by", "created_at"),
+                                     tuple(aa.class_history(c.conn, p.get("symbol") or "")))})
+
+
+def _target_pop(nm: dict, t, title: str):
+    """목표 한 벌을 칸에는 요약('자산군 6개')만, 누르면 자산군별 목표·범위 작은 표로 (한 칸에 여러 값 늘어놓지 않기)."""
+    if t is None or not t.targets:
+        return "없음", None
+    parts = {"title": title, "head": ["자산군", "목표", "범위"], "num": [False, True, True],
+             "rows": [[nm.get(x.class_code, x.class_code), f"{_pct_text(x.target)}%",
+                       f"{_pct_text(x.lower)}~{_pct_text(x.upper)}%"] for x in t.targets],
+             "foot": ["합계", f"{_pct_text(sum(x.target for x in t.targets))}%", ""]}
+    return f"자산군 {len(t.targets)}개", parts
+
+
+def _target_guides(c: TxContext, p) -> TxResult:
+    """STP-5300 목표 자산배분 탭 왼쪽: 지침마다 오늘의 목표 요약."""
+    from .. import asset_allocation as aa
+    from .. import limits
+    nm = aa.names(c.conn)
+    rows = []
+    for gid, name, *_ in limits.guides(c.conn):
+        if gid == limits.NONE_GUIDE:
+            continue
+        t = aa.targets_on(c.conn, gid, c.today)
+        rows.append((gid, name, len(limits.accounts_of(c.conn, gid, c.today)),
+                     *_target_pop(nm, t, f"{gid} 오늘 목표"), t.effective_from if t else None))
+    return TxResult({"main": Dataset(("guide_id", "name", "accounts", "summary", "summary_parts", "effective_from"),
+                                     tuple(rows))},
+                    {"guide_lock": _guide_lock(c), "day": str(c.today)})
+
+
+def _target_rows(c: TxContext, p) -> TxResult:
+    """STP-5300 목표 자산배분 탭 오른쪽: 고른 지침의 오늘 목표 (자산군마다 목표·하한·상한, 넘는 매수, 대표 종목)."""
+    from .. import asset_allocation as aa
+    gid = (p.get("guide_id") or "").upper()
+    t = aa.targets_on(c.conn, gid, c.today) if gid else None
+    nm = aa.names(c.conn)
+    rows = []
+    for x in (t.targets if t else ()):
+        rep = aa.known_symbol(c.conn, x.rep_symbol) if x.rep_symbol else None
+        rows.append((x.class_code, nm.get(x.class_code, x.class_code), _rate(x.target), _rate(x.target), _rate(x.lower),
+                     _rate(x.upper), f"{_pct_text(x.lower)}~{_pct_text(x.upper)}%", x.over_buy, x.rep_symbol or "", rep[0] if rep else "", t.effective_from, t.reason, t.set_by))
+    spec = ",".join(f"{x.class_code}={x.target}:{x.lower}:{x.upper}:{x.over_buy}:{x.rep_symbol or ''}"
+                    for x in (t.targets if t else ()))
+    return TxResult({"main": Dataset(("class_code", "class_name", "target_rate", "target_rate2", "lower_rate", "upper_rate",
+                                      "range_text", "over_buy",
+                                      "rep_symbol", "rep_name", "effective_from", "reason", "set_by"), tuple(rows))},
+                    {"guide_lock": _guide_lock(c), "spec": spec})
+
+
+def _target_history(c: TxContext, p) -> TxResult:
+    """STP-5300 목표 자산배분 탭: 고른 지침의 목표 변경 이력 (한 벌씩)."""
+    from .. import asset_allocation as aa
+    nm = aa.names(c.conn)
+    gid = (p.get("guide_id") or "").upper()
+    now = aa.targets_on(c.conn, gid, c.today) if gid else None
+    rows = tuple((t.set_id, t.effective_from,
+                  "적용 중" if now and t.set_id == now.set_id else ("예정" if t.effective_from > c.today else "지난 목표"),
+                  *_target_pop(nm, t, f"{t.effective_from} 목표"), t.reason, t.set_by, t.created_at)
+                 for t in (aa.target_history(c.conn, gid) if gid else []))
+    return TxResult({"main": Dataset(("set_id", "effective_from", "state", "summary", "summary_parts", "reason", "set_by",
+                                      "created_at"), rows)})
+
+
 TRIAL_COLUMNS = ("d_now", "d_change", "d_prev", "code", "name", "c_prev", "c_change", "c_now", "level", "opens", "day",
                  "book")
 
@@ -2602,6 +2828,16 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5300R07", "한도 종류", {}, _limit_kinds),
     Tx("STP5300R08", "장부별 지침", {}, _book_budget_list),
     Tx("STP5300R09", "장부의 한도와 지금 사용", {"book_id": "text"}, _book_budget_usage),
+    Tx("STP5300R10", "지침별 목표 자산배분", {}, _target_guides),
+    Tx("STP5300R11", "지침의 오늘 목표", {"guide_id": "text"}, _target_rows),
+    Tx("STP5300R12", "지침의 목표 변경 이력", {"guide_id": "text"}, _target_history),
+    Tx("STP1120R01", "자산군 비중 대 목표", {}, _alloc_classes),
+    Tx("STP1120R02", "자산군에 담긴 종목", {"class_code": "text"}, _alloc_members),
+    Tx("STP1120R03", "리밸런싱 주문안", {"scope": "text"}, _alloc_plan),
+    Tx("STP4310R01", "자산군과 상세분류", {}, _asset_classes),
+    Tx("STP4310R02", "종목별 자산군", {}, _asset_symbols),
+    Tx("STP4310R03", "종목의 자산군 이력", {"symbol": "text"}, _asset_history),
+    Tx("STP4310R04", "자산군의 상세분류", {"class_code": "text"}, _asset_subclasses),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines_simple),

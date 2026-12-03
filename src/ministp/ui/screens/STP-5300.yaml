@@ -26,6 +26,7 @@ tabs:
   - {id: guides, title: 투자 지침·한도 종류}
   - {id: accounts, title: 계좌별 지침}
   - {id: books, title: 장부별 지침}
+  - {id: targets, title: 목표 자산배분}
 grids:
   - id: guides
     tab: guides
@@ -286,3 +287,68 @@ grids:
       - {name: reason, source: book_guides.reason}
       - {name: set_by, source: book_guides.set_by}
       - {name: created_at, source: book_guides.created_at, format: datetime}
+  - id: target_guides
+    tab: targets
+    title: 지침별 목표
+    tx: STP5300R10
+    load: open
+    key: guide_id
+    live: true
+    meta: {day: 기준일}
+    columns:
+      - {name: guide_id, source: investment_guides.guide_id, format: code}
+      - {name: name, source: investment_guides.name}
+      - {name: accounts, label: 계좌 수, format: number}
+      - {name: summary, label: 오늘 목표, display: pop, pop: summary_parts, help: 자산군 수만 보이고 누르면 자산군별 목표·범위가 작은 창으로 떠요.}
+      - {name: summary_parts, label: 자산군별 목표, format: json, hidden: true}
+      - {name: effective_from, source: allocation_target_sets.effective_from, format: date}
+  - id: targets
+    tab: targets
+    title: 오늘 목표
+    tx: STP5300R11
+    load: master
+    master: target_guides
+    link: {guide_id: guide_id}
+    weight: 2
+    columns:
+      - {name: class_code, source: allocation_targets.class_code, hidden: true}
+      - {name: class_name, label: 자산군}
+      - {name: target_rate, source: allocation_targets.target_pct, format: rate, display: target, goal: [target_rate2, lower_rate, upper_rate]}
+      - {name: target_rate2, label: 목표, format: rate, hidden: true}
+      - {name: lower_rate, source: allocation_targets.lower_pct, format: rate, hidden: true}
+      - {name: upper_rate, source: allocation_targets.upper_pct, format: rate, hidden: true}
+      - {name: range_text, label: 범위, help: 하한~상한}
+      - {name: over_buy, source: allocation_targets.over_buy, format: code}
+      - {name: rep_symbol, source: allocation_targets.rep_symbol, format: code}
+      - {name: rep_name, label: 대표 종목명}
+      - {name: effective_from, source: allocation_target_sets.effective_from, format: date}
+      - {name: reason, source: allocation_target_sets.reason}
+      - {name: set_by, source: allocation_target_sets.set_by}
+    actions:
+      - id: set
+        label: 목표 바꾸기
+        tx: STP5300U07
+        lock: guide_lock
+        note: "자산군마다 목표:하한:상한:상한 초과 매수(NONE·WARN·BLOCK):대표 종목을 쉼표로 이어 써요. 예 KR_EQ=40:35:45:WARN:069500,BOND=25:20:30::114260,CASH=35:30:40. 목표 합계는 100%예요. 한 벌로 새로 쌓고, 이 지침이 매핑된 모든 계좌에 걸려요. 대표 종목은 그날 그 자산군 종목이어야 해요(자산군 분류 STP-4310)."
+        fields:
+          - {name: guide_id, source: allocation_target_sets.guide_id, column: guide_id, readonly: true}
+          - {name: spec, label: 자산군별 목표}
+          - {name: effective_from, source: allocation_target_sets.effective_from, type: date, default: today}
+          - {name: reason, source: allocation_target_sets.reason}
+  - id: target_history
+    tab: targets
+    title: 목표 이력
+    tx: STP5300R12
+    load: master
+    master: target_guides
+    link: {guide_id: guide_id}
+    columns:
+      - {name: set_id, source: allocation_target_sets.set_id, format: number}
+      - {name: effective_from, source: allocation_target_sets.effective_from, format: date}
+      - {name: state, label: 적용, display: pill, color: status}
+      - {name: summary, label: 목표, display: pop, pop: summary_parts}
+      - {name: summary_parts, label: 자산군별 목표, format: json, hidden: true}
+      - {name: reason, source: allocation_target_sets.reason}
+      - {name: set_by, source: allocation_target_sets.set_by}
+      - {name: created_at, source: allocation_target_sets.created_at, format: datetime}
+

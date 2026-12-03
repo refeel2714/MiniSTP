@@ -45,6 +45,8 @@
     "작성 중": "info", APPROVED: "info", SENT: "ok", SEND_FAILED: "bad", EXPIRED: "miss",   // 주문 결재 (R-100)
     "여유": "ok", "한도 근접": "warn", "초과": "bad", "한도 없음": "info", "주문마다": "info",   // 투자 지침 (R-107)
     "지침 없음": "miss", "개설 전": "miss", "내부": "info", "외부": "warn",
+    "범위 안": "ok", "상한 초과": "bad", "하한 미달": "warn", "목표 없음": "info", "미분류": "miss",   // 목표 자산배분 (R-122)
+    "지정": "ok", "자동(주권)": "info", "지난 목표": "miss",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
   };
   // 검사 칸(check): 통과는 초록, 걸린 사유는 빨강, 아직 볼 것이 없는 칸은 색 없이
@@ -320,6 +322,24 @@
     fill.style.width = (Math.max(0, Math.min(1, share)) * 100).toFixed(1) + "%";
     return h("div", { class: "meter" }, h("span", { text: whole === undefined ? pf.format(v) : `${nf.format(v)} / ${nf.format(whole ?? 0)}` }),
       h("div", { class: "mtrack", "aria-hidden": "true" }, fill));
+  }
+  // 목표 막대 (R-122): 비중을 막대로, 목표는 검은 선, 하한~상한은 옅은 띠. 막대 끝은 이 목록의 가장 큰 값(비중·상한)이에요.
+  function goalBar(v, goal, top) {
+    if (v === null || v === undefined) return h("span", { class: "none", text: "-" });
+    const [t, lo, up] = goal.map(x => (x === null || x === undefined ? null : Number(x)));
+    const at = x => (Math.max(0, Math.min(1, top ? x / top : x)) * 100).toFixed(1) + "%";
+    const fill = h("i", { class: t === null ? null : Number(v) > up ? "over" : Number(v) < lo ? "under" : "in" });
+    fill.style.width = at(Number(v));
+    const track = h("div", { class: "gtrack", "aria-hidden": "true" }, fill);
+    if (t !== null) {
+      const band = h("b", { class: "gband" });
+      band.style.left = at(lo); band.style.width = `calc(${at(up)} - ${at(lo)})`;
+      const mark = h("u", { class: "gmark" });
+      mark.style.left = at(t);
+      track.prepend(band); track.append(mark);
+    }
+    return h("div", { class: "goal", title: t === null ? "목표 없음" : `목표 ${pf.format(t)} · 범위 ${pf.format(lo)}~${pf.format(up)}` },
+      h("span", { text: pf.format(v) + (t === null ? "" : ` / 목표 ${pf.format(t)}`) }), track);
   }
   // 진행 단계: a dot a step. done 끝 (filled) · now 진행 중 (ring) · stop 멈춤 (×) · wait 전 (hollow).
   const STEP_TEXT = { done: "끝", now: "진행 중", stop: "멈춤", wait: "전" };
@@ -2324,9 +2344,10 @@
         text: dr ? `${dr.label} 버튼으로 주문을 한 줄씩 써요` : "조회된 내역이 없어요" }));
       const cols = g.columns.filter(c => !c.inside && !c.hidden && !gone.has(c.name));   // drawn inside another cell, only there to name the row, or put away
       // 셀 안 막대, 비중 막대: each bar is the value against the largest one in its column
-      const scaled = c => c.display === "bar" || (c.display === "meter" && !c.of);
+      const scaled = c => c.display === "bar" || (c.display === "meter" && !c.of) || c.display === "target";
       const peak = Object.fromEntries(cols.filter(scaled).map(c =>
-        [c.name, Math.max(0, ...rows.map(r => Math.abs(Number(r[c.name]) || 0)))]));
+        [c.name, Math.max(0, ...rows.map(r => Math.max(Math.abs(Number(r[c.name]) || 0),
+          ...(c.goal || []).map(x => Number(r[x]) || 0))))]));
       const edges = new Set();   // 묶음 머리: a line down the table where each band after the first starts
       g.bands.reduce((at, b) => { if (at) edges.add(at); return at + b.span; }, 0);
       allBox = pk ? h("input", { type: "checkbox", class: "pkbox", "aria-label": "보이는 행 중 체크할 수 있는 행 모두",
@@ -2383,6 +2404,7 @@
         if (c.display === "badge") td.append(badge(r, c, g.columns));
         else if (c.display === "meter") td.append(c.of ? meter(v, r[c.of]) : meter(v, undefined, peak[c.name]));
         else if (c.display === "steps") td.append(steps(v, c.steps));
+        else if (c.display === "target") td.append(goalBar(v, c.goal.map(x => r[x]), peak[c.name]));
         else if (c.display === "spark") td.append(spark(v));
         else if (c.display === "pill" && text) td.append(h("span", { class: ("pill " + tone(v, c.color, r)).trim(), text }));
         else if (c.display === "link") td.append(outLink(v, "원문"));

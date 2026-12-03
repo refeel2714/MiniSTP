@@ -366,15 +366,17 @@ def _request(c: ActionContext, p, self_approve: bool) -> str:
     lines, basket, allocs = _picked_lines(p)
     now = dt.datetime.combine(c.today, dt.datetime.now().time())
     day = approval.order_day(c.calendar, now)
-    keys, _ = approval.submit(_books(c), c.today, day, lines, basket=basket, self_approve=self_approve, now=now,
-                              allocations=allocs if any(allocs) else None, ratio=p.get("ratio"))
+    keys, result = approval.submit(_books(c), c.today, day, lines, basket=basket, self_approve=self_approve,
+                                   now=now, allocations=allocs if any(allocs) else None, ratio=p.get("ratio"))
+    warned = list(dict.fromkeys(w for ln in result.lines for w in ln.warnings))
+    tail = f" 경고: {approval.issue_text(warned)}." if warned else ""
     if basket:
         head = f"바스켓 1건({len(lines)}종목)을 결재 요청했어요 ({day} 주문): 요청 {_numbers(keys)}"
     else:
         head = f"단건 {len(keys)}건을 결재 요청했어요 ({day} 주문): 요청 {_numbers(keys)}"
     if self_approve:
-        return head + ". 셀프 승인까지 했어요. 장중이면 run이 다시 검증하고 바로 보내요."
-    return head + ". 승인자가 STP-5100에서 승인하면 run이 보내요."
+        return head + ". 셀프 승인까지 했어요. 장중이면 run이 다시 검증하고 바로 보내요." + tail
+    return head + ". 승인자가 STP-5100에서 승인하면 run이 보내요." + tail
 
 
 def _request_send(c: ActionContext, p) -> str:
@@ -431,6 +433,62 @@ def _revoke(c: ActionContext, p) -> str:
     return (f"권한을 거뒀어요: {p['user_id']} {approval.RIGHTS.get(right, right)} ({p.get('account_id') or '모든 계좌'},"
             f" {p.get('effective_from') or c.today}부터)")
 
+
+
+# ---------- 목표 자산배분 (R-122) ----------
+
+def _class_set(c: ActionContext, p) -> str:
+    from .. import asset_allocation as aa
+    r = aa.set_class(c.conn, p["symbol"], p["class_code"], p.get("subclass_code"), p.get("effective_from") or c.today,
+                     p["reason"], c.today)
+    nm = aa.names(c.conn)
+    return (f"{r.symbol}의 자산군을 {nm.get(r.class_code, r.class_code)}"
+            + (f" › {nm.get(r.subclass_code, r.subclass_code)}" if r.subclass_code else "")
+            + f"(으)로 정했어요 ({r.effective_from}부터). 이전 값은 이력에 남아요.")
+
+
+def _class_hint(c: ActionContext, p) -> str:
+    from .. import asset_allocation as aa
+    info = aa.known_symbol(c.conn, (p["symbol"] or "").upper())
+    if info is None:
+        raise ActionError(f"원장에도 종목 마스터에도 없는 종목이에요: {p['symbol']}")
+    hint = aa.suggest(*info)
+    if hint is None:
+        raise ActionError("이름으로 추정할 수 없어요. '자산군 정하기'로 직접 골라 주세요.")
+    return _class_set(c, {**p, "class_code": hint[0], "subclass_code": hint[1],
+                          "reason": p.get("reason") or "이름으로 추정한 추천을 확인"})
+
+
+def _targets_set(c: ActionContext, p) -> str:
+    from .. import asset_allocation as aa
+    from .. import limits
+    day = p.get("effective_from") or c.today
+    t = aa.set_targets(c.conn, p["guide_id"], aa.parse_targets(p["spec"]), day, p["reason"], c.today)
+    nm = aa.names(c.conn)
+    n = len(limits.accounts_of(c.conn, t.guide_id, max(day, c.today)))
+    return (f"{t.guide_id} 목표 자산배분을 정했어요 ({day}부터, 매핑된 계좌 {n}개): "
+            + ", ".join(f"{nm.get(x.class_code, x.class_code)} {x.target}%" for x in t.targets)
+            + ". 이전 목표는 이력에 남아요.")
+
+
+def _rebalance_request(c: ActionContext, p) -> str:
+    from .. import asset_allocation as aa
+    from ..basket import load_portfolio
+    from ..ledger import Side
+    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    books = _books(c)
+    pf = load_portfolio(books, c.conn, c.today, now)
+    try:
+        _, lines = aa.plan_for(c.conn, books, pf, c.today, all_classes=p.get("scope") == "전부")
+    except aa.AssetAllocationError as e:
+        raise ActionError(str(e)) from None
+    orders = [approval.Line(ln.symbol, Side(ln.side), ln.qty, None) for ln in lines if ln.side and ln.qty]
+    if not orders:
+        raise ActionError("낼 주문 줄이 없어요 (범위 밖 자산군이 없거나, 1주 값보다 작거나, 대표 종목이 없어요).")
+    day = approval.order_day(c.calendar, now)
+    keys, _ = approval.submit(books, c.today, day, orders, basket=True, now=now, prices=pf.prices)
+    return (f"리밸런싱 주문안 {len(orders)}줄을 바스켓 1건으로 결재 요청했어요 ({day} 주문): 요청 {_numbers(keys)}."
+            " 다른 승인자가 주문 승인(STP-5100)에서 승인하면 장중 run이 보내요.")
 
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP2100U01", "불일치 원인 판단", {"result_id": "int", "cause": "text", "note": "text"}, _resolve,
@@ -549,6 +607,16 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                     "reason": "text"}, _guide_assign,
            optional=("guide_id", "effective_from"), audit="GUIDE_ASSIGN", target=("account_id",),
            account="account_id", writer=False),
+    Action("STP4310U01", "자산군 정하기", {"symbol": "text", "class_code": "text", "subclass_code": "text",
+                                     "effective_from": "date", "reason": "text"}, _class_set,
+           optional=("subclass_code", "effective_from"), audit="ASSET_CLASS_SET", target=("symbol",), writer=False),
+    Action("STP4310U02", "추천대로 정하기", {"symbol": "text", "effective_from": "date", "reason": "text"}, _class_hint,
+           optional=("effective_from", "reason"), audit="ASSET_CLASS_SET", target=("symbol",), writer=False),
+    Action("STP5300U07", "목표 자산배분 변경", {"guide_id": "text", "spec": "text", "effective_from": "date",
+                                         "reason": "text"}, _targets_set,
+           optional=("effective_from",), audit="TARGET_SET", target=("guide_id",), writer=False),
+    Action("STP1120U01", "리밸런싱 결재 요청", {"scope": "text"}, _rebalance_request,
+           optional=("scope",), audit="ORDER_REQUEST", writer=False),
 ]}
 
 

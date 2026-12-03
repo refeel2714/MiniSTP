@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.24 · 스키마 해시: `3adc78b64ad7`
+ERD 버전: v2.25 · 스키마 해시: `758ac7a6a4e9`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -458,6 +458,33 @@ erDiagram
         text actor "한 사람"
         timestamptz at "기록 시각"
     }
+    instrument_asset_classes {
+        bigint id PK "이력 순번"
+        text symbol "종목코드"
+        text class_code "자산군 (공통코드 ASSET_CLASS)"
+        text subclass_code "상세분류 (공통코드 ASSET_SUBCLASS, 자산군 코드로 시작)"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        text set_by "정한 사람"
+        timestamptz created_at "기록 시각"
+    }
+    allocation_target_sets {
+        bigint set_id PK "목표 번호"
+        text guide_id FK "지침 ID"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        text set_by "정한 사람"
+        timestamptz created_at "기록 시각"
+    }
+    allocation_targets {
+        bigint set_id PK,FK "목표 번호"
+        text class_code PK "자산군"
+        numeric(5,2) target_pct "목표 (%)"
+        numeric(5,2) lower_pct "하한 (%)"
+        numeric(5,2) upper_pct "상한 (%)"
+        text over_buy "상한 초과 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음)"
+        text rep_symbol "대표 종목 (리밸런싱 주문안에 쓰는 종목)"
+    }
     order_request_allocations {
         date trade_date PK,FK "주문일"
         integer request_no PK,FK "요청 번호"
@@ -756,6 +783,8 @@ erDiagram
     ledger_books ||--o{ allocation_ratio_books : "book_id"
     trading_accounts ||--o{ allocation_ratio_events : "account_id"
     allocation_ratios ||--o{ allocation_ratio_events : "ratio_id"
+    investment_guides ||--o{ allocation_target_sets : "guide_id"
+    allocation_target_sets ||--o{ allocation_targets : "set_id"
     order_request_lines ||--o{ order_request_allocations : "trade_date, request_no, line_no"
     ledger_books ||--o{ order_request_allocations : "book_id"
     allocation_ratios ||--o{ order_request_allocations : "ratio_id"
@@ -1387,6 +1416,42 @@ erDiagram
 | `event` | 비율표 이벤트 (DEFAULT 기본으로 / NO_DEFAULT 기본 없앰 / STOP 사용 중지) | text | Y |  |
 | `actor` | 한 사람 | text | Y |  |
 | `at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### instrument_asset_classes — 종목별 자산군 이력 (적용 시작일, 정하지 않은 주권은 국내주식, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 순번 | bigint | Y | PK |
+| `symbol` | 종목코드 | text | Y |  |
+| `class_code` | 자산군 (공통코드 ASSET_CLASS) | text | Y |  |
+| `subclass_code` | 상세분류 (공통코드 ASSET_SUBCLASS, 자산군 코드로 시작) | text |  |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 정한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### allocation_target_sets — 목표 자산배분 (투자 지침마다 적용 시작일이 있는 한 벌, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `set_id` | 목표 번호 | bigint | Y | PK |
+| `guide_id` | 지침 ID | text | Y | FK → investment_guides.guide_id |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 정한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### allocation_targets — 자산군별 목표 (목표·하한·상한 %, 목표 합계 100, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `set_id` | 목표 번호 | bigint | Y | PK, FK → allocation_target_sets.set_id |
+| `class_code` | 자산군 | text | Y | PK |
+| `target_pct` | 목표 (%) | numeric(5,2) | Y |  |
+| `lower_pct` | 하한 (%) | numeric(5,2) | Y |  |
+| `upper_pct` | 상한 (%) | numeric(5,2) | Y |  |
+| `over_buy` | 상한 초과 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음) | text | Y |  |
+| `rep_symbol` | 대표 종목 (리밸런싱 주문안에 쓰는 종목) | text |  |  |
 
 ### order_request_allocations — 장부 배분 (요청 줄마다 장부별 수량, 결재 요청 뒤에는 더하지 못함, 수정·삭제 불가) (테이블)
 
@@ -2090,3 +2155,5 @@ erDiagram
 | v2.22 | 2026-11-30 | 공통코드명 일괄 변경(R-112, 법인 도입 마이그레이션 PR 5, 초안). 테이블은 그대로다. 업로드 종류 CHECK에 COMMON_CODE, 공통코드 하나(업로드 종류). 코드명 변경은 기존 `common_codes` 행을 고치고 이전 이름은 감사 로그(CODE_RENAME)에 남는다. 기존 행은 그대로. 마이그레이션 `0022_common_code_upload`. |
 | v2.23 | 2026-11-30 | 기관 마스터(스펙 R-113·R-114, 11/30 사용자: 범위는 금융기관뿐 아니라 평가사·일반기업까지, 기관 ID는 기관 구분 글자 + 상세 분류 글자 + 순번, 일반기업의 상세 분류는 업종(KSIC) 대분류, 상장은 구분과 따로 이벤트 이력, 초안). `institutions`(기관 ID 두 글자 + 순번 5자리, 기관 구분, 상세 분류: ID 앞 두 글자 = 상세 분류, 상세 분류 첫 글자 = 구분은 DB 제약), `institution_listings`(상장 이력: 시장 KOSPI·KOSDAQ·KONEX, 거래코드 = 종목코드, 이벤트 상장·시장 이전·상장 폐지), `institution_industries`(업종 KSIC 코드·업종명·업태 이력, 일반기업 ID 둘째 글자는 등록 때 업종 대분류, 모르면 BZ), `institution_profiles`(기관명 이력), `institution_roles`(역할마다 켬·끔 이력: 우리 법인·발행사·운용사·증권사·은행·평가사·신용평가사·거래상대방), `institution_ids`(식별자 종류·값·출처·적재 번호 이력: 법인등록번호, 사업자등록번호, DART 고유번호, 금감원 고유번호, 금융공동망 기관코드, LEI, 증권사 코드), `instrument_issuers`(종목의 발행사, ETF는 운용사), `company_institutions`(우리 법인과 그 기관), 외부 적재 `institution_loads`·`institution_load_items`·`institution_load_ends`와 뷰 `institution_loads_v`. 모두 수정·삭제·비우기 금지. 공통코드 그룹 열하나(기관 구분, 기관 상세 분류, 기관 역할, 기관 식별자 종류, 기관 정보 출처, 상장 시장, 상장 이벤트, 기관 적재 차이, 기관 적재 상태, 기관 적재 출처, 기관 적재 결과)과 감사 행위 열. 기존 테이블은 그대로이고, 0023이 계좌의 증권사 코드마다 증권사(FS00001부터), 법인마다 업종 미분류 일반기업(BZ00001부터) 기관을 만든다(마이그레이션 `0023_institutions`). |
 | v2.24 | 2026-12-01 | 배분 장부와 주문 줄 배분(스펙 R-120, 12/1 사용자 결정: 비금융 법인의 세 가지 활용(보유 목적별, 사업부·자금 출처별, 그룹 공동 매수)을 위한 배분 층, 그룹 공동 매수는 법인별 계좌로 주문 전 분할, 초안). 장부 `ledger_books`(장부 ID B+숫자 4자리, 법인, 거래 계좌, 보유 목적 FVPL·FVOCI, 자금 출처·사업부 코드, 장부명, 기본 장부 여부, 개설일: 장부 법인 = 계좌 법인은 트리거 `ministp_book_company`, 계좌마다 기본 장부 하나는 부분 유일 인덱스, 기본 장부는 FVPL)와 장부 배분 `order_request_allocations`(요청 줄 × 장부 × 수량: 요청 계좌의 장부만(`ministp_allocation_book`), 결재 요청 뒤에는 더하지 못함(줄과 같은 `ministp_order_lines_fixed`), 결재 요청 때 장부 배분이 있는 줄은 합계 = 줄 수량(`order_approvals`의 `ministp_allocation_complete`)) 신설, 체결 배분 `execution_allocations`(체결 × 장부: 수량·수수료·세금과 근거 요청 줄, 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로 남김) 신설, 배분 비율표 `allocation_ratios`(비율표 ID P+숫자 4자리, 계좌, 비율표명)와 비율표 장부별 비율 `allocation_ratio_books`(장부 × %: 비율표 계좌의 장부만(`ministp_ratio_book`), 합계 100%는 트랜잭션 끝에 확인하는 지연 트리거 `ministp_ratio_total`), 비율표 이력 `allocation_ratio_events`(DEFAULT 기본으로·NO_DEFAULT 기본 없앰·STOP 사용 중지, 그 계좌의 비율표만) 신설, 장부 배분에 근거 비율표 `ratio_id`(장부를 정하지 않은 매수 줄을 결재 요청 때 비율표로 나눠 수량을 고정한 줄). 계좌 배분 여부 이력 `account_allocation_history`(계좌 × Y/N × 사유: 행이 없으면 N, 마지막 행이 지금 값, 기본 장부가 아닌 장부와 비율표는 Y 계좌에만(`ministp_allocation_on`), 뷰 `account_allocation_v`) 신설. 일곱 테이블 모두 수정·삭제·비우기 금지(테이블 61개). 뷰 `order_line_books_v`(줄마다 실제로 나눌 장부별 수량, 장부 배분이 없으면 기본 장부에 전부)와 `allocation_ratios_v`(비율표 구성, 사용 여부, 계좌 기본 여부: 그 계좌의 마지막 DEFAULT·NO_DEFAULT 이벤트). 공통코드 그룹 BOOK_PURPOSE(보유 목적)와 FUND_SOURCE(자금 출처·사업부, 법인이 코드 관리에서 더하는 그룹, 시작은 GENERAL 일반 자금)와 RATIO_EVENT(비율표 이벤트), 감사 행위 `BOOK_ADD`·`RATIO_ADD`·`RATIO_DEFAULT`·`RATIO_STOP`·`ACCOUNT_ALLOCATION`. 마이그레이션 `0024_books`가 있는 계좌마다 기본 장부(B0001부터 계좌 ID 순)를 만든다. 장부별 보유·분개는 계좌 원장 이벤트와 체결 배분에서 다시 계산하는 보기라 테이블이 없다. 기존 행은 그대로. 12/2 추가(12/2 사용자 결정, 적용 전 초안이라 같은 버전): 미배분 체결 `unallocated_executions`(배분 계좌에서 결재 요청 줄을 찾지 못한 체결, 체결 ID·체결일·종목·매매구분·수량, 수정·삭제 금지)와 체결 배분의 지정자 `assigned_by`·지정 사유 `assign_reason`(둘 다 있거나 둘 다 비고, 요청 줄과 함께 있을 수 없음), 감사 행위 `FILL_ASSIGN`. 12/2 '4번' 추가(같은 버전): 배분 정정 `allocation_fixes`(요청일·정정 번호, 체결, 빼는 장부·받는 장부, 수량, 사유, 요청한 사람: 두 장부는 그 계좌의 것, 받는 장부는 FVOCI가 아님(`ministp_fix_books`))와 배분 정정 결정 `allocation_fix_decisions`(승인·반려, 결정한 사람, 사유(반려는 필수): 승인은 요청한 사람이 아닌 사람만(`ministp_fix_decider`)) 신설, 둘 다 수정·삭제 금지(테이블 70개), 뷰 `allocation_fixes_v`(결정이 없으면 요청). 공통코드 그룹 ALLOC_FIX_STATUS와 감사 행위 `FIX_REQUEST`·`FIX_APPROVE`·`FIX_REJECT`. 마감 점검 단계 `BOOKS`(장부 배분)를 증권사 대사 다음에 더하고 뒤 단계 순서를 하나씩 민다. 12/2 '7번' 추가(같은 버전): 장부 지침 매핑 `book_guides`(장부 × 투자 지침 × 적용 시작일 × 사유 × 정한 사람, 장부 예산: 투자 합계·하루 매수 한도를 장부별로, 행이 없거나 G00이면 장부 한도 없음, 수정·삭제 금지, 테이블 71개), 감사 행위 `BOOK_GUIDE`. 12/3 주석만: ledger_books.is_default '기본 장부 여부', allocation_ratios_v.is_default '기본 비율표 여부'(화면 컬럼명 짧게). |
+| v2.24 | 2026-12-01 | 배분 장부와 주문 줄 배분(스펙 R-120, 12/1 사용자 결정: 비금융 법인의 세 가지 활용(보유 목적별, 사업부·자금 출처별, 그룹 공동 매수)을 위한 배분 층, 그룹 공동 매수는 법인별 계좌로 주문 전 분할, 초안). 장부 `ledger_books`(장부 ID B+숫자 4자리, 법인, 거래 계좌, 보유 목적 FVPL·FVOCI, 자금 출처·사업부 코드, 장부명, 기본 장부 여부, 개설일: 장부 법인 = 계좌 법인은 트리거 `ministp_book_company`, 계좌마다 기본 장부 하나는 부분 유일 인덱스, 기본 장부는 FVPL)와 장부 배분 `order_request_allocations`(요청 줄 × 장부 × 수량: 요청 계좌의 장부만(`ministp_allocation_book`), 결재 요청 뒤에는 더하지 못함(줄과 같은 `ministp_order_lines_fixed`), 결재 요청 때 장부 배분이 있는 줄은 합계 = 줄 수량(`order_approvals`의 `ministp_allocation_complete`)) 신설, 체결 배분 `execution_allocations`(체결 × 장부: 수량·수수료·세금과 근거 요청 줄, 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로 남김) 신설, 배분 비율표 `allocation_ratios`(비율표 ID P+숫자 4자리, 계좌, 비율표명)와 비율표 장부별 비율 `allocation_ratio_books`(장부 × %: 비율표 계좌의 장부만(`ministp_ratio_book`), 합계 100%는 트랜잭션 끝에 확인하는 지연 트리거 `ministp_ratio_total`), 비율표 이력 `allocation_ratio_events`(DEFAULT 기본으로·NO_DEFAULT 기본 없앰·STOP 사용 중지, 그 계좌의 비율표만) 신설, 장부 배분에 근거 비율표 `ratio_id`(장부를 정하지 않은 매수 줄을 결재 요청 때 비율표로 나눠 수량을 고정한 줄). 계좌 배분 여부 이력 `account_allocation_history`(계좌 × Y/N × 사유: 행이 없으면 N, 마지막 행이 지금 값, 기본 장부가 아닌 장부와 비율표는 Y 계좌에만(`ministp_allocation_on`), 뷰 `account_allocation_v`) 신설. 일곱 테이블 모두 수정·삭제·비우기 금지(테이블 61개). 뷰 `order_line_books_v`(줄마다 실제로 나눌 장부별 수량, 장부 배분이 없으면 기본 장부에 전부)와 `allocation_ratios_v`(비율표 구성, 사용 여부, 계좌 기본 여부: 그 계좌의 마지막 DEFAULT·NO_DEFAULT 이벤트). 공통코드 그룹 BOOK_PURPOSE(보유 목적)와 FUND_SOURCE(자금 출처·사업부, 법인이 코드 관리에서 더하는 그룹, 시작은 GENERAL 일반 자금)와 RATIO_EVENT(비율표 이벤트), 감사 행위 `BOOK_ADD`·`RATIO_ADD`·`RATIO_DEFAULT`·`RATIO_STOP`·`ACCOUNT_ALLOCATION`. 마이그레이션 `0024_books`가 있는 계좌마다 기본 장부(B0001부터 계좌 ID 순)를 만든다. 장부별 보유·분개는 계좌 원장 이벤트와 체결 배분에서 다시 계산하는 보기라 테이블이 없다. 기존 행은 그대로. |
+| v2.25 | 2026-12-01 | 목표 자산배분(스펙 R-122, D10, 12/1 사용자 결정: 목표는 계좌의 투자 지침 단위, 자산군 안에서는 대표 종목, 파생은 공정가치 비중, 초안). 장부 배분과 다른 포트폴리오 층이다. 종목별 자산군 이력 `instrument_asset_classes`(종목, 자산군, 상세분류: 상세분류 코드는 자산군 코드와 밑줄로 시작, 적용 시작일, 사유, 정한 사람, 정하지 않은 주권은 국내주식으로 셈), 목표 한 벌 `allocation_target_sets`(지침, 적용 시작일, 사유, 지침 없음 G00 금지)와 자산군별 목표 `allocation_targets`(목표·하한·상한 %, 하한 ≤ 목표 ≤ 상한, 상한 초과 매수 NONE·WARN·BLOCK, 대표 종목, 한 벌의 목표 합계 100은 트랜잭션 끝 트리거 `ministp_target_total`) 신설, 셋 다 수정·삭제·비우기 금지(테이블 63개). 공통코드 그룹 셋(ASSET_CLASS 자산군 6개·ASSET_SUBCLASS 상세분류 27개는 법인이 더하는 그룹, TARGET_OVER_BUY)과 감사 행위 둘. 기존 행은 그대로(마이그레이션 `0025_asset_allocation`). |

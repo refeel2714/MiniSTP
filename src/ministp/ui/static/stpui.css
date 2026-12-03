@@ -747,3 +747,13 @@ button.poplink:focus-visible { outline: 2px solid var(--sel-line); outline-offse
 .popt .grid td .csub { display: block; }
 .popt .grid tfoot td { font-weight: 600; border-top: 1px solid var(--line-strong); }
 dialog.dlg.lookup.wide { width: min(860px, calc(100vw - 32px)); }
+
+/* 목표 막대 (R-122): 비중 막대 + 목표 선 + 허용 범위 띠 */
+.goal { display: flex; flex-direction: column; gap: 3px; width: 220px; }
+.goal span { font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1; }
+.gtrack { position: relative; height: 10px; background: var(--line, #e3e6eb); border-radius: 3px; }
+.gtrack i { position: absolute; left: 0; top: 2px; bottom: 2px; border-radius: 2px; background: var(--accent, #1f5fbf); }
+.gtrack i.over { background: #d0312d; } .gtrack i.under { background: #d49a2a; } .gtrack i.in { background: #1f9d8a; }
+.gtrack .gband { position: absolute; top: 0; bottom: 0; background: rgba(31, 157, 138, .18);
+  border-left: 1px dashed #6cbfb2; border-right: 1px dashed #6cbfb2; }
+.gtrack .gmark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: currentColor; text-decoration: none; }

@@ -97,6 +97,8 @@ ACTIONS = {
     "FIX_APPROVE": "배분 정정 승인",
     "FIX_REJECT": "배분 정정 반려",
     "BOOK_GUIDE": "장부 지침 매핑",
+    "ASSET_CLASS_SET": "종목 자산군 지정",
+    "TARGET_SET": "목표 자산배분 지정",
 }
 MESSAGE_MAX = 500
 
