@@ -211,11 +211,19 @@ def _an_approval_flow(conn, tmp):
     assert sent and not any(s.client_id for s in sent)
 
 
+def _an_erp_export_voided(conn, tmp):
+    from ministp import erp
+    first, last = conn.execute("select min(date), max(date) from journal_entries").fetchone()
+    done = erp.deliver(conn, erp.export(conn, None, first, last), tmp / "erp.csv", first, last)
+    erp.void(conn, done.export_id, "점검용")
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
                        **dict.fromkeys(("app_users", "user_rights", "order_requests", "order_request_lines",
-                                        "order_approvals", "order_sends"), _an_approval_flow)}
+                                        "order_approvals", "order_sends"), _an_approval_flow),
+                       **dict.fromkeys(("erp_exports", "erp_export_docs", "erp_export_voids"), _an_erp_export_voided)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
