@@ -192,12 +192,12 @@ def test_db_migrate_and_verify_commands_on_v1_1(old, capsys):
     assert cli.run(["db-migrate", "--dry-run"], environ=env) == 0
     out = capsys.readouterr().out
     assert "대기: 0001 다계좌" in out and "ERD v2.0" in out and "리허설 통과" in out and "새 테이블 customers" in out
-    assert "적용한 상태에서 원장 무결성 점검 15개 통과 (계좌 1개)" in out
+    assert "적용한 상태에서 원장 무결성 점검 17개 통과 (계좌 1개)" in out
     assert not mg._has_table(old, mg.TABLE)
     assert cli.run(["db-migrate", "--apply"], environ=env) == 0
     out = capsys.readouterr().out
     assert out.index("리허설(되돌림): 0001") < out.index("적용: 0001") < out.index("마이그레이션 완료")
-    assert "적용된 DB에서 원장 무결성 점검 15개 통과" in out and out.count("15개 통과") == 2   # rehearsed, then applied
+    assert "적용된 DB에서 원장 무결성 점검 17개 통과" in out and out.count("17개 통과") == 2   # rehearsed, then applied
     assert cli.run(["verify"], environ=env) == 0
     out = capsys.readouterr().out
     assert "문제" not in out and "24개 테이블" in out and "[A0001]" not in out      # one account: no prefix
