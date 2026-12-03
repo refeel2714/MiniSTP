@@ -51,9 +51,9 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "16개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "18개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -128,7 +128,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 16 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 17 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -171,22 +171,30 @@ def test_cost_rule_is_a_note_on_books_that_end_before_the_new_rule(conn):
 
 # ---------- append-only: every guarded table, with rows in it ----------
 
-def _a_dividend(conn):
+def _a_dividend(conn, tmp):
     from ministp import rights
     rights.add_dividend(conn, min(load_instruments(conn)), dt.date(2027, 3, 31), dt.date(2027, 4, 20), "100", "점검용")
 
 
-# guarded tables the six-day sample never writes: one row each from the table's own operation
-SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend}
+def _a_master_load(conn, tmp):
+    from unit.test_master import KOSDAQ, KOSPI, downloads
+    env, now = {"MINISTP_DATABASE_URL": URL, "MINISTP_MASTER_DIR": str(tmp)}, lambda: dt.datetime(2026, 11, 24, 8, 30)
+    assert cli.run(["master", "fetch"], environ=env, now=now, master_download=downloads(KOSPI, KOSDAQ)) == 0
+    assert cli.run(["master", "load"], environ=env, now=now) == 0
+
+
+# guarded tables the six-day sample never writes: rows from the table's own operation
+SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
+                       "instrument_master": _a_master_load}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
 @pytest.mark.parametrize("stmt", ["update {t} set {c} = {c}", "delete from {t}", "truncate {t} cascade"])
-def test_every_append_only_table_refuses_change_on_a_sample_built_by_the_real_operations(conn, table, stmt):
+def test_every_append_only_table_refuses_change_on_a_sample_built_by_the_real_operations(conn, table, stmt, tmp_path):
     """test_postgres_store covers the five ledger tables on hand-made rows; this covers all of
     APPEND_ONLY_TABLES (R-04) on rows the operations wrote, so a row-level guard cannot pass on an empty table."""
-    if table in SAMPLE_LEAVES_EMPTY:
-        SAMPLE_LEAVES_EMPTY[table](conn)
+    if table in SAMPLE_LEAVES_EMPTY and not conn.execute(f"select count(*) from {table}").fetchone()[0]:
+        SAMPLE_LEAVES_EMPTY[table](conn, tmp_path)
     assert conn.execute(f"select count(*) from {table}").fetchone()[0] > 0, table
     col = conn.execute("select column_name from information_schema.columns where table_schema = current_schema()"
                        " and table_name = %s order by ordinal_position limit 1", (table,)).fetchone()[0]
