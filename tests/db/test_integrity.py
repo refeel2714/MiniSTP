@@ -268,6 +268,11 @@ def _an_opening(conn, tmp):
                                         ["A0009", "2026-11-20", "", "", "1,000,000", ""]])
 
 
+def _a_fee_rate(conn, tmp):
+    _upload_csv(conn, tmp / "수수료.csv", [["계좌ID", "적용시작일", "수수료율(%)", "절사단위", "사유"],
+                                         ["A0001", "2027-01-04", "0.0035", "1", "점검용"]])
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -279,7 +284,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        **dict.fromkeys(("upload_batches", "upload_rows"), _an_upload),
                        **dict.fromkeys(("company_accounts", "company_account_maps", "company_template_maps",
                                         "company_erp_settings"), _a_company_chart),
-                       "account_openings": _an_opening}
+                       "account_openings": _an_opening, "account_fee_rates": _a_fee_rate}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
@@ -291,7 +296,8 @@ def test_every_append_only_table_refuses_change_on_a_sample_built_by_the_real_op
         SAMPLE_LEAVES_EMPTY[table](conn, tmp_path)
     assert conn.execute(f"select count(*) from {table}").fetchone()[0] > 0, table
     col = conn.execute("select column_name from information_schema.columns where table_schema = current_schema()"
-                       " and table_name = %s order by ordinal_position limit 1", (table,)).fetchone()[0]
+                       " and table_name = %s and is_identity = 'NO'"   # an identity column refuses the update itself
+                       " order by ordinal_position limit 1", (table,)).fetchone()[0]
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         with conn.transaction():
             conn.execute(stmt.format(t=table, c=col))
