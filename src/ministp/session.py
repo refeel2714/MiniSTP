@@ -56,13 +56,15 @@ class TradingSession:
     _by_broker_no: dict[str, _Tracked] = field(default_factory=dict)
     _by_client: dict[str, _Tracked] = field(default_factory=dict)
     _seq: int = 0
+    _seq_day: dt.date | None = None
     _broker_orders: list = field(default_factory=list)
     last_balance: BrokerBalance | None = None
     on_submit: object = None  # callable(cid, day, symbol, side, qty, limit) before the broker call
     on_ack: object = None     # callable(cid, ack | None, detail) after it
     on_refused: object = None  # callable(day, symbol, side, qty, limit, detail): refused before anything was stored
     account_open: bool = True  # R-39: a suspended or closed account takes no new orders
-    id_prefix: str = "S"       # client order ids are unique in the database; other accounts add their id
+    id_prefix: str = "S"       # 주문 ID 키 S20261120-0001: 계좌 접두어 없이 주문일마다 모든 계좌가 한 줄로 세요 (12/2 채번 규칙)
+    seq_source: object = None  # callable(day) -> 그날 이미 쓴 가장 큰 주문 순번 (모든 계좌, DB). 없으면 이 세션 안에서만 세요
     on_cancel: object = None  # callable(cid, ack) after the broker took a cancel request
     on_unknown: object = None  # callable(cid, detail): sent, but no usable answer (R-103)
     confirming: bool = False   # a person is settling an unanswered order (audit names it ORDER_CONFIRM)
@@ -108,7 +110,10 @@ class TradingSession:
     def submit(self, day: dt.date, symbol: str, side: Side, qty: int,
                limit_price: int | None = None) -> str | None:
         """Returns the client order id, or None if risk or the broker refused it."""
-        self._seq += 1
+        # 그날 DB 최댓값과 이 세션이 이미 쓴 번호(검증에 걸려 DB에 남지 않은 시도 포함) 가운데 큰 쪽 + 1
+        used = self._seq if self._seq_day == day else 0
+        self._seq = max(self.seq_source(day) if self.seq_source else 0, used) + 1
+        self._seq_day = day
         cid = f"{self.id_prefix}{day:%Y%m%d}-{self._seq:04d}"
         def refuse(detail: str) -> None:
             # Nothing of this attempt is stored (its id is used again by the next order), so the

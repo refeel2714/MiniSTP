@@ -18,6 +18,9 @@
     ÷ 상장주식수로 주식 매수에만 걸고, 상장주식수를 모르면 막아요. 가격 괴리는 지정가와 현재가의 차이로 매수·매도
     모두 보고(현재가가 없으면 건너뜀), 주의 종목은 거래정지·정리매매·관리종목·투자경고·투자위험 종목의 매수를 막아요.
     상장주식수와 종목 상태는 종목 마스터(R-95)의 그날 행이에요(`AccountState.market`).
+- 목표 자산배분(R-122): 계좌 지침의 목표에서 자산군 상한을 넘는 매수를 `WARN`이면 경고(`warnings`의 `CLASS_UPPER_WARN`, 막지 않음),
+  `BLOCK`이면 막아요(`CLASS_UPPER`). 자산군 비중 = (그 자산군 종목의 보유 평가 + 미체결·앞 줄 매수 + 이 줄) ÷ 총자산.
+  현금성은 예수금이 섞여 있어 보지 않고, 미분류 종목 매수는 경고만(`CLASS_UNKNOWN`) 해요.
 - 묶음(`group`, 예: 바스켓 번호)은 전부 아니면 전무예요: 한 줄이 막히면 나머지 줄도 `GROUP_BLOCKED`.
 - 같은 계산을 네 번 써요: 체크박스를 바꿀 때, 결재 요청 때, 승인 때(고른 줄만 다시), `run`이 보내기 직전.
 
@@ -50,6 +53,9 @@ ISSUE_TEXT = {
     "VOLUME_LIMIT": "오늘 같은 방향 수량(체결 + 미체결 + 앞 줄 + 이 줄)이 전일 거래량 대비 한도를 넘어요 (투자 지침)",
     "NO_VOLUME": "종목 마스터에 전일 거래량이 없어 거래량 비율을 볼 수 없어요 (투자 지침)",
     "INSUFFICIENT_CASH": "필요 금액이 주문가능금액보다 커요 (R-37)",
+    "CLASS_UPPER": "주문 후 자산군 비중이 목표 자산배분의 상한을 넘어요 (R-122)",
+    "CLASS_UPPER_WARN": "주문 후 자산군 비중이 목표 자산배분의 상한을 넘어요 (경고만, R-122)",
+    "CLASS_UNKNOWN": "자산군이 정해지지 않은 종목이라 자산군 상한을 볼 수 없어요 (STP-4310에서 정해 주세요)",
     "GROUP_BLOCKED": "같은 묶음의 다른 줄이 막혀서 함께 보낼 수 없어요",
 }
 
@@ -68,6 +74,14 @@ class Proposed:
     @property
     def amount(self) -> int:
         return self.qty * (self.ref_price or 0)
+
+
+@dataclass(frozen=True)
+class ClassCaps:
+    """목표 자산배분(R-122)의 상한 검사 재료: 종목 → 자산군, 자산군 → (상한 %, 'WARN'·'BLOCK', 자산군 이름).
+    상한 검사를 켠(NONE이 아닌) 자산군만 `caps`에 있어요."""
+    class_of: dict[str, str]
+    caps: dict[str, tuple[Decimal, str, str]]
 
 
 @dataclass(frozen=True)
@@ -90,8 +104,9 @@ class AccountState:
     company_held: dict[str, int] = field(default_factory=dict)     # 같은 법인 다른 계좌의 보유수량 (지분율용)
     bought_qty_today: dict[str, int] = field(default_factory=dict)   # 오늘 체결된 매수 수량 (거래량 비율용)
     sold_qty_today: dict[str, int] = field(default_factory=dict)     # 오늘 체결된 매도 수량 (거래량 비율용)
-    watch: object | None = None         # 그날 공시 기준선 (disclosures.Watch, R-113): 막지 않고 '보고 대상'만 표시
+    watch: object | None = None         # 그날 공시 기준선 (disclosures.Watch, R-123): 막지 않고 '보고 대상'만 표시
     halted_symbols: frozenset[str] = frozenset()   # 종목 마스터의 거래정지 종목 (R-115)
+    classes: ClassCaps | None = None    # 목표 자산배분의 자산군 상한 (R-122), 목표가 없거나 검사를 안 켜면 None
 
     @property
     def available_cash(self) -> int:
@@ -121,7 +136,9 @@ class LineCheck:
     post_weight: Decimal | None         # 앞 줄까지 반영한 주문 후 비중(%)
     post_ownership: Decimal | None = None   # 주문 후 지분율(%): 주식 매수이고 상장주식수를 알 때만
     post_volume: Decimal | None = None      # 오늘 같은 방향 수량 ÷ 전일 거래량(%): 전일 거래량을 알 때만
-    marks: tuple[str, ...] = ()             # 공시 '보고 대상' (R-113): 체결되면 생기는 보고 사유. 막지 않아요
+    warnings: tuple[str, ...] = ()          # 막지 않는 경고 (앞 줄들을 모두 보냈다고 칠 때): 자산군 상한 WARN 등
+    post_class: Decimal | None = None       # 주문 후 그 자산군 비중(%): 상한 검사를 켠 자산군 매수일 때만
+    marks: tuple[str, ...] = ()             # 공시 '보고 대상' (R-123): 체결되면 생기는 보고 사유. 막지 않아요
 
     @property
     def blocked(self) -> bool:
@@ -205,7 +222,7 @@ def _ownership(state: AccountState, p: Proposed, run: _Running) -> Decimal | Non
 
 
 def _disclose(state: AccountState, p: Proposed, run: _Running) -> tuple[str, ...]:
-    """공시 기준선에 대한 '보고 대상' 표시 (R-113): 같은 법인 모든 계좌 + 특별관계자 + 미체결·앞 줄을 반영한
+    """공시 기준선에 대한 '보고 대상' 표시 (R-123): 같은 법인 모든 계좌 + 특별관계자 + 미체결·앞 줄을 반영한
     이 줄 전후 수량으로. 주식만, 막지 않아요."""
     inst = state.instruments.get(p.symbol)
     facts = state.market.get(p.symbol)
@@ -241,6 +258,25 @@ def _deviation(state: AccountState, p: Proposed) -> Decimal | None:
     return (Decimal(abs(p.limit_price - price)) * HUNDRED / price).quantize(CENT)
 
 
+def _class_check(state: AccountState, p: Proposed, run: _Running) -> tuple[str | None, str | None, Decimal | None]:
+    """매수 한 줄의 자산군 상한 (R-122): (막는 사유, 경고, 주문 후 자산군 비중%)."""
+    cc = state.classes
+    if cc is None or not cc.caps:
+        return None, None, None
+    cls = cc.class_of.get(p.symbol)
+    if cls is None:
+        return None, "CLASS_UNKNOWN", None
+    cap = cc.caps.get(cls)
+    if cap is None:
+        return None, None, None
+    members = {s for s in (*state.held_qty, *state.open_buy_value, *run.buys) if cc.class_of.get(s) == cls}
+    value = sum(state.held_value(s) + state.open_buy_value.get(s, 0) + run.buys.get(s, 0) for s in members)
+    post = _pct(value + p.amount, state.total_assets)
+    if post is None or post <= cap[0]:
+        return None, None, post
+    return ("CLASS_UPPER", None, post) if cap[1] == "BLOCK" else (None, "CLASS_UPPER_WARN", post)
+
+
 def effective(state: AccountState, limits: RiskLimits = RiskLimits(),
               weight_limit: Decimal | None = None) -> tuple[RiskLimits, Decimal | None]:
     """실제로 거는 한도: 1회 주문 금액은 지침과 `limits` 중 작은 쪽, 종목당 비중은 `weight_limit`(시험값)이
@@ -251,14 +287,16 @@ def effective(state: AccountState, limits: RiskLimits = RiskLimits(),
 
 
 def _check(state: AccountState, p: Proposed, run: _Running, limits: RiskLimits,
-           weight_limit: Decimal | None) -> tuple[tuple[str, ...], Decimal | None, Decimal | None, Decimal | None]:
+           weight_limit: Decimal | None) -> tuple[tuple[str, ...], Decimal | None, Decimal | None, Decimal | None,
+                                                  tuple[str, ...], Decimal | None]:
+    """(막는 사유, 주문 후 비중, 지분율, 거래량 비율, 경고, 주문 후 자산군 비중)."""
     inst = state.instruments.get(p.symbol)
     if inst is None:
-        return ("NOT_REGISTERED",), None, None, None
+        return ("NOT_REGISTERED",), None, None, None, (), None
     if p.ref_price is None:
-        return ("NO_PRICE",), None, None, None
+        return ("NO_PRICE",), None, None, None, (), None
     if p.symbol in state.halted_symbols:
-        return ("SYMBOL_HALTED",), None, None, None
+        return ("SYMBOL_HALTED",), None, None, None, (), None
     s = p.symbol
     held = state.held_qty.get(s, 0)
     tick = tick_size(p.limit_price, inst.asset_type) if p.limit_price else None
@@ -272,6 +310,8 @@ def _check(state: AccountState, p: Proposed, run: _Running, limits: RiskLimits,
     exposure = state.held_value(s) + state.open_buy_value.get(s, 0) + run.buys.get(s, 0)
     g = state.guide
     owned = None
+    warnings: list[str] = []
+    post_class = None
     dev = _deviation(state, p)
     if g.price_dev_pct is not None and dev is not None and dev > g.price_dev_pct:
         issues.append("PRICE_DEVIATION")
@@ -299,9 +339,12 @@ def _check(state: AccountState, p: Proposed, run: _Running, limits: RiskLimits,
         facts = state.market.get(s)
         if g.block_flagged and facts is not None and facts.flags:
             issues.append("FLAGGED_ISSUE")
+        block, warn, post_class = _class_check(state, p, run)
+        issues += [block] if block else []
+        warnings += [warn] if warn else []
     else:   # 보여 주기만 해요: 줄이는 매도는 한도로 막지 않아요
         post = _pct(exposure - run.sell_value.get(s, 0) - p.amount, state.total_assets)
-    return tuple(issues), post, owned, volume
+    return tuple(issues), post, owned, volume, tuple(warnings), post_class
 
 
 def check_set(state: AccountState, selected: list[Proposed], committed: list[Proposed] = (),
@@ -316,8 +359,9 @@ def check_set(state: AccountState, selected: list[Proposed], committed: list[Pro
     lines = []
     for p in selected:
         alone, *_ = _check(state, p, base, limits, weight_limit)
-        together, post, owned, volume = _check(state, p, run, limits, weight_limit)
-        lines.append(LineCheck(p, alone, together, post, owned, volume, _disclose(state, p, run)))
+        together, post, owned, volume, warnings, post_class = _check(state, p, run, limits, weight_limit)
+        lines.append(LineCheck(p, alone, together, post, owned, volume, marks=_disclose(state, p, run),
+                               warnings=warnings, post_class=post_class))
         run.add(p)
     blocked_groups = {ln.item.group for ln in lines if ln.item.group and ln.blocked}
     lines = [replace(ln, together=("GROUP_BLOCKED",))
@@ -334,6 +378,9 @@ def check_set(state: AccountState, selected: list[Proposed], committed: list[Pro
         issues.append("INSUFFICIENT_CASH")
     return SetCheck(tuple(lines), tuple(issues), available, required, weight_limit, limits.max_order_value,
                     state.guide, _stock(state, run), _bought(state, run))
+
+
+WARNINGS = frozenset({"CLASS_UPPER_WARN", "CLASS_UNKNOWN"})   # 막지 않고 보여 주기만 하는 사유
 
 
 def issue_text(issues) -> str:

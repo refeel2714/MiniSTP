@@ -20,10 +20,11 @@ import time
 from decimal import Decimal
 from importlib.resources import files
 from urllib.parse import urlsplit
+from pathlib import Path
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -32,7 +33,7 @@ from ..fees import FeeSchedule
 from ..ops import OpsError, acquire_writer, require_current_schema
 from ..accounts import ACCOUNT_ID_RE
 from ..store import DEFAULT_ACCOUNT, erd
-from .. import audit
+from .. import audit, institutions
 from . import notices
 from .actions import ACTIONS, ActionContext, ActionError, run_action
 from .definitions import (DefinitionError, jump_targets, load_lookups, load_menu, load_screens,
@@ -128,11 +129,12 @@ def same_origin(request: Request) -> bool:
 
 def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today=None,
                connect=psycopg.connect, allowed_hosts=LOCAL_HOSTS, label: str = "",
-               write_dsn: str | None = None, env: str = "paper", master_dir=None,
+               write_dsn: str | None = None, env: str = "paper", logo_dir=None, master_dir=None,
                dart_key: str = "", dart_dir=None, dart_download=None) -> FastAPI:
     """`today`: a date, or a callable giving one (the sample DB passes its last business day).
     `write_dsn`: where 처리 buttons write. Without it the server is read only and the buttons are off.
     `env`: sample, paper or live (ENVS). Every page of a live server wears the 실전 frame.
+    `logo_dir`: the PC's folder of institution logos (`inst logo`); without it every name keeps its letter badge.
     `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet).
     `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works."""
     if env not in ENVS:
@@ -171,9 +173,14 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         """For the account picker in the top bar: id, alias, company, status and environment (PAPER/LIVE, for
         the 실전 테두리). Never a number or a key."""
         with connect_read_only(dsn, connect) as conn:
-            return [dict(zip(("account_id", "alias", "company_id", "status", "env"), r)) for r in conn.execute(
-                "select s.account_id, s.alias, s.company_id, s.status, t.env from account_status_v s"
-                " join trading_accounts t using (account_id) order by s.account_id")]
+            rows = [dict(zip(("account_id", "alias", "company_id", "status", "env", "company"), r)) for r in conn.execute(
+                "select s.account_id, s.alias, s.company_id, s.status, t.env, c.alias from account_status_v s"
+                " join trading_accounts t using (account_id) left join companies c on c.company_id = s.company_id"
+                " order by s.account_id")]
+            # 계좌가 쓰는 기능 (definitions.FEATURES): 배분 장부는 계좌 마스터의 배분 여부가 Y일 때
+            using = {a for (a,) in conn.execute("select account_id from account_allocation_v where uses_books")} \
+                if conn.execute("select to_regclass('account_allocation_v')").fetchone()[0] else set()
+            return [r | {"features": {"allocation": r["account_id"] in using}} for r in rows]
 
     def code_names() -> dict[str, dict[str, str]]:
         """공통코드 as the page shows it: group -> code -> name, read when the page is made so a renamed code
@@ -184,6 +191,13 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                     "select group_id, code, name from common_codes order by group_id, sort_order, code"):
                 out.setdefault(group_id, {})[code] = name
         return out
+
+    def logos() -> dict:
+        """법인 로고: which institutions have a picture in the folder, and which instrument codes show one."""
+        if logo_dir is None:
+            return {"inst": [], "symbol": {}}
+        with connect_read_only(dsn, connect) as conn:
+            return institutions.logo_map(conn, Path(logo_dir), business_day())
 
     def who() -> dict:
         """결재 사용자 (R-99): 이 화면 서버를 띄운 PC 로그인 이름과, 등록돼 있으면 그 이름. 처리 버튼은 이 사람으로 기록돼요."""
@@ -199,6 +213,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     def shell_data(screen_id: str | None) -> str:
         data = {"menu": menu, "jump": jump, "today": business_day().isoformat(), "db": db_name, "label": label,
                 "accounts": accounts(), "default_account": DEFAULT_ACCOUNT, "codes": code_names(), "user": who(),
+                "logos": logos(),
                 "tree": tree, "path": menu_path(classes, screen_id) if screen_id else [],   # 화면 분류
                 "writable": write_dsn is not None, "token": token if write_dsn else "",
                 "screen": resolved.get(screen_id) if screen_id else None,
@@ -210,6 +225,13 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     def shell(title: str, screen_id: str | None) -> HTMLResponse:
         return _page(title, f'<div id="app"></div><script id="stpui-data" type="application/json">'
                             f'{shell_data(screen_id)}</script><script src="/static/stpui.js"></script>', env=env)
+
+    @app.get("/logo/{inst_id}")
+    def logo(inst_id: str):
+        f = institutions.logo_file(Path(logo_dir), inst_id) if logo_dir is not None else None
+        if f is None:
+            return PlainTextResponse("로고가 없어요", status_code=404)
+        return FileResponse(f, media_type=institutions.LOGO_TYPES[f.suffix.lower()])
 
     @app.get("/", response_class=HTMLResponse)
     def home():

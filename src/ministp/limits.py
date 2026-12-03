@@ -264,6 +264,11 @@ def strictest(rows: list[LimitRow]) -> dict[str, LimitRow]:
 def guide_on(conn, account_id: str, day: dt.date) -> Guide:
     """계좌에 `day`에 적용되는 지침의 한도. 지침 없음(G00)이면 NO_GUIDE."""
     gid, _ = assigned_on(conn, account_id, day)
+    return guide_of(conn, gid, day)
+
+
+def guide_of(conn, gid: str, day: dt.date) -> Guide:
+    """지침 하나가 `day`에 거는 한도 (계좌 지침, 장부 지침 R-120 '7번' 모두). G00이면 NO_GUIDE."""
     if gid == NONE_GUIDE:
         return NO_GUIDE
     name = conn.execute("select name from investment_guides where guide_id = %s", (gid,)).fetchone()[0]

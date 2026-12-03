@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import psycopg
 
-from . import audit
+from . import audit, institutions
 from .ops import OpsError
 
 STATUSES = ("OPEN", "SUSPENDED", "CLOSED")
@@ -91,6 +91,8 @@ def add_company(conn: psycopg.Connection, company_id: str, alias: str, *, erp_co
     with conn.transaction():
         conn.execute("insert into companies (company_id, alias) values (%s, %s)", (company_id, alias.strip()))
         audit.record(conn, "COMPANY_ADD", target=company_id, detail={"alias": alias.strip()})
+        # Every company of ours is an institution too (R-113): 일반기업, role 우리 법인, named like the company.
+        institutions.add_for_company(conn, company_id, legal_name or alias, effective_from or dt.date.today())
         if erp_code:
             set_erp_code(conn, company_id, erp_code, effective_from or dt.date.today(), "법인 등록")
         if legal_name:
@@ -199,6 +201,8 @@ def set_profile(conn: psycopg.Connection, company_id: str, effective_from: dt.da
                      " effective_from, reason) values (%s, %s, %s, %s, %s, %s)",
                      (company_id, new.legal_name, new.biz_reg_no, new.fiscal_end_month, effective_from,
                       reason.strip()))
+        if last is None or new.legal_name != last.legal_name:
+            institutions.follow_company_name(conn, company_id, new.legal_name, effective_from)
         changed = {k: getattr(new, k) for k in ("legal_name", "biz_reg_no", "fiscal_end_month")
                    if last is None or getattr(new, k) != getattr(last, k)}
         audit.record(conn, "COMPANY_PROFILE", target=company_id,
@@ -237,6 +241,9 @@ def add_account(conn: psycopg.Connection, account_id: str, company_id: str, alia
         # 투자 지침(R-107): 새 계좌는 지침 없음(G00)으로 시작해요. 지침은 STP-5300·guide assign으로 붙여요.
         conn.execute("insert into account_guides (account_id, guide_id, effective_from, reason, set_by)"
                      " values (%s, 'G00', %s, '계좌 등록', %s)", (account_id, opened_on, audit.origin()[1]))
+        # 배분 장부(R-120): 새 계좌는 기본 장부(FVPL) 하나로 시작해요. 장부 배분 없는 요청은 이 장부 몫이에요.
+        from .allocation import add_default_book
+        add_default_book(conn, account_id, opened_on, audit.origin()[1])
         audit.record(conn, "ACCOUNT_ADD", account_id=account_id, target=account_id,
                      detail={"company_id": company_id, "alias": alias.strip(), "env": env,
                              "credential_ref": credential_ref, "opened_on": opened_on})

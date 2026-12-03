@@ -132,6 +132,9 @@ DISCLOSE_ACTIONS = {"rule-add": "DISCLOSE_RULE_ADD", "rule-set": "DISCLOSE_RULE_
 CASH_ACTIONS = {"deposit": "CASH_DEPOSIT", "withdraw": "CASH_WITHDRAW", "transfer": "CASH_TRANSFER"}
 CODE_ACTIONS = {"rename": "CODE_RENAME", "group-add": "CODE_GROUP_ADD", "add": "CODE_ADD", "use": "CODE_USE"}
 REQUEST_ACTIONS = {"approve": "ORDER_APPROVE", "reject": "ORDER_REJECT", "cancel": "ORDER_REQUEST_CANCEL"}
+INST_ACTIONS = {"add": "INST_ADD", "rename": "INST_PROFILE", "role": "INST_ROLE", "id": "INST_ID", "issuer": "INST_LINK",
+                "listing": "INST_LISTING", "industry": "INST_INDUSTRY",
+                "stage": "INST_LOAD", "apply": "INST_LOAD_APPLY", "discard": "INST_LOAD_DISCARD"}
 
 
 def audited(args, today: dt.date):
@@ -160,9 +163,32 @@ def audited(args, today: dt.date):
         return "COMPANY_PROFILE", None, args.company_id, {"legal_name": args.name, "biz_reg_no": args.biz_no,
                                                          "fiscal_end_month": args.fiscal_end, "reason": args.reason,
                                                          "effective_from": args.effective_from}
+    if cmd == "book" and what == "add":
+        return "BOOK_ADD", args.account, args.book_id, {"purpose": args.purpose, "name": args.name,
+                                                       "fund_source": args.source}
+    if cmd == "book" and what == "ratio-add":
+        return "RATIO_ADD", args.account, None, {"name": args.name, "books": args.spec, "default": args.default}
+    if cmd == "book" and what == "ratio-default":
+        return "RATIO_DEFAULT", args.account, args.ratio_id, None
+    if cmd == "book" and what == "ratio-stop":
+        return "RATIO_STOP", args.account, args.ratio_id, None
+    if cmd == "book" and what == "assign":
+        return "FILL_ASSIGN", args.account, args.exec_id, {"books": args.alloc, "reason": args.reason}
+    if cmd == "book" and what == "fix":
+        return "FIX_REQUEST", args.account, args.exec_id, {"from": args.from_book, "to": args.to_book, "qty": args.qty,
+                                                           "reason": args.reason}
+    if cmd == "book" and what == "guide":
+        return "BOOK_GUIDE", args.account, args.book_id, {"guide_id": args.guide_id, "effective_from": args.effective_from,
+                                                         "reason": args.reason}
+    if cmd == "book" and what in ("fix-approve", "fix-reject"):
+        return ("FIX_APPROVE" if what == "fix-approve" else "FIX_REJECT"), args.account, \
+            f"{args.fix_date:%Y%m%d}-{args.fix_no}", {"reason": args.reason}
     if cmd == "account" and what == "add":
         return "ACCOUNT_ADD", args.account_id, args.account_id, {"company_id": args.company_id, "alias": args.alias,
                                                                 "credential_ref": args.credential}
+    if cmd == "account" and what == "allocation":
+        return "ACCOUNT_ALLOCATION", args.account_id, args.account_id, {"uses_books": args.uses.upper(),
+                                                                       "reason": args.reason}
     if cmd == "account" and what == "status":
         return "ACCOUNT_STATUS", args.account_id, args.account_id, {"to": args.status, "reason": args.reason,
                                                                    "effective_from": args.effective_from}
@@ -207,12 +233,27 @@ def audited(args, today: dt.date):
     if cmd == "guide" and what == "assign":
         return "GUIDE_ASSIGN", args.account, args.account, {
             "after": args.guide_id, "reason": args.reason, "effective_from": args.effective_from}
+    if cmd == "alloc" and what == "set":
+        return "ASSET_CLASS_SET", None, args.symbol, {"after": [args.class_code, args.subclass], "reason": args.reason,
+                                                     "effective_from": args.effective_from}
+    if cmd == "alloc" and what == "target":
+        return "TARGET_SET", None, args.guide_id, {"targets": args.spec, "reason": args.reason,
+                                                   "effective_from": args.effective_from}
+    if cmd == "alloc" and what == "rebalance" and args.request:
+        return "ORDER_REQUEST", args.account, None, {"rebalance": True, "all": args.all or None}
+    if cmd == "inst" and what in INST_ACTIONS:
+        target = {"add": None, "issuer": getattr(args, "inst_id", None)}.get(what, getattr(args, "inst_id", None))
+        if what in ("apply", "discard"):
+            target = str(args.load_id)
+        return INST_ACTIONS[what], None, target, {k: v for k, v in vars(args).items()
+                                                   if k not in ("cmd", "what") and v not in (None, [], False)}
     if cmd == "disclose" and what in DISCLOSE_ACTIONS:
         target = {"rule-add": "code", "rule-set": "code", "due": "code", "purpose": "company", "related": "company",
                   "file": "event", "skip": "event", "scan": None}[what]
         return DISCLOSE_ACTIONS[what], None, getattr(args, target, None) if target else None, None
     if cmd == "request" and what == "add":
-        return "ORDER_REQUEST", args.account, None, {"lines": args.line, "basket": args.basket or None}
+        return "ORDER_REQUEST", args.account, None, {"lines": args.line, "basket": args.basket or None,
+                                                     "alloc": args.alloc or None}
     if cmd == "request" and what in REQUEST_ACTIONS:
         return REQUEST_ACTIONS[what], args.account, ",".join(args.ids), {"reason": getattr(args, "reason", None)}
     if cmd == "code" and what in CODE_ACTIONS:
@@ -284,6 +325,148 @@ def _upload_report(out, up, errors_only: bool = False) -> None:
             if r.warning and not errors_only:
                 print(f"    경고: {r.warning}")
 
+def _inst_fetch(args, environ, started: dt.datetime, download=None, connect=None) -> int:
+    """`inst fetch dart|fsc`: on the PC only (it needs the internet and the key). Writes no database row; for DART it
+    reads the registered stocks, whose 기업개황 (업종 코드, 상장 시장) it fetches too."""
+    from . import institutions as inst
+    source = args.source.upper()
+    root = inst.default_dir(environ)
+    codes: tuple[str, ...] = ()
+    if source == "DART" and connect is not None:
+        with connect(database_url(environ)) as conn:
+            codes = tuple(c for (c,) in conn.execute("select symbol from instruments where asset_type = 'STOCK'"
+                                                      " order by symbol"))
+    r = inst.fetch(source, root, started.date(), started, environ.get(inst.KEY_ENV[source], ""),
+                   **({"download": download} if download else {}), stock_codes=codes)
+    print(f"{inst.SOURCE_NAMES[source]}: {r.rows:,}건, {r.folder}"
+          + ("" if r.changed else " (오늘 받아 둔 것과 같아요)"))
+    print(f"다음: inst stage {args.source} 로 DB와의 차이를 만들어요.")
+    return 0
+
+
+def _institutions(conn, args, today: dt.date, environ) -> int:
+    """`inst list | show | add | rename | role | id | listing | industry | logo | issuer | stage | loads | apply | discard` (R-113, R-114)."""
+    from . import institutions as inst
+    day = getattr(args, "effective_from", None) or today
+    if args.what == "add":
+        ids = {}
+        for item in args.ids:
+            scheme, sep, value = item.partition("=")
+            if not sep:
+                raise OpsError(f"식별자는 종류=값 모양이에요: {item}")
+            ids[scheme.strip().upper()] = value
+        new = inst.add(conn, args.inst_type, args.inst_class, args.name, args.role, day, ids=ids)
+        print(f"기관 등록: {new} {args.name} ({inst.CLASSES[args.inst_class.strip().upper()]}, "
+              f"{inst.ROLES.get(args.role.upper(), args.role)}, {day}부터)")
+        return 0
+    if args.what == "listing":
+        if args.off:
+            inst.set_listing(conn, args.inst_id, None, None, day, args.reason)
+            print(f"기관 {args.inst_id.upper()} 상장 폐지 ({day}부터). 이전 상장 정보는 이력에 남아 있어요.")
+        else:
+            if not (args.market and args.stock_code):
+                raise OpsError("상장 시장과 거래코드를 함께 적어 주세요 (예 KOSPI 005930). 상장 폐지는 --off")
+            event = inst.set_listing(conn, args.inst_id, args.market, args.stock_code, day, args.reason)
+            print(f"기관 {args.inst_id.upper()} {inst.LISTING_EVENTS[event]}: {inst.MARKETS[args.market.upper()]} "
+                  f"{args.stock_code} ({day}부터)")
+        return 0
+    if args.what == "industry":
+        inst.set_industry(conn, args.inst_id, args.ksic_code, args.industry_name, day, args.reason,
+                          business_type=args.business_type)
+        print(f"기관 {args.inst_id.upper()} 업종: {args.ksic_code.upper()} {args.industry_name}"
+              + (f", 업태 {args.business_type}" if args.business_type else "") + f" ({day}부터)")
+        return 0
+    if args.what == "logo":
+        from pathlib import Path
+        f = inst.set_logo(conn, inst.logo_dir(environ), args.inst_id, Path(args.file))
+        print(f"기관 {args.inst_id.upper()} 로고: {f} (이 PC에만 있어요. 화면을 다시 열면 보여요)")
+        return 0
+    if args.what == "rename":
+        inst.set_name(conn, args.inst_id, args.name, day, args.reason)
+        print(f"기관 {args.inst_id.upper()} 이름: {args.name} ({day}부터). 이전 이름은 이력에 남아 있어요.")
+        return 0
+    if args.what == "role":
+        inst.set_role(conn, args.inst_id, args.role, args.state == "on", day, args.reason)
+        print(f"기관 {args.inst_id.upper()} {inst.ROLES[args.role.upper()]} 역할: {'켬' if args.state == 'on' else '끔'} ({day}부터)")
+        return 0
+    if args.what == "id":
+        inst.add_id(conn, args.inst_id, args.scheme, args.value, day, args.reason)
+        print(f"기관 {args.inst_id.upper()} {inst.SCHEMES[args.scheme.upper()][0]}: "
+              f"{inst.clean_id(args.scheme, args.value)} ({day}부터)")
+        return 0
+    if args.what == "issuer":
+        inst.link_issuer(conn, args.symbol, args.inst_id, day, args.reason)
+        print(f"{args.symbol} → 기관 {args.inst_id.upper()} ({day}부터)")
+        return 0
+    if args.what == "stage":
+        kept = inst.read_kept(inst.default_dir(environ), args.source.upper(), args.date)
+        load_id, items = inst.stage(conn, kept, today)
+        if load_id is None:
+            print(f"{inst.SOURCE_NAMES[kept.source]} {kept.day}: DB와 다른 곳이 없어요. 적재를 만들지 않았어요.")
+            return 0
+        names = {"NEW": "신규", "CHANGE": "변경", "UNMATCHED": "못 맞춤"}
+        print(f"적재 {load_id}번 ({inst.SOURCE_NAMES[kept.source]} {kept.day}): "
+              + ", ".join(f"{names[k]} {sum(i.kind == k for i in items)}" for k in names))
+        for n, i in enumerate(items, 1):
+            change = f"{i.before or ''} → {i.after or ''}" if (i.before or i.after) else ""
+            print(f"  {n:>3} {names[i.kind]:5} {i.inst_id or '(새 기관)':8} {i.subject} · {i.field} {change} · {i.note}")
+        print(f"넣으려면 inst apply {load_id}, 넣지 않으려면 inst discard {load_id} \"사유\" (못 맞춤 줄은 넣지 않아요)")
+        return 0
+    if args.what == "loads":
+        for r in conn.execute("select load_id, source, as_of, status, new_count, change_count, unmatched_count,"
+                              " ended_at from institution_loads_v order by load_id desc"):
+            print(f"{r[0]:>4} {inst.SOURCE_NAMES[r[1]]} {r[2]} {r[3]:9} 신규 {r[4]} 변경 {r[5]} 못 맞춤 {r[6]}"
+                  + (f" ({r[7]:%Y-%m-%d %H:%M})" if r[7] else ""))
+        return 0
+    if args.what == "apply":
+        done = inst.apply(conn, args.load_id, today)
+        print(f"적재 {args.load_id}번을 넣었어요: 신규 기관 {done['new']}, 변경 {done['change']} ({today}부터).")
+        return 0
+    if args.what == "discard":
+        inst.discard(conn, args.load_id, args.reason)
+        print(f"적재 {args.load_id}번을 버렸어요. 바뀐 것은 없어요.")
+        return 0
+    if args.what == "show":
+        inst_id = args.inst_id.strip().upper()
+        if not inst.exists(conn, inst_id):
+            raise OpsError(f"등록되지 않은 기관이에요: {inst_id}")
+        kind, cls = conn.execute("select inst_type, inst_class from institutions where inst_id = %s",
+                                 (inst_id,)).fetchone()
+        print(f"{inst_id} {inst.name_on(conn, inst_id, today) or ''} ({inst.TYPE_NAMES[kind]} · {inst.CLASSES[cls]})")
+        for ksic, iname, btype, since in conn.execute(
+                "select ksic_code, industry_name, business_type, effective_from from institution_industries"
+                " where inst_id = %s order by effective_from, id", (inst_id,)):
+            sec = inst.section_of(ksic)
+            print(f"  업종  {since} {ksic} {iname or '(이름 없음)'}" + (f" [{sec} {inst.KSIC_SECTIONS[sec]}]" if sec else "")
+                  + (f" (업태 {btype})" if btype else ""))
+        for market, code, event, since in conn.execute(
+                "select market, stock_code, event, effective_from from institution_listings where inst_id = %s"
+                " order by effective_from, id", (inst_id,)):
+            print(f"  상장  {since} {inst.LISTING_EVENTS[event]} {inst.MARKETS[market]} {code}")
+        for name, since in conn.execute("select name, effective_from from institution_profiles where inst_id = %s"
+                                        " order by effective_from, id", (inst_id,)):
+            print(f"  이름  {since} {name}")
+        for role, on, since in conn.execute("select role, active, effective_from from institution_roles"
+                                            " where inst_id = %s order by effective_from, id", (inst_id,)):
+            print(f"  역할  {since} {inst.ROLES[role]} {'켬' if on else '끔'}")
+        for scheme, value, source, since in conn.execute(
+                "select scheme, value, source, effective_from from institution_ids where inst_id = %s"
+                " order by effective_from, id", (inst_id,)):
+            print(f"  번호  {since} {inst.SCHEMES[scheme][0]} {value} ({source})")
+        for symbol, since in conn.execute("select symbol, effective_from from instrument_issuers where inst_id = %s"
+                                          " order by effective_from, id", (inst_id,)):
+            print(f"  종목  {since} {symbol}")
+        for company, since in conn.execute("select company_id, effective_from from company_institutions"
+                                           " where inst_id = %s order by effective_from, id", (inst_id,)):
+            print(f"  법인  {since} {company}")
+        return 0
+    role = args.role.upper() if args.role else None
+    for r in inst.list_all(conn, today, role):
+        print(f"{r.inst_id} {r.name or '(이름 없음)'} · {inst.TYPE_NAMES[r.inst_type]} {inst.CLASSES[r.inst_class]} · "
+              + (", ".join(inst.ROLES[x] for x in r.roles) or "역할 없음"))
+    return 0
+
+
 def _guides(conn, args, today: dt.date) -> int:
     """`guide list | kinds | kind-add | kind-set | add | limit | assign`: 한도 종류, 투자 지침과 계좌 매핑 (R-107)."""
     from . import limits
@@ -352,7 +535,7 @@ def _guides(conn, args, today: dt.date) -> int:
 
 
 def _disclose(conn, args, today: dt.date, calendar) -> int:
-    """`disclose list | rules | rule-add | rule-set | due | purpose | related | scan | file | skip` (R-113)."""
+    """`disclose list | rules | rule-add | rule-set | due | purpose | related | scan | file | skip` (R-123)."""
     from . import disclosures as ds
     w = args.what
     if w == "rules":
@@ -513,16 +696,19 @@ def _parse_line(text: str):
 
 def _request_add(books, args, calendar, started: dt.datetime) -> int:
     from . import approval
+    from .allocation import parse_allocation
     lines = [_parse_line(t) for t in args.line]
+    allocs = [parse_allocation(t) for t in args.alloc] if args.alloc else None
     day = order_day(calendar, started)
     keys, result = approval.submit(books, started.date(), day, lines, basket=args.basket,
-                                   self_approve=args.approve, now=started)
+                                   self_approve=args.approve, now=started, allocations=allocs, ratio=args.ratio)
     kind = "바스켓 " if args.basket else ""
     print(f"결재 요청 ({day} 주문): {kind}요청 {', '.join(str(k.request_no) for k in keys)}"
           + (" · 셀프 승인까지 했어요" if args.approve else ""))
     for ln in result.lines:
         w = f", 주문 후 비중 {ln.post_weight}%" if ln.post_weight is not None else ""
-        print(f"  {ln.item.symbol} {'매수' if ln.item.side is Side.BUY else '매도'} {ln.item.qty:,}주: 통과{w}")
+        warn = f" · 경고: {approval.issue_text(ln.warnings)}" if ln.warnings else ""
+        print(f"  {ln.item.symbol} {'매수' if ln.item.side is Side.BUY else '매도'} {ln.item.qty:,}주: 통과{w}{warn}")
     return 0
 
 
@@ -563,6 +749,11 @@ def _not_now(conn, args, today: dt.date, message: str) -> int:
     action, account_id, target, detail = audited(args, today)
     audit.record_refusal(conn, action, OpsError(message), account_id=account_id, target=target, detail=detail)
     return 2
+
+
+def _ledger_of(conn):
+    """장부 배분 계좌의 ERP 전표(R-120)는 장부별 원장에서 만들어서 계좌 원장이 필요해요."""
+    return lambda account_id: load_books(conn, krx_calendar(), FeeSchedule.kis_paper(), account_id).ledger
 
 
 def _erp_export(url: str, connect, args, today: dt.date) -> int:
@@ -606,7 +797,7 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
         mapping = erp.load_mapping(args.mapping) if args.mapping else None
         with connect(url) as conn:
             account_id = None if args.all_accounts else args.account
-            result = erp.export(conn, mapping, date_from, date_to, args.by, account_id)
+            result = erp.export(conn, mapping, date_from, date_to, args.by, account_id, ledger_of=_ledger_of(conn))
             conn.rollback()
             if not result.lines:
                 print(f"{date_from}~{date_to}에 {account_id or '모든 계좌'}의 내보낼 분개가 없어요.")
@@ -689,7 +880,7 @@ def _erp_recon(url: str, connect, args, today: dt.date) -> int:
         rows = erp.load_erp_balances(args.file)
         with connect(url) as conn:
             account_id = None if args.all_accounts else args.account
-            r = erp.reconcile(conn, mapping, rows, as_of, args.date_from, account_id)
+            r = erp.reconcile(conn, mapping, rows, as_of, args.date_from, account_id, ledger_of=_ledger_of(conn))
             conn.rollback()
         if args.out:
             erp.write_recon_csv(r, args.out)
@@ -781,7 +972,8 @@ def run(argv, **kw) -> int:
 
 
 def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.connect,
-         now=dt.datetime.now, sleep=time.sleep, feed_factory=None, console=None, master_download=None) -> int:
+         now=dt.datetime.now, sleep=time.sleep, feed_factory=None, console=None, master_download=None,
+         inst_download=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m ministp")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("db-init")
@@ -856,6 +1048,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("account_id", metavar="계좌ID"), q.add_argument("status", choices=list(STATUSES))
     q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("allocation", help="계좌 배분 여부 Y/N: Y인 계좌만 장부를 더하고 비율표를 둬요 (R-120)")
+    q.add_argument("account_id", metavar="계좌ID"), q.add_argument("uses", choices=["Y", "N", "y", "n"], metavar="Y|N")
+    q.add_argument("--reason", required=True, metavar="사유")
     p = sub.add_parser("user", help="사용자 목록·등록 (주문을 쓰고 승인하는 사람, 지금은 PC 로그인 이름이 ID)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -910,7 +1105,135 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("guide_id", metavar="지침ID", help="G01 같은 지침 ID, G00(또는 none)이면 지침 없음")
     q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
-    p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%·10% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-113)")
+    p = sub.add_parser("inst", help="기관 마스터: 증권사·은행·발행사·운용사·평가사와 우리 법인, 외부 적재 (R-113, R-114)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("list", help="기관 목록 (오늘의 이름과 역할)")
+    q.add_argument("--role", help="이 역할이 켜진 기관만 (예 ISSUER, BROKER)")
+    q = what.add_parser("show", help="기관 하나의 이름·역할·식별자 이력과 연결된 종목·법인")
+    q.add_argument("inst_id", metavar="기관ID")
+    q = what.add_parser("add", help="기관을 등록해요. ID는 구분 글자 + 상세 분류 글자 + 순번 (예 FS00001 증권사, BC00001 제조업)")
+    q.add_argument("inst_type", metavar="구분", help="FIN(F), BIZ(B), PUB(P), FOREIGN(X)")
+    q.add_argument("inst_class", metavar="상세분류",
+                   help="구분에 맞는 두 글자: FS 증권사, FB 은행, FA 자산운용사, FI 보험사, FC 여신금융, FE 기타 금융 / "
+                        "B + KSIC 대분류 글자 (BC 제조업, BJ 정보통신업, BK 금융 및 보험업 ...), 모르면 BZ / "
+                        "PX 거래소, PD 예탁·결제, PB 중앙은행, PG 정부·공공 / XF 외국 금융, XB 외국 일반기업")
+    q.add_argument("name", metavar="기관명")
+    q.add_argument("--role", required=True, help="첫 역할: ISSUER, ASSET_MANAGER, BROKER, BANK, VALUATION, RATING, COUNTERPARTY")
+    q.add_argument("--id", dest="ids", action="append", default=[], metavar="종류=값",
+                   help="식별자 (예 CRNO=1101110000000, DART=00126380). 여러 번 쓸 수 있어요")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("rename", help="기관명을 바꿔요. 고치지 않고 이력에 새 행으로")
+    q.add_argument("inst_id", metavar="기관ID"), q.add_argument("name", metavar="기관명"), q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("role", help="역할을 켜거나 꺼요")
+    q.add_argument("inst_id", metavar="기관ID"), q.add_argument("role", metavar="역할")
+    q.add_argument("state", choices=["on", "off"]), q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("id", help="식별자를 넣거나 새 값으로 바꿔요 (CRNO, BZNO, DART, FSS, BANK_CODE, LEI, BROKER_CODE)")
+    q.add_argument("inst_id", metavar="기관ID"), q.add_argument("scheme", metavar="종류"), q.add_argument("value", metavar="값")
+    q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("listing", help="상장 시장과 거래코드(종목코드, 예 005930)를 넣어요: 처음이면 상장, 상장돼 있으면"
+                        " 시장 이전·코드 변경. 상장 폐지는 --off")
+    q.add_argument("inst_id", metavar="기관ID")
+    q.add_argument("market", metavar="상장시장", nargs="?", help="KOSPI, KOSDAQ, KONEX")
+    q.add_argument("stock_code", metavar="거래코드", nargs="?")
+    q.add_argument("--off", action="store_true", help="상장 폐지 (이력에 폐지 행으로)")
+    q.add_argument("--reason", required=True, metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("industry", help="업종(한국표준산업분류 KSIC 코드·업종명)과 업태를 넣거나 바꿔요")
+    q.add_argument("inst_id", metavar="기관ID"), q.add_argument("ksic_code", metavar="업종코드", help="예 26410")
+    q.add_argument("industry_name", metavar="업종명", help="예 반도체 제조업")
+    q.add_argument("--type", dest="business_type", metavar="업태", help="사업자등록증의 업태 (예 제조업)")
+    q.add_argument("--reason", required=True, metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("logo", help="로고 그림(png, svg, jpg, webp, 512KB 이하)을 이 PC의 로고 폴더에 넣어요 (DB·저장소에는 안 들어가요)")
+    q.add_argument("inst_id", metavar="기관ID"), q.add_argument("file", metavar="파일")
+    q = what.add_parser("issuer", help="등록 종목을 발행사(ETF는 운용사) 기관에 연결해요")
+    q.add_argument("symbol", metavar="종목코드"), q.add_argument("inst_id", metavar="기관ID"), q.add_argument("reason", metavar="사유")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q = what.add_parser("fetch", help="DART 고유번호 파일 또는 금융위 금융회사기본정보를 받아 날짜별 폴더에 그대로 보관 (DB 안 씀)")
+    q.add_argument("source", choices=["dart", "fsc"])
+    q = what.add_parser("stage", help="받아 둔 파일과 DB의 차이를 적재로 저장 (아직 넣지 않음)")
+    q.add_argument("source", choices=["dart", "fsc"])
+    q.add_argument("--date", type=dt.date.fromisoformat, help="받아 둔 날 (기본 마지막 날)")
+    what.add_parser("loads", help="외부 적재 목록과 상태")
+    q = what.add_parser("apply", help="저장한 차이를 한 트랜잭션으로 넣어요 (못 맞춘 줄은 빼고)")
+    q.add_argument("load_id", type=int, metavar="적재번호")
+    q = what.add_parser("discard", help="저장한 차이를 넣지 않고 끝내요")
+    q.add_argument("load_id", type=int, metavar="적재번호"), q.add_argument("reason", metavar="사유")
+    p = sub.add_parser("book", help="배분 장부 목록·등록: 법인 × 보유 목적(FVPL·FVOCI) × 자금 출처 (R-120)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("list")
+    q.add_argument("--account", help="이 계좌의 장부만 (기본: 모든 계좌)")
+    q = what.add_parser("add", parents=[by_account])
+    q.add_argument("purpose", choices=["FVPL", "FVOCI", "fvpl", "fvoci"], metavar="보유목적",
+                   help="FVPL 또는 FVOCI. 정한 뒤에는 바꾸지 못해요 (FVOCI 최초 지정은 취소 불가)")
+    q.add_argument("name", metavar="장부명")
+    q.add_argument("--source", default="GENERAL", metavar="코드", help="자금 출처·사업부 코드 (기본 GENERAL, 예: DIV_NEW)")
+    q.add_argument("--id", dest="book_id", metavar="장부ID", help="B와 숫자 4자리 (기본: 다음 번호)")
+    q.add_argument("--from", dest="opened_on", type=dt.date.fromisoformat, help="개설일 (기본 오늘)")
+    what.add_parser("ratios", parents=[by_account], help="계좌의 배분 비율표 (장부별 %%, 사용 여부, 계좌 기본)")
+    q = what.add_parser("ratio-add", parents=[by_account],
+                        help="배분 비율표 등록: 장부를 정하지 않은 매수 줄을 이 비율로 나눠요 (합계 100%%)")
+    q.add_argument("name", metavar="비율표명")
+    q.add_argument("spec", metavar="장부ID=비율,...", help="예: B0001=60/B0003=40 (%%, 소수 둘째 자리까지)")
+    q.add_argument("--default", action="store_true", help="만들면서 계좌 기본 비율표로")
+    q = what.add_parser("ratio-default", parents=[by_account],
+                        help="계좌 기본 비율표 지정. none이면 기본 없앰 (장부를 정하지 않은 매수 줄은 기본 장부)")
+    q.add_argument("ratio_id", metavar="비율표ID|none")
+    q = what.add_parser("ratio-stop", parents=[by_account], help="비율표 사용 중지 (이미 나눈 요청 줄의 근거로는 남아요)")
+    q.add_argument("ratio_id", metavar="비율표ID")
+    what.add_parser("unassigned", parents=[by_account],
+                    help="장부를 정하지 않은 미배분 체결 (결재 요청 없이 나간 주문, 그날 마감 전에 규칙대로 확정해요)")
+    q = what.add_parser("assign", parents=[by_account],
+                        help="미배분 체결을 규칙대로 확정(장부는 고르지 않음, 체결 뒤 FVOCI 금지): 승인 권한자가 사유와 함께, 마감 전에")
+    q.add_argument("exec_id", metavar="체결ID")
+    q.add_argument("--reason", required=True, metavar="사유")
+    what.add_parser("fixes", parents=[by_account], help="배분 정정 요청과 결정 (승인을 기다리는 것이 먼저)")
+    q = what.add_parser("fix", parents=[by_account],
+                        help="배분 정정 요청: 체결의 장부 몫을 다른 장부로 옮겨요. 마감 전에만, FVOCI 장부로는 못 옮겨요")
+    q.add_argument("exec_id", metavar="체결ID")
+    q.add_argument("from_book", metavar="빼는장부")
+    q.add_argument("to_book", metavar="받는장부")
+    q.add_argument("qty", metavar="수량", type=int)
+    q.add_argument("--reason", required=True, metavar="사유")
+    for name, said in (("fix-approve", "배분 정정 승인 (요청한 사람이 아닌 승인 권한자)"), ("fix-reject", "배분 정정 반려 (사유 필수)")):
+        q = what.add_parser(name, parents=[by_account], help=said)
+        q.add_argument("fix_date", metavar="요청일", type=dt.date.fromisoformat)
+        q.add_argument("fix_no", metavar="정정번호", help="F0001 또는 1")
+        q.add_argument("--reason", required=name == "fix-reject", metavar="사유")
+    what.add_parser("budgets", parents=[by_account], help="장부 예산: 장부마다 매핑된 지침과 투자 합계·하루 매수 사용")
+    q = what.add_parser("guide", parents=[by_account],
+                        help="장부에 투자 지침 매핑(장부 예산: 투자 합계·하루 매수 한도를 장부별로). none이면 장부 한도 없음")
+    q.add_argument("book_id", metavar="장부ID")
+    q.add_argument("guide_id", metavar="지침ID|none")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, metavar="YYYY-MM-DD",
+                   help="적용 시작일 (기본 오늘)")
+    q.add_argument("--reason", required=True, metavar="사유")
+    p = sub.add_parser("alloc", help="목표 자산배분: 종목 자산군, 지침별 목표, 현황, 리밸런싱 주문안 (R-122)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("classes", help="자산군·상세분류 코드와 자산군을 정한 종목")
+    q = what.add_parser("set", help="종목의 자산군을 정해요 (적용 시작일이 있는 새 행)")
+    q.add_argument("symbol", metavar="종목코드")
+    q.add_argument("class_code", metavar="자산군", help="예 KR_EQ, GL_EQ, BOND, ALT, CASH, KR_DRV (alloc classes)")
+    q.add_argument("subclass", nargs="?", metavar="상세분류", help="예 BOND_KTB (자산군 코드로 시작)")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("target", help="지침의 목표 자산배분을 한 벌로 정해요 (목표 합계 100%%)")
+    q.add_argument("guide_id", metavar="지침ID")
+    q.add_argument("spec", metavar="자산군=목표:하한:상한:넘는매수:대표종목,...",
+                   help="예: KR_EQ=40:35:45:WARN:069500,BOND=25:20:30::114260,CASH=10:5:15 (넘는 매수 NONE·WARN·BLOCK)")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("targets", help="지침의 오늘 목표와 변경 이력")
+    q.add_argument("guide_id", metavar="지침ID")
+    what.add_parser("status", parents=[by_account], help="계좌의 자산군 비중 대 목표 (보유 평가 + 결제 후 예수금)")
+    q = what.add_parser("rebalance", parents=[by_account],
+                        help="범위 밖 자산군의 목표까지 금액을 대표 종목 주문안으로. --request면 결재 요청(바스켓)으로 올려요")
+    q.add_argument("--all", action="store_true", help="범위 안 자산군도 목표로 맞춰요")
+    q.add_argument("--request", action="store_true", help="주문안을 결재 요청(바스켓) 한 건으로 올려요")
+    p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%·10% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list", help="보고 대기 사건 (--all이면 처리한 사건까지)")
     q.add_argument("--all", action="store_true")
@@ -977,6 +1300,11 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--basket", action="store_true",
                    help="여러 줄을 요청 한 건(바스켓)으로. 없으면 줄마다 단건 요청 한 건 (승인·반려·취소는 요청 단위)")
     q.add_argument("--approve", action="store_true", help="셀프 승인까지 (셀프 승인 허용 권한이 있을 때)")
+    q.add_argument("--alloc", action="append", metavar="장부ID=수량,...",
+                   help="장부 배분 (R-120). --line마다 하나씩 같은 순서로, 예: B0001=60,B0003=40. "
+                        "기본 장부로 둘 줄은 '-'. 없으면 모든 줄이 계좌 기본 장부 몫")
+    q.add_argument("--ratio", metavar="비율표ID|NONE",
+                   help="장부를 정하지 않은 매수 줄을 나눌 배분 비율표 (기본: 계좌 기본 비율표, NONE이면 안 씀)")
     q = what.add_parser("list", parents=[by_account])
     q.add_argument("--date", type=dt.date.fromisoformat, help="주문일 (기본: 오늘과 그 뒤)")
     for name in ("approve", "reject", "cancel"):
@@ -1151,6 +1479,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         return _master(args, environ, None, connect, calendar, fees, started, master_download)
     if args.cmd == "upload" and args.what == "template" and not args.current:
         return _upload(None, args, today)
+    if args.cmd == "inst" and args.what == "fetch":
+        return _inst_fetch(args, environ, started, inst_download, connect)
     url = database_url(environ)
 
     try:
@@ -1227,6 +1557,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 if args.what == "apply":
                     acquire_writer(conn)        # 계좌·법인을 넣을 수 있어서 다른 쓰기와 함께 돌지 않아요
                 return _upload(conn, args, today)
+            if args.cmd == "inst":
+                require_current_schema(conn)    # 기관은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _institutions(conn, args, today, environ)
 
             if args.cmd == "disclose":
                 require_current_schema(conn)    # 공시 기준선·사건은 원장에 쓰지 않아요: run이 떠 있어도 돼요
@@ -1235,6 +1568,14 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "guide":
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _guides(conn, args, today)
+
+            if args.cmd == "book":
+                require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _books(conn, args, today, calendar, fees)
+
+            if args.cmd == "alloc" and args.what in ("classes", "set", "target", "targets"):
+                require_current_schema(conn)    # 자산군·목표는 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _alloc(conn, args, today)
 
             if args.cmd in ("user", "right") or (args.cmd == "request" and args.what != "add"):
                 require_current_schema(conn)    # 결재는 원장에 쓰지 않아요: run이 떠 있어도 돼요
@@ -1279,6 +1620,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "request":     # add: 이 계좌의 지금 모습으로 묶음 검증 (R-98)
                 return _request_add(books, args, calendar, started)
+
+            if args.cmd == "alloc":       # status · rebalance: 바스켓과 같은 계좌의 지금 모습으로
+                return _alloc_account(conn, books, args, calendar, started)
 
             if args.cmd == "status":
                 led = books.ledger
@@ -1524,6 +1868,15 @@ def _accounts(conn, args, today: dt.date) -> int:
               "없으면 실행할 때 물어보고 저장하지 않아요.")
         print(f"다음: 종목이 등록돼 있으면 open --account {a.account_id} 로 증권사 잔고를 원장 시작값으로 기록해요.")
         return 0
+    if args.what == "allocation":
+        from . import allocation
+        on = args.uses.upper() == "Y"
+        books = load_books(conn, krx_calendar(), FeeSchedule.kis_paper(), args.account_id)
+        allocation.set_uses_books(conn, args.account_id, on, args.reason, ledger=books.ledger)
+        print(f"계좌 {args.account_id} 배분 여부: {'Y' if on else 'N'}. "
+              + ("장부 배분 주문(STP-1230)으로 주문하고, book add로 장부를 더해요." if on else
+                 "주식 주문(STP-1210)으로 주문하고, 매수는 모두 기본 장부 몫이에요."))
+        return 0
     if args.what == "status":
         a = set_status(conn, args.account_id, args.status, args.effective_from or today, args.reason)
         print(f"계좌 {a.account_id} 상태: {a.status} ({a.status_from}부터). 이전 상태는 이력에 남아 있어요.")
@@ -1534,6 +1887,198 @@ def _accounts(conn, args, today: dt.date) -> int:
             " (select balance from cash_balance_v where account_id = %(a)s)", {"a": a.account_id}).fetchone()
         print(f"{a.account_id} {a.alias}: 법인 {a.company_id}, {a.broker} {a.env}, {a.status} ({a.status_from}부터), "
               f"이벤트 {n:,}건, 예수금 {int(cash):,}원, 환경변수 {a.env_prefix}_*")
+    return 0
+
+
+
+def _alloc(conn, args, today: dt.date) -> int:
+    """`alloc classes | set | target | targets` (R-122)."""
+    from . import asset_allocation as aa
+    if args.what == "set":
+        r = aa.set_class(conn, args.symbol, args.class_code, args.subclass, args.effective_from or today, args.reason,
+                         today)
+        nm = aa.names(conn)
+        print(f"{r.symbol} 자산군: {nm.get(r.class_code, r.class_code)}"
+              + (f" · {nm.get(r.subclass_code, r.subclass_code)}" if r.subclass_code else "")
+              + f" ({r.effective_from}부터). 이전 값은 이력에 남아요.")
+        return 0
+    if args.what == "target":
+        t = aa.set_targets(conn, args.guide_id, aa.parse_targets(args.spec), args.effective_from or today,
+                           args.reason, today)
+        print(f"{t.guide_id} 목표 자산배분 ({t.effective_from}부터):")
+        _print_targets(conn, t)
+        return 0
+    if args.what == "targets":
+        hist = aa.target_history(conn, args.guide_id.upper())
+        if not hist:
+            print(f"{args.guide_id}에 목표 자산배분이 없어요. alloc target으로 정해요.")
+            return 0
+        now = aa.targets_on(conn, args.guide_id.upper(), today)
+        for t in hist:
+            mark = " · 오늘 적용" if now and t.set_id == now.set_id else (" · 예정" if t.effective_from > today else "")
+            print(f"[{t.set_id}] {t.effective_from}부터 · {t.reason} · {t.set_by}{mark}")
+            _print_targets(conn, t)
+        return 0
+    nm = aa.names(conn)
+    for code, name in aa.class_codes(conn):
+        subs = [f"{c} {n}" for c, n in aa.class_codes(conn, "ASSET_SUBCLASS") if c.startswith(code + "_")]
+        print(f"{code} {name}: " + (", ".join(subs) or "상세분류 없음"))
+    rows = conn.execute("select distinct on (symbol) symbol, class_code, subclass_code, effective_from"
+                        " from instrument_asset_classes where effective_from <= %s"
+                        " order by symbol, effective_from desc, id desc", (today,)).fetchall()
+    print(f"자산군을 정한 종목 {len(rows)}개 (정하지 않은 주권은 국내주식·보통주, 정하지 않은 ETF는 미분류):")
+    for symbol, c, sc, since in rows:
+        print(f"  {symbol} {nm.get(c, c)}" + (f" · {nm.get(sc, sc)}" if sc else "") + f" ({since}부터)")
+    return 0
+
+
+def _print_targets(conn, t) -> None:
+    from . import asset_allocation as aa
+    nm = aa.names(conn)
+    for x in t.targets:
+        print(f"  {nm.get(x.class_code, x.class_code):8} 목표 {x.target}% (범위 {x.lower}~{x.upper}%)"
+              f" · 상한 초과 매수 {aa.OVER_BUY[x.over_buy]}" + (f" · 대표 종목 {x.rep_symbol}" if x.rep_symbol else ""))
+
+
+def _alloc_account(conn, books, args, calendar, started: dt.datetime) -> int:
+    """`alloc status | rebalance` (R-122): 바스켓 시뮬레이션과 같은 현재가·보유·결제 후 예수금으로."""
+    from . import approval, basket
+    from . import asset_allocation as aa
+    today = started.date()
+    pf = basket.load_portfolio(books, conn, today, started)
+    if args.what == "status":
+        st = aa.account_status(conn, books, pf, today)
+        print(f"계좌 {st.account_id} 자산배분 · 지침 {st.guide_id}"
+              + ("" if st.target_set else " (목표 없음)") + f" · 계산 기준 {pf.price_basis or '가격 없음'}")
+        print(f"  총자산 {st.total:,} = 보유 평가 {st.holdings_value:,} + 결제 후 예수금 {st.cash:,}"
+              + (f" · 목표와 차이 합의 절반 {st.drift}%p" if st.drift is not None else ""))
+        for c in st.classes:
+            t = c.target
+            tt = f"목표 {t.target}% ({t.lower}~{t.upper})" if t else "목표 없음"
+            gap = st.to_target(c)
+            print(f"  {c.name:8} {c.value:>15,} {c.weight or 0:>7}%  {tt}  {c.state}"
+                  + (f"  목표까지 {'+' if gap > 0 else ''}{gap:,}" if gap else ""))
+        if st.unpriced:
+            print(f"  평가 가격이 없어 셈에 넣지 않은 종목: {', '.join(st.unpriced)}")
+        return 0
+    try:
+        st, lines = aa.plan_for(conn, books, pf, today, all_classes=args.all)
+    except aa.AssetAllocationError as e:
+        print(f"주문안을 만들지 않았어요: {e}")
+        return 1
+    if not lines:
+        print("범위 밖 자산군이 없어 주문안이 없어요." + ("" if args.all else " 전부 목표로 맞추려면 --all"))
+        return 0
+    print(f"계좌 {st.account_id} 리밸런싱 주문안 (지침 {st.guide_id}, 총자산 {st.total:,}, 계산 기준 {pf.price_basis}):")
+    for ln in lines:
+        side = {"BUY": "매수", "SELL": "매도", None: "-"}[ln.side]
+        print(f"  {ln.class_name:8} {side} {ln.symbol or '-':8} {ln.instrument_name:16} 목표까지 {ln.amount:>13,}"
+              f"  {ln.qty:>6,}주 × {ln.price or 0:>9,} = {ln.order_value:>13,}" + (f"  ({ln.note})" if ln.note else ""))
+    after = aa.after_weights(st, lines)
+    print("  주문 후 비중: " + ", ".join(f"{c.name} {after.get(c.class_code)}%" for c in st.classes))
+    orders = [approval.Line(ln.symbol, Side(ln.side), ln.qty, None) for ln in lines if ln.side and ln.qty]
+    if not args.request:
+        print("결재 요청으로 올리려면 --request (바스켓 한 건, 시장가, 묶음 검증을 통과해야 올라가요)")
+        return 0
+    if not orders:
+        print("올릴 줄이 없어요.")
+        return 1
+    day = order_day(calendar, started)
+    keys, _ = approval.submit(books, today, day, orders, basket=True, now=started, prices=pf.prices)
+    print(f"결재 요청 ({day} 주문): 바스켓 요청 {keys[0].request_no} ({len(orders)}줄). 다른 승인자가 승인하면 run이 보내요.")
+    return 0
+
+
+def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
+    """`book list | add | ratio-* | unassigned | assign | fixes | fix | fix-approve | fix-reject | guide | budgets` (R-120)."""
+    from . import allocation
+    if args.what == "unassigned":
+        rows = allocation.unallocated(conn, args.account)
+        if not rows:
+            print(f"계좌 {args.account}에 장부를 정하지 않은 체결이 없어요.")
+        for u in rows:
+            print(f"{u.exec_id} {u.trade_date} {u.symbol} {'매수' if u.side == 'BUY' else '매도'} {u.qty:,}주"
+                  " · 결재 요청 없이 낸 주문 (book assign으로 규칙대로 확정)")
+        return 0
+    if args.what == "guide":
+        allocation.assign_book_guide(conn, args.book_id, args.guide_id, args.effective_from or today, args.reason, today)
+        gid, since = allocation.book_guide_on(conn, args.book_id, args.effective_from or today)
+        print(f"장부 지침 매핑: {args.book_id} → {gid} ({since}부터). 결재 요청 때 이 장부 몫의 투자 합계·하루 매수를 검사해요.")
+        return 0
+    if args.what == "budgets":
+        books = load_books(conn, calendar, fees, args.account)
+        for x in allocation.book_budgets(conn, books.ledger, args.account, today).values():
+            lim = (f"투자 합계 {x.used:,} / {x.total_limit:,}원" if x.total_limit is not None else f"투자 합계 {x.used:,}원 (한도 없음)")
+            day = (f" · 오늘 매수 {x.bought_today + x.pending_buy:,} / {x.daily_limit:,}원" if x.daily_limit is not None else "")
+            print(f"{x.book_id} 지침 {x.guide_id} {x.guide_name} · {lim}{day}")
+        return 0
+    if args.what == "fixes":
+        rows = allocation.fixes(conn, args.account)
+        if not rows:
+            print(f"계좌 {args.account}에 배분 정정이 없어요.")
+        for f in sorted(rows, key=lambda f: (f.status != "PENDING", f.fix_date, f.fix_no)):
+            tail = f" · {f.decided_by} {f.decision_reason or ''}".rstrip() if f.decided_by else ""
+            print(f"{f.fix_date} {f.label} {allocation.FIX_STATUSES[f.status]} · {f.exec_id} {f.from_book} → {f.to_book}"
+                  f" {f.qty:,}주 · {f.requested_by}: {f.reason}{tail}")
+        return 0
+    if args.what == "fix":
+        books = load_books(conn, calendar, fees, args.account)
+        f = allocation.request_fix(conn, books.ledger, args.account, args.exec_id, args.from_book, args.to_book,
+                                   args.qty, args.reason, today)
+        print(f"배분 정정 요청: {f.fix_date} {f.label} {f.from_book} → {f.to_book} {f.qty:,}주. "
+              "요청한 사람이 아닌 승인 권한자가 승인해야 장부에 반영되고, 결정 전에는 그날 마감이 막혀요.")
+        return 0
+    if args.what in ("fix-approve", "fix-reject"):
+        books = load_books(conn, calendar, fees, args.account)
+        no = int(str(args.fix_no).upper().lstrip("F") or 0)
+        f = allocation.decide_fix(conn, books.ledger, args.account, args.fix_date, no, args.what == "fix-approve",
+                                  args.reason, today)
+        print(f"배분 정정 {f.label} {allocation.FIX_STATUSES[f.status]}: {f.from_book} → {f.to_book} {f.qty:,}주"
+              + (". 장부별 원장에 반영됐어요." if f.status == "APPROVED" else ". 장부는 그대로예요."))
+        return 0
+    if args.what == "assign":
+        books = load_books(conn, calendar, fees, args.account)
+        done = allocation.assign_execution(conn, books.ledger, args.account, args.exec_id, args.reason, today)
+        print(f"규칙대로 확정: {args.exec_id} → " + ", ".join(f"{b} {q:,}주" for b, q in done.items())
+              + ". 확정은 바꾸지 못하고 확정한 사람·사유가 체결 배분에 남아요.")
+        return 0
+    if args.what == "add":
+        b = allocation.add_book(conn, args.account, args.purpose, args.name, opened_on=args.opened_on or today,
+                                fund_source=args.source, book_id=args.book_id)
+        print(f"장부 등록: {b.book_id} {b.name} (계좌 {b.account_id}, 법인 {b.company_id}, "
+              f"{b.purpose} {allocation.PURPOSES[b.purpose]}, 자금 출처 {b.fund_source}, {b.opened_on}부터)")
+        print("보유 목적은 바꾸지 못해요. 주문 요청 때 request add --alloc 으로 이 장부 몫을 적어요.")
+        return 0
+    if args.what == "ratio-add":
+        r = allocation.add_ratio(conn, args.account, args.name, allocation.parse_ratio(args.spec),
+                                 make_default=args.default)
+        print(f"배분 비율표 등록: {r.ratio_id} {r.name} (계좌 {r.account_id}): {r.text()}"
+              + (" · 계좌 기본" if r.is_default else ". 계좌 기본으로 쓰려면 book ratio-default " + r.ratio_id))
+        return 0
+    if args.what == "ratio-default":
+        none = args.ratio_id.lower() == "none"
+        r = allocation.set_default(conn, args.account, None if none else args.ratio_id)
+        print(f"계좌 {args.account} 기본 비율표: " + ("없음. 장부를 정하지 않은 매수 줄은 기본 장부 몫이에요." if r is None
+                                                   else f"{r.ratio_id} {r.name} ({r.text()})"))
+        return 0
+    if args.what == "ratio-stop":
+        r = allocation.stop_ratio(conn, args.account, args.ratio_id)
+        print(f"비율표 사용 중지: {r.ratio_id} {r.name}. 이미 나눈 요청 줄은 그대로예요.")
+        return 0
+    if args.what == "ratios":
+        rows = allocation.ratios(conn, args.account)
+        if not rows:
+            print(f"계좌 {args.account}에 배분 비율표가 없어요. 장부를 정하지 않은 매수 줄은 기본 장부 몫이에요.")
+        for r in rows:
+            print(f"{r.ratio_id} {r.name}: {r.text()}" + (" · 계좌 기본" if r.is_default else "")
+                  + ("" if r.in_use else " · 사용 중지"))
+        return 0
+    rows = allocation.books(conn, account_id=args.account)
+    if not rows:
+        print("장부가 없어요.")
+    for b in rows:
+        print(f"{b.book_id} {b.name}: 계좌 {b.account_id}, 법인 {b.company_id}, {b.purpose}, 자금 출처 {b.fund_source}, "
+              f"{b.opened_on}부터" + (" · 기본 장부" if b.is_default else ""))
     return 0
 
 
@@ -2020,6 +2565,7 @@ def ui_database_url(url: str, environ, sample: bool) -> str:
 def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, write: bool = False) -> int:
     """Screens read on `dsn` (read-only session). 처리 buttons write only on the sample DB or with --write,
     and then through the normal DB URL, the one the CLI writes with."""
+    from .institutions import logo_dir
     from .ui.app import create_app, sample_today
     from .ui.definitions import DefinitionError
     dsn = ui_database_url(url, environ, sample)
@@ -2030,6 +2576,7 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
         env = "sample" if sample else trading_env(environ)
         app = create_app(dsn, calendar=calendar, fees=fees, today=sample_today(dsn) if sample else None,
                          label="샘플" if sample else "", write_dsn=write_dsn, env=env,
+                         logo_dir=logo_dir(environ),
                          master_dir=None if sample else _master_dir(environ),
                          dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ))
     except KisError:

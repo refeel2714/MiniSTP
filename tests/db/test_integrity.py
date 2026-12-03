@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "50개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "75개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -273,6 +273,59 @@ def _a_fee_rate(conn, tmp):
                                          ["A0001", "2027-01-04", "0.0035", "1", "점검용"]])
 
 
+def _an_allocation_flow(conn, tmp):
+    """The sample keeps every account without books, so the allocation tables are filled on a fresh schema by
+    the flow of test_allocation: books on, a ratio table, a book guide, a request with books, a fill without a
+    request, and a book fix that someone else approves."""
+    from db import test_ops as t
+    from db.test_allocation import BUY, DAY, _three_books, _trade, as_
+    from ministp import allocation, approval, limits
+    from ministp.ops import open_books, session_for
+    from ministp.store import PostgresLedgerStore
+    conn.execute("drop schema if exists public cascade; create schema public")
+    PostgresLedgerStore(conn).init_schema()
+    t.add_instrument(conn, t.KODEX)
+    broker = t.SimBroker()
+    broker.fill(broker.place_order("069500", "BUY", 1, None).order_no, 80_540)
+    broker.set_day(DAY)
+    open_books(t.books(conn), broker, DAY)
+    broker.orders[DAY] = {}
+    with as_("kim"):
+        approval.add_user(conn, "kim", "김", DAY)
+        approval.grant(conn, "kim", "RIGHTS_ADMIN", DAY)
+        approval.add_user(conn, "park", "박", DAY)
+        for u in ("kim", "park"):
+            approval.grant(conn, u, "ORDER_WRITE", DAY)
+            approval.grant(conn, u, "ORDER_APPROVE", DAY, max_order_value=10_000_000, self_approve=True)
+    _three_books(conn)
+    allocation.add_ratio(conn, "A0001", "기본 운용", allocation.parse_ratio("B0001=60/B0003=40"), make_default=True)
+    with as_("kim"):
+        limits.add_guide(conn, "G05", "신사업 예산", DAY)
+        allocation.assign_book_guide(conn, "B0003", "G05", DAY, "예산 배정", DAY)
+    x = _trade(conn, broker, BUY, 10, 80_000, {"B0001": 6, "B0003": 4})
+    session = session_for(t.books(conn), broker, DAY)                 # an order sent without a request
+    cid = session.submit(DAY, "069500", BUY, 1, limit_price=80_000)
+    broker.fill(conn.execute("select order_no from oms_order_acks where client_id = %s", (cid,)).fetchone()[0], 80_000)
+    session.sync(DAY)
+    with as_("park"):
+        allocation.request_fix(conn, t.books(conn).ledger, "A0001", x, "B0001", "B0003", 2, "자금 출처 정정", DAY)
+    with as_("kim"):
+        allocation.decide_fix(conn, t.books(conn).ledger, "A0001", DAY, 1, True, "확인함", DAY)
+
+
+def _an_asset_allocation(conn, tmp):
+    """목표 자산배분 (R-122): 종목 자산군 하나와 지침의 목표 한 벌."""
+    from ministp import audit, limits
+    from ministp import asset_allocation as aa
+    day = dt.date(2026, 11, 2)
+    admin = conn.execute("select user_id from user_rights where right_code = 'RIGHTS_ADMIN' limit 1").fetchone()
+    with audit.acting_as("CLI", admin[0] if admin else "ops"):
+        limits.add_guide(conn, "G07", "자산배분 점검", day)
+        symbol = conn.execute("select min(symbol) from instruments").fetchone()[0]
+        aa.set_class(conn, symbol, "KR_EQ", None, day, "점검용", day)
+        aa.set_targets(conn, "G07", aa.parse_targets("KR_EQ=60:50:70:WARN,CASH=40:30:50"), day, "점검용", day)
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -284,7 +337,13 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        **dict.fromkeys(("upload_batches", "upload_rows"), _an_upload),
                        **dict.fromkeys(("company_accounts", "company_account_maps", "company_template_maps",
                                         "company_erp_settings"), _a_company_chart),
-                       "account_openings": _an_opening, "account_fee_rates": _a_fee_rate}
+                       "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
+                       **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
+                                        "allocation_ratio_events", "book_guides", "order_request_allocations",
+                                        "unallocated_executions", "allocation_fixes", "allocation_fix_decisions"),
+                                       _an_allocation_flow),
+                       **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),
+                                       _an_asset_allocation)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)

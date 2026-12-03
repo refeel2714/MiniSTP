@@ -1,8 +1,8 @@
 -- title: 공시 기준선과 보고 일정: 지분율 기준선(사용자 관리, 적용시작일 이력), 보유 목적, 특별관계자 보유, 보고 사건과 처리
--- erd: 2.23
+-- erd: 2.26
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.22 -> v2.23 (스펙 R-113, 12/1 제도·컴플라이언스 조사의 C-2·C-3). 법인이 상장주식을 사고팔면 지분율이 기준선
+-- ERD v2.25 -> v2.26 (스펙 R-123, 12/1 제도·컴플라이언스 조사의 C-2·C-3). 법인이 상장주식을 사고팔면 지분율이 기준선
 -- (5% 대량보유, 10% 주요주주, 15% 기업결합 등)을 넘거나 내려간 날부터 정해진 기한 안에 보고해야 한다. 투자 지침 한도
 -- (R-107)는 주문을 막는 값이라 여기에 쓰지 않고, 막지 않고 보고를 챙기는 '공시 기준선'을 따로 둔다.
 -- 기준선은 사용자가 만들고 바꾼다(disclosure_rules). 기준선마다 프로그램이 아는 계산 방식 하나를 고르고(공통코드
@@ -120,7 +120,7 @@ create table disclosure_filings (
 );
 create index disclosure_filings_event_idx on disclosure_filings (event_id);
 
--- R-113: 변동폭은 CROSS_STEP 기준선에만 있고 반드시 있어야 한다.
+-- R-123: 변동폭은 CROSS_STEP 기준선에만 있고 반드시 있어야 한다.
 create or replace function ministp_disclosure_step() returns trigger language plpgsql as $$
 declare m text;
 begin
@@ -184,11 +184,11 @@ insert into disclosure_dues (rule_code, purpose, effective_from, due_kind, due_n
     ('MERGER_FILING', 'ANY', '2000-01-01', 'CALENDAR_DAYS', 30, '처음 기한 (사후 신고)', 'migration');
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
-    ('DISCLOSE_METHOD', '공시 기준선 계산 방식', '기준선이 고르는 계산 (R-113). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요. 기준선은 STP-5400에서 만들어요.', 'disclosure_rules.method', true),
-    ('DUE_KIND', '보고 기한 방식', '보고 기한을 세는 방식 (R-113). 숫자 N은 기준선마다 정해요.', 'disclosure_dues.due_kind', true),
+    ('DISCLOSE_METHOD', '공시 기준선 계산 방식', '기준선이 고르는 계산 (R-123). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요. 기준선은 STP-5400에서 만들어요.', 'disclosure_rules.method', true),
+    ('DUE_KIND', '보고 기한 방식', '보고 기한을 세는 방식 (R-123). 숫자 N은 기준선마다 정해요.', 'disclosure_dues.due_kind', true),
     ('HOLD_PURPOSE', '보유 목적', '대량보유 보고의 보유 목적 (자본시장법 147조). 목적마다 기한이 달라요.', 'disclosure_dues.purpose', true),
-    ('DISCLOSE_KIND', '공시 사건 종류', '기준선에 대해 일어난 일 (R-113).', 'disclosure_events.kind', true),
-    ('FILING_STATUS', '공시 처리', '찾은 사건을 어떻게 닫았나 (R-113).', 'disclosure_filings.status', true);
+    ('DISCLOSE_KIND', '공시 사건 종류', '기준선에 대해 일어난 일 (R-123).', 'disclosure_events.kind', true),
+    ('FILING_STATUS', '공시 처리', '찾은 사건을 어떻게 닫았나 (R-123).', 'disclosure_filings.status', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
     ('DISCLOSE_METHOD', 'CROSS_STEP', '넘음·내려감 + 변동폭', '기준선을 넘거나 내려갈 때, 기준선 이상에서 마지막 보고보다 변동폭 이상 바뀔 때 (예 대량보유 5%, 1%p)', 1),
     ('DISCLOSE_METHOD', 'CROSS_ANY', '넘음·내려감 + 수량 변동', '기준선을 넘거나 내려갈 때, 기준선 이상에서 수량이 바뀔 때마다 (예 주요주주 10%)', 2),
@@ -207,14 +207,14 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('DISCLOSE_KIND', 'NONE', '사유 없음 (다시 찾음)', '같은 날을 다시 찾아 보니 보고 사유가 없어짐 (앞 행을 대체)', 5),
     ('FILING_STATUS', 'FILED', '보고함', 'DART 접수번호와 제출일을 적음', 1),
     ('FILING_STATUS', 'NOT_REQUIRED', '보고 불필요', '보고하지 않아도 되는 까닭을 적음', 2),
-    ('AUDIT_ACTION', 'DISCLOSE_RULE_ADD', '공시 기준선 등록', '계산 방식 하나를 골라 공시 기준선을 만듦', 47),
-    ('AUDIT_ACTION', 'DISCLOSE_RULE_SET', '공시 기준선 변경', '공시 기준선의 이름·기준선·변동폭·근거·사용에 새 행을 더함', 48),
-    ('AUDIT_ACTION', 'DISCLOSE_DUE_SET', '보고 기한 변경', '기준선·보유 목적의 보고 기한에 새 행을 더함', 49),
-    ('AUDIT_ACTION', 'HOLD_PURPOSE_SET', '보유 목적 변경', '법인(또는 법인·종목)의 보유 목적에 새 행을 더함', 50),
-    ('AUDIT_ACTION', 'RELATED_HOLDING_SET', '특별관계자 보유 입력', '법인의 특별관계자 보유 수량에 새 행을 더함', 51),
-    ('AUDIT_ACTION', 'DISCLOSE_SCAN', '공시 사건 찾기', '체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김', 52),
-    ('AUDIT_ACTION', 'DISCLOSE_FILE', '공시 보고 기록', '찾은 사건에 보고함(DART 접수번호)을 적음', 53),
-    ('AUDIT_ACTION', 'DISCLOSE_SKIP', '공시 보고 불필요 기록', '찾은 사건을 보고 불필요로 닫음 (까닭)', 54);
+    ('AUDIT_ACTION', 'DISCLOSE_RULE_ADD', '공시 기준선 등록', '계산 방식 하나를 골라 공시 기준선을 만듦', 69),
+    ('AUDIT_ACTION', 'DISCLOSE_RULE_SET', '공시 기준선 변경', '공시 기준선의 이름·기준선·변동폭·근거·사용에 새 행을 더함', 70),
+    ('AUDIT_ACTION', 'DISCLOSE_DUE_SET', '보고 기한 변경', '기준선·보유 목적의 보고 기한에 새 행을 더함', 71),
+    ('AUDIT_ACTION', 'HOLD_PURPOSE_SET', '보유 목적 변경', '법인(또는 법인·종목)의 보유 목적에 새 행을 더함', 72),
+    ('AUDIT_ACTION', 'RELATED_HOLDING_SET', '특별관계자 보유 입력', '법인의 특별관계자 보유 수량에 새 행을 더함', 73),
+    ('AUDIT_ACTION', 'DISCLOSE_SCAN', '공시 사건 찾기', '체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김', 74),
+    ('AUDIT_ACTION', 'DISCLOSE_FILE', '공시 보고 기록', '찾은 사건에 보고함(DART 접수번호)을 적음', 75),
+    ('AUDIT_ACTION', 'DISCLOSE_SKIP', '공시 보고 불필요 기록', '찾은 사건을 보고 불필요로 닫음 (까닭)', 76);
 
 comment on table disclosure_rules is '공시 기준선 (사용자가 만듦, 계산 방식은 바꾸지 않음, 값은 이력에)';
 comment on column disclosure_rules.rule_code is '기준선 코드';

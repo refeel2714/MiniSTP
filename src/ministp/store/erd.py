@@ -195,6 +195,27 @@ GROUPS = [
      "이 표는 그 이벤트 범위를 적어 ERP 내보내기가 기초 전표를 빼게 해요.", ["account_openings"]),
     ("계좌 수수료율", "계좌마다 적용시작일이 있는 위탁수수료율·절사 단위. 원장은 체결일에 적용 중인 행으로 수수료를 계산하고, "
      "행이 없는 계좌는 시스템 기본값을 써요. 세율은 법정이라 시스템 공통이에요.", ["account_fee_rates"]),
+    ("기관", "우리 법인·증권사·은행·발행사·운용사·평가사·신용평가사를 한 표에 둬요. ID는 기관 구분 앞 글자(F 금융회사, "
+     "B 일반기업, P 공공기관, X 외국) + 상세 분류 글자(FS 증권사 ..., 일반기업은 KSIC 대분류 BC 제조업 ..., 모르면 BZ) + 순번이에요. 지금 업종은 업종(KSIC) 이력으로 봐요. 상장은 구분과 따로 시장·거래코드·이벤트(상장·이전·폐지) 이력이고 그 코드로 종목과 이어져요. 이름·역할·식별자(법인등록번호·DART 고유번호 등)는 적용시작일 이력이고, "
+     "종목은 발행사(ETF는 운용사), 법인은 자기 기관을 가리켜요. DART·금융위에서 받은 값은 차이를 먼저 저장하고 적용해야 들어와요.",
+     ["institutions", "institution_profiles", "institution_roles", "institution_ids", "institution_listings",
+       "institution_industries", "instrument_issuers",
+      "company_institutions", "institution_loads", "institution_load_items", "institution_load_ends"]),
+    ("배분 장부", "법인 × 보유 목적(FVPL·FVOCI) × 자금 출처·사업부. 주문·체결·대사는 계좌 단위 그대로이고, 보유·평단·전표를 장부로 "
+     "나눠요. 장부는 그 법인 명의 계좌 하나로 거래하고 계좌마다 기본 장부가 하나 있어요. 결재 요청 줄마다 장부별 수량(장부 배분)을 "
+     "남기고, 합계는 줄 수량과 같아야 하며 요청 뒤에는 바꾸지 못해요. 장부 배분이 없는 줄은 기본 장부 몫이에요. "
+     "체결은 원장이 기록하는 순간 누적 목표 방식으로 장부에 나뉘어 체결 배분에 남아요. 배분 계좌에서 결재 요청 없이 낸 주문의 체결은 미배분 체결로 남고, 승인 권한자가 사유와 함께 장부를 지정하기 전엔 그날 마감이 막혀요. "
+     "계좌 마스터에서 배분 여부를 Y로 정한 계좌만 장부를 더하고 비율표를 둬요. 배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어 수량이 고정돼요. "
+     "배분이 틀렸으면 마감 전에 배분 정정(체결의 장부 몫을 다른 장부로)을 사유와 함께 요청하고, 요청한 사람이 아닌 승인 권한자가 승인해야 장부에 반영돼요. FVOCI 장부로는 옮기지 못해요. "
+     "장부에도 투자 지침을 매핑하면(장부 예산) 투자 합계·하루 매수 한도를 장부별로 검사해요.",
+     ["account_allocation_history", "ledger_books", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
+      "order_request_allocations", "execution_allocations", "unallocated_executions", "allocation_fixes",
+      "allocation_fix_decisions", "book_guides"]),
+    ("목표 자산배분", "장부 배분과 다른 포트폴리오 층(R-122). 자산군·상세분류는 법인이 정하는 공통코드이고, 종목마다 자산군을 "
+     "적용 시작일과 함께 쌓아요(정하지 않은 주권은 국내주식). 목표는 계좌에 매핑된 투자 지침에 자산군별 목표·하한·상한과 대표 종목을 "
+     "한 벌로 쌓아요(목표 합계 100). 현황은 보유 평가 + 예수금을 자산군으로 나눠 목표와 비교하고, 범위 밖 자산군의 목표까지 금액을 "
+     "대표 종목 주문안으로 바꿔 결재 요청(바스켓)으로 넘겨요.",
+     ["instrument_asset_classes", "allocation_target_sets", "allocation_targets"]),
     ("공시 보고", "지분율 공시 기준선(대량보유 5%·주요주주 10% 등)과 기준선·보유 목적별 기한은 사용자가 적용시작일 이력으로 "
      "관리해요. 일 마감이 체결일 기준으로 법인 전체 보유 + 특별관계자 보유를 상장주식수로 나눠 넘은 날을 사건으로 남기고, "
      "DART 접수번호를 적으면 닫혀요. 주문은 막지 않아요(막는 한도는 투자 지침).",
@@ -225,6 +246,16 @@ LAYOUT = [
     ("일괄 업로드", [["upload_batches"], ["upload_rows"], [], []]),
     ("법인 계정 매핑", [["company_accounts"], ["company_account_maps"], ["company_template_maps"], ["company_erp_settings"]]),
     ("기초 잔고 · 계좌 수수료율", [["account_openings"], ["account_fee_rates"], [], []]),
+    ("기관", [["instrument_issuers", "company_institutions"], ["institutions"],
+             ["institution_profiles", "institution_roles", "institution_ids", "institution_listings",
+              "institution_industries"],
+             ["institution_loads", "institution_load_items", "institution_load_ends"]]),
+    ("배분 장부", [["trading_accounts", "account_allocation_history"], ["ledger_books", "allocation_ratios", "book_guides"],
+               ["order_request_allocations", "execution_allocations", "allocation_ratio_books"],
+               ["order_request_lines", "allocation_ratio_events", "unallocated_executions", "allocation_fixes",
+                "allocation_fix_decisions"]]),
+    ("목표 자산배분", [["investment_guides"], ["allocation_target_sets"], ["allocation_targets"],
+                 ["instrument_asset_classes"]]),
     ("공시 보고", [["disclosure_rules"], ["disclosure_rule_versions", "disclosure_dues"],
                 ["disclosure_events", "company_hold_purposes"], ["disclosure_filings", "related_holdings"]]),
 ]

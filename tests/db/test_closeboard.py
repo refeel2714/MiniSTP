@@ -165,7 +165,7 @@ def test_a_check_is_kept_with_what_each_step_found_at_the_time(conn, sample, cap
     assert check[1:] == ("A0001", sample.last_day, "DONE", 8, 8, "close-check")
     rows = conn.execute("select step_no, step_code, required, state from close_check_steps where check_id = %s"
                         " order by step_no", (check[0],)).fetchall()
-    assert [r[1] for r in rows] == list(cb.STEP_CODES) and rows[7][2:] == (False, "WAIT")
+    assert [r[1] for r in rows] == [c for c in cb.STEP_CODES if c != "BOOKS"] and rows[7][2:] == (False, "WAIT")  # 배분 계좌가 아님
     assert conn.execute("select count(*) from close_checks").fetchone()[0] == before + 1
     last = conn.execute("select check_id from close_checks_last_v where account_id = 'A0001' and check_date = %s",
                         (sample.last_day,)).fetchone()[0]

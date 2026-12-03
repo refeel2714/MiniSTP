@@ -87,6 +87,7 @@ body[data-nav="off"] .tree { display: none; }
 .acct select:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
 .acct select option { color: #111; background: #fff; }
 .acct.warn select { border-color: var(--warn); }
+.acct b { color: var(--top-ink); font-weight: 600; }   /* 계좌가 하나면 고르지 않고 이름만 */
 .env { color: var(--top-muted); font-size: 12px; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
 .env .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 
@@ -153,6 +154,8 @@ h1 .sid { font-size: 13px; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .tour-hole { transition: none; } .guidebtn.fresh i { animation: none; } }
 
 .conds { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
+.conds .cond-break { flex-basis: 100%; height: 0; }   /* 계좌 조건 아래로 나머지 조건이 내려와요 */
+.conds .cond.account select { min-width: 260px; font-weight: 600; }
 .cond { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
 .cond.bool { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 6px; }
 .cond input[type=text], .cond input[type=date], .cond input[type=number], .cond select {
@@ -294,6 +297,8 @@ button.primary:hover { filter: brightness(1.08); }
 .ib { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; font-size: 11px; font-weight: 700;
   color: var(--ink); border: 1px solid var(--ib); background: color-mix(in srgb, var(--ib) 14%, transparent); }
 .ib.round { border-radius: 50%; }
+.ib.logo { position: relative; overflow: hidden; background: #fff; }
+.ib.logo img { position: absolute; inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); object-fit: contain; background: #fff; }
 .ib.h0 { --ib: #2f6fd6; } .ib.h1 { --ib: #d9662b; } .ib.h2 { --ib: #1a9a6c; } .ib.h3 { --ib: #8a56c9; }
 .ib.h4 { --ib: #c2488b; } .ib.h5 { --ib: #1b93a8; } .ib.h6 { --ib: #a8842a; } .ib.h7 { --ib: #6b7686; }
 .iname { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
@@ -721,3 +726,34 @@ tfoot td.bad { color: var(--bad); }
 .nset summary { cursor: pointer; color: var(--accent); font-size: 12px; font-weight: 600; }
 .nkinds { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; font-size: 12px; }
 .nos { display: block; font-size: 12px; margin-bottom: 4px; }
+.dlg.lookup input.qty { width: 72px; text-align: right; padding: 3px 6px; border: 1px solid var(--line, #cfd5dd); border-radius: 4px; font: inherit; }   /* 나눠 담기 팝업의 수량 (R-120) */
+/* 장부 금액 (R-120): 조건 칸에는 요약만, '설정'으로 창을 열어요. 합계가 들어간 총 주문금액은 잠겨요 */
+.lk.free .lksum { all: unset; box-sizing: border-box; flex: 1 1 150px; min-width: 150px; height: 28px; padding: 4px 8px; font-size: 13px; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lk.free .lksum.none { color: var(--muted); }
+.lk.free .lksum:hover { border-color: var(--sel-line); }
+.lk.free .lksum:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
+.cond input.summed { background: var(--head); color: var(--muted); }
+.dlg .dnote { margin: 0; padding: 8px 14px 10px; font-size: 12px; color: var(--muted); }
+.dlg.lookup input.qty.amt { width: 120px; background: color-mix(in srgb, #f7c948 14%, var(--panel)); }
+.dlg.lookup .grid tfoot td { font-weight: 600; border-top: 1px solid var(--line-strong); }
+/* 작은 창 칸 (display: pop): 요약 글자를 누르면 딸린 표 */
+button.poplink { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline dotted; text-underline-offset: 3px; }
+button.poplink:hover { text-decoration-style: solid; }
+button.poplink:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
+.pop:has(.popt) { width: auto; max-width: min(560px, calc(100vw - 16px)); }
+.popt .grid { font-size: 12px; min-width: 380px; }
+.popt .grid td, .popt .grid th { padding: 5px 8px; white-space: nowrap; }
+.popt .grid td .csub { display: block; }
+.popt .grid tfoot td { font-weight: 600; border-top: 1px solid var(--line-strong); }
+dialog.dlg.lookup.wide { width: min(860px, calc(100vw - 32px)); }
+
+/* 목표 막대 (R-122): 비중 막대 + 목표 선 + 허용 범위 띠 */
+.goal { display: flex; flex-direction: column; gap: 3px; width: 220px; }
+.goal span { font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1; }
+.gtrack { position: relative; height: 10px; background: var(--line, #e3e6eb); border-radius: 3px; }
+.gtrack i { position: absolute; left: 0; top: 2px; bottom: 2px; border-radius: 2px; background: var(--accent, #1f5fbf); }
+.gtrack i.over { background: #d0312d; } .gtrack i.under { background: #d49a2a; } .gtrack i.in { background: #1f9d8a; }
+.gtrack .gband { position: absolute; top: 0; bottom: 0; background: rgba(31, 157, 138, .18);
+  border-left: 1px dashed #6cbfb2; border-right: 1px dashed #6cbfb2; }
+.gtrack .gmark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: currentColor; text-decoration: none; }

@@ -208,7 +208,9 @@ class ReadTools:
         try:
             mapping = erp.load_mapping(self.mapping_path) if self.mapping_path else None
             with connect_read_only(self.dsn, self.connect) as conn:
-                result = erp.export(conn, mapping, f, t, by)
+                from .ops import load_books
+                result = erp.export(conn, mapping, f, t, by, ledger_of=lambda a: load_books(
+                    conn, self.calendar, self.fees, a).ledger)
                 conn.rollback()
         except erp.ErpError as e:
             return {"as_of": self.today().isoformat(), "read_only": True, "ok": False, "reason": str(e),

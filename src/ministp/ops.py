@@ -173,13 +173,20 @@ def _stored_orders(conn, day: dt.date, account_id: str = DEFAULT_ACCOUNT):
         " where o.trade_date = %s and o.account_id = %s order by o.client_id", (day, account_id)).fetchall()
 
 
+def last_order_seq(conn, day: dt.date) -> int:
+    """그날 이미 쓴 가장 큰 주문 순번 (모든 계좌). 주문 ID 키는 `S20261120-0001`, 예전 다른 계좌 키 `A0002-S…`도 읽어요.
+    쓰기는 `run` 하나만 하므로(쓰기 잠금) 보낼 때 읽은 최댓값 + 1이 겹치지 않아요."""
+    return conn.execute("select coalesce(max(substring(client_id from '-([0-9]+)$')::int), 0) from oms_orders"
+                        " where trade_date = %s", (day,)).fetchone()[0]
+
+
 CANCEL_KIND = "CANCEL_REQUEST"   # R-45: a cancel the broker took, so a restarted process knows it
 
 
 def session_for(books: Books, broker: BrokerGateway, day: dt.date) -> TradingSession:
     """A session that knows every order MiniSTP placed today and persists new ones."""
-    session = TradingSession(books.ledger, broker, account_open=books.status == "OPEN",
-                             id_prefix="S" if books.account_id == DEFAULT_ACCOUNT else f"{books.account_id}-S")
+    session = TradingSession(books.ledger, broker, account_open=books.status == "OPEN", id_prefix="S",
+                             seq_source=lambda d: last_order_seq(books.conn, d))
     rows = _stored_orders(books.conn, day, books.account_id)
     cancel_requested = {r[0] for r in books.conn.execute(
         "select payload ->> 'client_id' from broker_snapshots where kind = %s and date = %s and account_id = %s",
@@ -192,9 +199,8 @@ def session_for(books: Books, broker: BrokerGateway, day: dt.date) -> TradingSes
             # R-103: intent stored but no answer recorded (the answer was lost, or the process died around
             # the broker call). Tracked again so its cash stays reserved and a sync can find it.
             session.restore_unacked(day, cid, sym, Side(side), qty, limit)
-    # Next number after the highest stored one. Orders refused by the order check never reach the DB,
-    # so counting rows would hand out a number already used today (S…-0003 twice).
-    session._seq = max((int(r[0].rsplit("-", 1)[1]) for r in rows), default=0)
+    # 다음 번호는 보낼 때마다 DB에서 그날 모든 계좌의 최댓값 + 1 (seq_source). 주문 검증에 걸려 DB에 남지 않은
+    # 시도의 번호는 다음 주문이 다시 써요. 행 수를 세면 이미 쓴 번호를 또 줄 수 있어서 최댓값을 봐요.
 
     def on_submit(cid, d, symbol, side, qty, limit_price):
         books.conn.execute(
@@ -359,7 +365,16 @@ CLOSE_BLOCKER_TEXT = {
     "LATER_ENTRIES": "다음 날 장부가 이미 시작돼서 이 날만 따로 마감할 수 없어요. 다음 마감이 이 날까지 함께 닫아요",
     "NAV_NOT_LAST": "그날 기준가를 산출한 바로 뒤에만 마감해요. daily를 먼저 실행해 주세요",
     "UNSETTLED": "결제일이 지났는데 결제하지 않은 거래가 있어요. daily를 먼저 실행해 주세요",
+    "UNALLOCATED": "장부를 정하지 않은 미배분 체결이 있어요. 체결 배분(STP-1220)이나 `book assign`으로 장부를 지정해 주세요",
+    "FIX_PENDING": "승인하거나 반려하지 않은 배분 정정이 있어요. 체결 배분(STP-1220)에서 결정해 주세요",
+    "BOOK_TIE": "계좌 보유와 장부 보유 합이 맞지 않아요. 장부 대사(STP-2120)에서 차이 난 종목을 확인해 주세요",
 }
+
+
+def _allocation_blocker(books: Books, day: dt.date) -> str | None:
+    """R-120 (12/2 사용자 결정): 배분 계좌는 미배분 체결을 그날 마감 전에 확정하고, 계좌 보유 = 장부 보유 합이어야 마감해요."""
+    from .allocation import close_blocker
+    return close_blocker(books.conn, books.ledger, books.account_id, day)
 
 
 def _nav_outdated(ledger: Ledger, day: dt.date) -> bool:
@@ -382,7 +397,7 @@ def close_books(books: Books, day: dt.date) -> NavRow:
     if not days[day].clean:
         raise OpsError(f"{day} 대사에 판단하지 않은 불일치가 {days[day].open_breaks}건 있어요. "
                        "resolve로 원인을 판단한 뒤 마감해 주세요.")
-    reason = books.ledger.close_blocker(day)
+    reason = books.ledger.close_blocker(day) or _allocation_blocker(books, day)
     if reason:
         raise OpsError(f"{day} 장부를 마감할 수 없어요: {CLOSE_BLOCKER_TEXT[reason]}.")
     with books.conn.transaction():   # the close and its audit row together
@@ -448,7 +463,7 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyRepor
     # 5. close the day when the recon is clean (R-77). A day with a break waits for the owner's judgement.
     closed = False
     if not ledger.is_closed(day):
-        reason = ledger.close_blocker(day)
+        reason = ledger.close_blocker(day) or _allocation_blocker(books, day)
         if any(r.status is not Status.MATCH for r in results):
             notes.append("불일치가 있어 장부를 마감하지 않았어요. resolve로 원인을 판단한 뒤 close로 마감해 주세요.")
         elif reason:
@@ -459,7 +474,7 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyRepor
     problems = books.store.verify(ledger)
     if problems:
         raise OpsError(f"DB 원장 검증 실패: {problems}")
-    # 6. disclosure events: the corporation's ownership crossing a disclosure line on the trade date (R-113).
+    # 6. disclosure events: the corporation's ownership crossing a disclosure line on the trade date (R-123).
     #    Never blocks; a late fill of an earlier day is looked at on its own trade date too.
     from . import disclosures   # disclosures builds on this module
     company = disclosures.company_of(books.conn, books.account_id)

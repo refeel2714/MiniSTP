@@ -54,7 +54,8 @@ def test_the_page_carries_the_accounts_to_pick_from_and_nothing_secret(client):
     assert data["default_account"] == "A0001"
     assert [(a["account_id"], a["company_id"], a["status"]) for a in data["accounts"]] == [
         ("A0001", "C0001", "OPEN"), ("A0002", "C0001", "OPEN"), ("A0003", "C0002", "OPEN")]
-    assert set(data["accounts"][0]) == {"account_id", "alias", "company_id", "status", "env"}
+    assert set(data["accounts"][0]) == {"account_id", "alias", "company_id", "status", "env", "company", "features"}   # company: 법인 별칭 (늘 보이는 계좌 표시)
+    assert data["accounts"][0]["features"] == {"allocation": False}    # 기본 장부 하나뿐: 장부 칸·배분 표를 숨겨요
     # 실전 테두리: the page is told each account's environment, so picking a LIVE one frames the screens
     # even when the shell that started the server points at 모의. The sample's accounts are all 모의.
     assert {a["env"] for a in data["accounts"]} == {"PAPER"}
@@ -154,10 +155,11 @@ def test_the_account_list_shows_little_and_its_detail_is_on_the_right(client, co
     master, *details = screen.grids
     assert screen.layout == "split" and master.id == "accounts" and master.load == "open"
     assert [c.name for c in master.columns] == ["account_id", "alias", "company_alias", "masked_no", "status", "broker",
-                                                "env", "account_type", "opened_on"]
+                                                "env", "account_type", "opened_on", "uses_books"]   # 배분 여부 (R-120)
     assert not master.totals                                      # 기준정보: no balances to add up
     assert [(g.id, g.load, g.master, g.link) for g in details] == [
-        ("status_history", "master", "accounts", {"account_id": "account_id"})]
+        ("status_history", "master", "accounts", {"account_id": "account_id"}),
+        ("allocation_history", "master", "accounts", {"account_id": "account_id"})]
 
     accounts, body = rows(client, "STP4400R01", "A0002")
     assert body["meta"]["selected"] == "A0002"                    # the row the screen opens on
@@ -165,7 +167,7 @@ def test_the_account_list_shows_little_and_its_detail_is_on_the_right(client, co
         history, _ = rows(client, "STP4400R02", params={"account_id": a["account_id"]})
         assert history and history[0]["status"] == a["status"]
     from ministp.ui.transactions import TRANSACTIONS
-    assert "STP4400R03" not in TRANSACTIONS                       # 계좌 보유는 이 화면에 없어요
+    assert TRANSACTIONS["STP4400R03"].title == "계좌 배분 여부 이력"   # 계좌 보유는 이 화면에 없어요 (기준정보만)
 
 
 def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):

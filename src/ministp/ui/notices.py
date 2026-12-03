@@ -11,7 +11,7 @@ step of `daily`), 입출금 (a deposit; withdrawals come with #46), 주문 (an o
 대사 (a reconciliation run) and 시세 (a price that moved past a new step from the previous close, R-121:
 `run` writes it as a PRICE_MOVE broker record). 장부 마감 (R-77, a DayClosedEvent) is a 마감 notice too, and a fill
 learned after its day closed (R-78) a 체결 notice that says so. 결재 (R-99~102) is every step of an
-order request (요청, 승인, 반려, 취소, 만료) and a line the sender could not send. 공시 (R-113) is a disclosure
+order request (요청, 승인, 반려, 취소, 만료) and a line the sender could not send. 공시 (R-123) is a disclosure
 event `daily` found (the corporation's ownership crossed a disclosure line): warn, so it stays until closed. An order sent with no usable
 answer (R-103) has no ack row on purpose; its audit row (ORDER FAILED, unknown) is the 주문 notice that says so.
 
@@ -372,7 +372,7 @@ def _from_move(conn, m) -> dict:
             "screen": "STP-1100", "params": {"row": sym}}
 
 
-# ---------- 공시 (R-113) ----------
+# ---------- 공시 (R-123) ----------
 
 def _disclosures(conn, where: str, args) -> list:
     """(event_id, detected_at, company, symbol, rule name, threshold, kind, before %, after %, due date) of disclosure

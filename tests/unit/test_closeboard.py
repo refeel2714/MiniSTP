@@ -34,7 +34,8 @@ def test_a_finished_day_has_every_step_done_and_says_what_each_found(ledger, cal
     board = cb.board(ledger, calendar, d("11-02"), outside(orders, {d("11-02"): CLEAN}))
     assert list(board) == [d("11-02")]
     day = board[d("11-02")]
-    assert [(s.no, s.name, s.screen) for s in day] == [(i + 1, d.name, d.screen or "") for i, d in enumerate(cb.STEP_DEFAULTS)]
+    shown = [d for d in cb.STEP_DEFAULTS if d.code != "BOOKS"]     # 배분 계좌가 아니면 장부 배분 단계는 없어요
+    assert [(s.no, s.name, s.screen) for s in day] == [(i + 1, d.name, d.screen or "") for i, d in enumerate(shown)]
     assert [s.state for s in day] == [cb.NONE, cb.DONE, cb.NONE, cb.DONE, cb.DONE, cb.DONE, cb.DONE, cb.WAIT, cb.DONE]
     assert (cb.day_state(day), cb.finished(day), cb.required(day), cb.needing(day)) == (cb.DAY_DONE, 8, 8, 0)
     said = {s.name: s.detail for s in day}
@@ -46,7 +47,7 @@ def test_a_finished_day_has_every_step_done_and_says_what_each_found(ledger, cal
 def test_today_waits_for_what_daily_has_not_done_yet(ledger, calendar):
     orders = traded(ledger)
     got = steps(ledger, calendar, "11-03", "11-03", outside(orders, {d("11-02"): CLEAN}))
-    assert [got[n].state for n in cb.STEPS] == [cb.NONE, cb.NONE, cb.NONE, cb.WAIT, cb.WAIT, cb.WAIT, cb.WAIT, cb.WAIT, cb.DONE]
+    assert [got[n].state for n in cb.STEPS if n != "장부 배분"] == [cb.NONE, cb.NONE, cb.NONE, cb.WAIT, cb.WAIT, cb.WAIT, cb.WAIT, cb.WAIT, cb.DONE]
     assert cb.day_state(list(got.values())) == cb.DAY_OPEN and cb.finished(list(got.values())) == 4
     # the fill of 11-02 is due on 11-04: waiting on that day, late the day after
     assert steps(ledger, calendar, "11-04", "11-04", outside(orders))["결제"].state == cb.WAIT
@@ -75,7 +76,7 @@ def test_each_step_can_stop_the_day(ledger, calendar):
     orders[d("11-03")] = [(10, "ACCEPTED", "0002"), (5, None, None)]
     recon = {d("11-02"): ReconDay(1, 5, 2, 0), d("11-03"): ReconDay(2, 6, 2, 1)}
     got = steps(ledger, calendar, "11-03", "11-03", outside(orders, recon, breaks=2))
-    assert [got[n].state for n in cb.STEPS] == [cb.NONE, cb.BAD, cb.NONE, cb.BAD, cb.BAD, cb.BAD, cb.WAIT, cb.WAIT, cb.BAD]
+    assert [got[n].state for n in cb.STEPS if n != "장부 배분"] == [cb.NONE, cb.BAD, cb.NONE, cb.BAD, cb.BAD, cb.BAD, cb.WAIT, cb.WAIT, cb.BAD]
     assert "접수 기록 없음 1건" in got["주문·체결"].detail and "증권사 주문내역" in got["주문·체결"].detail
     assert "1개는 확인이 필요해요" in got["시세"].detail          # valuation and NAV took different closes
     assert "분개로 설명되지 않아요" in got["순자산"].detail
@@ -178,6 +179,31 @@ def test_the_shipped_board_sends_every_step_to_a_screen_that_exists():
     drill = next(g for g in screens["STP-2400"].grids if g.id == "steps").drill
     assert drill["by"] == "screen" and tuple(drill["screens"]) == cb.SCREENS
     assert set(cb.SCREENS) <= set(screens)
+
+
+def test_an_allocation_account_shows_the_book_step_before_the_close(ledger, calendar):
+    """R-120 (12/2): 배분 계좌만 '장부 배분' 단계가 보이고, 미배분 체결이 남거나 계좌와 장부 합이 어긋나면 마감 전 확인할 일이에요."""
+    orders = traded(ledger)
+    ok = cb.BookFacts({}, {d("11-02"): 1}, (), 1)
+    day = steps(ledger, calendar, "11-02", "11-02", replace(outside(orders, {d("11-02"): CLEAN}), books=ok))
+    names = list(day)
+    assert names.index("장부 배분") == names.index("증권사 대사") + 1 == names.index("일 마감") - 1
+    assert day["장부 배분"].state == cb.DONE and "1종목 모두 계좌 = 장부 합" in day["장부 배분"].detail
+    assert "1건은 규칙대로 확정" in day["장부 배분"].detail
+
+    waiting = cb.BookFacts({d("11-02"): 2}, {}, (), 1)
+    today = steps(ledger, calendar, "11-02", "11-02", replace(outside(orders, {d("11-02"): CLEAN}), books=waiting))
+    later = steps(ledger, calendar, "11-03", "11-02", replace(outside(orders, {d("11-02"): CLEAN}), books=waiting))
+    assert (today["장부 배분"].state, later["장부 배분"].state) == (cb.WAIT, cb.BAD)
+    assert "미배분 체결 2건" in later["장부 배분"].detail
+
+    broken = cb.BookFacts({}, {}, ("A",), 1)
+    assert steps(ledger, calendar, "11-02", "11-02",
+                 replace(outside(orders, {d("11-02"): CLEAN}), books=broken))["장부 배분"].state == cb.BAD
+
+    ledger.close_day(d("11-02"))       # 마감한 날은 마감 때 점검을 통과한 날이에요
+    closed = steps(ledger, calendar, "11-03", "11-02", replace(outside(orders, {d("11-02"): CLEAN}), books=broken))
+    assert closed["장부 배분"].state == cb.DONE
 
 
 def test_a_fill_booked_after_the_day_was_struck_is_a_caution_on_that_days_nav(ledger, calendar):

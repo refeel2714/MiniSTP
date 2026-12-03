@@ -47,7 +47,8 @@ class CodeGroup:
 # 0009 the approval groups (v2.9), 0010 two status codes (v2.10), 0011 the ERP export groups and actions (v2.11),
 # 0012 the close check states (v2.12), 0014 the company audit actions (v2.14), 0015 one more (v2.15),
 # 0016 the investment limit measures and the guide actions (v2.16), 0017 one more measure (v2.17),
-# 0023 the disclosure groups and actions (v2.23).
+# 0023 the institution groups and actions (v2.23).
+# 0026 the disclosure groups and actions (v2.26).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -258,6 +259,157 @@ SEED: tuple[CodeGroup, ...] = (
         ("PRICE_DEVIATION", "가격 괴리", "지정가와 현재가의 차이 ÷ 현재가 (%), 매수·매도 모두 (시장가는 안 봄)"),
         ("FLAGGED_BUY", "주의 종목", "거래정지·정리매매·관리종목·투자경고·투자위험 종목 매수를 막음 (켬/끔)"),
         ("VOLUME_SHARE", "거래량 비율", "(오늘 같은 방향 체결 + 미체결·앞 줄 + 이 줄 수량) ÷ 전일 거래량 (%), 매수·매도 모두"))),
+    CodeGroup("INST_TYPE", "기관 구분", "기관 ID의 앞 글자를 정하는 구분 (R-113). 등록 때 정하고 바꾸지 않아요.",
+              "institutions.inst_type", (
+        ("FIN", "금융회사", "은행·증권·자산운용·보험 등 금융위원회 인가 회사. ID 앞 글자 F"),
+        ("BIZ", "일반기업", "상장사 등 일반 법인과 우리 법인, 평가사·신용평가사. ID 앞 글자 B, 둘째 글자는 업종 대분류"),
+        ("PUB", "공공기관", "거래소·예탁결제원·금융결제원·한국은행 등. ID 앞 글자 P"),
+        ("FOREIGN", "외국 기관", "국내 법인등록번호가 없는 외국 법인. ID 앞 글자 X"))),
+    CodeGroup("INST_CLASS", "기관 상세 분류", "기관 구분 안의 분류. 코드가 기관 ID의 앞 두 글자예요 (R-113). 등록 때 정하고 바꾸지 않아요.",
+              "institutions.inst_class", (
+        ("FS", "증권사", "금융회사: 주문을 내는 증권사"),
+        ("FB", "은행", "금융회사: 은행"),
+        ("FA", "자산운용사", "금융회사: ETF·펀드 운용사"),
+        ("FI", "보험사", "금융회사: 생명·손해보험"),
+        ("FC", "여신금융회사", "금융회사: 카드·캐피탈"),
+        ("FE", "기타 금융회사", "금융회사: 저축은행·신탁·금융지주 등"),
+        ("BA", "농업, 임업 및 어업", "일반기업: KSIC 대분류 A"),
+        ("BB", "광업", "일반기업: KSIC 대분류 B"),
+        ("BC", "제조업", "일반기업: KSIC 대분류 C"),
+        ("BD", "전기, 가스, 증기 및 공기 조절 공급업", "일반기업: KSIC 대분류 D"),
+        ("BE", "수도, 하수 및 폐기물 처리, 원료 재생업", "일반기업: KSIC 대분류 E"),
+        ("BF", "건설업", "일반기업: KSIC 대분류 F"),
+        ("BG", "도매 및 소매업", "일반기업: KSIC 대분류 G"),
+        ("BH", "운수 및 창고업", "일반기업: KSIC 대분류 H"),
+        ("BI", "숙박 및 음식점업", "일반기업: KSIC 대분류 I"),
+        ("BJ", "정보통신업", "일반기업: KSIC 대분류 J"),
+        ("BK", "금융 및 보험업", "일반기업: KSIC 대분류 K"),
+        ("BL", "부동산업", "일반기업: KSIC 대분류 L"),
+        ("BM", "전문, 과학 및 기술 서비스업", "일반기업: KSIC 대분류 M"),
+        ("BN", "사업시설 관리, 사업 지원 및 임대 서비스업", "일반기업: KSIC 대분류 N"),
+        ("BO", "공공 행정, 국방 및 사회보장 행정", "일반기업: KSIC 대분류 O"),
+        ("BP", "교육 서비스업", "일반기업: KSIC 대분류 P"),
+        ("BQ", "보건업 및 사회복지 서비스업", "일반기업: KSIC 대분류 Q"),
+        ("BR", "예술, 스포츠 및 여가관련 서비스업", "일반기업: KSIC 대분류 R"),
+        ("BS", "협회 및 단체, 수리 및 기타 개인 서비스업", "일반기업: KSIC 대분류 S"),
+        ("BZ", "업종 미분류", "일반기업: 등록할 때 업종을 모름 (우리 법인은 처음에 여기). 업종은 뒤에 이력으로"),
+        ("PX", "거래소", "공공기관: 한국거래소"),
+        ("PD", "예탁·결제기관", "공공기관: 예탁결제원·금융결제원"),
+        ("PB", "중앙은행", "공공기관: 한국은행"),
+        ("PG", "정부·공공기관", "공공기관: 정부 부처·공공기관"),
+        ("XF", "외국 금융회사", "외국 기관: 금융회사"),
+        ("XB", "외국 일반기업", "외국 기관: 일반 법인"))),
+    CodeGroup("INST_ROLE", "기관 역할", "기관이 우리와 맺는 관계. 한 기관이 여러 역할을 가질 수 있고 적용시작일 이력으로 쌓여요 (R-113).",
+              "institution_roles.role", (
+        ("OWN", "우리 법인", "장부를 가진 법인 (법인 테이블과 연결)"),
+        ("ISSUER", "발행사", "우리가 가진 종목을 발행한 회사"),
+        ("ASSET_MANAGER", "운용사", "ETF·펀드를 운용하는 회사 (ETF의 발행사 칸에 연결)"),
+        ("BROKER", "증권사", "주문을 내고 잔고를 받아 오는 증권사"),
+        ("BANK", "은행", "본사 자금 계좌가 있는 은행"),
+        ("VALUATION", "평가사", "채권·비상장 가격을 주는 채권평가사"),
+        ("RATING", "신용평가사", "신용등급을 주는 회사"),
+        ("COUNTERPARTY", "거래상대방", "장외 거래의 상대방"))),
+    CodeGroup("INST_ID_SCHEME", "기관 식별자 종류", "기관마다 가진 번호가 달라서 종류와 값으로 쌓아요 (R-113).",
+              "institution_ids.scheme", (
+        ("CRNO", "법인등록번호", "숫자 13자리"),
+        ("BZNO", "사업자등록번호", "숫자 10자리"),
+        ("DART", "DART 고유번호", "전자공시 고유번호, 숫자 8자리"),
+        ("FSS", "금감원 고유번호", "금융감독원 법인 고유번호"),
+        ("BANK_CODE", "금융공동망 기관코드", "이체할 때 쓰는 숫자 3자리"),
+        ("LEI", "LEI", "국제 법인 식별자, 영문·숫자 20자리"),
+        ("BROKER_CODE", "증권사 코드 (MiniSTP)", "계좌의 증권사 칸에 적는 코드 (예: KIS)"))),
+    CodeGroup("INST_SOURCE", "기관 정보 출처", "기관 식별자를 어디서 받았는지 (R-113).", "institution_ids.source", (
+        ("DART", "DART", "전자공시 고유번호 파일"),
+        ("FSC", "금융위", "공공데이터포털 금융위원회_금융회사기본정보"),
+        ("MANUAL", "수기", "사람이 명령이나 화면으로 넣음"),
+        ("MIGRATION", "이전 값", "0023 적용 때 기존 법인·증권사 코드에서 옮김"))),
+    CodeGroup("INST_MARKET", "상장 시장", "기관이 상장된 시장 (R-113). 상장 이력의 시장 칸.", "institution_listings.market", (
+        ("KOSPI", "유가증권시장", "한국거래소 유가증권시장"),
+        ("KOSDAQ", "코스닥시장", "한국거래소 코스닥시장"),
+        ("KONEX", "코넥스시장", "한국거래소 코넥스시장"))),
+    CodeGroup("INST_LISTING_EVENT", "상장 이벤트", "상장 이력 한 줄이 무슨 일인지 (R-113). 입력하지 않고 지금 상장 상태로 정해져요.",
+              "institution_listings.event", (
+        ("LISTED", "상장", "상장돼 있지 않던 기관이 상장 (신규·재상장)"),
+        ("TRANSFER", "시장 이전·코드 변경", "상장된 채로 시장이나 거래코드가 바뀜"),
+        ("DELISTED", "상장 폐지", "상장 폐지"))),
+    CodeGroup("INST_LOAD_ITEM", "기관 적재 차이", "받은 파일과 DB의 차이 한 줄의 종류 (R-114).", "institution_load_items.kind", (
+        ("NEW", "신규", "없는 기관을 만들어요"),
+        ("CHANGE", "변경", "있는 기관에 이름·식별자·종목 연결을 더해요"),
+        ("UNMATCHED", "못 맞춤", "넣지 않아요. 사람이 기관 정보 화면에서 연결해요"))),
+    CodeGroup("INST_LOAD_STATUS", "기관 적재 상태", "외부 적재가 어디까지 갔는지 (R-114).", "institution_loads_v.status", (
+        ("PREVIEW", "차이 확인 중", "차이를 저장했고 아직 넣지 않음"),
+        ("APPLIED", "적용", "차이를 DB에 넣음"),
+        ("DISCARDED", "버림", "넣지 않고 끝냄"))),
+    CodeGroup("INST_LOAD_SOURCE", "기관 적재 출처", "외부 적재가 받은 곳 (R-114). 기관 정보 출처 가운데 바깥 둘이에요.",
+              "institution_loads.source", (
+        ("DART", "DART 고유번호", "전자공시 고유번호 파일 (corpCode.xml)과 등록 종목 회사의 기업개황 (company.json)"),
+        ("FSC", "금융위 금융회사기본정보", "공공데이터포털 금융위원회_금융회사기본정보"))),
+    CodeGroup("INST_LOAD_OUTCOME", "기관 적재 결과", "끝난 외부 적재가 어떻게 끝났는지 (R-114).",
+              "institution_load_ends.outcome", (
+        ("APPLIED", "적용", "차이를 DB에 넣음"),
+        ("DISCARDED", "버림", "넣지 않고 끝냄"))),
+    CodeGroup("FUND_SOURCE", "자금 출처·사업부", "배분 장부의 자금 출처나 사업부 (R-120). 법인이 정하는 값이라 코드 관리"
+              "(STP-4600)에서 더하고 이름을 바꿔요. 장부를 만들 때 이 코드 가운데 하나를 골라요.",
+              "ledger_books.fund_source", (
+        ("GENERAL", "일반 자금", "따로 정하지 않은 자금 (계좌 기본 장부)"),), fixed=False),
+    CodeGroup("BOOK_PURPOSE", "장부 보유 목적", "배분 장부의 금융자산 분류 (R-120). 장부를 만들 때 정하고 바꾸지 않아요.",
+              "ledger_books.purpose", (
+        ("FVPL", "당기손익-공정가치", "평가손익과 처분손익을 당기손익으로 (기본 장부)"),
+        ("FVOCI", "기타포괄손익-공정가치", "평가손익은 기타포괄손익, 처분 때 이익잉여금으로 옮김 (최초 지정, 취소 불가)"))),
+    CodeGroup("RATIO_EVENT", "배분 비율표 이벤트", "배분 비율표 이력의 종류 (R-120). 비율표는 고치지 않고 새로 만들어요.",
+              "allocation_ratio_events.event", (
+        ("DEFAULT", "기본으로", "계좌의 기본 비율표로 정함 (장부를 정하지 않은 매수 줄에 자동 적용)"),
+        ("NO_DEFAULT", "기본 없앰", "계좌에 기본 비율표를 두지 않음 (장부를 정하지 않은 매수 줄은 기본 장부)"),
+        ("STOP", "사용 중지", "더는 쓰지 않음. 이미 나눈 요청 줄의 근거로는 남아요"))),
+    CodeGroup("ALLOC_FIX_STATUS", "배분 정정 상태",
+              "배분 정정의 진행 (R-120). 요청한 사람이 아닌 승인 권한자가 마감 전에 승인하거나 반려해요.",
+              "allocation_fixes_v.status", (
+        ("PENDING", "요청", "승인을 기다림. 그날 마감이 막혀요"),
+        ("APPROVED", "승인", "장부별 원장에 반영됨"),
+        ("REJECTED", "반려", "반영하지 않음"))),
+    CodeGroup("ASSET_CLASS", "자산군", "목표 자산배분의 자산군 (R-122, D10). 법인이 정하는 값이라 코드 관리(STP-4600)에서"
+              " 더하고 이름을 바꿔요. 예수금은 늘 현금성(CASH)이고, 정하지 않은 주권은 국내주식(KR_EQ)으로 세요.",
+              "instrument_asset_classes.class_code", (
+        ("KR_EQ", "국내주식", "국내 상장 주식과 국내 주식형 ETF"),
+        ("GL_EQ", "해외주식", "해외 주식과 해외 주식형 ETF"),
+        ("BOND", "채권", "국공채·회사채와 채권형 ETF"),
+        ("ALT", "대체", "금·원자재·리츠"),
+        ("CASH", "현금성", "예수금·RP·CD·CP·전단채·MMF와 단기자금 ETF"),
+        ("KR_DRV", "국내파생", "장내·장외 파생상품과 파생형 ETF (비중은 공정가치, 명목 노출은 따로)")), fixed=False),
+    CodeGroup("ASSET_SUBCLASS", "자산 상세분류", "자산군 아래 상세분류 (R-122). 코드는 자산군 코드와 밑줄로 시작해요"
+              "(예 BOND_KTB). 법인이 더하고 이름을 바꿔요.", "instrument_asset_classes.subclass_code", (
+        ("KR_EQ_COMMON", "보통주", "국내 상장 보통주"),
+        ("KR_EQ_PREF", "우선주", "국내 상장 우선주"),
+        ("KR_EQ_INDEX", "시장대표", "코스피200 등 시장대표 지수형"),
+        ("KR_EQ_SECTOR", "업종·테마", "업종·테마 지수형"),
+        ("GL_EQ_US", "미국", "미국 주식·지수형"),
+        ("GL_EQ_OTHER", "기타 해외", "미국 밖 해외 주식·지수형"),
+        ("BOND_KTB", "국고채", "국고채권"),
+        ("BOND_MSB", "통안채", "통화안정증권"),
+        ("BOND_AGENCY", "특수채", "공사채·은행채 등 특수채"),
+        ("BOND_CORP", "회사채", "회사채"),
+        ("BOND_GLOBAL", "해외채권", "해외 국채·회사채"),
+        ("ALT_GOLD", "금", "금 현물·선물"),
+        ("ALT_COMMODITY", "원자재", "금 밖의 원자재"),
+        ("ALT_REIT", "리츠", "부동산투자회사·인프라"),
+        ("CASH_DEPOSIT", "예수금", "증권계좌 예수금 (자동)"),
+        ("CASH_RP", "RP(REPO)", "환매조건부채권"),
+        ("CASH_CD", "CD", "양도성예금증서·CD금리형"),
+        ("CASH_CP", "CP", "기업어음"),
+        ("CASH_STB", "전단채", "전자단기사채"),
+        ("CASH_MMF", "MMF", "머니마켓펀드·단기자금형"),
+        ("KR_DRV_INDEX_FUT", "지수선물", "코스피200 선물 등"),
+        ("KR_DRV_INDEX_OPT", "지수옵션", "코스피200 옵션 등"),
+        ("KR_DRV_KTB_FUT", "국채선물", "3년·10년 국채선물"),
+        ("KR_DRV_IRS", "IRS", "이자율스왑"),
+        ("KR_DRV_CRS", "통화스왑", "통화스왑(CRS)"),
+        ("KR_DRV_TRS", "TRS", "총수익스왑"),
+        ("KR_DRV_ETF", "파생형 ETF", "레버리지·인버스 등 파생형 ETF")), fixed=False),
+    CodeGroup("TARGET_OVER_BUY", "상한 초과 매수", "목표 자산배분 상한을 넘기는 매수를 어떻게 할지 (R-122).",
+              "allocation_targets.over_buy", (
+        ("NONE", "그대로", "검사하지 않음"),
+        ("WARN", "경고", "주문은 받고 묶음 검증에 경고"),
+        ("BLOCK", "막음", "주문 전 검증에서 막음"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -305,6 +457,28 @@ SEED: tuple[CodeGroup, ...] = (
         ("UPLOAD", "일괄 업로드", "엑셀·CSV 파일 하나로 기준정보를 넣음 (행마다 원래 명령의 행위도 함께 남음)"),
         ("COMPANY_MAPPING", "법인 계정 매핑 변경", "법인 계정과목표·계정 매핑·모형 줄 매핑·ERP 설정에 새 행을 더함"),
         ("FEE_RATE", "계좌 수수료율 변경", "계좌의 위탁수수료율·절사 단위에 새 행을 더함"),
+        ("INST_ADD", "기관 등록", "기관을 구분·이름·첫 역할과 함께 등록 (ID는 구분 앞 글자 + 순번)"),
+        ("INST_PROFILE", "기관 정보 변경", "기관명을 적용시작일과 함께 기록"),
+        ("INST_ROLE", "기관 역할 지정", "기관의 역할을 켜거나 끔"),
+        ("INST_ID", "기관 식별자 추가", "법인등록번호·DART 고유번호 등 식별자를 적용시작일과 함께 기록"),
+        ("INST_LINK", "기관 연결", "종목의 발행사 또는 법인과 기관을 연결"),
+        ("INST_LISTING", "기관 상장 정보", "상장·시장 이전·상장 폐지를 시장·거래코드와 함께 적용시작일로 기록"),
+        ("INST_INDUSTRY", "기관 업종", "업종(KSIC 코드·업종명)과 업태를 적용시작일과 함께 기록"),
+        ("INST_LOAD", "기관 외부 적재", "받은 파일과 DB의 차이를 저장 (아직 넣지 않음)"),
+        ("INST_LOAD_APPLY", "기관 적재 적용", "저장한 차이를 한 트랜잭션으로 넣음"),
+        ("INST_LOAD_DISCARD", "기관 적재 버림", "저장한 차이를 넣지 않고 끝냄"),
+        ("BOOK_ADD", "장부 등록", "계좌에 배분 장부(보유 목적·자금 출처)를 만듦"),
+        ("RATIO_ADD", "배분 비율표 등록", "계좌에 장부별 비율(합계 100%) 비율표를 만듦"),
+        ("RATIO_DEFAULT", "기본 비율표 지정", "계좌의 기본 비율표를 정하거나 없앰"),
+        ("RATIO_STOP", "배분 비율표 사용 중지", "비율표를 더는 쓰지 않음"),
+        ("ACCOUNT_ALLOCATION", "계좌 배분 여부 변경", "계좌가 장부 배분을 쓰는지(Y/N)를 바꿈"),
+        ("FILL_ASSIGN", "미배분 체결 규칙 확정", "결재 요청 없이 나간 주문의 체결을 규칙대로 장부에 나눠 확정"),
+        ("FIX_REQUEST", "배분 정정 요청", "체결의 장부 몫을 다른 장부로 옮기자고 사유와 함께 요청"),
+        ("FIX_APPROVE", "배분 정정 승인", "요청한 사람이 아닌 승인 권한자가 배분 정정을 승인해 장부에 반영"),
+        ("FIX_REJECT", "배분 정정 반려", "배분 정정을 반영하지 않고 사유와 함께 끝냄"),
+        ("BOOK_GUIDE", "장부 지침 매핑", "장부에 투자 지침을 매핑(장부 예산: 투자 합계·하루 매수 한도)"),
+        ("ASSET_CLASS_SET", "종목 자산군 지정", "종목의 자산군·상세분류를 적용 시작일과 함께 정함"),
+        ("TARGET_SET", "목표 자산배분 지정", "투자 지침의 자산군별 목표·하한·상한·대표 종목을 한 벌로 정함"),
         ("DISCLOSE_RULE_ADD", "공시 기준선 등록", "계산 방식 하나를 골라 공시 기준선을 만듦"),
         ("DISCLOSE_RULE_SET", "공시 기준선 변경", "공시 기준선의 이름·기준선·변동폭·근거·사용에 새 행을 더함"),
         ("DISCLOSE_DUE_SET", "보고 기한 변경", "기준선·보유 목적의 보고 기한에 새 행을 더함"),
@@ -337,12 +511,12 @@ SEED: tuple[CodeGroup, ...] = (
     CodeGroup("UPLOAD_OUTCOME", "업로드 결과", "일괄 업로드 파일 하나의 결과.", "upload_batches.outcome", (
         ("APPLIED", "적용", "오류 행이 없어 파일 전체를 넣음"),
         ("REFUSED", "거부", "오류 행이 있어 아무것도 넣지 않음"))),
-    CodeGroup("DISCLOSE_METHOD", "공시 기준선 계산 방식", "기준선이 고르는 계산 (R-113). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요. 기준선은 STP-5400에서 만들어요.",
+    CodeGroup("DISCLOSE_METHOD", "공시 기준선 계산 방식", "기준선이 고르는 계산 (R-123). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요. 기준선은 STP-5400에서 만들어요.",
               "disclosure_rules.method", (
         ("CROSS_STEP", "넘음·내려감 + 변동폭", "기준선을 넘거나 내려갈 때, 기준선 이상에서 마지막 보고보다 변동폭 이상 바뀔 때 (예 대량보유 5%, 1%p)"),
         ("CROSS_ANY", "넘음·내려감 + 수량 변동", "기준선을 넘거나 내려갈 때, 기준선 이상에서 수량이 바뀔 때마다 (예 주요주주 10%)"),
         ("CROSS_UP", "넘을 때만", "기준선을 넘을 때만 (예 기업결합 15%)"))),
-    CodeGroup("DUE_KIND", "보고 기한 방식", "보고 기한을 세는 방식 (R-113). 숫자 N은 기준선마다 정해요.", "disclosure_dues.due_kind", (
+    CodeGroup("DUE_KIND", "보고 기한 방식", "보고 기한을 세는 방식 (R-123). 숫자 N은 기준선마다 정해요.", "disclosure_dues.due_kind", (
         ("BUSINESS_DAYS", "N영업일", "사건일 다음 영업일부터 N번째 영업일 (휴장일 달력)"),
         ("CALENDAR_DAYS", "N일", "사건일부터 N일 뒤, 휴장일이면 다음 영업일"),
         ("NEXT_MONTH_DAY", "다음 달 N일", "사건일이 속한 달의 다음 달 N일, 휴장일이면 다음 영업일"))),
@@ -351,13 +525,13 @@ SEED: tuple[CodeGroup, ...] = (
         ("CONTROL", "경영권 영향", "발행회사 경영권에 영향을 주려는 목적"),
         ("GENERAL", "일반투자", "경영권 영향은 아니지만 단순투자도 아님 (배당·지배구조 요구 등)"),
         ("PASSIVE", "단순투자", "법률상 보장된 주주 권리만 행사"))),
-    CodeGroup("DISCLOSE_KIND", "공시 사건 종류", "기준선에 대해 일어난 일 (R-113).", "disclosure_events.kind", (
+    CodeGroup("DISCLOSE_KIND", "공시 사건 종류", "기준선에 대해 일어난 일 (R-123).", "disclosure_events.kind", (
         ("UP", "기준선 넘음", "기준선 아래에서 기준선 이상으로"),
         ("DOWN", "기준선 아래로", "마지막 보고가 기준선 이상이었는데 기준선 아래로"),
         ("STEP", "변동폭 넘음", "기준선 이상에서 마지막 보고보다 변동폭 이상 바뀜"),
         ("CHANGE", "수량 변동", "기준선 이상에서 수량이 바뀜"),
         ("NONE", "사유 없음 (다시 찾음)", "같은 날을 다시 찾아 보니 보고 사유가 없어짐 (앞 행을 대체)"))),
-    CodeGroup("FILING_STATUS", "공시 처리", "찾은 사건을 어떻게 닫았나 (R-113).", "disclosure_filings.status", (
+    CodeGroup("FILING_STATUS", "공시 처리", "찾은 사건을 어떻게 닫았나 (R-123).", "disclosure_filings.status", (
         ("FILED", "보고함", "DART 접수번호와 제출일을 적음"),
         ("NOT_REQUIRED", "보고 불필요", "보고하지 않아도 되는 까닭을 적음"))),
 )
@@ -413,8 +587,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import upload
-    from . import disclosures
+    from . import allocation, asset_allocation, disclosures, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -446,6 +619,10 @@ def program_codes() -> dict[str, set[str]]:
         "UPLOAD_KIND": set(upload.KINDS),
         "UPLOAD_ACTION": set(upload.ACTIONS),
         "UPLOAD_OUTCOME": set(upload.OUTCOMES),
+        "BOOK_PURPOSE": set(allocation.PURPOSES),
+        "RATIO_EVENT": set(allocation.RATIO_EVENTS),
+        "ALLOC_FIX_STATUS": set(allocation.FIX_STATUSES),
+        "TARGET_OVER_BUY": set(asset_allocation.OVER_BUY),
         "DISCLOSE_METHOD": set(disclosures.METHODS),
         "DUE_KIND": set(disclosures.DUE_KINDS),
         "HOLD_PURPOSE": set(disclosures.PURPOSES) | {"ANY"},
@@ -575,8 +752,12 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
+              "unallocated_executions.side": "ORDER_SIDE",
               "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
-              "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE"}
+              "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
+              "institution_listings.source": "INST_SOURCE",
+              "institution_industries.source": "INST_SOURCE",
+              "allocation_targets.class_code": "ASSET_CLASS"}
 # Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
 SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE"}
 

@@ -299,13 +299,43 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 |---|---|---|
 | account_openings | account_id, opening_date, cash, positions, first_seq, last_seq, created_by, created_at | R-110. 법인 장부가로 올린 계좌의 원장 첫날, 계좌마다 한 행. 원장에는 입금·기초 보유 이벤트(증권사 매입금액이 다르면 payload `broker_cost`)로 들어가고, 이 이벤트 범위의 전표는 ERP로 내보내지 않음. 수정·삭제 금지 |
 | account_fee_rates | id, account_id, effective_from, commission_rate, commission_unit, reason, created_by, created_at | R-111. 계좌별 위탁수수료율·절사 단위 이력. 원장은 체결일에 적용 중인 행으로 수수료 계산, 같은 계좌·같은 날은 나중 행이 이김, 이미 체결이 있는 날에는 더하지 못함. 행이 없으면 시스템 기본값. 수정·삭제 금지 |
-| disclosure_rules | rule_code, method, sort_order, created_by, created_at | R-113. 공시 기준선. 사용자가 만들고 계산 방식(CROSS_STEP·CROSS_ANY·CROSS_UP)은 바꾸지 않음. 수정·삭제 금지 |
-| disclosure_rule_versions | id, rule_code, effective_from, name, threshold_pct, step_pct, basis, in_use, reason, set_by, created_at | R-113. 기준선 이력(적용시작일 = 제도 시행일). 변동폭은 CROSS_STEP에만(트리거). 수정·삭제 금지 |
-| disclosure_dues | id, rule_code, purpose, effective_from, due_kind, due_n, reason, set_by, created_at | R-113. 기준선·보유 목적별 보고 기한 이력(ANY = 목적 무관 기본). 수정·삭제 금지 |
-| company_hold_purposes | id, company_id, symbol, purpose, effective_from, reason, set_by, created_at | R-113. 법인(또는 법인·종목) 보유 목적 이력. 종목 행이 먼저. 수정·삭제 금지 |
-| related_holdings | id, company_id, symbol, holder, qty, effective_from, reason, set_by, created_at | R-113. MiniSTP 밖 특별관계자 보유 이력(관계자마다 마지막 행, 0이면 없음). 수정·삭제 금지 |
-| disclosure_events | event_id, company_id, symbol, rule_code, version_id, due_id, purpose, kind, event_date, before_qty, after_qty, related_qty, listed_shares, before_pct, after_pct, base_pct, due_date, supersedes_id, detected_by, detected_at | R-113. 보고 사건(체결일 기준). 계산한 기준선·기한 행을 가리킴. 같은 날을 다시 찾으면 앞 행을 대체하는 새 행(NONE = 사유 없어짐). 수정·삭제 금지 |
-| disclosure_filings | id, event_id, status, filed_on, dart_no, note, recorded_by, recorded_at | R-113. 처리 기록(보고함 + DART 접수번호·제출일 / 보고 불필요 + 까닭), 마지막 행이 이김. 수정·삭제 금지 |
+| disclosure_rules | rule_code, method, sort_order, created_by, created_at | R-123. 공시 기준선. 사용자가 만들고 계산 방식(CROSS_STEP·CROSS_ANY·CROSS_UP)은 바꾸지 않음. 수정·삭제 금지 |
+| disclosure_rule_versions | id, rule_code, effective_from, name, threshold_pct, step_pct, basis, in_use, reason, set_by, created_at | R-123. 기준선 이력(적용시작일 = 제도 시행일). 변동폭은 CROSS_STEP에만(트리거). 수정·삭제 금지 |
+| disclosure_dues | id, rule_code, purpose, effective_from, due_kind, due_n, reason, set_by, created_at | R-123. 기준선·보유 목적별 보고 기한 이력(ANY = 목적 무관 기본). 수정·삭제 금지 |
+| company_hold_purposes | id, company_id, symbol, purpose, effective_from, reason, set_by, created_at | R-123. 법인(또는 법인·종목) 보유 목적 이력. 종목 행이 먼저. 수정·삭제 금지 |
+| related_holdings | id, company_id, symbol, holder, qty, effective_from, reason, set_by, created_at | R-123. MiniSTP 밖 특별관계자 보유 이력(관계자마다 마지막 행, 0이면 없음). 수정·삭제 금지 |
+| disclosure_events | event_id, company_id, symbol, rule_code, version_id, due_id, purpose, kind, event_date, before_qty, after_qty, related_qty, listed_shares, before_pct, after_pct, base_pct, due_date, supersedes_id, detected_by, detected_at | R-123. 보고 사건(체결일 기준). 계산한 기준선·기한 행을 가리킴. 같은 날을 다시 찾으면 앞 행을 대체하는 새 행(NONE = 사유 없어짐). 수정·삭제 금지 |
+| disclosure_filings | id, event_id, status, filed_on, dart_no, note, recorded_by, recorded_at | R-123. 처리 기록(보고함 + DART 접수번호·제출일 / 보고 불필요 + 까닭), 마지막 행이 이김. 수정·삭제 금지 |
+## 기관 마스터 (v1.58, ERD v2.23, 초안)
+
+| 테이블 | 주요 컬럼 | 비고 |
+|---|---|---|
+| institutions | inst_id, inst_type, inst_class, created_at | 기관(R-113). ID는 구분 글자(F 금융회사, B 일반기업, P 공공기관, X 외국) + 상세 분류 글자(FS 증권사, 일반기업은 KSIC 대분류 BC 제조업 ..., 모르면 BZ) + 순번 5자리. ID 앞 두 글자 = 상세 분류, 상세 분류 첫 글자 = 구분은 DB 제약. 수정·삭제 금지 |
+| institution_industries | id, inst_id, ksic_code, industry_name, business_type, source, load_id, effective_from, reason, created_at | 업종 이력(KSIC 코드·업종명, 업태는 선택, DART 기업개황 행은 업종명 없이 코드만) |
+| institution_listings | id, inst_id, market, stock_code, event, source, load_id, effective_from, reason, created_at | 상장 이력: 시장(KOSPI·KOSDAQ·KONEX)·거래코드·이벤트(LISTED·TRANSFER·DELISTED). 거래코드 = `instruments.symbol` |
+| institution_profiles | id, inst_id, name, effective_from, reason, created_at | 기관명 이력 |
+| institution_roles | id, inst_id, role, active, effective_from, reason, created_at | 역할 이력. 역할마다 마지막 행이 그날의 켬·끔 |
+| institution_ids | id, inst_id, scheme, value, source, load_id, effective_from, reason, created_at | 식별자 이력. 종류마다 마지막 행이 그날의 값. 외부 적재(DART·FSC)로 들어온 값은 적재 번호가 있음 |
+| instrument_issuers | id, symbol, inst_id, effective_from, reason, created_at | 종목의 발행사(ETF는 운용사) 이력 |
+| company_institutions | id, company_id, inst_id, effective_from, reason, created_at | 우리 법인과 그 기관 |
+| institution_loads | load_id, source, as_of, fetched_at, sha256, file_rows, created_at | 외부 적재(R-114). 받은 파일 하나에 한 행 |
+| institution_load_items | load_id, item_no, kind, inst_id, subject, field, before, after, note, payload | 적재의 차이 줄. payload는 적용할 내용 |
+| institution_load_ends | load_id, outcome, reason, ended_by, ended_at | 적재의 끝(적용 또는 버림), 적재마다 한 번 |
+
+| 뷰 | 주요 컬럼 | 비고 |
+|---|---|---|
+| institution_loads_v | load_id, source, as_of, status, new_count, change_count, unmatched_count, … | 상태는 끝 행이 없으면 PREVIEW |
+| ledger_books | book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by, created_at | R-120. 배분 장부(법인 × 보유 목적 FVPL·FVOCI × 자금 출처). 장부 법인 = 계좌 법인(트리거), 계좌마다 기본 장부 하나(FVPL). 수정·삭제 금지 |
+| account_allocation_history | id, account_id, uses_books, reason, actor, at | R-120. 계좌 배분 여부 이력(행이 없으면 N, 마지막 행이 지금 값). Y 계좌만 기본 장부가 아닌 장부와 비율표를 둠(DB 트리거). 수정·삭제 금지. 뷰 `account_allocation_v` |
+| allocation_ratios | ratio_id, account_id, name, created_by, created_at | R-120. 배분 비율표(계좌마다 여러 개). 수정·삭제 금지. 뷰 `allocation_ratios_v`가 구성·사용 여부·계좌 기본 여부를 보여 줌 |
+| allocation_ratio_books | ratio_id, book_id, pct | R-120. 비율표의 장부별 비율. 비율표 계좌의 장부만, 합계 100%(트랜잭션 끝에 확인). 수정·삭제 금지 |
+| allocation_ratio_events | id, account_id, ratio_id, event, actor, at | R-120. 비율표 이력: DEFAULT 기본으로 · NO_DEFAULT 기본 없앰(비율표 비움) · STOP 사용 중지. 수정·삭제 금지 |
+| order_request_allocations | trade_date, request_no, line_no, book_id, qty, ratio_id | R-120. 장부 배분(요청 줄마다 장부별 수량). 요청 계좌의 장부만, 결재 요청 때 합계 = 줄 수량, 요청 뒤에는 더하지 못함. 비율표로 나눈 줄은 근거 비율표. 수정·삭제 금지. 뷰 `order_line_books_v`는 장부 배분이 없으면 기본 장부에 전부 |
+| execution_allocations | event_seq, account_id, exec_id, book_id, qty, commission, taxes, trade_date, request_no, line_no, assigned_by, assign_reason | R-120. 체결 배분(체결 × 장부). 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로. 요청 없이 낸 주문은 요청 줄이 비고, 배분 여부 N 계좌는 기본 장부, Y 계좌는 미배분 체결로 남았다가 승인 권한자가 지정한 행(지정자·사유)으로 들어옴. 수정·삭제 금지 |
+| unallocated_executions | event_seq, account_id, exec_id, trade_date, symbol, side, qty, created_at | R-120 (12/2). 미배분 체결: 배분 계좌에서 결재 요청 줄을 찾지 못한 체결. 지정되면 체결 배분에 행이 생기고, 지정 전엔 그날 마감이 막힘. 수정·삭제 금지 |
+| instrument_asset_classes | id, symbol, class_code, subclass_code, effective_from, reason, set_by, created_at | R-122. 종목별 자산군 이력. 상세분류는 자산군 코드로 시작(CHECK), 정하지 않은 주권은 국내주식. 수정·삭제 금지 |
+| allocation_target_sets | set_id, guide_id, effective_from, reason, set_by, created_at | R-122. 지침의 목표 한 벌(적용 시작일). G00 금지. 수정·삭제 금지 |
+| allocation_targets | set_id, class_code, target_pct, lower_pct, upper_pct, over_buy, rep_symbol | R-122. 자산군별 목표·하한·상한, 상한 초과 매수, 대표 종목. 한 벌 합계 100(트랜잭션 끝 트리거). 수정·삭제 금지 |
 
 ## 원장 무결성 점검 (v1.11)
 
