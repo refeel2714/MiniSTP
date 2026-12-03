@@ -28,7 +28,7 @@ grids:
       - {name: state, label: 상태, color: status, display: pill}
       - {name: note, label: 못 받은 이유}
   - id: quotes
-    title: 종목 현재가 (보유·미체결 종목)
+    title: 종목 현재가
     live: true
     tx: STP7300R02
     load: open
@@ -41,7 +41,7 @@ grids:
       - {name: price, label: 현재가, format: money}
       - {name: trend, label: 오늘 추이, format: series, display: spark}
       - {name: at, label: 받은 시각, format: code, help: '`run`이 도는 PC의 시각이에요.'}
-      - {name: close, label: 최근 종가(원장), format: money}
+      - {name: close, label: 최근 종가, format: money, help: "원장에 남은 최근 종가"}
       - {name: close_day, label: 종가 날짜, format: date}
       - {name: change, label: 종가 대비, format: money, color: sign}
       - {name: rate, label: 종가 대비(%), format: rate, color: sign}
