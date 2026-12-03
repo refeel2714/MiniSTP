@@ -70,6 +70,8 @@ HEAD_SQL = """select (select coalesce(max(seq), 0) from ledger_events),
                      (select count(*) || ':' || coalesce(max(updated_at)::text, '') from common_codes),
                      (select count(*) from account_status_history) + (select count(*) from companies)
                      + (select count(*) from company_erp_codes) + (select count(*) from company_profiles)
+                     + (select count(*) from guide_limits) + (select count(*) from account_guides)
+                     + (select count(*) from investment_guides)
                          + (select count(*) from code_groups)"""
 HEAD_NAMES = ("ledger_seq", "orders", "acks", "snapshot", "recon", "codes", "registry")
 

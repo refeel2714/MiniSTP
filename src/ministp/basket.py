@@ -10,8 +10,9 @@
 - 주문가: 현재가를 호가단위에 맞춘 값(매수는 올림, 매도는 내림), +1호가, 또는 시장가(현재가로 어림).
 - 검사는 묶음 검증(`precheck.check_set`, R-98)이 해요: 종목마다 주문 검증 함수(`risk.check_order`, R-36~38)로
   영업일, 수량, 호가단위, 1회 주문 금액 한도, 매도가능수량(공매도 금지), 주문가능금액을 보고, 앞 줄을 보냈다고
-  친 채로 다음 줄을 검사해요(보낼 때와 같은 순서, 같은 결과). 여기에 주문 후 종목 비중 한도(투자 지침이 생기기
-  전까지 예시값, 매수에만, 미체결 매수 포함)를 더해요.
+  친 채로 다음 줄을 검사해요(보낼 때와 같은 순서, 같은 결과). 여기에 계좌에 매핑된 투자 지침의 한도(R-107:
+  종목당 비중, 총 투자한도, 일일 매수 한도, 1회 주문 금액, 지분율, 가격 괴리, 주의 종목. 지침 없음이면 걸지 않음)를
+  더해요. 종목당 비중은 시험값으로 바꿔 볼 수 있어요(`weight_limit`).
 - 화면을 처음 열 때 배분 비율은 현재 편입비(보유 종목의 평가금액 비중, 예수금 제외)예요. 그대로 사면 비중이 유지돼요.
 """
 import csv
@@ -25,8 +26,9 @@ from enum import StrEnum
 from .fees import FeeSchedule
 from .instruments import Instrument
 from .ledger import Side
+from .limits import Guide, MarketFacts
 from .master import GROUP_ASSET
-from .precheck import DEFAULT_WEIGHT_LIMIT, AccountState, Proposed, check_set
+from .precheck import AccountState, Proposed, check_set
 from .precheck import ISSUE_TEXT as CHECK_TEXT
 from .risk import RiskLimits
 from .ticks import round_to_tick, tick_size
@@ -64,6 +66,11 @@ class Portfolio:
     price_basis: str = ""           # 화면 머리에 적는 "계산 기준" (예: 현재가 14:32)
     business_day: bool = True       # 오늘이 영업일인지 (R-38: 휴장일에는 주문하지 않음)
     open_buy_value: dict[str, int] = field(default_factory=dict)   # 종목별 미체결 매수 예약 (비중 한도용)
+    guide: Guide = Guide()          # 그날 적용되는 투자 지침 한도 (R-107)
+    bought_today: int = 0           # 오늘 체결된 매수 금액 (일일 매수 한도용)
+    market: dict[str, MarketFacts] = field(default_factory=dict)   # 상장주식수·종목 상태 (외부 한도용)
+    open_buy_qty: dict[str, int] = field(default_factory=dict)     # 종목별 미체결 매수 수량 (지분율용)
+    company_held: dict[str, int] = field(default_factory=dict)     # 같은 법인 다른 계좌의 보유 (지분율용)
     halted_symbols: frozenset[str] = frozenset()   # 종목 마스터의 거래정지 종목 (R-115)
 
     @property
@@ -90,7 +97,9 @@ class Portfolio:
                             projected_cash=self.projected_cash, reserved_buy=self.pending_buy_value,
                             open_buy_value=self.open_buy_value,
                             open_sell_qty={s: q - self.sellable_qty.get(s, 0) for s, q in self.held_qty.items()},
-                            business_day=self.business_day, halted_symbols=self.halted_symbols)
+                            business_day=self.business_day, guide=self.guide, bought_today=self.bought_today,
+                            market=self.market, open_buy_qty=self.open_buy_qty, company_held=self.company_held,
+                            halted_symbols=self.halted_symbols)
 
 
 @dataclass(frozen=True)
@@ -134,7 +143,7 @@ class Result:
     side: Side
     basis: PriceBasis
     total_amount: int
-    weight_limit: Decimal
+    weight_limit: Decimal | None    # 실제로 건 종목당 한도 (None = 없음)
     lines: tuple[Line, ...]
     available_cash: int
     required_cash: int              # 매수: Σ 주문금액 × (1 + 여유분율), 주문 검증(R-37)과 같은 계산
@@ -246,7 +255,8 @@ def validate(targets: list[Target], total_amount: int) -> None:
 
 def simulate(pf: Portfolio, targets: list[Target], total_amount: int, side: Side = Side.BUY,
              basis: PriceBasis = PriceBasis.CURRENT, fees: FeeSchedule | None = None,
-             weight_limit: Decimal = DEFAULT_WEIGHT_LIMIT, limits: RiskLimits = RiskLimits()) -> Result:
+             weight_limit: Decimal | None = None, limits: RiskLimits = RiskLimits()) -> Result:
+    """`weight_limit`: 종목당 비중 시험값. 없으면 계좌의 투자 지침(`pf.guide`)이에요."""
     validate(targets, total_amount)
     fees = fees or FeeSchedule.spec_v1()
     now_w = current_weights(pf)
@@ -287,7 +297,7 @@ def simulate(pf: Portfolio, targets: list[Target], total_amount: int, side: Side
         lines.append(Line(**row, issues=issues))
     required = checked.required_cash if side is Side.BUY else 0
     issues = ("INSUFFICIENT_CASH",) if side is Side.BUY and required > pf.available_cash else ()
-    return Result(side, basis, total_amount, weight_limit, tuple(lines), pf.available_cash, required, issues)
+    return Result(side, basis, total_amount, checked.weight_limit, tuple(lines), pf.available_cash, required, issues)
 
 
 # ---------- 바스켓 파일 (CSV) ----------
@@ -358,6 +368,8 @@ def default_out(today: dt.date) -> pathlib.Path:
 def load_portfolio(books, conn, today: dt.date, now: dt.datetime | None = None) -> Portfolio:
     """보유, 현재가(R-68: 오늘 `run`이 받은 현재가, 없으면 최근 종가), 주문가능금액(R-37)."""
     from .capacity import pending_buy_value
+    from .ledger import ExecutionEvent
+    from .limits import company_held, guide_on, market_facts
     from .ops import stored_open_orders
     from .queries import last_closes, valuation_basis
     from .quotes import latest_quotes, marks
@@ -376,13 +388,23 @@ def load_portfolio(books, conn, today: dt.date, now: dt.datetime | None = None) 
     held = {s: p.qty for s, p in books.ledger.positions().items() if p.qty > 0}
     selling: dict[str, int] = {}
     buying: dict[str, int] = {}
+    buying_qty: dict[str, int] = {}
     for o in open_orders:
         if o.side is Side.SELL:
             selling[o.symbol] = selling.get(o.symbol, 0) + o.remaining_qty
-        elif (price := o.limit_price or prices.get(o.symbol)) is not None:
+            continue
+        buying_qty[o.symbol] = buying_qty.get(o.symbol, 0) + o.remaining_qty
+        if (price := o.limit_price or prices.get(o.symbol)) is not None:
             buying[o.symbol] = buying.get(o.symbol, 0) + o.remaining_qty * price
     projected = books.ledger.projected_cash()
-    return Portfolio(business_day=books.ledger.calendar.is_business_day(today), open_buy_value=buying,
+    bought = sum(e.qty * e.price for e in books.ledger.events
+                 if isinstance(e, ExecutionEvent) and e.trade_date == today and e.side is Side.BUY)
+    guide = guide_on(conn, books.account_id, today)
+    external = guide.ownership_pct is not None or guide.block_flagged
+    return Portfolio(guide=guide, bought_today=bought, business_day=books.ledger.calendar.is_business_day(today),
+                     open_buy_value=buying, open_buy_qty=buying_qty,
+                     market=market_facts(conn, instruments, today) if external else {},
+                     company_held=company_held(conn, books.account_id) if guide.ownership_pct is not None else {},
                      instruments=instruments, prices=prices, held_qty=held,
                      halted_symbols=frozenset(s for s, r in listing.rows.items() if r.halted),
                      sellable_qty={s: max(q - selling.get(s, 0), 0) for s, q in held.items()},

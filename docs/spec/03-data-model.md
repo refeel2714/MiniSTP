@@ -265,6 +265,15 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 |---|---|---|
 | close_checks_last_v | account_id, check_date, check_id, day_state, done, steps, command, checked_by, checked_at | 계좌·영업일마다 마지막 점검 |
 
+## 투자 지침 (v1.50, ERD v2.16, 초안)
+
+| 테이블 | 주요 컬럼 | 비고 |
+|---|---|---|
+| limit_kinds | kind_code, name, measure, breach_value, breach_basis, in_use, sort_order, description, created_by, created_at, updated_at | 한도 종류(R-107). 사용자가 만들고 이름·위반 기준·근거·사용·순서·설명을 고친다. 종류마다 계산 방식(measure) 하나: 내부 SYMBOL_WEIGHT(%) / TOTAL_STOCK / DAILY_BUY / ORDER_VALUE(원, 정수), 외부 OWNERSHIP(%, 지분율) / PRICE_DEVIATION(%, 가격 괴리) / FLAGGED_BUY(켬·끔, 위반 기준 없음). 위반 기준은 법규·거래소·내규의 선으로 한도와 같은 단위. 종류 코드와 계산 방식은 바꾸지 않고 지우지 않는다(트리거). 0016이 계산 방식과 같은 코드의 종류 일곱을 넣는다(지분율 위반 기준 5% 대량보유 보고, 가격 괴리 30% 가격제한폭) |
+| investment_guides | guide_id, name, description, created_by, created_at | 지침(이름 붙은 한도 묶음, R-107). ID는 G와 숫자 2자리. 수정·삭제 금지. 0016이 G00 지침 없음(한도를 넣지 않음)과 기본 지침 G01을 만든다 |
+| guide_limits | id, guide_id, limit_kind, limit_value, effective_from, reason, set_by, created_at | 지침의 한도 이력. limit_kind는 limit_kinds의 종류, 값의 단위는 그 종류의 계산 방식(%는 100 이하, 금액은 원 단위, 주의 종목은 1=켬, 트리거). 위반 기준보다 큰 값은 프로그램이 받지 않는다. 같은 계산 방식의 종류가 여럿이면 검증은 가장 엄한 값을 건다. G00 행은 넣을 수 없다(CHECK). 값이 비면 그날부터 한도 없음. 종류마다 그날 적용되는 행은 적용 시작일이 가장 늦은 행(같으면 나중 행). 수정·삭제 금지 |
+| account_guides | id, account_id, guide_id, effective_from, reason, set_by, created_at | 계좌의 지침 매핑 이력. guide_id는 비지 않고 G00이면 그날부터 지침 없음(지침 한도를 걸지 않음). 계좌 등록 때 G00 행이 함께 생긴다. 0016이 있던 계좌를 개설일부터 G01에 매핑. 수정·삭제 금지 |
+
 ## 원장 무결성 점검 (v1.11)
 
 `python -m ministp verify`는 저장된 원장이 이벤트를 처음부터 다시 계산한 결과와 같은지 읽기 전용으로 확인한다. 쓰기 잠금을 잡지 않으므로 `run`이 떠 있어도 실행할 수 있다. 하나라도 어긋나면 종료 코드 1을 돌려준다.

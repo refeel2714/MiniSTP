@@ -45,7 +45,8 @@ class CodeGroup:
 # 0005 the dividend codes and two groups (v2.4), 0006 the cash movement codes (v2.5),
 # 0007 the adjustment codes and their reasons (v2.6), 0008 the market master groups and match results (v2.7),
 # 0009 the approval groups (v2.9), 0010 two status codes (v2.10), 0011 the ERP export groups and actions (v2.11),
-# 0012 the close check states (v2.12), 0014 the company audit actions (v2.14), 0015 one more (v2.15).
+# 0012 the close check states (v2.12), 0014 the company audit actions (v2.14), 0015 one more (v2.15),
+# 0016 the investment limit measures and the guide actions (v2.16).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -246,6 +247,15 @@ SEED: tuple[CodeGroup, ...] = (
         ("DONE", "처리", "요청대로 처리함"),
         ("REFUSED", "거부", "규칙에 맞지 않아 시스템이 거부함. 바뀐 것은 없어요"),
         ("FAILED", "실패", "증권사 응답 등 바깥 문제로 끝내지 못함"))),
+    CodeGroup("LIMIT_MEASURE", "투자 지침 계산 방식", "한도 종류가 고르는 계산 (R-107). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요. 한도 종류는 STP-5300에서 만들어요.",
+              "limit_kinds.measure", (
+        ("SYMBOL_WEIGHT", "종목 비중", "(보유 평가 + 미체결·앞 줄 매수 + 이 줄) ÷ 총자산 (%), 매수에만"),
+        ("TOTAL_STOCK", "투자 합계", "보유 평가 + 미체결·앞 줄 매수 + 이 줄 (원), 매수에만"),
+        ("DAILY_BUY", "하루 매수", "오늘 체결 매수 + 미체결·앞 줄 매수 + 이 줄 (원), 매수에만"),
+        ("ORDER_VALUE", "주문 한 줄 금액", "주문 한 줄 금액 (원), 매수·매도 모두"),
+        ("OWNERSHIP", "지분율", "(법인 전체 보유 + 미체결·앞 줄 매수 + 이 줄) ÷ 상장주식수 (%), 주식 매수에만"),
+        ("PRICE_DEVIATION", "가격 괴리", "지정가와 현재가의 차이 ÷ 현재가 (%), 매수·매도 모두 (시장가는 안 봄)"),
+        ("FLAGGED_BUY", "주의 종목", "거래정지·정리매매·관리종목·투자경고·투자위험 종목 매수를 막음 (켬/끔)"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -284,7 +294,12 @@ SEED: tuple[CodeGroup, ...] = (
         ("CLOSE_STEP_SET", "마감 점검 단계 변경", "단계 이름·순서·사용·필수·화면·자산 유형을 바꿈"),
         ("COMPANY_ADD", "법인 등록", "장부를 가진 법인(회사)을 별칭으로 등록"),
         ("COMPANY_ERP_CODE", "ERP 회사코드 지정", "법인의 ERP 회사코드를 적용시작일과 함께 기록"),
-        ("COMPANY_PROFILE", "법인 정보 변경", "법인명·사업자등록번호·결산월을 적용시작일과 함께 기록"))),
+        ("COMPANY_PROFILE", "법인 정보 변경", "법인명·사업자등록번호·결산월을 적용시작일과 함께 기록"),
+        ("GUIDE_ADD", "투자 지침 등록", "이름 붙은 한도 묶음(지침)을 만듦"),
+        ("LIMIT_SET", "투자 지침 한도 변경", "지침의 한도를 적용시작일과 함께 기록 (비우면 한도 없음)"),
+        ("GUIDE_ASSIGN", "계좌 지침 매핑", "계좌에 지침(또는 지침 없음)을 적용시작일과 함께 기록"),
+        ("LIMIT_KIND_ADD", "한도 종류 등록", "계산 방식 하나를 골라 한도 종류를 만듦"),
+        ("LIMIT_KIND_SET", "한도 종류 변경", "한도 종류의 이름·위반 기준·사용·순서·설명을 바꿈"))),
 )
 
 
@@ -335,6 +350,7 @@ def program_codes() -> dict[str, set[str]]:
     from .rights import ACTION_TYPES
     from .oms import OrderStatus
     from .recon import Cause, Status
+    from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
     return {
@@ -363,6 +379,7 @@ def program_codes() -> dict[str, set[str]]:
         "ERP_EXPORT_UNIT": set(erp.UNITS.values()),
         "ERP_EXPORT_STATUS": set(erp.EXPORT_STATUSES),
         "CLOSE_STEP_STATE": set(closeboard.STATE_CODES.values()),
+        "LIMIT_MEASURE": set(LIMIT_MEASURES),
         "CLOSE_DAY_STATE": set(closeboard.DAY_STATE_CODES.values()),
     }
 

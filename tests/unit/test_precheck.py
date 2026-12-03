@@ -128,3 +128,116 @@ def test_basket_reads_the_same_numbers_as_the_set_check():
     again = check_set(st, [Proposed(ln.symbol, BUY, ln.qty, ln.order_price, ln.limit_price) for ln in r.lines])
     assert [ln.together for ln in again.lines] == [ln.issues for ln in r.lines]
     assert again.required_cash == r.required_cash
+
+
+# ---------- 투자 지침 한도 (R-107) ----------
+
+def test_the_default_guide_keeps_the_limits_as_they_were():
+    from ministp.limits import NO_GUIDE, Guide
+    assert CASH_ONLY.guide == Guide() and Guide().weight_pct == D(30)               # 기본 지침 G01과 같아요
+    assert check_set(replace(CASH_ONLY, guide=NO_GUIDE), [buy("005930", 300)]).ok   # 지침 없음: 87%도 통과
+    r = check_set(CASH_ONLY, [buy("005930", 120)])     # 34.86% > 30%
+    assert r.lines[0].together == ("WEIGHT_LIMIT",) and r.weight_limit == D(30) and r.max_order_value is None
+
+
+def test_the_guide_sets_the_weight_limit_and_a_trial_value_overrides_it():
+    from ministp.limits import Guide
+    st = replace(CASH_ONLY, guide=Guide(weight_pct=D(40)))
+    assert check_set(st, [buy("005930", 120)]).ok                                  # 34.86% <= 40%
+    assert check_set(st, [buy("005930", 120)], weight_limit=D(20)).lines[0].together == ("WEIGHT_LIMIT",)
+    none = replace(CASH_ONLY, guide=Guide(weight_pct=None))                        # 한도 없음
+    r = check_set(none, [buy("005930", 300)])                                      # 87.15%
+    assert r.ok and r.weight_limit is None and r.lines[0].post_weight == D("87.15")
+
+
+def test_total_stock_limit_counts_holdings_open_buys_and_earlier_lines():
+    from ministp.limits import Guide
+    # 보유 069500 100주 = 8,295,000 + 미체결 매수 1,000,000 → 한도 1,200만이면 270만 원 남짓만 더 살 수 있어요
+    st = AccountState(INST, PRICES, {"069500": 100}, projected_cash=20_000_000, reserved_buy=1_000_000,
+                      guide=Guide(weight_pct=None, total_stock=12_000_000))
+    r = check_set(st, [buy("005930", 30), buy("005930", 30)])                      # 1,743,000씩
+    assert [ln.together for ln in r.lines] == [(), ("TOTAL_STOCK_LIMIT",)] and r.lines[1].breaks_set
+    assert r.stock_after == 8_295_000 + 1_000_000 + 3_486_000
+    assert check_set(st, [sell("069500", 50)]).ok                                  # 매도에는 걸지 않아요
+    assert "총 투자한도" in issue_text(("TOTAL_STOCK_LIMIT",))
+
+
+def test_daily_buy_limit_counts_todays_fills_and_waiting_requests():
+    from ministp.limits import Guide
+    st = replace(CASH_ONLY, bought_today=4_000_000, guide=Guide(daily_buy=5_050_000))
+    waiting = [buy("069500", 10)]                                                  # 결재 대기 829,500
+    r = check_set(st, [buy("000660", 1)], waiting)                                # 4,000,000 + 829,500 + 187,300
+    assert r.ok and r.buy_today_after == 5_016_800
+    r = check_set(st, [buy("000660", 1)], waiting + [buy("005930", 1)])           # + 58,100 → 5,074,900
+    assert r.lines[0].together == ("DAILY_BUY_LIMIT",)
+
+
+def test_order_value_limit_is_the_smaller_of_the_guide_and_the_risk_limits():
+    from ministp.limits import Guide
+    st = replace(CASH_ONLY, guide=Guide(order_value=2_000_000))
+    r = check_set(st, [buy("005930", 30)], weight_limit=D(100))
+    assert r.lines[0].together == ()                                               # 1,743,000
+    r = check_set(st, [buy("005930", 40)], weight_limit=D(100))                    # 2,324,000
+    assert r.lines[0].together == ("MAX_ORDER_VALUE",) and r.max_order_value == 2_000_000
+    r = check_set(st, [buy("005930", 30)], limits=RiskLimits(max_order_value=1_000_000), weight_limit=D(100))
+    assert r.lines[0].together == ("MAX_ORDER_VALUE",) and r.max_order_value == 1_000_000
+
+
+def test_basket_simulation_reads_the_guide_and_reports_the_limit_it_used():
+    from ministp.limits import Guide
+    pf = Portfolio(INST, PRICES, {}, {}, available_cash=20_000_000, projected_cash=20_000_000,
+                   guide=Guide(weight_pct=D(10)))
+    r = simulate(pf, [Target("005930", D(100))], 3_000_000, Side.BUY, PriceBasis.CURRENT)
+    assert r.weight_limit == D(10) and r.lines[0].issues == ("WEIGHT_LIMIT",)     # 51주 2,963,100 / 20,000,000 = 14.82%
+    r = simulate(pf, [Target("005930", D(100))], 3_000_000, Side.BUY, PriceBasis.CURRENT, weight_limit=D(20))
+    assert r.weight_limit == D(20) and not r.lines[0].issues
+
+
+# ---------- 외부 한도: 시장에 주는 영향 (R-107) ----------
+
+def _facts(shares, *flags):
+    from ministp.limits import MarketFacts
+    return MarketFacts(shares, tuple(flags))
+
+
+def test_ownership_counts_the_whole_company_and_waiting_buys_over_listed_shares():
+    from ministp.limits import Guide
+    # 상장 10,000주인 소형주: 다른 계좌 200 + 이 계좌 50 + 미체결 매수 30 → 이 줄 19주까지 2.99%, 20주면 3%
+    st = AccountState(INST, PRICES, {"005930": 50}, projected_cash=20_000_000, open_buy_qty={"005930": 30},
+                      company_held={"005930": 200}, market={"005930": _facts(10_000)},
+                      guide=Guide(weight_pct=None, ownership_pct=D("2.99")))
+    r = check_set(st, [buy("005930", 19)])
+    assert r.ok and r.lines[0].post_ownership == D("2.9900")
+    r = check_set(st, [buy("005930", 10), buy("005930", 10)])                      # 앞 줄 수량도 쌓여요
+    assert [ln.together for ln in r.lines] == [(), ("OWNERSHIP_LIMIT",)] and r.lines[1].breaks_set
+    assert check_set(st, [sell("005930", 50)]).ok                                  # 매도에는 걸지 않아요
+    no_master = replace(st, market={})
+    assert check_set(no_master, [buy("005930", 1)]).lines[0].together == ("NO_LISTED_SHARES",)   # 모르면 막아요
+    etf = no_master                                                                # ETF는 상장좌수가 매일 바뀌어서 안 봐요
+    assert check_set(etf, [buy("069500", 1)]).ok
+    assert check_set(replace(st, guide=Guide(weight_pct=None)), [buy("005930", 100)]).ok     # 한도 없음 (3.8%)
+
+
+def test_price_deviation_blocks_a_limit_far_from_the_current_price_on_both_sides():
+    from ministp.limits import Guide
+    st = replace(CASH_ONLY, held_qty={"005930": 10}, guide=Guide(weight_pct=None, price_dev_pct=D(5)))
+    near = Proposed("005930", BUY, 1, 61_000, 61_000)                              # +4.99%
+    far = Proposed("005930", BUY, 1, 61_100, 61_100)                               # +5.16%
+    low = Proposed("005930", SELL, 1, 55_000, 55_000)                              # -5.34%
+    assert check_set(st, [near]).ok
+    assert check_set(st, [far]).lines[0].together == ("PRICE_DEVIATION",)
+    assert check_set(st, [low]).lines[0].together == ("PRICE_DEVIATION",)
+    market = Proposed("005930", BUY, 1, 58_100, None)                              # 시장가는 보지 않아요
+    assert check_set(st, [market]).ok
+    assert check_set(replace(st, prices={}), [Proposed("005930", BUY, 1, 99_000, 99_000)]).lines[0].together \
+        == ()                                                                      # 현재가가 없으면 건너뜀
+
+
+def test_flagged_instruments_cannot_be_bought_but_can_be_sold():
+    from ministp.limits import Guide
+    st = replace(CASH_ONLY, held_qty={"000660": 3}, market={"000660": _facts(1_000_000, "투자경고")},
+                 guide=Guide(weight_pct=None, block_flagged=True))
+    assert check_set(st, [buy("000660", 1)]).lines[0].together == ("FLAGGED_ISSUE",)
+    assert check_set(st, [sell("000660", 1)]).ok
+    assert check_set(st, [buy("005930", 1)]).ok                                    # 마스터 행이 없으면 상태도 몰라요
+    assert check_set(replace(st, guide=Guide(weight_pct=None)), [buy("000660", 1)]).ok

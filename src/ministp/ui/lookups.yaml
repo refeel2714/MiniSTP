@@ -48,3 +48,26 @@ account:
     - {name: alias, source: trading_accounts.alias}
     - {name: company_id, source: trading_accounts.company_id, format: code}
     - {name: status, source: account_status_v.status, format: code, codes: ACCOUNT_STATUS}
+guide:
+  title: 투자 지침 찾기
+  tx: STP5300R01
+  value: guide_id
+  shows: name
+  columns:
+    - {name: guide_id, source: investment_guides.guide_id, format: code}
+    - {name: name, source: investment_guides.name}
+    - {name: accounts, label: 매핑 계좌, format: number}
+    - {name: internal, label: 내부 한도 (오늘)}
+    - {name: external, label: 외부 한도 (오늘)}
+limit_kind:
+  title: 한도 종류 찾기
+  tx: STP5300R07
+  value: kind_code
+  shows: name
+  columns:
+    - {name: kind_code, source: limit_kinds.kind_code, format: code}
+    - {name: name, source: limit_kinds.name}
+    - {name: scope, label: 구분}
+    - {name: measure_name, label: 계산 방식}
+    - {name: breach_text, label: 위반 기준}
+    - {name: in_use, source: limit_kinds.in_use}

@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.15  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.16  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -315,6 +315,58 @@ create table if not exists user_rights (
 );
 create index if not exists user_rights_user_idx on user_rights (user_id, right_code);
 
+-- v2.16: 투자 지침 (R-107). 한도 종류(사용자가 만들고 고침, 계산 방식은 프로그램), 지침(한도 묶음)과 종류별 한도 이력,
+-- 계좌 매핑 이력(G00 = 지침 없음). 데이터(G00·G01과 기본 계좌 매핑)는 init_schema가 0016 마이그레이션과 같게 넣는다.
+create table if not exists limit_kinds (
+    kind_code    text primary key check (kind_code ~ '^[A-Z][A-Z0-9_]{1,29}$'),
+    name         text not null check (length(btrim(name)) between 1 and 30),
+    measure      text not null check (measure in ('SYMBOL_WEIGHT', 'TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE',
+                                                  'OWNERSHIP', 'PRICE_DEVIATION', 'FLAGGED_BUY')),
+    breach_value numeric(18, 2) check (breach_value > 0),       -- 위반 기준 (법규·거래소·내규), 비우면 없음
+    breach_basis text,
+    in_use       boolean not null default true,
+    sort_order   integer not null check (sort_order > 0),
+    description  text not null default '',
+    created_by   text not null check (created_by <> ''),
+    created_at   timestamptz not null default now(),
+    updated_at   timestamptz not null default now(),
+    check (measure not in ('SYMBOL_WEIGHT', 'OWNERSHIP', 'PRICE_DEVIATION') or breach_value <= 100),
+    check (measure not in ('TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE') or breach_value = trunc(breach_value)),
+    check (measure <> 'FLAGGED_BUY' or breach_value is null)
+);
+
+create table if not exists investment_guides (
+    guide_id    text primary key check (guide_id ~ '^G[0-9]{2}$'),
+    name        text not null check (length(btrim(name)) between 1 and 50),
+    description text,
+    created_by  text not null check (created_by <> ''),
+    created_at  timestamptz not null default now()
+);
+
+create table if not exists guide_limits (
+    id             bigserial primary key,
+    guide_id       text not null references investment_guides (guide_id),
+    limit_kind     text not null references limit_kinds (kind_code),
+    limit_value    numeric(18, 2) check (limit_value > 0),      -- 비우면 그날부터 한도 없음, 단위는 종류의 계산 방식
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now(),
+    check (guide_id <> 'G00')                                   -- 지침 없음에는 한도를 넣지 않는다
+);
+create index if not exists guide_limits_guide_idx on guide_limits (guide_id, limit_kind, effective_from);
+
+create table if not exists account_guides (
+    id             bigserial primary key,
+    account_id     text not null references trading_accounts (account_id),
+    guide_id       text not null references investment_guides (guide_id),   -- G00이면 그날부터 지침 없음
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now()
+);
+create index if not exists account_guides_account_idx on account_guides (account_id, effective_from);
+
 create table if not exists order_requests (
     trade_date  date not null,
     request_no  integer not null check (request_no > 0),
@@ -501,7 +553,8 @@ begin
                              'app_users', 'user_rights', 'order_requests', 'order_request_lines',
                              'order_approvals', 'order_sends', 'erp_exports', 'erp_export_docs',
                              'erp_export_voids', 'close_checks', 'close_check_steps', 'company_erp_codes',
-                             'company_profiles'] loop
+                             'company_profiles', 'investment_guides', 'guide_limits',
+                             'account_guides'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -715,6 +768,61 @@ insert into close_steps (step_code, name, sort_order, in_use, required, screen, 
     ('ERP_EXPORT', 'ERP 전송', 8, true, false, null, null, '그날 전표를 ERP로 내보냈는지 (R-104). 기본은 선택 단계'),
     ('INTEGRITY', '원장 내부 대사', 9, true, true, 'STP-2110', null, '지금 원장이 이벤트를 다시 계산한 결과와 같은지')
 on conflict (step_code) do nothing;
+
+-- R-107: 한도 종류는 고치되 지우지 않는다(지침의 한도 행이 가리킴). 종류 코드와 계산 방식도 바꾸지 않는다.
+create or replace function ministp_guard_limit_kinds() returns trigger language plpgsql as $$
+begin
+    if tg_op = 'UPDATE' and new.kind_code = old.kind_code and new.measure = old.measure
+       and new.created_by = old.created_by and new.created_at = old.created_at then
+        new.updated_at := now();
+        return new;
+    end if;
+    raise exception 'limit_kinds: % of a kind is not allowed (rename it, change its breach value or switch it off)',
+        lower(tg_op) using errcode = 'insufficient_privilege';
+end $$;
+
+-- R-107: 한도 값의 단위는 종류의 계산 방식을 따른다 (비율은 100 이하, 금액은 원 단위, 주의 종목은 1=켬).
+create or replace function ministp_guide_limit_unit() returns trigger language plpgsql as $$
+declare m text;
+begin
+    select measure into m from limit_kinds where kind_code = new.limit_kind;
+    if m is null or new.limit_value is null
+       or (m in ('SYMBOL_WEIGHT', 'OWNERSHIP', 'PRICE_DEVIATION') and new.limit_value <= 100)
+       or (m in ('TOTAL_STOCK', 'DAILY_BUY', 'ORDER_VALUE') and new.limit_value = trunc(new.limit_value))
+       or (m = 'FLAGGED_BUY' and new.limit_value = 1) then
+        return new;
+    end if;
+    raise exception 'guide_limits: % does not fit the measure % of %', new.limit_value, m, new.limit_kind
+        using errcode = 'check_violation';
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'limit_kinds_guard') then
+        create trigger limit_kinds_guard before update or delete on limit_kinds
+            for each row execute function ministp_guard_limit_kinds();
+        create trigger limit_kinds_no_truncate before truncate on limit_kinds
+            for each statement execute function ministp_forbid_change();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'guide_limits_unit') then
+        create trigger guide_limits_unit before insert on guide_limits
+            for each row execute function ministp_guide_limit_unit();
+    end if;
+end $$;
+
+-- 한도 종류 (ministp.limits.MEASURES와 같은 코드로 시작, 사용자가 더해요)
+insert into limit_kinds (kind_code, name, measure, breach_value, breach_basis, sort_order, description, created_by) values
+    ('SYMBOL_WEIGHT', '종목당 비중', 'SYMBOL_WEIGHT', null, null, 1, '한 종목에 총자산의 몇 %까지 쓰나', 'migration'),
+    ('TOTAL_STOCK', '총 투자한도', 'TOTAL_STOCK', null, null, 2, '주식·ETF에 쓰는 돈의 합계 상한', 'migration'),
+    ('DAILY_BUY', '일일 매수 한도', 'DAILY_BUY', null, null, 3, '하루에 사는 금액의 상한', 'migration'),
+    ('ORDER_VALUE', '1회 주문 금액', 'ORDER_VALUE', null, null, 4, '주문 한 줄 금액의 상한', 'migration'),
+    ('OWNERSHIP', '지분율', 'OWNERSHIP', 5, '자본시장법 대량보유 보고: 5% 이상 보유하면 5영업일 안에 보고', 5,
+     '상장주식수 대비 법인 전체 보유', 'migration'),
+    ('PRICE_DEVIATION', '가격 괴리', 'PRICE_DEVIATION', 30, '거래소 가격제한폭 ±30% (전일 종가 기준)', 6,
+     '지정가가 현재가에서 벗어난 정도', 'migration'),
+    ('FLAGGED_BUY', '주의 종목 매수 막기', 'FLAGGED_BUY', null, null, 7,
+     '거래정지·정리매매·관리종목·투자경고·투자위험 종목은 사지 않음', 'migration')
+on conflict (kind_code) do nothing;
 
 -- 계정과목표 v2 (ERD v2.13): 사용 중지한 계정으로는 새 분개 줄이 들어가지 않는다.
 create or replace function ministp_account_in_use() returns trigger language plpgsql as $$
@@ -1084,6 +1192,41 @@ comment on column company_profiles.fiscal_end_month is '결산월';
 comment on column company_profiles.effective_from is '적용 시작일';
 comment on column company_profiles.reason is '사유';
 comment on column company_profiles.created_at is '기록 시각';
+comment on table limit_kinds is '투자 지침 한도 종류 (사용자가 만들고 이름·위반 기준·사용·순서를 고침, 삭제 불가)';
+comment on column limit_kinds.kind_code is '한도 종류 코드';
+comment on column limit_kinds.name is '한도 종류 이름';
+comment on column limit_kinds.measure is '계산 방식 (프로그램의 계산과 짝, 바꾸지 않음)';
+comment on column limit_kinds.breach_value is '위반 기준 (법규·거래소·내규의 선, 한도와 같은 단위, 비우면 없음)';
+comment on column limit_kinds.breach_basis is '위반 기준 근거';
+comment on column limit_kinds.in_use is '사용 여부 (끄면 지침에 넣은 값도 검증에서 빠짐)';
+comment on column limit_kinds.sort_order is '순서';
+comment on column limit_kinds.description is '설명';
+comment on column limit_kinds.created_by is '만든 사람';
+comment on column limit_kinds.created_at is '등록 시각';
+comment on column limit_kinds.updated_at is '마지막 변경 시각';
+comment on table investment_guides is '투자 지침 (한도 묶음, 지우지 않음)';
+comment on column investment_guides.guide_id is '지침 ID';
+comment on column investment_guides.name is '지침 이름';
+comment on column investment_guides.description is '설명';
+comment on column investment_guides.created_by is '만든 사람';
+comment on column investment_guides.created_at is '등록 시각';
+comment on table guide_limits is '투자 지침 한도 이력 (변경은 새 행으로 추가)';
+comment on column guide_limits.id is '행 번호';
+comment on column guide_limits.guide_id is '지침 ID';
+comment on column guide_limits.limit_kind is '한도 종류 코드';
+comment on column guide_limits.limit_value is '한도 (종류의 계산 방식 단위: 비율은 %, 금액은 원, 주의 종목은 1=켬, 비우면 한도 없음)';
+comment on column guide_limits.effective_from is '적용 시작일';
+comment on column guide_limits.reason is '사유';
+comment on column guide_limits.set_by is '정한 사람';
+comment on column guide_limits.created_at is '기록 시각';
+comment on table account_guides is '계좌 지침 매핑 이력 (변경은 새 행으로 추가)';
+comment on column account_guides.id is '행 번호';
+comment on column account_guides.account_id is '계좌 ID';
+comment on column account_guides.guide_id is '지침 ID (G00은 지침 없음)';
+comment on column account_guides.effective_from is '적용 시작일';
+comment on column account_guides.reason is '사유';
+comment on column account_guides.set_by is '정한 사람';
+comment on column account_guides.created_at is '기록 시각';
 
 comment on column ledger_events.account_id is '계좌 ID';
 comment on column journal_entries.account_id is '계좌 ID';

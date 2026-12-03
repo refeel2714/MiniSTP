@@ -751,7 +751,7 @@ def test_basket_screen_starts_from_current_weights_and_recomputes_what_is_typed(
     assert rows and round(sum(r["current_weight"] for r in rows), 2) == 100
     assert all(r["target_weight"] == r["current_weight"] for r in rows)
     plan = client.post("/api/tx/STP1310R02", json={"params": {"amount": 10_000_000}}).json()
-    assert len(plan["datasets"]["main"]["rows"]) == len(rows) and plan["meta"]["limit"] == "30%"
+    assert len(plan["datasets"]["main"]["rows"]) == len(rows) and plan["meta"]["limit"] == "30% (투자 지침)"
     typed = ",".join(f"{r['symbol']}:{100 if i == 0 else 0}" for i, r in enumerate(rows))
     one = client.post("/api/tx/STP1310R02", json={"params": {"amount": 1_000_000, "basket": typed, "limit": 100,
                                                              "basis": "현재가 +1호가"}}).json()

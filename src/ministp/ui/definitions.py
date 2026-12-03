@@ -184,6 +184,7 @@ class Grid:
     #   (시산표의 차변 | 계정과목 | 대변). The table is then read in its own order and not sorted.
     bands: list[dict] = field(default_factory=list)
     emphasis: str | None = None   # a column whose value is the row's level: class and total rows are drawn bold
+    tab: str | None = None        # 탭: the id of the screen tab this grid is on (screens with `tabs`)
 
 
 @dataclass
@@ -222,6 +223,8 @@ class Screen:
     file: str = ""
     layout: str = "stack"       # split: the list that has details on the left, its details on the right
     left: int = 45              # split: width of the left side in percent
+    # 탭: [{id, title}]. Each grid names its tab; each tab is laid out on its own (split: its list left, details right)
+    tabs: list[dict] = field(default_factory=list)
     summary: str = ""           # 제목 아래 한 줄. 있으면 purpose 대신 보이고, purpose는 화면정의서 본문으로 남아요
     guide: list[GuideStep] = field(default_factory=list)   # 설명 보기 단계
 
@@ -236,7 +239,8 @@ def _build(raw: dict, file: str) -> Screen:
         conds = [Condition(**c) for c in raw.get("conditions", [])]
         guide = [GuideStep(**x) for x in raw.get("guide", [])]
         return Screen(raw["id"], raw["title"], raw.get("purpose", ""), conds, grids, file,
-                      raw.get("layout", "stack"), raw.get("left", 45), raw.get("summary", ""), guide)
+                      raw.get("layout", "stack"), raw.get("left", 45), raw.get("tabs", []),
+                      raw.get("summary", ""), guide)
     except (KeyError, TypeError) as e:
         raise DefinitionError(f"{file}: 형식 오류 {e}") from e
 
@@ -401,15 +405,45 @@ def follows_edit(g: Grid, screen: Screen) -> bool:
     return g.load == "input" and bool(edit_params(screen) & set(TRANSACTIONS[g.tx].params if g.tx in TRANSACTIONS else ()))
 
 
-def split_sides(screen: Screen) -> tuple[list[Grid], list[Grid], list[Grid]]:
-    """A split screen's grids as (left: the list with details, right: its details, below: the rest).
+def tab_groups(screen: Screen) -> list[tuple[dict | None, list[Grid]]]:
+    """The screen's grids by tab, in tab order: [(tab, grids)]. A screen without tabs is one group (None, all)."""
+    if not screen.tabs:
+        return [(None, screen.grids)]
+    return [(t, [g for g in screen.grids if g.tab == t.get("id")]) for t in screen.tabs]
+
+
+def split_sides(screen: Screen, grids: list[Grid] | None = None) -> tuple[list[Grid], list[Grid], list[Grid]]:
+    """A split screen's grids (or one tab's `grids`) as (left: the list with details, right: its details,
+    below: the rest).
 
     An 입력 그리드 is a list too: what is typed there on the left, what it works out to on the right."""
-    masters = {g.master for g in screen.grids if g.load == "master"}
-    left = [g for g in screen.grids if g.id in masters or g.edit or g.draft]
-    right = [g for g in screen.grids if g not in left and (g.load == "master" or follows_edit(g, screen))]
-    below = [g for g in screen.grids if g not in left and g not in right]
+    grids = screen.grids if grids is None else grids
+    masters = {g.master for g in grids if g.load == "master"}
+    left = [g for g in grids if g.id in masters or g.edit or g.draft]
+    right = [g for g in grids if g not in left and (g.load == "master" or follows_edit(g, screen))]
+    below = [g for g in grids if g not in left and g not in right]
     return left, right, below
+
+
+def _tab_problems(s: Screen, where: str) -> list[str]:
+    if not s.tabs:
+        return [f"{where} 그리드 {g.id}: 탭이 없는 화면에서 tab을 썼어요" for g in s.grids if g.tab]
+    errs = []
+    ids = [t.get("id") for t in s.tabs]
+    if any(not isinstance(t, dict) or set(t) != {"id", "title"} or not t["id"] or not t["title"] for t in s.tabs):
+        errs.append(f"{where}: tabs의 탭마다 id와 title이 있어야 해요")
+    if len(set(ids)) != len(ids) or len(ids) < 2:
+        errs.append(f"{where}: 탭은 둘 이상이고 id가 겹치지 않아야 해요")
+    by_id = {g.id: g for g in s.grids}
+    for g in s.grids:
+        if g.tab not in ids:
+            errs.append(f"{where} 그리드 {g.id}: tab은 {ids} 중 하나여야 해요")
+        elif g.load == "master" and g.master in by_id and by_id[g.master].tab != g.tab:
+            errs.append(f"{where} 그리드 {g.id}: 마스터 그리드 {g.master}와 같은 탭에 있어야 해요")
+    for t, grids in tab_groups(s):
+        if not grids:
+            errs.append(f"{where}: 탭 {t.get('id')}에 그리드가 없어요")
+    return errs
 
 
 def _layout_problems(s: Screen, where: str) -> list[str]:
@@ -418,11 +452,13 @@ def _layout_problems(s: Screen, where: str) -> list[str]:
     if s.layout != "split":
         return []
     errs = []
-    left, right, _ = split_sides(s)
-    if len(left) != 1:
-        errs.append(f"{where}: 좌우 구성(split)은 상세가 딸린 목록 그리드가 하나여야 해요 (지금 {len(left)}개)")
-    if len(right) > MAX_DETAILS:
-        errs.append(f"{where}: 좌우 구성의 상세 그리드는 {MAX_DETAILS}개까지예요 (지금 {len(right)}개). 화면을 나눠 주세요")
+    for t, grids in tab_groups(s):
+        at = f"{where}" + (f" 탭 {t.get('id')}" if t else "")
+        left, right, _ = split_sides(s, grids)
+        if len(left) != 1:
+            errs.append(f"{at}: 좌우 구성(split)은 상세가 딸린 목록 그리드가 하나여야 해요 (지금 {len(left)}개)")
+        if len(right) > MAX_DETAILS:
+            errs.append(f"{at}: 좌우 구성의 상세 그리드는 {MAX_DETAILS}개까지예요 (지금 {len(right)}개). 화면을 나눠 주세요")
     if not isinstance(s.left, int) or not 25 <= s.left <= 75:
         errs.append(f"{where}: left(왼쪽 너비 %)는 25~75 사이 정수")
     return errs
@@ -828,6 +864,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             errs.append(f"{where}: 화면번호 형식은 STP-4자리")
         ids = set()
         search_params: set[str] = set()
+        errs += _tab_problems(s, where)
         errs += _layout_problems(s, where)
         errs += _guide_problems(s, where)
         for g in s.grids:

@@ -69,6 +69,11 @@ ACTIONS = {
     "COMPANY_ADD": "법인 등록",
     "COMPANY_ERP_CODE": "ERP 회사코드 지정",
     "COMPANY_PROFILE": "법인 정보 변경",
+    "GUIDE_ADD": "투자 지침 등록",
+    "LIMIT_SET": "투자 지침 한도 변경",
+    "GUIDE_ASSIGN": "계좌 지침 매핑",
+    "LIMIT_KIND_ADD": "한도 종류 등록",
+    "LIMIT_KIND_SET": "한도 종류 변경",
 }
 MESSAGE_MAX = 500
 

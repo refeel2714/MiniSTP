@@ -1,0 +1,213 @@
+id: STP-5300
+title: 투자 지침
+purpose: 투자 지침을 만들고 계좌에 매핑해요(R-107, D9 더할 것 2). 지침은 이름 붙은 한도 묶음이에요(예 G01 기본 지침). 왼쪽에서 지침을 고르면 오른쪽에 그 지침의 오늘 한도, 한도 변경 이력, 이 지침이 매핑된 계좌가 나와요. 한도 종류는 사용자가 만들고 고쳐요(아래 '한도 종류'). 종류마다 프로그램이 아는 계산 방식 하나를 고르고, 위반 기준(법규·거래소·내규의 선, 예 지분율 5% 대량보유 보고)을 적어 두면 한도 옆에 위반 기준까지 남은 차이(GAP)가 보여요. 한도 값과 GAP을 얼마나 둘지는 법인이 정해요. 위반 기준보다 큰 한도는 받지 않아요. 같은 계산 방식의 종류가 여럿이면 가장 엄한 값을 걸어요(예 내규 지분율과 위원회 지분율). 계산 방식은 둘로 나뉘어요. 내부는 우리 돈을 얼마나 쓰는지(종목 비중, 투자 합계, 하루 매수, 주문 한 줄 금액), 외부는 이 주문이 시장에서 얼마나 큰지(지분율 = 법인 전체 보유 + 미체결·앞 줄 매수 + 이 줄 ÷ 상장주식수, 가격 괴리 = 지정가와 현재가의 차이, 주의 종목 = 거래정지·정리매매·관리종목·투자경고·투자위험 종목 매수 막기)예요. 외부는 종목 마스터(STP-7100)의 상장주식수와 종목 상태를 읽어요. 지분율은 주식에만 걸고(ETF 상장좌수는 매일 바뀌어요), 상장주식수를 모르면 막아요. 계산 방식의 이름과 설명은 공통코드(LIMIT_MEASURE, STP-4600)에서 읽어요. 계산은 프로그램이 해서 계산 방식을 더하려면 프로그램을 고쳐야 해요. 화면은 탭 둘이에요. 첫 탭(투자 지침·한도 종류)에는 지침과 그 한도, 아래에 한도 종류가 있고, 둘째 탭(계좌별 지침)에는 왼쪽에 모든 계좌의 오늘 매핑, 오른쪽에 고른 계좌에 걸리는 한도와 지금 사용이 나와요. 계좌는 늘 지침 하나에 매핑돼요. 지침 없음도 지침 G00이라 매핑의 지침 ID가 비지 않고, G00에 매핑된 계좌는 지침 한도를 걸지 않아요(예 단일종목 투자 계좌). 새로 등록한 계좌는 G00으로 시작해요. 주문 전 검증(STP-1210 주식 주문, STP-5100 승인, `run`이 보내기 직전)과 바스켓 시뮬레이션(STP-1310)은 계좌에 그날 매핑된 지침을 읽어요. 지침·한도·매핑은 고치지 않고 바꿀 때마다 이력에 새 행으로 쌓이고, 한도 종류는 고치되 지우지 않아요(바꾸기 전 값은 감사 로그에). 한도 종류와 지침을 만들고 바꾸는 일은 모든 계좌의 권한 관리 권한이, 계좌를 매핑하는 일은 그 계좌의 권한 관리 권한이 있어야 해요(결재 사용자가 아직 없으면 누구나). 같은 일을 `guide list`, `guide kinds`, `guide kind-add`, `guide kind-set`, `guide add`, `guide limit`, `guide assign` 명령으로도 해요.
+summary: 투자 지침(한도 묶음)을 만들어 계좌에 매핑하고, 한도 종류와 위반 기준까지 남은 차이를 관리해요.
+guide:
+  - target: grid.guides
+    title: 투자 지침
+    text: 지침은 이름 붙은 한도 묶음이에요(예 G01 기본 지침). 고르면 오른쪽에 그 지침의 오늘 한도, 변경 이력, 매핑된 계좌가 나와요.
+    rule: R-107
+  - target: grid.limits
+    title: 오늘 한도와 GAP
+    text: 한도 옆에 위반 기준까지 남은 차이(**GAP**)가 보여요. 한도 값과 GAP을 얼마나 둘지는 법인이 정해요. 한도는 고치지 않고 변경할 때마다 이력에 쌓여요.
+  - target: grid.kinds
+    title: 한도 종류
+    text: 한도 종류는 사용자가 만들고 고쳐요. 종류마다 프로그램이 아는 계산 방식 하나를 고르고, 위반 기준(법규·거래소·내규의 선)을 적어 둬요.
+  - target: grid.mapping
+    title: 계좌별 지침
+    text: 계좌마다 지침 하나를 매핑해요. 매핑도 이력으로 쌓이고, 지침이 없는 계좌는 G00 지침 없음이에요.
+layout: split
+left: 40
+tabs:
+  - {id: guides, title: 투자 지침·한도 종류}
+  - {id: accounts, title: 계좌별 지침}
+grids:
+  - id: guides
+    tab: guides
+    title: 투자 지침
+    tx: STP5300R01
+    load: open
+    key: guide_id
+    live: true
+    meta: {day: 기준일}
+    columns:
+      - {name: guide_id, source: investment_guides.guide_id, format: code}
+      - {name: name, source: investment_guides.name}
+      - {name: accounts, label: 매핑 계좌, format: number}
+      - {name: internal, label: 내부 한도 (오늘)}
+      - {name: external, label: 외부 한도 (오늘)}
+      - {name: description, source: investment_guides.description}
+      - {name: created_by, source: investment_guides.created_by}
+      - {name: created_at, source: investment_guides.created_at, format: datetime}
+    actions:
+      - id: add
+        label: 지침 추가
+        tx: STP5300U01
+        lock: guide_lock
+        note: 지침 ID는 G와 숫자 2자리예요(예 G02, G00은 지침 없음 자리). 만든 뒤 오른쪽 '한도 변경'으로 종류마다 한도를 넣어요. 한도를 넣지 않은 종류는 한도 없음이에요.
+        fields:
+          - {name: guide_id, source: investment_guides.guide_id}
+          - {name: name, source: investment_guides.name}
+          - {name: description, source: investment_guides.description}
+  - id: limits
+    tab: guides
+    title: 이 지침의 오늘 한도
+    tx: STP5300R02
+    load: master
+    master: guides
+    link: {guide_id: guide_id}
+    weight: 2
+    columns:
+      - {name: kind, source: guide_limits.limit_kind, format: code, hidden: true}
+      - {name: kind_name, source: limit_kinds.name}
+      - {name: scope, label: 구분, display: pill, color: status}
+      - {name: limit_text, label: 한도}
+      - {name: breach_text, label: 위반 기준}
+      - {name: gap_text, label: GAP}
+      - {name: applied, label: 적용}
+      - {name: effective_from, source: guide_limits.effective_from, format: date}
+      - {name: measure_name, label: 계산 방식}
+      - {name: basis, label: 계산}
+      - {name: reason, source: guide_limits.reason}
+      - {name: set_by, source: guide_limits.set_by}
+      - {name: limit_value, label: 한도 값, hidden: true}
+    actions:
+      - id: set
+        label: 한도 변경
+        tx: STP5300U02
+        lock: guide_lock
+        needs_row: true
+        shows: [kind_name, limit_text, breach_text]
+        note: 고치지 않고 이력에 새 행으로 덧붙여요. 비율은 %(0.01 단위), 금액은 원, 주의 종목은 on/off로 넣어요. 위반 기준이 있으면 그보다 크게 넣을 수 없고, 위반 기준까지 얼마를 남길지(GAP)는 여기서 정해요. 한도를 비우면 그날부터 한도 없음이에요. 이 지침이 매핑된 모든 계좌에 걸려요.
+        fields:
+          - {name: guide_id, source: guide_limits.guide_id, column: guide_id, readonly: true}
+          - {name: kind, source: guide_limits.limit_kind, column: kind, lookup: limit_kind}
+          - {name: limit_value, source: guide_limits.limit_value, column: limit_value}
+          - {name: effective_from, source: guide_limits.effective_from, type: date, default: today}
+          - {name: reason, source: guide_limits.reason}
+  - id: history
+    tab: guides
+    title: 이 지침의 한도 변경 이력
+    tx: STP5300R03
+    load: master
+    master: guides
+    link: {guide_id: guide_id}
+    columns:
+      - {name: kind_name, label: 한도 종류}
+      - {name: limit_text, label: 한도}
+      - {name: effective_from, source: guide_limits.effective_from, format: date}
+      - {name: state, label: 적용, display: pill, color: status}
+      - {name: reason, source: guide_limits.reason}
+      - {name: set_by, source: guide_limits.set_by}
+      - {name: created_at, source: guide_limits.created_at, format: datetime}
+  - id: accounts
+    tab: guides
+    title: 이 지침이 매핑된 계좌 (오늘)
+    tx: STP5300R04
+    load: master
+    master: guides
+    link: {guide_id: guide_id}
+    drill: {screen: STP-3400, account: account_id}
+    columns:
+      - {name: account_id, source: account_guides.account_id, format: code}
+      - {name: alias, source: trading_accounts.alias}
+      - {name: effective_from, source: account_guides.effective_from, format: date}
+      - {name: reason, source: account_guides.reason}
+      - {name: set_by, source: account_guides.set_by}
+  - id: kinds
+    tab: guides
+    title: 한도 종류
+    tx: STP5300R07
+    load: open
+    key: kind_code
+    columns:
+      - {name: kind_code, source: limit_kinds.kind_code, format: code}
+      - {name: name, source: limit_kinds.name}
+      - {name: scope, label: 구분, display: pill, color: status}
+      - {name: measure_name, label: 계산 방식}
+      - {name: breach_text, label: 위반 기준}
+      - {name: breach_basis, source: limit_kinds.breach_basis}
+      - {name: in_use, source: limit_kinds.in_use}
+      - {name: guides, label: 값을 넣은 지침 (오늘)}
+      - {name: sort_order, source: limit_kinds.sort_order, format: number}
+      - {name: description, source: limit_kinds.description}
+      - {name: basis, label: 계산}
+      - {name: measure, source: limit_kinds.measure, format: code, hidden: true}
+      - {name: breach_value, label: 위반 기준 값, hidden: true}
+    actions:
+      - id: add
+        label: 종류 추가
+        tx: STP5300U04
+        lock: guide_lock
+        note: 계산 방식은 프로그램이 아는 일곱 가지 가운데 하나를 골라요(나중에 바꾸지 않아요). 같은 계산 방식으로 이름과 위반 기준이 다른 종류를 여럿 둘 수 있어요(예 위원회 지분율). 위반 기준은 한도와 같은 단위(비율은 %, 금액은 원)이고, 비우면 없음이에요. 만든 뒤 지침마다 '한도 변경'으로 값을 넣어요.
+        fields:
+          - {name: kind_code, source: limit_kinds.kind_code}
+          - {name: name, source: limit_kinds.name}
+          - {name: measure, source: limit_kinds.measure, lookup: code, lookup_params: {group_id: LIMIT_MEASURE}}
+          - {name: breach_value, source: limit_kinds.breach_value}
+          - {name: breach_basis, source: limit_kinds.breach_basis}
+          - {name: sort_order, source: limit_kinds.sort_order}
+          - {name: description, source: limit_kinds.description}
+      - id: edit
+        label: 종류 변경
+        tx: STP5300U05
+        lock: guide_lock
+        needs_row: true
+        shows: [kind_code, name, measure_name]
+        note: 코드와 계산 방식은 바꾸지 않아요. 지침에 넣어 둔 한도보다 낮은 위반 기준은 받지 않아요(그 한도를 먼저 내려 주세요). 사용 안 함으로 끄면 지침에 넣은 값도 검증에서 빠져요. 바꾸기 전 값은 감사 로그에 남아요.
+        fields:
+          - {name: kind_code, source: limit_kinds.kind_code, column: kind_code, readonly: true}
+          - {name: name, source: limit_kinds.name, column: name}
+          - {name: breach_value, source: limit_kinds.breach_value, column: breach_value}
+          - {name: breach_basis, source: limit_kinds.breach_basis, column: breach_basis}
+          - {name: in_use, source: limit_kinds.in_use, type: select, options: [사용, 사용 안 함], column: in_use}
+          - {name: sort_order, source: limit_kinds.sort_order, column: sort_order}
+          - {name: description, source: limit_kinds.description, column: description}
+  - id: mapping
+    tab: accounts
+    title: 계좌별 지침 (오늘)
+    tx: STP5300R05
+    load: open
+    key: account_id
+    columns:
+      - {name: account_id, source: account_guides.account_id, format: code}
+      - {name: alias, source: trading_accounts.alias}
+      - {name: company_id, source: trading_accounts.company_id, format: code}
+      - {name: guide_id, source: account_guides.guide_id, format: code}
+      - {name: guide_name, source: investment_guides.name}
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: effective_from, source: account_guides.effective_from, format: date}
+    actions:
+      - id: assign
+        label: 계좌 매핑
+        tx: STP5300U03
+        lock: assign_lock
+        needs_row: true
+        shows: [account_id, alias, guide_name]
+        note: 고치지 않고 이력에 새 행으로 덧붙여요. G00(또는 비움)이면 그날부터 지침 없음이에요(예 단일종목 투자 계좌). 그 계좌의 권한 관리 권한이 있어야 해요.
+        fields:
+          - {name: account_id, source: account_guides.account_id, column: account_id, readonly: true}
+          - {name: guide_id, source: account_guides.guide_id, column: guide_id, lookup: guide}
+          - {name: effective_from, source: account_guides.effective_from, type: date, default: today}
+          - {name: reason, source: account_guides.reason}
+  - id: usage
+    tab: accounts
+    title: 이 계좌의 오늘 한도와 지금 사용
+    tx: STP5300R06
+    load: master
+    master: mapping
+    link: {account_id: account_id}
+    meta: {guide: 지침}
+    columns:
+      - {name: kind, source: guide_limits.limit_kind, format: code, hidden: true}
+      - {name: kind_name, source: limit_kinds.name}
+      - {name: scope, label: 구분, display: pill, color: status}
+      - {name: limit_text, label: 한도}
+      - {name: used_text, label: 지금 사용}
+      - {name: room_text, label: 여유}
+      - {name: usage, label: 사용률(%), format: rate}
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: applied, label: 적용}
+      - {name: breach_text, label: 위반 기준}
+      - {name: breach_room, label: 위반 기준까지}
+      - {name: basis, label: 계산}
