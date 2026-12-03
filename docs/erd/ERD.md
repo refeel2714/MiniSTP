@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.19 · 스키마 해시: `f8edbac65a49`
+ERD 버전: v2.20 · 스키마 해시: `542a3eee2611`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -448,6 +448,16 @@ erDiagram
         text created_by "기록한 사람"
         timestamptz created_at "기록 시각"
     }
+    account_openings {
+        text account_id PK,FK "계좌 ID"
+        date opening_date "기준일 (원장 첫날)"
+        bigint cash "기초 예수금"
+        integer positions "기초 보유 종목 수"
+        bigint first_seq "기초 잔고 첫 이벤트 번호"
+        bigint last_seq "기초 잔고 마지막 이벤트 번호 (이 범위의 전표는 ERP로 내보내지 않음)"
+        text created_by "올린 사람"
+        timestamptz created_at "기록 시각"
+    }
     code_groups {
         text group_id PK "코드 그룹 ID"
         text name "코드 그룹명"
@@ -523,6 +533,7 @@ erDiagram
     companies ||--o{ company_template_maps : "company_id"
     accounts_chart ||--o{ company_template_maps : "ministp_account"
     companies ||--o{ company_erp_settings : "company_id"
+    trading_accounts ||--o{ account_openings : "account_id"
     code_groups ||--o{ common_codes : "group_id"
 ```
 
@@ -1100,6 +1111,19 @@ erDiagram
 | `created_by` | 기록한 사람 | text | Y |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
 
+### account_openings — 기초 잔고 기록 (법인 장부가로 올린 계좌의 원장 첫날, 계좌마다 한 행) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `account_id` | 계좌 ID | text | Y | PK, FK → trading_accounts.account_id |
+| `opening_date` | 기준일 (원장 첫날) | date | Y |  |
+| `cash` | 기초 예수금 | bigint | Y |  |
+| `positions` | 기초 보유 종목 수 | integer | Y |  |
+| `first_seq` | 기초 잔고 첫 이벤트 번호 | bigint | Y |  |
+| `last_seq` | 기초 잔고 마지막 이벤트 번호 (이 범위의 전표는 ERP로 내보내지 않음) | bigint | Y |  |
+| `created_by` | 올린 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
 ### code_groups — 공통코드 그룹 (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -1450,3 +1474,4 @@ erDiagram
 | v2.17 | 2026-11-30 | 거래량 대비 비율(스펙 R-107 v1.51, 초안). `master_volumes`(적재별 종목 전일 거래량: 적재 번호, 종목코드, 전일 거래량, 수정·삭제·비우기 금지) 신설. 종목 마스터 이력은 속성이 바뀐 날에만 한 행이라 매일 바뀌는 거래량은 따로 둔다. `limit_kinds.measure`에 VOLUME_SHARE(거래량 비율, %)를 더하고 비율 단위 CHECK와 한도 단위 트리거 함수에 넣음. 한도 종류 VOLUME_SHARE(값 없음)와 공통코드 LIMIT_MEASURE 코드 하나. 기존 행은 그대로. |
 | v2.18 | 2026-11-30 | 일괄 업로드(R-108, 초안). 법인이 가진 기준정보(법인·위탁계좌·사용자·결재 권한·한도 종류·투자 지침·지침 한도·계좌 지침)를 엑셀·CSV 한 파일로 넣은 이력: 업로드마다 한 행 `upload_batches`(파일 이름·해시, 적용·거부, 새로·바뀜·같음·오류 건수, 올린 사람)와 행별 결과 `upload_rows`(종류, 파일 행 번호, 키, 처리, 바뀌는 값 [전, 후], 오류 사유) 신설, 둘 다 수정·삭제 금지. 공통코드 그룹 3개(업로드 종류·행 처리·결과)와 감사 행위 `UPLOAD` 추가. 넣는 일은 지금 명령과 같은 함수가 해서 기존 테이블은 바뀌지 않는다. 마이그레이션 `0018_uploads`. |
 | v2.19 | 2026-11-30 | 법인 계정과목표와 분개 모형 줄 매핑(R-109, 11/30 사용자 '줄마다 법인 계정 매핑', 초안). 원장은 MiniSTP 계정으로 분개하고 ERP 전표·화면의 계정은 법인이 올린 표로 정한다. `company_accounts`(법인 계정과목표 이력: 계정코드, 계정명, 정상잔액, 사용), `company_account_maps`(계정 매핑 이력: MiniSTP 계정 → 법인 계정), `company_template_maps`(모형 줄 매핑 이력: 모형 + 차대 + MiniSTP 계정 + 자산유형 조건 → 법인 계정(비면 예외 끔), 적요), `company_erp_settings`(전표유형·통화 이력) 신설, 넷 다 적용시작일·사유·기록한 사람, 수정·삭제 금지. `upload_rows`에 경고 열(`warning`)을 더하고 업로드 종류 CHECK에 넷을 더함. 공통코드 UPLOAD_KIND 넷과 감사 행위 `COMPANY_MAPPING`. 기존 행은 그대로. 마이그레이션 `0019_company_mapping`. |
+| v2.20 | 2026-11-30 | 기초 잔고(R-110, 법인 도입 마이그레이션 PR 3, 초안). 법인 장부가로 올린 계좌의 원장 첫날 기록 `account_openings`(계좌마다 한 행: 기준일, 예수금, 종목 수, 첫·마지막 이벤트 번호, 올린 사람, 수정·삭제 금지) 신설. 원장에는 기존 이벤트(입금, 기초 보유)로 들어가고 기초 보유 이벤트 payload에 증권사 매입금액(`broker_cost`, 다를 때만)이 붙는다. ERP 내보내기는 이 범위의 전표를 뺀다. 업로드 종류 CHECK에 OPENING, 공통코드 하나. 기존 행은 그대로. 마이그레이션 `0020_openings`. |

@@ -158,6 +158,8 @@ select n.entry_id, n.event_seq, n.k, n.date, n.kind, n.source_id,
   left join numbered r on r.entry_id = n.reverses_entry_id
  where n.date between %(f)s and %(t)s
    and (%(a)s::text is null or n.account_id = %(a)s)
+   and (not %(o)s or not exists (select 1 from account_openings o where o.account_id = n.account_id
+                                     and n.event_seq between o.first_seq and o.last_seq))
  order by n.account_id, n.date, n.event_seq, n.entry_id, l.line_id
 """
 
@@ -276,7 +278,8 @@ def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date
     aliases = _aliases(conn)
     if account_id is not None and account_id not in aliases:
         raise ErpError(f"계좌 {account_id}가 없어요. account list로 확인하세요.")
-    rows = conn.execute(_LINES_SQL, {"f": date_from, "t": date_to, "a": account_id}).fetchall()
+    # 기초 잔고(R-110)의 전표는 이미 ERP 장부에 있어서 내보내지 않아요. 3자 대사(reconcile)는 넣어요.
+    rows = conn.execute(_LINES_SQL, {"f": date_from, "t": date_to, "a": account_id, "o": True}).fetchall()
     tables = _tables(conn, rows, mapping, account_id)
     if tables is not None:
         codes, settings = _table_codes(conn, rows, tables)
@@ -845,7 +848,7 @@ def reconcile(conn: psycopg.Connection, mapping: Mapping | None, erp_rows: dict[
         raise ErpError("기간 시작일이 기준일보다 늦어요.")
     if account_id is not None and account_id not in _aliases(conn):
         raise ErpError(f"계좌 {account_id}가 없어요. account list로 확인하세요.")
-    lines_all = conn.execute(_LINES_SQL, {"f": dt.date.min, "t": as_of, "a": account_id}).fetchall()
+    lines_all = conn.execute(_LINES_SQL, {"f": dt.date.min, "t": as_of, "a": account_id, "o": False}).fetchall()
     tables = _tables(conn, lines_all, mapping, account_id)
     amounts: dict[tuple[str, str, str], list[int]] = defaultdict(lambda: [0, 0])     # (MiniSTP, ERP code, name)
     if tables is not None:

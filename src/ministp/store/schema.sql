@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.19  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.20  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -530,7 +530,7 @@ create table if not exists upload_rows (
     row_no    integer not null check (row_no > 0),
     kind      text not null check (kind in ('COMPANY', 'ACCOUNT', 'USER', 'RIGHT', 'LIMIT_KIND', 'GUIDE',
                                             'GUIDE_LIMIT', 'ACCOUNT_GUIDE', 'COMPANY_ACCOUNT', 'ACCOUNT_MAP',
-                                            'TEMPLATE_MAP', 'ERP_SETTING')),
+                                            'TEMPLATE_MAP', 'ERP_SETTING', 'OPENING')),
     sheet_row integer not null check (sheet_row >= 0),
     row_key   text not null,
     action    text not null check (action in ('NEW', 'CHANGE', 'SAME', 'ERROR')),
@@ -599,6 +599,19 @@ create table if not exists company_erp_settings (
 );
 create index if not exists company_erp_settings_key_idx on company_erp_settings (company_id, effective_from);
 
+-- v2.20 기초 잔고 (R-110): 법인 장부가로 올린 계좌의 원장 첫날. ERP 내보내기는 이 이벤트 범위의 전표를 뺀다.
+create table if not exists account_openings (
+    account_id   text primary key references trading_accounts (account_id),
+    opening_date date not null,
+    cash         bigint not null check (cash >= 0),
+    positions    integer not null check (positions >= 0),
+    first_seq    bigint not null,
+    last_seq     bigint not null,
+    created_by   text not null check (created_by <> ''),
+    created_at   timestamptz not null default now(),
+    check (first_seq <= last_seq),
+    check (cash > 0 or positions > 0)
+);
 -- 공통코드 (v2.1): 코드와 코드명. 원장이 직접 참조하는 코드(계정과목)는 전용 테이블에 둔다.
 create table if not exists code_groups (
     group_id    text primary key check (group_id ~ '^[A-Z][A-Z0-9_]{1,39}$'),
@@ -656,7 +669,7 @@ begin
                              'company_profiles', 'investment_guides', 'guide_limits',
                              'account_guides', 'master_volumes', 'upload_batches', 'upload_rows',
                              'company_accounts', 'company_account_maps', 'company_template_maps',
-                             'company_erp_settings'] loop
+                             'company_erp_settings', 'account_openings'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1750,6 +1763,15 @@ comment on column company_erp_settings.reason is '사유';
 comment on column company_erp_settings.created_by is '기록한 사람';
 comment on column company_erp_settings.created_at is '기록 시각';
 comment on column upload_rows.warning is '경고 (적용은 됨, 예: 정상잔액 방향이 다른 매핑)';
+comment on table account_openings is '기초 잔고 기록 (법인 장부가로 올린 계좌의 원장 첫날, 계좌마다 한 행)';
+comment on column account_openings.account_id is '계좌 ID';
+comment on column account_openings.opening_date is '기준일 (원장 첫날)';
+comment on column account_openings.cash is '기초 예수금';
+comment on column account_openings.positions is '기초 보유 종목 수';
+comment on column account_openings.first_seq is '기초 잔고 첫 이벤트 번호';
+comment on column account_openings.last_seq is '기초 잔고 마지막 이벤트 번호 (이 범위의 전표는 ERP로 내보내지 않음)';
+comment on column account_openings.created_by is '올린 사람';
+comment on column account_openings.created_at is '기록 시각';
 
 create table if not exists schema_migrations (
     version     integer primary key check (version > 0),

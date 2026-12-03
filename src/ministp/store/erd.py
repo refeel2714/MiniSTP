@@ -191,6 +191,8 @@ GROUPS = [
     ("법인 계정 매핑", "법인이 올린 ERP 계정과목표와 매핑. 원장은 MiniSTP 계정으로 분개하고, ERP 전표와 화면의 계정은 "
      "모형 줄 매핑(모형·차대·MiniSTP 계정·자산유형) → 계정 매핑(MiniSTP 계정) 순서로 정해요. 넷 다 적용시작일 이력이에요.",
      ["company_accounts", "company_account_maps", "company_template_maps", "company_erp_settings"]),
+    ("기초 잔고", "법인 장부가로 올린 계좌의 원장 첫날(예수금·종목별 보유). 원장에는 입금·기초 보유 이벤트로 들어가고, "
+     "이 표는 그 이벤트 범위를 적어 ERP 내보내기가 기초 전표를 빼게 해요.", ["account_openings"]),
 ]
 
 
@@ -215,6 +217,7 @@ LAYOUT = [
     ("투자 지침", [["limit_kinds", "investment_guides"], ["guide_limits"], ["account_guides"], []]),
     ("일괄 업로드", [["upload_batches"], ["upload_rows"], [], []]),
     ("법인 계정 매핑", [["company_accounts"], ["company_account_maps"], ["company_template_maps"], ["company_erp_settings"]]),
+    ("기초 잔고", [["account_openings"], [], [], []]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22

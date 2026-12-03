@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "41개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "42개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -251,6 +251,23 @@ def _a_company_chart(conn, tmp):
     cc.set_template_map(conn, "C0001", "JT-05", "C", "1100", None, "1130100", None, START, "점검용")
 
 
+def _upload_csv(conn, path, rows):
+    """Apply a one-kind CSV upload as the sample's rights admin."""
+    import csv
+    from ministp import audit, upload
+    with path.open("w", encoding="utf-8-sig", newline="") as fh:
+        csv.writer(fh).writerows(rows)
+    with audit.acting_as("CLI", "choi.cfo"):
+        assert upload.apply(conn, path, dt.date(2026, 11, 30), calendar=CAL, fees=FEES).applied
+
+
+def _an_opening(conn, tmp):
+    from ministp import accounts
+    accounts.add_account(conn, "A0009", "C0001", "이관 계좌", credential_ref="KIS_9", opened_on=dt.date(2026, 11, 2))
+    _upload_csv(conn, tmp / "기초.csv", [["계좌ID", "기준일", "종목코드", "수량", "장부금액", "증권사매입금액"],
+                                        ["A0009", "2026-11-20", "", "", "1,000,000", ""]])
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -261,7 +278,8 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        "company_erp_codes": _an_erp_code, "company_profiles": _a_profile,
                        **dict.fromkeys(("upload_batches", "upload_rows"), _an_upload),
                        **dict.fromkeys(("company_accounts", "company_account_maps", "company_template_maps",
-                                        "company_erp_settings"), _a_company_chart)}
+                                        "company_erp_settings"), _a_company_chart),
+                       "account_openings": _an_opening}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
