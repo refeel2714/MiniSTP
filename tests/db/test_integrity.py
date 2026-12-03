@@ -50,7 +50,7 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "journal", "accounts", "positions", "cash", "closes"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "journal", "accounts", "positions", "cash", "closes", "ties", "cost_rule"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
     assert "빈 번호 없음" in r["events"].detail and "15개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
@@ -127,7 +127,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 9 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 11 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -138,3 +138,46 @@ def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
         conn.execute("alter table recon_results enable trigger recon_results_no_truncate")
     out = capsys.readouterr().out
     assert rc == 1 and "recon_results_no_truncate" in out and "문제 1건" in out
+
+
+# ---------- the books against themselves ----------
+
+def test_a_journal_line_moved_between_accounts_breaks_the_ties_but_not_the_balance(conn):
+    """A line booked to the wrong account keeps every entry balanced; only the ties see it.
+    (The replay checks see it too: the stored journal no longer matches the events.)"""
+    with damaged(conn, "alter table journal_lines disable trigger journal_lines_append_only",
+                 "update journal_lines set account_code = '1010' where line_id = (select min(line_id)"
+                 " from journal_lines where account_code = '1100' and debit > 0)"):
+        r = report(conn)
+        assert r["balanced"].ok
+        assert not r["ties"].ok and "1100" in r["ties"].detail and "보유 종목 장부금액 합계" in r["ties"].detail
+
+
+def test_the_ties_compare_the_payables_with_the_unsettled_executions(conn):
+    from ministp.store.integrity import tie_rows
+    from ministp.store.integrity_view import replay
+    rows = {item[:4]: (bal, want) for item, bal, want, _ in tie_rows(conn, replay(conn, CAL, FEES,
+                                                                                    load_instruments(conn)))}
+    assert set(rows) == {"1100", "1010", "2010", "1020", "1110"}
+    assert all(bal == want for bal, want in rows.values())
+    assert rows["1100"][0] > 0      # the sample holds stocks, so the check compares something
+
+
+def test_cost_rule_is_a_note_on_books_that_end_before_the_new_rule(conn):
+    r = report(conn)
+    assert r["cost_rule"].ok
+
+
+# ---------- append-only: every guarded table, with rows in it ----------
+
+@pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
+@pytest.mark.parametrize("stmt", ["update {t} set {c} = {c}", "delete from {t}", "truncate {t} cascade"])
+def test_every_append_only_table_refuses_change_on_a_sample_built_by_the_real_operations(conn, table, stmt):
+    """test_postgres_store covers the five ledger tables on hand-made rows; this covers all of
+    APPEND_ONLY_TABLES (R-04) on rows the operations wrote, so a row-level guard cannot pass on an empty table."""
+    assert conn.execute(f"select count(*) from {table}").fetchone()[0] > 0, table
+    col = conn.execute("select column_name from information_schema.columns where table_schema = current_schema()"
+                       " and table_name = %s order by ordinal_position limit 1", (table,)).fetchone()[0]
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with conn.transaction():
+            conn.execute(stmt.format(t=table, c=col))
