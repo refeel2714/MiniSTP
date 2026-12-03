@@ -11,6 +11,7 @@
   수량이 고정돼요. 줄마다 장부를 고르면 그 줄은 비율표 대신 고른 대로예요. 비율표도 고치지 않고 새로 만들어요.
 """
 import dataclasses
+import math
 import datetime as dt
 import re
 from dataclasses import dataclass, field
@@ -848,6 +849,7 @@ class BookPosition:
     qty: int = 0
     cost: int = 0
     exact: Fraction | None = None    # 원 미만까지의 취득원가 (R-32 v2), None이면 cost
+    v2: Fraction = Fraction(0)       # 모든 매도에 R-32 v2를 쓴 취득원가 (원가 정정 뒤 원 미만을 계좌 원장처럼 잇는 데 씀)
 
     @property
     def exact_cost(self) -> Fraction:
@@ -858,6 +860,7 @@ class BookPosition:
         잔여 매입금액을 절사, 그 전은 매도원가 절사(v1). 매도원가를 돌려주고 보유를 줄여요."""
         from .money import truncate_won
         left = self.qty - q
+        self.v2 = self.v2 * left / self.qty if self.qty and left else Fraction(0)
         if left == 0:
             cos, exact = self.cost, Fraction(0)
         elif trade_date >= v2_from:
@@ -1034,6 +1037,7 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
     if isinstance(ev, OpeningPositionEvent) and default:
         p = pos(default, ev.symbol)
         p.exact = p.exact_cost + ev.book_cost
+        p.v2 += ev.book_cost
         p.qty += ev.qty
         p.cost += ev.book_cost
         bl.lots.setdefault((default, ev.symbol), []).append((ev.date, ev.qty))
@@ -1059,6 +1063,7 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
             if not sell:
                 cost = gross + (comm if fvoci else 0)
                 p.exact = p.exact_cost + cost
+                p.v2 += cost
                 p.qty += q
                 p.cost += cost
                 bl.moves.append(BookMove(book, ev.symbol, ev.trade_date, kind, q, cost, None))
@@ -1067,7 +1072,7 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
             else:
                 if book == UNALLOCATED:     # 어느 장부의 주식인지 아직 몰라요: 계좌 매도원가로 자리만 맞춰요
                     cos = r.cost_of_sale or 0
-                    p.qty, p.cost, p.exact = p.qty - q, p.cost - cos, p.exact_cost - cos
+                    p.qty, p.cost, p.exact, p.v2 = p.qty - q, p.cost - cos, p.exact_cost - cos, p.v2 - cos
                 else:
                     cos = p.sell(q, ev.trade_date, ledger.sell_cost_v2_from)
                 net = gross - comm - tax
@@ -1101,7 +1106,9 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
             return
         book, p = max(holders, key=lambda h: (h[0] == default, h[1].qty, h[0]))
         p.cost += ev.amount
-        p.exact = None
+        # 계좌 원장과 같이: 정정한 장부금액이 v2 결과와 같으면 원 미만 취득원가도 v2 값으로 이어 가요(버리면 정정 뒤
+        # 더 사고 일부 팔 때 다시 1원 차이가 나요). 금액이 다른 정정이면 정정한 장부금액 그대로.
+        p.exact = p.v2 if math.floor(p.v2) == p.cost else None
         fvoci = bks[book].purpose == "FVOCI"
         asset, gain, loss = ("1120", "3120", "3120") if fvoci else ("1100", "4010", "5010")
         amt = ev.amount
