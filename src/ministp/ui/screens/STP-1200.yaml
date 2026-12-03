@@ -13,7 +13,7 @@ guide:
     title: 접수 내용
     text: 주문을 고르면 접수 결과, 주문번호, 체결통보 건수와 통보 반영 지연이 나와요.
   - target: grid.fills
-    title: 체결과 결제
+    title: 체결·결제
     text: 체결마다 수수료·세금, 정산금액, **결제 예정일과 결제일**이에요. 결제는 예수금 화면과 같은 원장에서 읽어요.
   - target: grid.lines
     title: 같은 요청의 줄
@@ -55,7 +55,7 @@ grids:
       - {name: order_no, source: oms_order_acks.order_no, format: code}
       - {name: limit_price, source: oms_orders.limit_price, format: money}
       - {name: notices, label: 체결통보 건수, format: number}
-      - {name: max_booking_ms, label: 통보 반영 지연(ms), format: number}
+      - {name: max_booking_ms, label: 반영 지연(ms), format: number}
       - {name: detail, source: oms_order_acks.detail}
       - {name: request_no, source: order_requests.request_no, format: number}
       - {name: order_type, source: order_requests.order_type, format: code}
@@ -63,7 +63,7 @@ grids:
       - {name: request_amount, label: 요청 금액, format: money}
       - {name: fill_rate, label: 요청 체결률(%), format: rate}
   - id: fills
-    title: 체결과 결제
+    title: 체결·결제
     tx: STP1200R02
     dataset: fills
     load: master
