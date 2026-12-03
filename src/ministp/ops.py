@@ -92,23 +92,32 @@ class Books:
     ledger: Ledger
     instruments: dict[str, Instrument]
     account_id: str = DEFAULT_ACCOUNT   # the one account these books are (ERD v2.0)
+    status: str = "OPEN"                # its current status (account_status_v) when the books were loaded
     listing: Listing = field(default_factory=Listing)   # 최근 받은 종목 마스터 (R-115)
+
+
+def require_current_schema(conn: psycopg.Connection) -> None:
+    """The code is ahead of the database: never read or write a ledger of another shape."""
+    todo = migrate.pending(conn, migrate.discover())
+    if todo:
+        raise OpsError(f"DB 스키마가 이 버전의 코드보다 오래됐어요. 남은 마이그레이션 {len(todo)}개를 "
+                       "db-migrate로 적용해 주세요 (먼저 --dry-run으로 리허설).")
 
 
 def load_books(conn: psycopg.Connection, calendar: BusinessCalendar, fees: FeeSchedule,
                account_id: str = DEFAULT_ACCOUNT, listing: Listing | None = None) -> Books:
     """The books of one account, replayed from its events and checked against the stored rows."""
-    todo = migrate.pending(conn, migrate.discover())
-    if todo:   # the code is ahead of the database: never read or write a ledger of another shape
-        raise OpsError(f"DB 스키마가 이 버전의 코드보다 오래됐어요. 남은 마이그레이션 {len(todo)}개를 "
-                       "db-migrate로 적용해 주세요 (먼저 --dry-run으로 리허설).")
+    require_current_schema(conn)
+    row = conn.execute("select status from account_status_v where account_id = %s", (account_id,)).fetchone()
+    if row is None:
+        raise OpsError(f"등록되지 않은 계좌예요: {account_id}. account list로 확인해 주세요.")
     store = PostgresLedgerStore(conn, account_id)
     instruments = load_instruments(conn)
     ledger = store.load(calendar, fees, instruments)
     problems = store.verify(ledger)
     if problems:
         raise OpsError(f"DB 원장 검증 실패: {problems}")
-    return Books(conn, store, ledger, instruments, account_id, listing or Listing())
+    return Books(conn, store, ledger, instruments, account_id, row[0], listing or Listing())
 
 
 def _snapshot(conn, day: dt.date, kind: str, payload, account_id: str = DEFAULT_ACCOUNT) -> int:
@@ -123,6 +132,8 @@ def open_books(books: Books, broker: BrokerGateway, day: dt.date) -> None:
     """R-05: start the ledger from the broker's settled cash and holdings."""
     if books.ledger.events:
         raise OpsError("원장이 이미 시작됐어요. 시작값은 한 번만 기록해요.")
+    if books.status != "OPEN":
+        raise OpsError(f"계좌 {books.account_id}가 정상 상태가 아니에요 ({books.status}).")
     bal = broker.get_balance()
     if bal.cash_d0 != bal.cash_projected:
         raise OpsError(f"미결제 거래가 있어요 (D+0 {bal.cash_d0:,} / D+2 {bal.cash_projected:,}). "
@@ -149,7 +160,8 @@ CANCEL_KIND = "CANCEL_REQUEST"   # R-45: a cancel the broker took, so a restarte
 
 def session_for(books: Books, broker: BrokerGateway, day: dt.date) -> TradingSession:
     """A session that knows every order MiniSTP placed today and persists new ones."""
-    session = TradingSession(books.ledger, broker)
+    session = TradingSession(books.ledger, broker, account_open=books.status == "OPEN",
+                             id_prefix="S" if books.account_id == DEFAULT_ACCOUNT else f"{books.account_id}-S")
     rows = _stored_orders(books.conn, day, books.account_id)
     cancel_requested = {r[0] for r in books.conn.execute(
         "select payload ->> 'client_id' from broker_snapshots where kind = %s and date = %s and account_id = %s",
@@ -324,25 +336,26 @@ JUDGED_JOIN = ("left join (select distinct supersedes_id from recon_results wher
 
 
 def recon_days(conn: psycopg.Connection, kind: str = "DAILY_RECON", date_from: dt.date | None = None,
-               date_to: dt.date | None = None) -> dict[dt.date, ReconDay]:
-    """Each date's latest run of `kind`, summed up. The gate count and the 대사 달력 both read this,
-    so a day the calendar draws as clean is a day the gate counts."""
+               date_to: dt.date | None = None, account_id: str = DEFAULT_ACCOUNT) -> dict[dt.date, ReconDay]:
+    """Each date's latest run of `kind` for one account, summed up. The gate count and the 대사 달력
+    both read this, so a day the calendar draws as clean is a day the gate counts."""
     rows = conn.execute(
         "select r.date, r.run_id, count(*), count(*) filter (where r.status <> 'MATCH'),"
         " count(*) filter (where r.status <> 'MATCH' and j.supersedes_id is null)"
         " from recon_results r join broker_snapshots b on b.snapshot_id = r.run_id"
-        f" {JUDGED_JOIN} where b.kind = %(kind)s and r.supersedes_id is null"
+        f" {JUDGED_JOIN} where b.kind = %(kind)s and r.account_id = %(acct)s and r.supersedes_id is null"
         " and (%(f)s::date is null or r.date >= %(f)s) and (%(t)s::date is null or r.date <= %(t)s)"
         " group by r.date, r.run_id order by r.date, r.run_id",
-        {"kind": kind, "f": date_from, "t": date_to}).fetchall()
+        {"kind": kind, "acct": account_id, "f": date_from, "t": date_to}).fetchall()
     return {date: ReconDay(run_id, items, breaks, open_breaks)   # a later run of the same date replaces the earlier
             for date, run_id, items, breaks, open_breaks in rows}
 
 
-def clean_streak(conn: psycopg.Connection, calendar: BusinessCalendar, up_to: dt.date) -> int:
-    """R-74 gate: consecutive business days, ending at `up_to`, whose latest run had no break
-    (or whose breaks were all resolved by a later row)."""
-    days = recon_days(conn, date_to=up_to)
+def clean_streak(conn: psycopg.Connection, calendar: BusinessCalendar, up_to: dt.date,
+                 account_id: str = DEFAULT_ACCOUNT) -> int:
+    """R-74 gate, per account: consecutive business days, ending at `up_to`, whose latest run
+    had no break (or whose breaks were all resolved by a later row)."""
+    days = recon_days(conn, date_to=up_to, account_id=account_id)
     streak, d = 0, up_to
     while d in days and days[d].clean:
         streak += 1
@@ -378,10 +391,11 @@ class GateStatus:
                 f" · 매도 결제 {mark(self.sell_settled)}{tail}{why}")
 
 
-def gate_status(conn: psycopg.Connection, calendar: BusinessCalendar, ledger: Ledger, up_to: dt.date) -> GateStatus:
-    """R-74 gate (v1.40): `GATE_DAYS` clean business days in a row, and inside that streak at least
-    one sell executed and its settlement (T+2, T+1 after the cutover) booked."""
-    streak = clean_streak(conn, calendar, up_to)
+def gate_status(conn: psycopg.Connection, calendar: BusinessCalendar, ledger: Ledger, up_to: dt.date,
+                account_id: str = DEFAULT_ACCOUNT) -> GateStatus:
+    """R-74 gate (v1.40), per account: `GATE_DAYS` clean business days in a row, and inside that streak at least
+    one sell executed and its settlement (T+2, T+1 after the cutover) booked. `ledger` is that account's books."""
+    streak = clean_streak(conn, calendar, up_to, account_id)
     if streak == 0:
         todays = sorted(ev.exec_id for ev in ledger.events
                         if isinstance(ev, ExecutionEvent) and ev.side is Side.SELL and ev.trade_date == up_to)
