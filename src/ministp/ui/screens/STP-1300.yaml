@@ -35,7 +35,7 @@ grids:
       - {name: ref_price, label: 기준 단가, format: money}
       - {name: ref_source, label: 단가 기준}
       - {name: order_value, label: 주문금액, format: money}
-      - {name: required_cash, label: 필요금액(여유분 포함), format: money}
+      - {name: required_cash, label: 필요금액, format: money, help: "여유분 포함"}
       - {name: available_cash, label: 주문가능금액, format: money}
       - {name: max_buy_qty, label: 최대 매수수량, format: number}
       - {name: sellable_qty, label: 매도가능수량, format: number}
