@@ -1,4 +1,5 @@
 """Integrity report on a sample database: clean as built, and every kind of damage is named."""
+import datetime as dt
 import os
 
 import pytest
@@ -50,8 +51,7 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends",
-                       "movements", "adjustments"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
     assert "빈 번호 없음" in r["events"].detail and "29개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
@@ -128,7 +128,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 16 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 18 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -139,3 +139,110 @@ def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
         conn.execute("alter table recon_results enable trigger recon_results_no_truncate")
     out = capsys.readouterr().out
     assert rc == 1 and "recon_results_no_truncate" in out and "문제 1건" in out
+
+
+# ---------- the books against themselves ----------
+
+def test_a_journal_line_moved_between_accounts_breaks_the_ties_but_not_the_balance(conn):
+    """A line booked to the wrong account keeps every entry balanced; only the ties see it.
+    (The replay checks see it too: the stored journal no longer matches the events.)"""
+    with damaged(conn, "alter table journal_lines disable trigger journal_lines_append_only",
+                 "update journal_lines set account_code = '1010' where line_id = (select min(line_id)"
+                 " from journal_lines where account_code = '1100' and debit > 0)"):
+        r = report(conn)
+        assert r["balanced"].ok
+        assert not r["ties"].ok and "1100" in r["ties"].detail and "보유 종목 장부금액 합계" in r["ties"].detail
+
+
+def test_the_ties_compare_the_payables_with_the_unsettled_executions(conn):
+    from ministp.store.integrity import tie_rows
+    from ministp.store.integrity_view import replay
+    rows = {item[:4]: (bal, want) for item, bal, want, _ in tie_rows(conn, replay(conn, CAL, FEES,
+                                                                                    load_instruments(conn)))}
+    assert set(rows) == {"1100", "1010", "2010", "1020", "1110"}
+    assert all(bal == want for bal, want in rows.values())
+    assert rows["1100"][0] > 0      # the sample holds stocks, so the check compares something
+
+
+def test_cost_rule_is_a_note_on_books_that_end_before_the_new_rule(conn):
+    r = report(conn)
+    assert r["cost_rule"].ok
+
+
+# ---------- append-only: every guarded table, with rows in it ----------
+
+def _a_dividend(conn, tmp):
+    from ministp import rights
+    rights.add_dividend(conn, min(load_instruments(conn)), dt.date(2027, 3, 31), dt.date(2027, 4, 20), "100", "점검용")
+
+
+def _a_master_load(conn, tmp):
+    from unit.test_master import KOSDAQ, KOSPI, downloads
+    env, now = {"MINISTP_DATABASE_URL": URL, "MINISTP_MASTER_DIR": str(tmp)}, lambda: dt.datetime(2026, 11, 24, 8, 30)
+    assert cli.run(["master", "fetch"], environ=env, now=now, master_download=downloads(KOSPI, KOSDAQ)) == 0
+    assert cli.run(["master", "load"], environ=env, now=now) == 0
+
+
+def _an_approval_flow(conn, tmp):
+    """From the approval branch on the sample registers users and requests but never runs `run`. Whatever of
+    that is missing is done here: a user with every right, a self-approved request, then a send with a weight
+    limit of 0, so the set check right before sending refuses it and the failure is recorded without a broker."""
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from ministp import approval, audit
+    from ministp.ledger import Side
+    from ministp.ticks import tick_size
+    books = load_books(conn, CAL, FEES)
+    day = conn.execute("select max(trade_date) from order_requests").fetchone()[0]
+    now = lambda d: dt.datetime.combine(d, dt.time(10))   # noqa: E731
+    if day is None:
+        day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+        with audit.acting_as("CLI", "kim"):
+            approval.add_user(conn, "kim", "김", day)
+            for right in ("RIGHTS_ADMIN", "ORDER_WRITE"):
+                approval.grant(conn, "kim", right, day)
+            approval.grant(conn, "kim", "ORDER_APPROVE", day, self_approve=True)
+            sym, price = min(approval.account_state(books, day).prices.items())
+            tick = tick_size(price, books.instruments[sym].asset_type)
+            approval.submit(books, day, day, [approval.Line(sym, Side.BUY, 1, price // tick * tick)],
+                            self_approve=True, now=now(day))
+    sent = approval.send_approved(load_books(conn, CAL, FEES), SimpleNamespace(on_submit=None, broker=None, unacked=()), day,
+                                  weight_limit=Decimal(0), now=now(day))
+    assert sent and not any(s.client_id for s in sent)
+
+
+def _an_erp_export_voided(conn, tmp):
+    from ministp import erp
+    first, last = conn.execute("select min(date), max(date) from journal_entries").fetchone()
+    done = erp.deliver(conn, erp.export(conn, None, first, last), tmp / "erp.csv", first, last)
+    erp.void(conn, done.export_id, "점검용")
+
+
+def _a_close_check(conn, tmp):
+    day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+    cli.run(["close-check", "--date", day.isoformat()], environ={"MINISTP_DATABASE_URL": URL},
+            now=lambda: dt.datetime.combine(day, dt.time(18)))   # kept in the history whatever it found
+
+
+# guarded tables the six-day sample never writes: rows from the table's own operation
+SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
+                       "instrument_master": _a_master_load,
+                       **dict.fromkeys(("app_users", "user_rights", "order_requests", "order_request_lines",
+                                        "order_approvals", "order_sends"), _an_approval_flow),
+                       **dict.fromkeys(("erp_exports", "erp_export_docs", "erp_export_voids"), _an_erp_export_voided),
+                       **dict.fromkeys(("close_checks", "close_check_steps"), _a_close_check)}
+
+
+@pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
+@pytest.mark.parametrize("stmt", ["update {t} set {c} = {c}", "delete from {t}", "truncate {t} cascade"])
+def test_every_append_only_table_refuses_change_on_a_sample_built_by_the_real_operations(conn, table, stmt, tmp_path):
+    """test_postgres_store covers the five ledger tables on hand-made rows; this covers all of
+    APPEND_ONLY_TABLES (R-04) on rows the operations wrote, so a row-level guard cannot pass on an empty table."""
+    if table in SAMPLE_LEAVES_EMPTY and not conn.execute(f"select count(*) from {table}").fetchone()[0]:
+        SAMPLE_LEAVES_EMPTY[table](conn, tmp_path)
+    assert conn.execute(f"select count(*) from {table}").fetchone()[0] > 0, table
+    col = conn.execute("select column_name from information_schema.columns where table_schema = current_schema()"
+                       " and table_name = %s order by ordinal_position limit 1", (table,)).fetchone()[0]
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with conn.transaction():
+            conn.execute(stmt.format(t=table, c=col))

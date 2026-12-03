@@ -27,7 +27,7 @@ grids:
     columns:
       - {name: date, label: 기준일, format: date}
       - {name: net_assets, label: 순자산, format: money}
-      - {name: since_start, label: 설정 이후 수익률(%), format: rate, color: sign}
+      - {name: since_start, label: 누적 수익률(%), format: rate, color: sign}
       - {name: market_value, label: 평가금액, format: money}
       - {name: cash, label: 예수금, format: money}
       - {name: receivables, label: 미수금, format: money}
