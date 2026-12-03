@@ -24,7 +24,7 @@ guide:
     rule: R-36·37
 grids:
   - id: fees
-    title: 수수료·세금 (R-20~22)
+    title: 수수료·세금
     tx: STP4300R01
     load: open
     columns:
@@ -32,8 +32,8 @@ grids:
       - {name: asset_type, source: instruments.asset_type, format: code}
       - {name: commission_rate, label: 위탁수수료율}
       - {name: commission_unit, label: 수수료 절사 단위(원), format: number}
-      - {name: tx_tax_rate, label: 증권거래세율(매도)}
-      - {name: rural_tax_rate, label: 농어촌특별세율(매도)}
+      - {name: tx_tax_rate, label: 증권거래세율, help: "매도 때만 내요"}
+      - {name: rural_tax_rate, label: 농어촌특별세율, help: "매도 때만 내요"}
       - {name: sell_tax, label: 매도 세율 합계}
   - id: fee_rates
     title: 계좌 수수료율 이력 (R-111, 체결일 기준 적용)
@@ -48,15 +48,15 @@ grids:
       - {name: created_at, label: 기록 시각, format: datetime}
       - {name: status, label: 상태, color: status}
   - id: settlement
-    title: 결제주기 규칙 (R-11, 체결일 기준 적용)
+    title: 결제주기
     tx: STP4300R02
     load: open
     columns:
-      - {name: effective_from, label: 적용시작일(빈칸은 처음부터), format: date}
+      - {name: effective_from, label: 적용시작일, format: date, help: "빈칸이면 처음부터"}
       - {name: cycle, label: 결제주기, format: code}
       - {name: status, label: 상태, color: status}
   - id: ticks
-    title: 호가가격단위 (KOSPI·KOSDAQ 공통)
+    title: 호가단위
     tx: STP4300R03
     load: open
     columns:
@@ -65,7 +65,7 @@ grids:
       - {name: price_below, label: 가격 미만, format: money}
       - {name: tick, label: 호가단위, format: money}
   - id: holidays
-    title: 휴장일 (주말 외)
+    title: 휴장일
     tx: STP4300R04
     load: open
     meta: {years: 등록 연도, until: 계산 가능 기한}
@@ -74,11 +74,11 @@ grids:
       - {name: weekday, label: 요일}
       - {name: status, label: 상태, color: status}
   - id: risk
-    title: 주문 검증 기준 (R-36·37)
+    title: 주문 검증 기준
     tx: STP4300R05
     load: open
     view: cards
     columns:
-      - {name: cash_buffer_rate, label: 매수 여유분(가격 변동·수수료)}
-      - {name: max_order_value, label: 1회 주문 금액 한도(빈칸은 없음), format: money}
+      - {name: cash_buffer_rate, label: 매수 여유율, help: "가격 변동·수수료에 대비한 여유"}
+      - {name: max_order_value, label: 1회 주문 한도, format: money, help: "빈칸이면 한도 없음"}
       - {name: short_sell, label: 공매도}

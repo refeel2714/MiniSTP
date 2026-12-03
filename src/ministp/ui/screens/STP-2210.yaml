@@ -45,5 +45,5 @@ grids:
       - {name: kind, label: 구분}
       - {name: code, source: accounts_chart.code, format: code}
       - {name: name, source: accounts_chart.name}
-      - {name: amount, label: 순자산에 준 영향, format: money, color: sign}
+      - {name: amount, label: 순자산 영향, format: money, color: sign}
       - {name: running, label: 순자산 누계, format: money}
