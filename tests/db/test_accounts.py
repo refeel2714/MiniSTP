@@ -5,7 +5,8 @@ import os
 import pytest
 
 from ministp import __main__ as cli
-from ministp.accounts import add_account, add_company, erp_code_on, get_account, list_accounts, set_erp_code, set_status
+from ministp.accounts import (add_account, add_company, company_name, erp_code_on, get_account, list_accounts,
+                              profile_on, set_erp_code, set_profile, set_status)
 from ministp.ledger import Side
 from ministp.ops import OpsError, add_instrument, clean_streak, daily_close, load_books, open_books, place_order
 from ministp.queries import order_check
@@ -113,6 +114,40 @@ def test_a_company_keeps_the_history_of_its_erp_company_code(conn):
         ("COMPANY_ADD", "C0002"), ("COMPANY_ERP_CODE", "C0002"), ("COMPANY_ERP_CODE", "C0001"), ("COMPANY_ERP_CODE", "C0001")]
 
 
+def test_a_company_keeps_the_history_of_its_profile(conn):
+    """v2.15: 법인 정보(법인명·사업자등록번호·결산월)는 별도 이력. 법인 행의 별칭은 그대로, 날짜마다 그날의 이름."""
+    later = DAY + dt.timedelta(days=10)
+    assert profile_on(conn, "C0001", DAY) is None and company_name(conn, "C0001", DAY) == "기본 법인"
+    with pytest.raises(OpsError, match="법인명이 있어야"):
+        set_profile(conn, "C0001", DAY, "x", fiscal_end_month=12)
+    first = set_profile(conn, "C0001", DAY, "법인 정보 입력", legal_name="  주식회사   예시  ", biz_reg_no="123-45-67890")
+    assert (first.legal_name, first.biz_reg_no, first.fiscal_end_month) == ("주식회사 예시", "1234567890", 12)
+    set_profile(conn, "C0001", later, "상호 변경", legal_name="예시홀딩스 주식회사")
+    assert company_name(conn, "C0001", DAY - dt.timedelta(days=1)) == "기본 법인"
+    assert company_name(conn, "C0001", DAY) == "주식회사 예시" and company_name(conn, "C0001", later) == "예시홀딩스 주식회사"
+    now = profile_on(conn, "C0001", later)
+    assert (now.biz_reg_no, now.fiscal_end_month) == ("1234567890", 12)      # 넣지 않은 값은 앞 행 그대로
+    for kw, said in ((dict(effective_from=later, reason="x", legal_name="예시홀딩스 주식회사"), "지금과 같아요"),
+                     (dict(effective_from=DAY, reason="x", fiscal_end_month=3), "시작일"),
+                     (dict(effective_from=later, reason="x", biz_reg_no="12345"), "숫자 10자리"),
+                     (dict(effective_from=later, reason="x", fiscal_end_month=13), "1~12"),
+                     (dict(effective_from=later, reason="x", legal_name="가" * 101), "1~100자"),
+                     (dict(effective_from=later, reason=" ", fiscal_end_month=3), "사유")):
+        with pytest.raises(OpsError, match=said):
+            set_profile(conn, "C0001", **kw)
+    with pytest.raises(OpsError, match="등록되지 않은 법인"):
+        set_profile(conn, "C0009", later, "x", legal_name="없는 법인")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):           # 고치지 않고 새 행
+        conn.execute("update company_profiles set legal_name = 'X'")
+    assert conn.execute("select alias from companies where company_id = 'C0001'").fetchone() == ("기본 법인",)
+    add_company(conn, "C0002", "계열사 B", legal_name="계열사 비 주식회사", effective_from=DAY)
+    assert company_name(conn, "C0002", DAY) == "계열사 비 주식회사"
+    rows = conn.execute("select action, target, detail - 'effective_from' from audit_log"
+                        " where action = 'COMPANY_PROFILE' order by id").fetchall()
+    assert [r[:2] for r in rows] == [("COMPANY_PROFILE", "C0001")] * 2 + [("COMPANY_PROFILE", "C0002")]
+    assert rows[1][2] == {"legal_name": "예시홀딩스 주식회사", "reason": "상호 변경"}  # 바뀐 값만
+
+
 def test_company_commands(conn, capsys):
     kw = dict(environ=ENV, now=at(8, 0))
     assert cli.run(["company", "add", "C0002", "계열사 B", "--erp-code", "2000"], **kw) == 0
@@ -122,7 +157,19 @@ def test_company_commands(conn, capsys):
     assert "법인 등록: C0002 계열사 B (ERP 회사코드 2000, 2026-11-20부터)" in out and "법인 C0002가 쓰고 있어요" in out
     assert cli.run(["company", "list"], **kw) == 0
     out = capsys.readouterr().out
-    assert "C0001 기본 법인: 계좌 1개, ERP 회사코드 1000" in out and "C0002 계열사 B: 계좌 0개, ERP 회사코드 2000" in out
+    assert "C0001 기본 법인 (법인 정보 없음: company profile로 법인명을 정해 주세요): 계좌 1개, ERP 회사코드 1000" in out
+    assert "C0002 계열사 B (법인 정보 없음: company profile로 법인명을 정해 주세요): 계좌 0개, ERP 회사코드 2000" in out
+    assert cli.run(["company", "profile", "C0001", "법인 정보 입력", "--name", "주식회사 예시", "--biz-no",
+                    "123-45-67890", "--fiscal-end", "12"], **kw) == 0
+    assert cli.run(["company", "profile", "C0001", "같은 값", "--name", "주식회사 예시"], **kw) == 1
+    assert cli.run(["company", "add", "C0003", "계열사 C", "--name", "계열사 씨 주식회사"], **kw) == 0
+    assert cli.run(["company", "list"], **kw) == 0
+    out = capsys.readouterr().out
+    assert "법인 C0001 정보: 주식회사 예시, 사업자등록번호 123-45-67890, 결산 12월 (2026-11-20부터)" in out
+    assert "C0001 주식회사 예시 (별칭 기본 법인), 결산 12월: 계좌 1개, ERP 회사코드 1000" in out
+    assert "법인 등록: C0003 계열사 씨 주식회사" in out and "C0003 계열사 씨 주식회사 (별칭 계열사 C), 결산 12월" in out
+    assert conn.execute("select action, outcome from audit_log where action = 'COMPANY_PROFILE' order by id").fetchall() == [
+        ("COMPANY_PROFILE", "DONE"), ("COMPANY_PROFILE", "REFUSED"), ("COMPANY_PROFILE", "DONE")]
     assert conn.execute("select action, outcome from audit_log where action = 'COMPANY_ERP_CODE' order by id").fetchall() == [
         ("COMPANY_ERP_CODE", "DONE"), ("COMPANY_ERP_CODE", "DONE"), ("COMPANY_ERP_CODE", "REFUSED")]
 

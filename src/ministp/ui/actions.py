@@ -98,6 +98,14 @@ def _company_erp_code(c: ActionContext, p) -> str:
     return f"법인 {p['company_id']}의 ERP 회사코드를 {p['erp_code']}로 정했어요 ({day}부터). 이전 코드는 이력에 남아 있어요."
 
 
+def _company_profile(c: ActionContext, p) -> str:
+    day = p.get("effective_from") or c.today
+    new = accounts.set_profile(c.conn, p["company_id"], day, p["reason"], legal_name=p.get("legal_name") or None,
+                               biz_reg_no=p.get("biz_reg_no") or None, fiscal_end_month=p.get("fiscal_end_month"))
+    return (f"법인 {p['company_id']}의 정보를 바꿨어요: {new.legal_name}, 결산 {new.fiscal_end_month}월 ({day}부터)."
+            " 이전 정보는 이력에 남아 있어요.")
+
+
 # ---------- 코드 관리 (STP-4600): the `code` command ----------
 
 def _common(group_id: str) -> str:
@@ -242,6 +250,10 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP1400U02", "ERP 회사코드 지정", {"company_id": "text", "erp_code": "text", "effective_from": "date",
                                           "reason": "text"}, _company_erp_code, optional=("effective_from",),
            audit="COMPANY_ERP_CODE", target=("company_id",)),
+    Action("STP1400U03", "법인 정보 변경", {"company_id": "text", "legal_name": "text", "biz_reg_no": "text",
+                                       "fiscal_end_month": "int", "effective_from": "date", "reason": "text"},
+           _company_profile, optional=("legal_name", "biz_reg_no", "fiscal_end_month", "effective_from"),
+           audit="COMPANY_PROFILE", target=("company_id",)),
     Action("STP4600U01", "코드 그룹 추가", {"group_id": "text", "name": "text", "description": "text"}, _group_add,
            optional=("description",), audit="CODE_GROUP_ADD", target=("group_id",)),
     Action("STP4600U02", "코드 추가", {"group_id": "text", "code": "text", "name": "text", "description": "text"},

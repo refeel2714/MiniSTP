@@ -687,6 +687,12 @@ def _company_erp_codes(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.company_erp_codes(c.conn, p["company_id"])})
 
 
+def _company_profiles(c: TxContext, p) -> TxResult:
+    if not p.get("company_id"):
+        raise TxError("법인 ID가 필요해요")
+    return TxResult({"main": q.company_profiles(c.conn, p["company_id"])})
+
+
 def _code_groups(c: TxContext, p) -> TxResult:
     """Every code group, and whether the code table still agrees with the schema and the program."""
     from .. import codes
@@ -1236,6 +1242,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1400R02", "법인 보유 합산", {"company_id": "text"}, _company_positions),
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
+    Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines),

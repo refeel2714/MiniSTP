@@ -1,0 +1,25 @@
+id: STP-1401
+title: 법인 정보 이력
+purpose: 법인별 보유(STP-1400)에 딸린 화면이에요. 법인 하나의 법인명·사업자등록번호·결산월이 바뀐 날마다 한 줄이에요. 줄마다 그날부터의 전체 정보가 들어 있고, 위에 있는 줄이 가장 최근 정보예요. 법인 행에는 등록 때의 별칭만 남고 고치지 않아요. 정보를 바꾸려면 법인별 보유의 법인 그리드 오른쪽 위 '법인 정보 변경'을 눌러요.
+summary: 법인 하나의 법인명·사업자등록번호·결산월이 바뀐 이력을 봐요.
+guide:
+  - target: conditions
+    title: 법인 고르기
+    text: 법인별 보유(STP-1400)에서 법인을 두 번 누르면 그 법인으로 열려요.
+  - target: grid.profiles
+    title: 법인 정보 이력
+    text: 바뀐 날마다 한 줄이고, 줄마다 그날부터의 전체 정보예요. 위에 있는 줄이 가장 최근이에요. 정보를 바꾸려면 법인별 보유의 '법인 정보 변경'을 눌러요.
+conditions:
+  - {name: company_id, type: text, source: companies.company_id, required: true, default: C0001}
+grids:
+  - id: profiles
+    title: 법인 정보 이력
+    tx: STP1401R01
+    load: input
+    columns:
+      - {name: legal_name, source: company_profiles.legal_name}
+      - {name: biz_reg_no, source: company_profiles.biz_reg_no, format: code}
+      - {name: fiscal_end_month, source: company_profiles.fiscal_end_month, format: number}
+      - {name: effective_from, source: company_profiles.effective_from, format: date}
+      - {name: reason, source: company_profiles.reason}
+      - {name: created_at, source: company_profiles.created_at, format: datetime}
