@@ -6,7 +6,7 @@ purpose: 등록 종목 발행회사의 최근 공시(90일), 기업개황, 최�
 summary: 발행회사의 최근 공시를 권리 사건별로, 기업개황과 재무 요약을 DART에서 받아 봐요.
 guide:
   - target: grid.issuers
-    title: 공시를 내는 종목
+    title: 공시 종목
     text: 등록 종목 가운데 발행회사가 있는 주식이에요. 보유 종목이 먼저 나와요. 고르면 오른쪽이 DART에서 그 회사를 받아 와요.
   - target: grid.filings
     title: 최근 공시
@@ -19,7 +19,7 @@ guide:
     text: 가장 최근 사업보고서의 주요 계정이에요. 연결재무제표가 있으면 연결, 없으면 별도예요.
 grids:
   - id: issuers
-    title: 공시를 내는 종목
+    title: 공시 종목
     tx: STP7200R01
     load: open
     key: symbol
@@ -31,7 +31,7 @@ grids:
       - {name: asset_type, source: instruments.asset_type, format: code, hidden: true}
       - {name: qty, label: 보유수량, format: number}
   - id: filings
-    title: 최근 공시 (DART, 90일)
+    title: 최근 공시
     tx: STP7200R03
     load: master
     master: issuers
@@ -46,11 +46,11 @@ grids:
       - {name: correction, label: 정정, hidden: true}
       - {name: withdrawn, label: 철회, display: pill, color: status}
       - {name: url, label: 원문, display: link}
-      - {name: action, label: MiniSTP에서 할 일}
+      - {name: action, label: 후속 조치}
       - {name: filer, label: 제출인}
       - {name: rcept_no, label: 접수번호, format: code, hidden: true}
   - id: company
-    title: 기업개황 (DART)
+    title: 기업개황
     tx: STP7200R02
     load: master
     master: issuers
@@ -69,7 +69,7 @@ grids:
       - {name: adres, label: 주소}
       - {name: hm_url, label: 홈페이지, display: link}
   - id: financials
-    title: 재무 요약 (최근 사업보고서, 백만원)
+    title: 재무 요약(백만원)
     tx: STP7200R04
     load: master
     master: issuers
