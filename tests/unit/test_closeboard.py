@@ -204,3 +204,21 @@ def test_an_allocation_account_shows_the_book_step_before_the_close(ledger, cale
     ledger.close_day(d("11-02"))       # 마감한 날은 마감 때 점검을 통과한 날이에요
     closed = steps(ledger, calendar, "11-03", "11-02", replace(outside(orders, {d("11-02"): CLEAN}), books=broken))
     assert closed["장부 배분"].state == cb.DONE
+
+
+def test_a_fill_booked_after_the_day_was_struck_is_a_caution_on_that_days_nav(ledger, calendar):
+    """`daily` strikes NAV once a day; run again (or `run` left open past the close), it books a late
+    fill after that NAV and says only that NAV was there already. The board names the fill."""
+    orders = traded(ledger)
+    ledger.execute("20261102-0002-1", d("11-02"), "A", Side.BUY, 5, 10_050)
+    orders[d("11-02")].append((5, "ACCEPTED", "0002"))
+    assert cb.fills_after_nav(ledger) == {d("11-02"): 1}
+    got = steps(ledger, calendar, "11-02", "11-02", outside(orders, {d("11-02"): CLEAN}))
+    assert got["순자산"].state == cb.WARN and "체결 1건이 더 반영돼" in got["순자산"].detail
+    # a caution, not a stop (the day is not closed in this test, so 일 마감 still waits)
+    assert cb.day_state([s for k, s in got.items() if k != "일 마감"]) == cb.DAY_DONE
+    # the next day's NAV takes the fill in: nothing late there
+    ledger.execute("20261103-0003-1", d("11-03"), "A", Side.BUY, 1, 10_000)
+    ledger.revalue(d("11-03"), {"A": 10_000})
+    ledger.nav(d("11-03"), {"A": 10_000})
+    assert cb.fills_after_nav(ledger) == {d("11-02"): 1}

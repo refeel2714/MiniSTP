@@ -14,7 +14,7 @@ guide:
     text: 아직 결제되지 않은 체결과 결제일, 결제금액(+받음/−냄)이에요.
 grids:
   - id: account
-    title: 계좌 요약 (원장 기준)
+    title: 계좌 요약
     live: true
     tx: STP3400R01
     load: open
@@ -25,11 +25,11 @@ grids:
       - {name: status, source: account_status_v.status, format: code, codes: ACCOUNT_STATUS, color: status}
       - {name: cash_d0, label: 예수금 D+0, format: money}
       - {name: projected_cash, label: 결제 후 예수금, format: money}
-      - {name: receivables, label: 받을 결제대금, format: money}
+      - {name: receivables, label: 미수 결제대금, format: money}
       - {name: payables, label: 낼 결제대금, format: money}
       - {name: unsettled, label: 미결제 체결, format: number}
       - {name: holdings, label: 보유 종목 수, format: number}
-      - {name: market_value, label: 평가금액(최근 종가), format: money}
+      - {name: market_value, label: 평가금액, format: money, help: "최근 종가 기준"}
       - {name: valued_on, label: 평가 기준일, format: date}
       - {name: opened, label: 원장 개시일, format: date}
       - {name: last_recon_date, label: 마지막 대사일, format: date}
@@ -37,7 +37,7 @@ grids:
       - {name: open_breaks, label: 마지막 대사 불일치, format: number}
       - {name: clean_streak, label: 무오류 연속 영업일, format: number}
   - id: ladder
-    title: 결제일별 예수금 (D+n)
+    title: 결제일별 예수금
     live: true
     tx: STP3400R02
     load: open
@@ -63,4 +63,4 @@ grids:
       - {name: asset_type, source: instruments.asset_type, format: code}
       - {name: side, source: oms_orders.side, format: code, color: side, display: pill}
       - {name: qty, label: 수량, format: number}
-      - {name: amount, label: 결제금액(+받음/−냄), format: money, color: sign}
+      - {name: amount, label: 결제금액, format: money, color: sign, help: "+는 받을 돈, −는 낼 돈"}

@@ -4,7 +4,7 @@ purpose: 시산표(STP-3300)의 1100 FVPL 주식과 1110 평가조정 잔액을 
 summary: 1100 FVPL 주식과 1110 평가조정 잔액을 종목으로 나누고 시산표와 맞춰 봐요.
 guide:
   - target: grid.symbols.meta.tie_1100
-    title: 시산표와 맞추기
+    title: 시산표 대사
     text: 종목 합계가 시산표 잔액과 같은지 위에서 보여 줘요.
   - target: grid.symbols.col.valuation
     title: 1110 평가조정
@@ -43,7 +43,7 @@ grids:
       - {name: note, label: 비고, display: pill, color: status}
       - {name: book, source: ledger_books.book_id, format: code, hidden: true}
   - id: moves
-    title: 종목의 장부금액 변동 (1100)
+    title: 장부금액 변동
     tx: STP3301R02
     load: master
     master: symbols
