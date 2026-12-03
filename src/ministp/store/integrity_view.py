@@ -17,7 +17,7 @@ import psycopg
 
 from ..accounting import Account
 from ..ledger import DayClosedEvent, Ledger
-from .integrity import APPEND_ONLY_TABLES, BALANCE_TRIGGERS
+from .integrity import APPEND_ONLY_TABLES, BALANCE_TRIGGERS, tie_rows
 from .postgres import DEFAULT_ACCOUNT, cash_rows, close_row, from_payload, position_row
 
 REPLAY = "이벤트를 처음부터 다시 계산한 값"
@@ -156,11 +156,20 @@ def compare_closes(conn: psycopg.Connection, ledger: Ledger, account_id: str = D
         (q, c), (mq, mc) = view.get(s, (None, None)), mem.get(s, (None, None))
         rows += [Compared(f"마감 보유 {s} 수량", q, mq, basis), Compared(f"마감 보유 {s} 장부금액", c, mc, basis)]
     return rows
+def compare_ties(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Compared]:
+    return [Compared(item, bal, want, basis) for item, bal, want, basis in tie_rows(conn, ledger, account_id)]
+
+
+def compare_cost_rule(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Compared]:
+    gaps = ledger.cost_gaps()
+    return [Compared(f"{s} 장부금액", p.book_cost, p.book_cost + gaps.get(s, 0),
+                     "매도원가 새 규칙(R-32 v2)으로 처음부터 다시 계산한 값")
+            for s, p in sorted(ledger.positions().items())]
 
 
 PLAIN = {"events": compare_events, "guards": compare_guards, "balanced": compare_balanced}
 REPLAYED = {"journal": compare_journal, "accounts": compare_accounts, "positions": compare_positions,
-            "cash": compare_cash, "closes": compare_closes}
+            "cash": compare_cash, "closes": compare_closes, "ties": compare_ties, "cost_rule": compare_cost_rule}
 
 
 def compared(conn: psycopg.Connection, key: str, calendar, fees, instruments,
