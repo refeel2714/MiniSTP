@@ -69,6 +69,6 @@ def test_a_damaged_row_of_one_account_shows_on_that_account_only(conn, sample):
         cash = tx(conn, sample, other, "STP2110R02", title="현금").datasets["rows"].records()
         assert next(r for r in cash if r["item"] == "예수금")["diff"] == 7
         last = tx(conn, sample, other, "STP2400R02", date=sample.last_day).datasets["main"].records()[-1]
-        assert last["state"] == "확인 필요" and re.search(r"\d+개 중 2개", last["detail"])
+        assert last["state"] == "확인 필요" and re.search(r"\d+개 중 3개", last["detail"])
         clean = tx(conn, sample, first, "STP2400R02", date=sample.last_day).datasets["main"].records()[-1]
         assert clean["state"] == "확인 필요" and re.search(r"\d+개 중 1개", clean["detail"])
