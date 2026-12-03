@@ -97,7 +97,7 @@ class ReadTools:
         out = {"as_of": today.isoformat(), "read_only": True, "results": []}
         try:
             with connect_read_only(self.dsn, self.connect) as conn:
-                ctx = TxContext(conn, self.calendar, self.fees, today, self.master_dir)
+                ctx = TxContext(conn, self.calendar, self.fees, today, master_dir=self.master_dir)
                 for tx_id, params in calls:
                     clean = {k: v for k, v in params.items() if v not in (None, "")}
                     res: TxResult = run_tx(tx_id, ctx, clean)
