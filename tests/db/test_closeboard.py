@@ -80,7 +80,7 @@ def test_the_board_opens_on_books_that_fail_verification_and_says_so_on_every_da
         assert res.meta == {"attention_days": 8}
         last = tx(conn, sample.last_day, "STP2400R02", date=sample.last_day).datasets["main"].records()[-1]
         assert (last["step"], last["state"], last["screen"]) == ("원장 내부 대사", "확인 필요", "STP-2110")
-        assert re.search(r"점검 \d+개 중 2개가 맞지 않아요", last["detail"])
+        assert re.search(r"점검 \d+개 중 3개가 맞지 않아요", last["detail"])
     assert tx(conn, sample.last_day, "STP2400R01").meta == {"attention_days": 0}
 
 
