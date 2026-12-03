@@ -20,11 +20,11 @@ guide:
     title: 주문안 읽기
     text: 수량은 배분 금액 ÷ 주문가를 1주 단위로 내린 값이고, 주문가는 현재가를 호가단위에 맞춘 값이에요. 1주 값에 못 미쳐 0주가 된 줄은 위의 **0주 줄**에 세어요.
   - target: grid.plan.meta.limit
-    title: 검사와 종목당 한도
+    title: 검사·종목당 한도
     text: 묶음 검증이 앞 줄을 보냈다고 친 채 다음 줄을 봐요. 주문 전 검증과 같은 기준이고, 종목당 한도는 매수에만(미체결 매수 포함) 걸어요.
     rule: R-98 · R-36~38
   - target: grid.summary
-    title: 요약과 다음 단계
+    title: 요약·다음 단계
     text: 판단이 결재 가능이면 결재로 넘길 수 있어요(결재와 전송은 게이트 뒤). 여기서는 계산만 하고 DB에 쓰지 않아요. 같은 계산을 `basket simulate` 명령으로 CSV로 저장할 수 있어요.
 layout: split
 left: 40
@@ -68,7 +68,7 @@ grids:
       - {name: target_amount, label: 배분 금액, format: money, help: 총 주문금액 × 배분 비율이에요.}
       - {name: qty, label: 수량, format: number}
       - {name: amount, label: 주문금액, format: money}
-      - {name: actual_weight, label: 실제 배분 비율(%), format: rate, sub: weight_gap, help: "주문금액 ÷ 총 주문금액이에요. 1주 단위로 내려서 배분 비율보다 조금 작고, 아래 작은 숫자가 그 차이(%p)예요."}
+      - {name: actual_weight, label: 실제 비율(%), format: rate, sub: weight_gap, help: "주문금액 ÷ 총 주문금액이에요. 1주 단위로 내려서 배분 비율보다 조금 작고, 아래 작은 숫자가 그 차이(%p)예요."}
       - {name: weight_gap, label: 배분 차이(%p), format: rate}
       - {name: costs, label: 예상 비용, format: money, help: 이 주문의 수수료와 매도 세금 예상액이에요.}
       - {name: post_weight, label: 주문 후 비중(%), format: rate, help: 이 주문이 모두 체결된 뒤 계좌 평가금액 가운데 이 종목의 비중이에요.}
@@ -86,5 +86,5 @@ grids:
       - {name: allocated, label: 배정 금액, format: money}
       - {name: leftover, label: 남는 금액, format: money}
       - {name: costs, label: 예상 비용, format: money}
-      - {name: required_cash, label: 필요 금액(여유분 포함), format: money}
+      - {name: required_cash, label: 필요금액, format: money, help: "여유분 포함"}
       - {name: available_cash, label: 주문가능금액, format: money}
