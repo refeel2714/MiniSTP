@@ -46,7 +46,7 @@ grids:
       - {name: registered, label: 원장 등록, color: status, display: pill}
       - {name: master_match, source: instrument_master_match_v.status, format: code, color: status, display: pill}
   - id: attrs
-    title: 기준일의 종목 속성
+    title: 종목 속성
     tx: STP7100R06
     load: master
     master: instruments

@@ -18,7 +18,7 @@ guide:
     text: 묶음이 불합격이거나 1건 한도를 넘거나, 본인이 쓴 요청인데 셀프 승인 허용이 없으면 **승인**이 잠겨요. 반려는 사유를 남기고, 요청 취소는 작성자만 해요.
     rule: R-100 · R-102
   - target: grid.lines
-    title: 주문지의 줄
+    title: 주문지 줄
     text: 고른 요청의 종목 줄이에요. 승인해도 장중 `run`이 보내기 직전에 같은 계산을 한 번 더 해요.
   - target: grid.books
     title: 장부 배분
@@ -89,10 +89,10 @@ grids:
     columns:
       - {name: item, label: 항목}
       - {name: result, label: 결과, display: pill, color: verdict}
-      - {name: value, label: 체크한 요청 + 이미 승인한 주문, sub: detail}
+      - {name: value, label: 묶음 합계, sub: detail, help: "체크한 요청 + 이미 승인한 주문"}
       - {name: detail, label: 기준}
   - id: lines
-    title: 주문지의 줄
+    title: 주문지 줄
     tx: STP5100R04
     load: master
     master: requests

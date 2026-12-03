@@ -36,7 +36,7 @@ grids:
       - {name: rural_tax_rate, label: 농어촌특별세율(매도)}
       - {name: sell_tax, label: 매도 세율 합계}
   - id: fee_rates
-    title: 계좌 수수료율 이력 (R-111, 체결일 기준 적용)
+    title: 계좌 수수료율 이력
     tx: STP4300R06
     load: open
     columns:

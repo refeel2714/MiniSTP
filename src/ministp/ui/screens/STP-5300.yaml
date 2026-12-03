@@ -8,7 +8,7 @@ guide:
     text: 지침은 이름 붙은 한도 묶음이에요(예 G01 기본 지침). 고르면 오른쪽에 그 지침의 오늘 한도, 변경 이력, 매핑된 계좌가 나와요.
     rule: R-107
   - target: grid.limits
-    title: 오늘 한도와 GAP
+    title: 오늘 한도·GAP
     text: 한도 옆에 위반 기준까지 남은 차이(**GAP**)가 보여요. 한도 값과 GAP을 얼마나 둘지는 법인이 정해요. 한도는 고치지 않고 변경할 때마다 이력에 쌓여요.
   - target: grid.kinds
     title: 한도 종류
@@ -17,7 +17,7 @@ guide:
     title: 계좌별 지침
     text: 계좌마다 지침 하나를 매핑해요. 매핑도 이력으로 쌓이고, 지침이 없는 계좌는 G00 지침 없음이에요.
   - target: grid.budgets
-    title: 장부별 지침 (장부 예산)
+    title: 장부별 지침
     text: 장부 배분을 쓰는 계좌(R-120)는 장부마다 지침을 매핑할 수 있어요. 그 지침의 투자 합계 한도가 장부 예산이 되고 하루 매수 한도도 장부별로 걸려요. 결재 요청 때 장부 몫마다 (보유 평가 + 결재 중·미체결 매수 + 이 몫)을 보고 넘으면 요청을 받지 않아요. 계좌 지침과 둘 다 통과해야 해요. 위쪽에서 고른 계좌의 장부가 나오고, 고르면 오른쪽에 한도와 지금 사용, 매핑 이력이 나와요.
     rule: R-120
 layout: split
@@ -39,8 +39,8 @@ grids:
       - {name: guide_id, source: investment_guides.guide_id, format: code}
       - {name: name, source: investment_guides.name}
       - {name: accounts, label: 매핑 계좌, format: number}
-      - {name: internal, label: 내부 한도 (오늘)}
-      - {name: external, label: 외부 한도 (오늘)}
+      - {name: internal, label: 내부 한도, help: "오늘 걸리는 내부 한도"}
+      - {name: external, label: 외부 한도, help: "오늘 걸리는 외부 한도"}
       - {name: description, source: investment_guides.description}
       - {name: created_by, source: investment_guides.created_by}
       - {name: created_at, source: investment_guides.created_at, format: datetime}
@@ -56,7 +56,7 @@ grids:
           - {name: description, source: investment_guides.description}
   - id: limits
     tab: guides
-    title: 이 지침의 오늘 한도
+    title: 오늘 한도
     tx: STP5300R02
     load: master
     master: guides
@@ -92,7 +92,7 @@ grids:
           - {name: reason, source: guide_limits.reason}
   - id: history
     tab: guides
-    title: 이 지침의 한도 변경 이력
+    title: 한도 변경 이력
     tx: STP5300R03
     load: master
     master: guides
@@ -107,7 +107,7 @@ grids:
       - {name: created_at, source: guide_limits.created_at, format: datetime}
   - id: accounts
     tab: guides
-    title: 이 지침이 매핑된 계좌 (오늘)
+    title: 매핑 계좌
     tx: STP5300R04
     load: master
     master: guides
@@ -133,7 +133,7 @@ grids:
       - {name: breach_text, label: 위반 기준}
       - {name: breach_basis, source: limit_kinds.breach_basis}
       - {name: in_use, source: limit_kinds.in_use}
-      - {name: guides, label: 값을 넣은 지침 (오늘)}
+      - {name: guides, label: 사용 지침, help: "오늘 이 종류에 값을 넣은 지침"}
       - {name: sort_order, source: limit_kinds.sort_order, format: number}
       - {name: description, source: limit_kinds.description}
       - {name: basis, label: 계산}
@@ -170,7 +170,7 @@ grids:
           - {name: description, source: limit_kinds.description, column: description}
   - id: mapping
     tab: accounts
-    title: 계좌별 지침 (오늘)
+    title: 계좌별 지침
     tx: STP5300R05
     load: open
     key: account_id
@@ -197,7 +197,7 @@ grids:
           - {name: reason, source: account_guides.reason}
   - id: usage
     tab: accounts
-    title: 이 계좌의 오늘 한도와 지금 사용
+    title: 한도 사용
     tx: STP5300R06
     load: master
     master: mapping
@@ -214,7 +214,7 @@ grids:
       - {name: state, label: 상태, display: pill, color: status}
       - {name: applied, label: 적용}
       - {name: breach_text, label: 위반 기준}
-      - {name: breach_room, label: 위반 기준까지}
+      - {name: breach_room, label: 위반 기준 여유}
       - {name: basis, label: 계산}
   - id: budgets
     tab: books

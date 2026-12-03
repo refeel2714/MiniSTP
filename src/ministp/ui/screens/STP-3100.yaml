@@ -63,4 +63,4 @@ grids:
       - {name: date, source: cash_ledger.date, format: date}
       - {name: reason, source: cash_ledger.reason, format: code}
       - {name: amount, source: cash_ledger.amount, format: money, color: sign}
-      - {name: ref_no, label: 참조 (체결번호), format: code}
+      - {name: ref_no, label: 참조번호, format: code, help: "체결이면 체결번호"}

@@ -12,7 +12,7 @@ guide:
     title: 보유 합산
     text: 그 법인의 계좌를 모두 더한 종목별 보유예요.
   - target: grid.accounts
-    title: 이 법인의 계좌
+    title: 계좌
     text: 계좌를 두 번 누르면 그 계좌의 계좌정보(STP-3400)로 가요.
   - target: grid.erp_codes
     title: ERP 회사코드 이력
@@ -34,7 +34,7 @@ grids:
       - {name: erp_company_code, source: company_erp_codes.erp_company_code, format: code}
       - {name: accounts, label: 계좌 수, format: number}
       - {name: cash_d0, label: 예수금 합계, format: money}
-      - {name: book_cost, label: 보유 장부금액 합계, format: money}
+      - {name: book_cost, label: 장부금액 합계, format: money}
     actions:
       - id: add
         label: 법인 등록
@@ -69,7 +69,7 @@ grids:
           - {name: effective_from, source: company_erp_codes.effective_from, type: date, default: today}
           - {name: reason, source: company_erp_codes.reason}
   - id: positions
-    title: 이 법인의 보유 합산 (계좌를 더한 값)
+    title: 보유 합산
     tx: STP1400R02
     load: master
     master: companies
@@ -84,7 +84,7 @@ grids:
       - {name: book_cost, source: company_positions_v.book_cost, format: money}
       - {name: accounts, label: 보유 계좌 수, format: number}
   - id: accounts
-    title: 이 법인의 계좌
+    title: 계좌
     tx: STP1400R03
     load: master
     master: companies
@@ -98,7 +98,7 @@ grids:
       - {name: cash_d0, label: 예수금 D+0, format: money}
       - {name: book_cost, label: 보유 장부금액, format: money}
   - id: erp_codes
-    title: 이 법인의 ERP 회사코드 이력
+    title: ERP 회사코드 이력
     tx: STP1400R04
     load: master
     master: companies

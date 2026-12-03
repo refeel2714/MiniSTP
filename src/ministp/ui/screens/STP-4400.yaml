@@ -69,7 +69,7 @@ grids:
           - {name: uses_books, label: 배분 여부, type: select, options: [Y, N]}
           - {name: reason, source: account_allocation_history.reason}
   - id: status_history
-    title: 이 계좌의 상태 이력
+    title: 상태 이력
     tx: STP4400R02
     load: master
     master: accounts
@@ -79,7 +79,7 @@ grids:
       - {name: effective_from, source: account_status_history.effective_from, format: date}
       - {name: reason, source: account_status_history.reason}
   - id: allocation_history
-    title: 이 계좌의 배분 여부 이력
+    title: 배분 여부 이력
     tx: STP4400R03
     load: master
     master: accounts

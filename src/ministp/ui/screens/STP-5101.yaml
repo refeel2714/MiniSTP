@@ -13,7 +13,7 @@ guide:
     title: 결재·전송 이력
     text: 결재 문서처럼 요청·승인·반려·전송이 일어난 순서예요.
   - target: grid.lines
-    title: 주문지의 줄
+    title: 주문지 줄
     text: 줄마다 주문가·수량·금액, 요청 안에서 차지하는 금액 비중, 전송 결과와 증권사 답이에요. 승인·반려는 결재 화면에서 해요.
 conditions:
   - {name: request_key, type: text, label: 주문지 키, required: true}

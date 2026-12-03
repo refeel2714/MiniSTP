@@ -9,7 +9,7 @@ guide:
     title: 코드 그룹
     text: 계정과목은 전용 테이블, 나머지는 공통코드예요. 스키마 제약·프로그램·저장된 값과 어긋나면 "스키마·프로그램과 일치"가 아니오로 바뀌어요.
   - target: grid.codes
-    title: 이 그룹의 코드
+    title: 코드
     text: 고른 그룹의 코드와 코드명이에요. 코드명 변경·코드 추가·사용 여부는 그리드 오른쪽 위 버튼으로 해요. 코드는 지우지 않아요.
 grids:
   - id: groups
@@ -35,7 +35,7 @@ grids:
           - {name: name, source: code_groups.name}
           - {name: description, source: code_groups.description}
   - id: codes
-    title: 이 그룹의 코드
+    title: 코드
     tx: STP4600R02
     load: master
     master: groups

@@ -18,11 +18,11 @@ guide:
     text: 장부를 정하지 않은 매수 줄은 결재 요청 때 이 비율표로 나뉘고 수량이 고정돼요. 비우면 계좌 기본 비율표(장부 관리 STP-4410에서 정함)예요. 찾기에서 '비율표 안 씀'을 고르면 기본 장부로 가요. 줄마다 장부를 고르면 그 줄은 고른 대로예요.
     rule: R-120
   - target: grid.books
-    title: 고른 줄의 장부 배분
+    title: 줄별 장부 배분
     text: 주문 줄을 고르면 그 줄이 어느 장부(보유 목적·자금 출처)에 몇 주, 몇 %씩 들어가는지 보여요. 체결되면 이 비율대로 장부에 나뉘어요(STP-1220).
     rule: R-120
   - target: grid.lines.col.together
-    title: 단건과 묶음 결과
+    title: 단건·묶음 결과
     text: 줄 하나만 보면 통과해도, 체크한 줄과 이미 잡힌 요청·미체결 주문을 함께 보면 예수금이나 비중이 모자랄 수 있어요. 그래서 두 결과를 나란히 보여 줘요.
     rule: R-98
   - target: grid.set
@@ -30,7 +30,7 @@ guide:
     text: 체크한 줄을 보낼 순서대로 쌓아 다시 본 결과예요. 불합격이면 결재 요청이 잠겨요.
     rule: R-98
   - target: grid.lines.tools
-    title: 결재 요청과 승인하고 전송
+    title: 결재 요청·승인·전송
     text: "**결재 요청**은 체크한 줄을 결재 대기로 올리고, **승인하고 전송**은 셀프 승인 허용이 있는 승인 권한이 있을 때만 한 번에 승인까지 해요. 승인되면 장중 `run`이 다시 검증하고 보내요."
     rule: R-99~102
   - target: grid.history
@@ -122,7 +122,7 @@ grids:
     columns:
       - {name: item, label: 항목}
       - {name: result, label: 결과, display: pill, color: verdict}
-      - {name: value, label: 체크한 줄 + 이미 잡힌 주문, sub: detail}
+      - {name: value, label: 묶음 합계, sub: detail, help: "체크한 줄 + 이미 잡힌 주문"}
       - {name: detail, label: 기준}
   - id: history
     title: 결재·전송 이력
