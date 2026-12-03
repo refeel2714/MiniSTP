@@ -225,7 +225,8 @@ class PostgresLedgerStore:
             if isinstance(ev, ExecutionEvent):   # R-120: 체결을 장부에 나눈 몫도 같은 트랜잭션에서
                 from ..allocation import allocate_execution
                 r = ledger.execution_result(ev.exec_id)
-                allocate_execution(self.conn, acct, seq, ev.exec_id, ev.qty, r.commission, r.tx_tax + r.rural_tax)
+                allocate_execution(self.conn, acct, seq, ev.exec_id, ev.qty, r.commission, r.tx_tax + r.rural_tax,
+                                   symbol=ev.symbol, side=ev.side.value, trade_date=ev.trade_date)
             if isinstance(ev, DayClosedEvent):   # ERD v2.2: from here the database itself refuses entries on that day
                 self.conn.execute(
                     "insert into day_closes (account_id, date, event_seq, net_assets, units, nav_per_1000)"

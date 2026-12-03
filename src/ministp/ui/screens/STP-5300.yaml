@@ -1,6 +1,6 @@
 id: STP-5300
 title: 투자 지침
-purpose: 투자 지침을 만들고 계좌에 매핑해요(R-107, D9 더할 것 2). 지침은 이름 붙은 한도 묶음이에요(예 G01 기본 지침). 왼쪽에서 지침을 고르면 오른쪽에 그 지침의 오늘 한도, 한도 변경 이력, 이 지침이 매핑된 계좌가 나와요. 한도 종류는 사용자가 만들고 고쳐요(아래 '한도 종류'). 종류마다 프로그램이 아는 계산 방식 하나를 고르고, 위반 기준(법규·거래소·내규의 선, 예 지분율 5% 대량보유 보고)을 적어 두면 한도 옆에 위반 기준까지 남은 차이(GAP)가 보여요. 한도 값과 GAP을 얼마나 둘지는 법인이 정해요. 위반 기준보다 큰 한도는 받지 않아요. 같은 계산 방식의 종류가 여럿이면 가장 엄한 값을 걸어요(예 내규 지분율과 위원회 지분율). 계산 방식은 둘로 나뉘어요. 내부는 우리 돈을 얼마나 쓰는지(종목 비중, 투자 합계, 하루 매수, 주문 한 줄 금액), 외부는 이 주문이 시장에서 얼마나 큰지(지분율 = 법인 전체 보유 + 미체결·앞 줄 매수 + 이 줄 ÷ 상장주식수, 가격 괴리 = 지정가와 현재가의 차이, 주의 종목 = 거래정지·정리매매·관리종목·투자경고·투자위험 종목 매수 막기, 거래량 비율 = 오늘 같은 방향 체결 + 미체결·앞 줄 + 이 줄 수량 ÷ 전일 거래량, 매수·매도 모두)예요. 외부는 종목 마스터(STP-7100)의 상장주식수, 종목 상태, 전일 거래량(마스터를 넣을 때 함께 남겨요)을 읽고, 전일 거래량이 없으면 막아요. 지분율은 주식에만 걸고(ETF 상장좌수는 매일 바뀌어요), 상장주식수를 모르면 막아요. 계산 방식의 이름과 설명은 공통코드(LIMIT_MEASURE, STP-4600)에서 읽어요. 계산은 프로그램이 해서 계산 방식을 더하려면 프로그램을 고쳐야 해요. 화면은 탭 둘이에요. 첫 탭(투자 지침·한도 종류)에는 지침과 그 한도, 아래에 한도 종류가 있고, 둘째 탭(계좌별 지침)에는 왼쪽에 모든 계좌의 오늘 매핑, 오른쪽에 고른 계좌에 걸리는 한도와 지금 사용이 나와요. 계좌는 늘 지침 하나에 매핑돼요. 지침 없음도 지침 G00이라 매핑의 지침 ID가 비지 않고, G00에 매핑된 계좌는 지침 한도를 걸지 않아요(예 단일종목 투자 계좌). 새로 등록한 계좌는 G00으로 시작해요. 주문 전 검증(STP-1210 주식 주문, STP-5100 승인, `run`이 보내기 직전)과 바스켓 시뮬레이션(STP-1310)은 계좌에 그날 매핑된 지침을 읽어요. 지침·한도·매핑은 고치지 않고 바꿀 때마다 이력에 새 행으로 쌓이고, 한도 종류는 고치되 지우지 않아요(바꾸기 전 값은 감사 로그에). 한도 종류와 지침을 만들고 바꾸는 일은 모든 계좌의 권한 관리 권한이, 계좌를 매핑하는 일은 그 계좌의 권한 관리 권한이 있어야 해요(결재 사용자가 아직 없으면 누구나). 같은 일을 `guide list`, `guide kinds`, `guide kind-add`, `guide kind-set`, `guide add`, `guide limit`, `guide assign` 명령으로도 해요.
+purpose: 투자 지침을 만들고 계좌에 매핑해요(R-107, D9 더할 것 2). 지침은 이름 붙은 한도 묶음이에요(예 G01 기본 지침). 왼쪽에서 지침을 고르면 오른쪽에 그 지침의 오늘 한도, 한도 변경 이력, 이 지침이 매핑된 계좌가 나와요. 한도 종류는 사용자가 만들고 고쳐요(아래 '한도 종류'). 종류마다 프로그램이 아는 계산 방식 하나를 고르고, 위반 기준(법규·거래소·내규의 선, 예 지분율 5% 대량보유 보고)을 적어 두면 한도 옆에 위반 기준까지 남은 차이(GAP)가 보여요. 한도 값과 GAP을 얼마나 둘지는 법인이 정해요. 위반 기준보다 큰 한도는 받지 않아요. 같은 계산 방식의 종류가 여럿이면 가장 엄한 값을 걸어요(예 내규 지분율과 위원회 지분율). 계산 방식은 둘로 나뉘어요. 내부는 우리 돈을 얼마나 쓰는지(종목 비중, 투자 합계, 하루 매수, 주문 한 줄 금액), 외부는 이 주문이 시장에서 얼마나 큰지(지분율 = 법인 전체 보유 + 미체결·앞 줄 매수 + 이 줄 ÷ 상장주식수, 가격 괴리 = 지정가와 현재가의 차이, 주의 종목 = 거래정지·정리매매·관리종목·투자경고·투자위험 종목 매수 막기, 거래량 비율 = 오늘 같은 방향 체결 + 미체결·앞 줄 + 이 줄 수량 ÷ 전일 거래량, 매수·매도 모두)예요. 외부는 종목 마스터(STP-7100)의 상장주식수, 종목 상태, 전일 거래량(마스터를 넣을 때 함께 남겨요)을 읽고, 전일 거래량이 없으면 막아요. 지분율은 주식에만 걸고(ETF 상장좌수는 매일 바뀌어요), 상장주식수를 모르면 막아요. 계산 방식의 이름과 설명은 공통코드(LIMIT_MEASURE, STP-4600)에서 읽어요. 계산은 프로그램이 해서 계산 방식을 더하려면 프로그램을 고쳐야 해요. 화면은 탭 둘이에요. 첫 탭(투자 지침·한도 종류)에는 지침과 그 한도, 아래에 한도 종류가 있고, 둘째 탭(계좌별 지침)에는 왼쪽에 모든 계좌의 오늘 매핑, 오른쪽에 고른 계좌에 걸리는 한도와 지금 사용이 나와요. 셋째 탭(장부별 지침)은 장부 배분을 쓰는 계좌(R-120)에서 위쪽에서 고른 계좌의 장부마다 매핑한 지침(장부 예산)과 그 사용이에요. 장부에는 투자 합계와 하루 매수 한도만 걸고, 종목 비중·외부 한도는 계좌·법인 단위 그대로예요. 계좌는 늘 지침 하나에 매핑돼요. 지침 없음도 지침 G00이라 매핑의 지침 ID가 비지 않고, G00에 매핑된 계좌는 지침 한도를 걸지 않아요(예 단일종목 투자 계좌). 새로 등록한 계좌는 G00으로 시작해요. 주문 전 검증(STP-1210 주식 주문, STP-5100 승인, `run`이 보내기 직전)과 바스켓 시뮬레이션(STP-1310)은 계좌에 그날 매핑된 지침을 읽어요. 지침·한도·매핑은 고치지 않고 바꿀 때마다 이력에 새 행으로 쌓이고, 한도 종류는 고치되 지우지 않아요(바꾸기 전 값은 감사 로그에). 한도 종류와 지침을 만들고 바꾸는 일은 모든 계좌의 권한 관리 권한이, 계좌를 매핑하는 일은 그 계좌의 권한 관리 권한이 있어야 해요(결재 사용자가 아직 없으면 누구나). 같은 일을 `guide list`, `guide kinds`, `guide kind-add`, `guide kind-set`, `guide add`, `guide limit`, `guide assign` 명령으로도 해요.
 summary: 투자 지침(한도 묶음)을 만들어 계좌에 매핑하고, 한도 종류와 위반 기준까지 남은 차이를 관리해요.
 guide:
   - target: grid.guides
@@ -8,7 +8,7 @@ guide:
     text: 지침은 이름 붙은 한도 묶음이에요(예 G01 기본 지침). 고르면 오른쪽에 그 지침의 오늘 한도, 변경 이력, 매핑된 계좌가 나와요.
     rule: R-107
   - target: grid.limits
-    title: 오늘 한도와 GAP
+    title: 오늘 한도·GAP
     text: 한도 옆에 위반 기준까지 남은 차이(**GAP**)가 보여요. 한도 값과 GAP을 얼마나 둘지는 법인이 정해요. 한도는 고치지 않고 변경할 때마다 이력에 쌓여요.
   - target: grid.kinds
     title: 한도 종류
@@ -16,11 +16,16 @@ guide:
   - target: grid.mapping
     title: 계좌별 지침
     text: 계좌마다 지침 하나를 매핑해요. 매핑도 이력으로 쌓이고, 지침이 없는 계좌는 G00 지침 없음이에요.
+  - target: grid.budgets
+    title: 장부별 지침
+    text: 장부 배분을 쓰는 계좌(R-120)는 장부마다 지침을 매핑할 수 있어요. 그 지침의 투자 합계 한도가 장부 예산이 되고 하루 매수 한도도 장부별로 걸려요. 결재 요청 때 장부 몫마다 (보유 평가 + 결재 중·미체결 매수 + 이 몫)을 보고 넘으면 요청을 받지 않아요. 계좌 지침과 둘 다 통과해야 해요. 위쪽에서 고른 계좌의 장부가 나오고, 고르면 오른쪽에 한도와 지금 사용, 매핑 이력이 나와요.
+    rule: R-120
 layout: split
 left: 40
 tabs:
   - {id: guides, title: 투자 지침·한도 종류}
   - {id: accounts, title: 계좌별 지침}
+  - {id: books, title: 장부별 지침}
   - {id: targets, title: 목표 자산배분}
 grids:
   - id: guides
@@ -35,8 +40,8 @@ grids:
       - {name: guide_id, source: investment_guides.guide_id, format: code}
       - {name: name, source: investment_guides.name}
       - {name: accounts, label: 매핑 계좌, format: number}
-      - {name: internal, label: 내부 한도 (오늘)}
-      - {name: external, label: 외부 한도 (오늘)}
+      - {name: internal, label: 내부 한도, help: "오늘 걸리는 내부 한도"}
+      - {name: external, label: 외부 한도, help: "오늘 걸리는 외부 한도"}
       - {name: description, source: investment_guides.description}
       - {name: created_by, source: investment_guides.created_by}
       - {name: created_at, source: investment_guides.created_at, format: datetime}
@@ -52,7 +57,7 @@ grids:
           - {name: description, source: investment_guides.description}
   - id: limits
     tab: guides
-    title: 이 지침의 오늘 한도
+    title: 오늘 한도
     tx: STP5300R02
     load: master
     master: guides
@@ -88,7 +93,7 @@ grids:
           - {name: reason, source: guide_limits.reason}
   - id: history
     tab: guides
-    title: 이 지침의 한도 변경 이력
+    title: 한도 변경 이력
     tx: STP5300R03
     load: master
     master: guides
@@ -103,7 +108,7 @@ grids:
       - {name: created_at, source: guide_limits.created_at, format: datetime}
   - id: accounts
     tab: guides
-    title: 이 지침이 매핑된 계좌 (오늘)
+    title: 매핑 계좌
     tx: STP5300R04
     load: master
     master: guides
@@ -129,7 +134,7 @@ grids:
       - {name: breach_text, label: 위반 기준}
       - {name: breach_basis, source: limit_kinds.breach_basis}
       - {name: in_use, source: limit_kinds.in_use}
-      - {name: guides, label: 값을 넣은 지침 (오늘)}
+      - {name: guides, label: 사용 지침, help: "오늘 이 종류에 값을 넣은 지침"}
       - {name: sort_order, source: limit_kinds.sort_order, format: number}
       - {name: description, source: limit_kinds.description}
       - {name: basis, label: 계산}
@@ -166,7 +171,7 @@ grids:
           - {name: description, source: limit_kinds.description, column: description}
   - id: mapping
     tab: accounts
-    title: 계좌별 지침 (오늘)
+    title: 계좌별 지침
     tx: STP5300R05
     load: open
     key: account_id
@@ -193,7 +198,7 @@ grids:
           - {name: reason, source: account_guides.reason}
   - id: usage
     tab: accounts
-    title: 이 계좌의 오늘 한도와 지금 사용
+    title: 한도 사용
     tx: STP5300R06
     load: master
     master: mapping
@@ -210,12 +215,82 @@ grids:
       - {name: state, label: 상태, display: pill, color: status}
       - {name: applied, label: 적용}
       - {name: breach_text, label: 위반 기준}
-      - {name: breach_room, label: 위반 기준까지}
+      - {name: breach_room, label: 위반 기준 여유}
       - {name: basis, label: 계산}
+  - id: budgets
+    tab: books
+    title: 장부별 지침
+    feature: allocation
+    tx: STP5300R08
+    load: open
+    key: book_id
+    meta: {account: 계좌, budgets: 예산}
+    columns:
+      - {name: book_id, source: ledger_books.book_id, format: code}
+      - {name: name, source: ledger_books.name}
+      - {name: purpose, source: ledger_books.purpose, format: code, hidden: true}
+      - {name: fund_source, source: ledger_books.fund_source, format: code, hidden: true}
+      - {name: guide_id, source: book_guides.guide_id, format: code}
+      - {name: guide_name, source: investment_guides.name}
+      - {name: budget, label: 장부 예산, format: money, hidden: true, help: "장부 지침의 투자 합계 한도. 비면 장부에 거는 한도가 없어요"}
+      - {name: held_value, label: 보유 평가, format: money, hidden: true}
+      - {name: pending_buy, label: 결재 중·미체결 매수, format: money, hidden: true}
+      - {name: budget_used, label: 예산 사용, format: money, hidden: true}
+      - {name: budget_left, label: 남은 예산, format: money, hidden: true}
+      - {name: budget_rate, label: 사용률, format: rate, display: meter}
+      - {name: daily_limit, label: 하루 매수 한도, format: money, hidden: true}
+      - {name: daily_used, label: 오늘 매수, format: money, hidden: true}
+      - {name: daily_left, label: 오늘 남은 한도, format: money, hidden: true}
+    actions:
+      - id: book_assign
+        label: 장부 매핑
+        tx: STP5300U06
+        needs_row: true
+        shows: [book_id, name, guide_id]
+        note: 장부 예산이에요. 지침을 장부에 매핑하면 결재 요청 때 이 장부 몫의 투자 합계(보유 평가 + 결재 중·미체결 매수 + 이 몫)와 하루 매수를 그 지침 한도로 검사해요. 계좌 지침과 둘 다 통과해야 해요. 종목 비중·지분율 같은 한도는 계좌·법인 단위 그대로예요. 고치지 않고 이력에 새 행으로 덧붙이고, 비우면 그날부터 장부 한도 없음(G00)이에요. 그 계좌의 권한 관리 권한이 있어야 해요.
+        fields:
+          - {name: book_id, source: book_guides.book_id, column: book_id, readonly: true}
+          - {name: guide_id, source: book_guides.guide_id, column: guide_id, lookup: guide}
+          - {name: effective_from, source: book_guides.effective_from, type: date, default: today}
+          - {name: reason, source: book_guides.reason}
+  - id: book_usage
+    tab: books
+    title: 한도 사용
+    feature: allocation
+    tx: STP5300R09
+    dataset: usage
+    load: master
+    master: budgets
+    link: {book_id: book_id}
+    meta: {guide: 지침}
+    columns:
+      - {name: measure, source: guide_limits.limit_kind, format: code, hidden: true}
+      - {name: measure_name, label: 계산 방식}
+      - {name: limit, label: 한도, format: money}
+      - {name: used, label: 사용, format: money}
+      - {name: left, label: 여유, format: money}
+      - {name: rate, label: 사용률, format: rate, display: meter}
+      - {name: basis, label: 계산}
+  - id: book_history
+    tab: books
+    title: 매핑 이력
+    feature: allocation
+    tx: STP5300R09
+    dataset: history
+    load: master
+    master: budgets
+    link: {book_id: book_id}
+    columns:
+      - {name: guide_id, source: book_guides.guide_id, format: code}
+      - {name: guide_name, source: investment_guides.name}
+      - {name: effective_from, source: book_guides.effective_from, format: date}
+      - {name: reason, source: book_guides.reason}
+      - {name: set_by, source: book_guides.set_by}
+      - {name: created_at, source: book_guides.created_at, format: datetime}
   - id: target_guides
     tab: targets
     title: 지침별 목표 자산배분
-    tx: STP5300R08
+    tx: STP5300R10
     load: open
     key: guide_id
     live: true
@@ -229,7 +304,7 @@ grids:
   - id: targets
     tab: targets
     title: 이 지침의 오늘 목표
-    tx: STP5300R09
+    tx: STP5300R11
     load: master
     master: target_guides
     link: {guide_id: guide_id}
@@ -252,7 +327,7 @@ grids:
     actions:
       - id: set
         label: 목표 바꾸기
-        tx: STP5300U06
+        tx: STP5300U07
         lock: guide_lock
         note: "자산군마다 목표:하한:상한:상한 넘는 매수(NONE·WARN·BLOCK):대표 종목을 쉼표로 이어 써요. 예 KR_EQ=40:35:45:WARN:069500,BOND=25:20:30::114260,CASH=35:30:40. 목표 합계는 100%예요. 한 벌로 새로 쌓고, 이 지침이 매핑된 모든 계좌에 걸려요. 대표 종목은 그날 그 자산군 종목이어야 해요(자산군 분류 STP-4310)."
         fields:
@@ -263,7 +338,7 @@ grids:
   - id: target_history
     tab: targets
     title: 이 지침의 목표 변경 이력
-    tx: STP5300R10
+    tx: STP5300R12
     load: master
     master: target_guides
     link: {guide_id: guide_id}

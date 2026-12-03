@@ -1,22 +1,15 @@
 id: STP-1410
 title: 장부별 보유
-purpose: 계좌 하나를 여러 장부(법인 × 보유 목적 × 자금 출처)로 나눠 봐요(R-120). 왼쪽에서 장부를 고르면 그 장부의 종목별 보유·평단·평가손익이 나와요. 평가손익은 FVPL 장부면 당기손익, FVOCI 장부면 기타포괄손익이에요. 아래 대사는 증권사 계좌의 보유가 장부 합과 같은지 봐요. 수량은 반드시 같아야 하고, 장부금액은 FVOCI 장부가 매수 수수료를 원가에 넣는 만큼과 원 단위 끝수만 달라도 돼요. 장부는 이 화면의 장부 추가로 만들고, 보유 목적은 만든 뒤 바꾸지 못해요(FVOCI 최초 지정은 취소 불가). 배분 비율표는 장부를 정하지 않은 매수 줄을 나눌 장부별 비율이에요.
-summary: 계좌를 장부별로 나눈 보유·평가손익·처분손익과, 계좌와 장부 합의 대사를 봐요.
+purpose: 계좌 하나를 여러 장부(법인 × 보유 목적 × 자금 출처)로 나눠 본 보유예요(R-120). 위에서 장부를 고르면 아래에 그 장부의 종목별 보유·평단·평가손익이 남은 화면 높이를 다 써서 나와요. 평가손익은 FVPL 장부면 당기손익, FVOCI 장부면 기타포괄손익이에요. 이 화면은 보기만 해요. 장부 등록과 배분 비율표는 장부 관리(STP-4410), 장부 예산(장부에 매핑한 투자 지침)은 투자 지침(STP-5300)의 장부별 지침 탭, 계좌 보유와 장부 합의 대사는 장부 대사(STP-2120)에 있어요.
+summary: 계좌를 장부별로 나눈 보유·평가손익·처분손익을 봐요. 장부 등록은 STP-4410, 대사는 STP-2120이에요.
 guide:
   - target: grid.books
     title: 장부
-    text: 위쪽에서 고른 계좌의 장부예요. 표 머리와 앞 칸에 어느 법인·계좌의 장부인지 나와요. 다른 계좌의 장부는 위쪽 계좌 선택을 바꿔서 봐요. 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 처분손익이에요. 처분손익은 FVPL 장부면 당기손익(실현손익), FVOCI 장부면 당기손익을 거치지 않고 이익잉여금으로 가는 금액이에요. 기본 장부는 장부 배분 없이 낸 주문과 기초 보유를 받아요. 오른쪽 위 **장부 추가**로 장부를 만들어요.
+    text: 위쪽에서 고른 계좌의 장부예요. 표 머리에 어느 법인·계좌의 장부인지 나와요. 장부마다 보유 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 처분손익, 배당수익이에요. 처분손익은 FVPL 장부면 당기손익(실현손익), FVOCI 장부면 당기손익을 거치지 않고 이익잉여금으로 가는 금액이에요. 장부를 더하는 일은 장부 관리(STP-4410)에서 해요.
     rule: R-120
   - target: grid.positions
-    title: 장부의 보유
-    text: 고른 장부의 종목별 보유예요. 평단은 장부마다 따로 이동평균해요.
-  - target: grid.ratios
-    title: 배분 비율표
-    text: 대부분의 주문은 정해 둔 비율대로 나눠요. 장부마다 비율(%)을 적은 비율표를 만들고 **기본으로** 정하면, 장부 배분 주문(STP-1230)에서 장부를 정하지 않은 매수 줄이 결재 요청 때 이 비율로 나뉘어 수량이 고정돼요. 줄마다 장부를 고르면 그 줄은 고른 대로예요. 비율표는 고치지 않고 새로 만들어요. 배분 여부가 N인 계좌(계좌 관리 STP-4400)에는 이 표가 보이지 않고 장부 추가도 잠겨요.
-    rule: R-120
-  - target: grid.recon
-    title: 계좌와 장부 합 대사
-    text: 증권사 계좌 보유와 장부 합을 종목마다 맞춰요. 수량이 다르면 배분이 잘못된 거예요.
+    title: 장부 보유
+    text: 고른 장부의 종목별 보유예요. 평단은 장부마다 따로 이동평균해요. 보유 종목이 많아도 이 표가 화면 높이를 다 써요.
 grids:
   - id: books
     title: 장부
@@ -24,41 +17,31 @@ grids:
     tx: STP1410R01
     load: open
     key: book_id
-    totals: [cost, value, unrealized, realized]
+    totals: [cost, value, unrealized, realized, dividends]
     meta: {company: 법인, account: 계좌}
     columns:
       - {name: company_id, source: companies.company_id, format: code, hidden: true}
-      - {name: company_alias, source: companies.alias}
-      - {name: account_id, source: trading_accounts.account_id, format: code}
+      - {name: company_alias, source: companies.alias, hidden: true}
+      - {name: account_id, source: trading_accounts.account_id, format: code, hidden: true}
       - {name: account_alias, source: trading_accounts.alias, hidden: true}
       - {name: book_id, source: ledger_books.book_id, format: code}
       - {name: name, source: ledger_books.name}
       - {name: purpose, source: ledger_books.purpose, format: code}
       - {name: fund_source, source: ledger_books.fund_source, format: code}
-      - {name: is_default, source: ledger_books.is_default}
-      - {name: opened_on, source: ledger_books.opened_on, format: date}
+      - {name: is_default, source: ledger_books.is_default, hidden: true}
+      - {name: opened_on, source: ledger_books.opened_on, format: date, hidden: true}
       - {name: symbols, label: 종목 수, format: number}
       - {name: cost, label: 장부금액, format: money}
       - {name: value, label: 평가금액, format: money}
       - {name: unrealized, label: 평가손익, format: money}
       - {name: realized, label: 처분손익, format: money}
-    actions:
-      - id: add
-        label: 장부 추가
-        tx: STP1410U01
-        lock: book_lock
-        note: 이 계좌(그 법인 명의)로 거래하는 장부를 만들어요. 보유 목적은 만든 뒤 바꾸지 못해요. 자금 출처·사업부는 공통코드(FUND_SOURCE)에서 골라요. 새 사업부는 코드 관리(STP-4600)에서 먼저 더해요.
-        fields:
-          - {name: purpose, source: ledger_books.purpose, type: select, options: [FVPL, FVOCI]}
-          - {name: name, source: ledger_books.name}
-          - {name: fund_source, source: ledger_books.fund_source, lookup: code, lookup_params: {group_id: FUND_SOURCE}, default: GENERAL}
+      - {name: dividends, label: 배당수익, format: money, help: "배당기준일에 장부마다 결제된 보유 비율로 나눈 배당·분배금. FVOCI 장부도 당기손익이에요"}
   - id: positions
-    title: 장부의 보유
+    title: 장부 보유
     tx: STP1410R02
     load: master
     master: books
     link: {book_id: book_id}
-    weight: 2
     totals: [cost, value, unrealized]
     columns:
       - {name: symbol, source: instruments.symbol, format: code, hidden: true}
@@ -71,69 +54,3 @@ grids:
       - {name: value, label: 평가금액, format: money}
       - {name: unrealized, label: 평가손익, format: money}
       - {name: where, label: 평가손익 위치}
-  - id: ratios
-    title: 배분 비율표
-    feature: allocation
-    tx: STP1410R04
-    load: open
-    key: ratio_id
-    weight: 1
-    meta: {default: 계좌 기본}
-    columns:
-      - {name: ratio_id, source: allocation_ratios.ratio_id, format: code}
-      - {name: name, source: allocation_ratios.name}
-      - {name: books, source: allocation_ratios_v.books}
-      - {name: is_default, source: allocation_ratios_v.is_default}
-      - {name: in_use, source: allocation_ratios_v.in_use}
-      - {name: used_lines, label: 나눈 요청 줄, format: number, help: 이 비율표로 나눠 결재 요청한 주문 줄 수}
-      - {name: created_by, source: allocation_ratios.created_by}
-      - {name: created_at, source: allocation_ratios.created_at, format: datetime}
-    actions:
-      - id: add
-        label: 비율표 추가
-        tx: STP1410U02
-        note: 장부마다 비율(%)을 적어요. 합계는 100%예요. 비율표는 고치지 않아요. 비율을 바꾸려면 새로 만들고 기본으로 바꿔요.
-        fields:
-          - {name: name, source: allocation_ratios.name}
-          - {name: books, label: "장부별 비율 (예: B0001=60/B0003=40)", lookup: ratio_book}
-          - {name: make_default, label: 계좌 기본으로, type: bool}
-      - id: default
-        label: 기본으로
-        tx: STP1410U03
-        needs_row: true
-        when: {in_use: [true], is_default: [false]}
-        shows: [name, books]
-        note: 장부를 정하지 않은 매수 줄이 결재 요청 때 이 비율로 나뉘어요. 이미 요청한 줄은 그대로예요.
-        fields:
-          - {name: ratio_id, source: allocation_ratios.ratio_id, column: ratio_id, readonly: true}
-      - id: no_default
-        label: 기본 없앰
-        tx: STP1410U04
-        note: 계좌 기본 비율표를 없애요. 장부를 정하지 않은 매수 줄은 계좌 기본 장부 몫이 돼요.
-      - id: stop
-        label: 사용 중지
-        tx: STP1410U05
-        needs_row: true
-        when: {in_use: [true]}
-        shows: [name, books]
-        note: 더는 고를 수 없어요. 이 비율표로 이미 나눈 요청 줄의 근거로는 남아요.
-        fields:
-          - {name: ratio_id, source: allocation_ratios.ratio_id, column: ratio_id, readonly: true}
-  - id: recon
-    title: 계좌와 장부 합 대사
-    tx: STP1410R03
-    load: open
-    weight: 2
-    meta: {verdict: 판단}
-    columns:
-      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
-      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
-      - {name: asset_type, source: instruments.asset_type, format: code}
-      - {name: account_qty, label: 계좌 수량, format: number}
-      - {name: books_qty, label: 장부 합 수량, format: number}
-      - {name: qty_diff, label: 수량 차이, format: number}
-      - {name: account_cost, label: 계좌 장부금액, format: money}
-      - {name: books_cost, label: 장부 합 장부금액, format: money}
-      - {name: cost_diff, label: 장부금액 차이, format: money}
-      - {name: result, label: 결과, display: pill, color: verdict}
-      - {name: ok, label: 일치, hidden: true}

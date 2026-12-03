@@ -4,11 +4,15 @@ purpose: 시산표(STP-3300)의 1100 FVPL 주식과 1110 평가조정 잔액을 
 summary: 1100 FVPL 주식과 1110 평가조정 잔액을 종목으로 나누고 시산표와 맞춰 봐요.
 guide:
   - target: grid.symbols.meta.tie_1100
-    title: 시산표와 맞추기
+    title: 시산표 대사
     text: 종목 합계가 시산표 잔액과 같은지 위에서 보여 줘요.
   - target: grid.symbols.col.valuation
     title: 1110 평가조정
     text: 마지막 평가 때의 보유 수량 × 종가 − 장부금액을 종목마다 다시 계산해요. 평가 뒤에 사거나 판 종목은 비고에 **평가 뒤 매매**로 표시해요.
+  - target: cond.book
+    title: 장부 보기
+    text: 배분 여부가 Y인 계좌에만 보여요. 비우면 계좌의 공식 전표(저장되고 ERP로 나가는 분개), 장부를 고르면 장부별 원장에서 다시 계산한 그 장부의 종목별 잔액이에요(FVPL은 1100·1110, FVOCI는 1120·1130)(R-120). 표 위 '보기'에 지금 보는 것이 적혀요.
+    rule: R-120
   - target: grid.moves
     title: 장부금액 변동
     text: 고른 종목의 1100 변동이에요. 줄을 두 번 누르면 그 이벤트의 분개(STP-3200)로 가요.
@@ -16,13 +20,14 @@ layout: split
 left: 60
 conditions:
   - {name: day, type: date, label: 기준일, default: today}
+  - {name: book, type: text, label: 장부, lookup: ledger_book, feature: allocation}
 grids:
   - id: symbols
     title: 종목별 잔액
     tx: STP3301R01
     load: open
     key: symbol
-    meta: {tie_1100: 1100 시산표 대조, tie_1110: 1110 시산표 대조, val_date: 평가일}
+    meta: {view: 보기, tie_1100: 장부금액 시산표 대조, tie_1110: 평가조정 시산표 대조, val_date: 평가일}
     totals: [book_cost, valuation, carrying]
     columns:
       - {name: symbol, source: instruments.symbol, format: code, hidden: true}
@@ -36,13 +41,15 @@ grids:
       - {name: val_rate, label: 평가율}
       - {name: carrying, label: 장부금액 합계, format: money}
       - {name: note, label: 비고, display: pill, color: status}
+      - {name: book, source: ledger_books.book_id, format: code, hidden: true}
   - id: moves
-    title: 종목의 장부금액 변동 (1100)
+    title: 장부금액 변동
     tx: STP3301R02
     load: master
     master: symbols
-    link: {symbol: symbol}
-    drill: {screen: STP-3200, params: {seq: seq}}
+    link: {symbol: symbol, book: book}
+    about: [symbol]
+    drill: {screen: STP-3200, params: {seq: seq, book: book}}
     columns:
       - {name: trade_date, source: position_ledger.trade_date, format: date}
       - {name: seq, source: position_ledger.event_seq, format: number, hidden: true}
@@ -52,3 +59,4 @@ grids:
       - {name: cost_delta, source: position_ledger.cost_delta, format: money, color: sign}
       - {name: cost_after, label: 장부금액 잔고, format: money}
       - {name: realized_pnl, source: position_ledger.realized_pnl, format: money, color: sign, hidden: true}
+      - {name: book, source: ledger_books.book_id, format: code, hidden: true}

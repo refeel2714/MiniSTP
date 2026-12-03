@@ -18,8 +18,12 @@ class Account(Enum):
     PREPAID_TAX = ("1040", "선납세금", "D")
     FVPL_STOCK = ("1100", "FVPL 금융자산", "D")
     FVPL_VALUATION = ("1110", "FVPL 금융자산 평가조정", "D")
+    FVOCI_STOCK = ("1120", "FVOCI 금융자산", "D")                 # R-120: 장부 배분의 FVOCI 장부만 써요
+    FVOCI_VALUATION = ("1130", "FVOCI 금융자산 평가조정", "D")
     BUY_PAYABLE = ("2010", "매수미지급금", "C")
     CONTRIBUTED_CAPITAL = ("3010", "본사 자금 대체", "C")
+    FVOCI_OCI = ("3110", "FVOCI 평가손익(기타포괄)", "C")
+    FVOCI_RETAINED = ("3120", "이익잉여금(FVOCI 처분 대체)", "C")
     TRADING_GAIN = ("4010", "매매이익", "C")
     VALUATION_GAIN = ("4020", "평가이익", "C")
     DIVIDEND_INCOME = ("4030", "배당금수익", "C")

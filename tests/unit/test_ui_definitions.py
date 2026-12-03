@@ -138,6 +138,7 @@ def test_tabs_split_a_long_screen_and_each_tab_is_laid_out_on_its_own():
     shipped = load_screens()["STP-5300"]
     assert [(t["id"], [g.id for g in gs]) for t, gs in tab_groups(shipped)] == [
         ("guides", ["guides", "limits", "history", "accounts", "kinds"]), ("accounts", ["mapping", "usage"]),
+        ("books", ["budgets", "book_usage", "book_history"]),
             ("targets", ["target_guides", "targets", "target_history"])]
 
 
@@ -494,7 +495,7 @@ def test_the_jump_box_offers_a_code_for_every_screen_that_takes_it():
     assert jump_targets(screen([], [Condition("day", "date", label="기준일")]), CATALOG, {"symbol": lk}) == []
 
     real = {j["name"]: [t["id"] for t in j["into"]] for j in jump_targets(load_screens(), CATALOG, load_lookups())}
-    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"]}    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회
+    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"]}    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회 (a tab condition is not offered)
 
 
 # ---------- 화면 분류 (menu.yaml): 화면번호의 첫 자리 대분류, 둘째 자리까지 중분류 ----------

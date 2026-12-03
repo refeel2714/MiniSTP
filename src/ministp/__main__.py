@@ -169,6 +169,17 @@ def audited(args, today: dt.date):
         return "RATIO_DEFAULT", args.account, args.ratio_id, None
     if cmd == "book" and what == "ratio-stop":
         return "RATIO_STOP", args.account, args.ratio_id, None
+    if cmd == "book" and what == "assign":
+        return "FILL_ASSIGN", args.account, args.exec_id, {"books": args.alloc, "reason": args.reason}
+    if cmd == "book" and what == "fix":
+        return "FIX_REQUEST", args.account, args.exec_id, {"from": args.from_book, "to": args.to_book, "qty": args.qty,
+                                                           "reason": args.reason}
+    if cmd == "book" and what == "guide":
+        return "BOOK_GUIDE", args.account, args.book_id, {"guide_id": args.guide_id, "effective_from": args.effective_from,
+                                                         "reason": args.reason}
+    if cmd == "book" and what in ("fix-approve", "fix-reject"):
+        return ("FIX_APPROVE" if what == "fix-approve" else "FIX_REJECT"), args.account, \
+            f"{args.fix_date:%Y%m%d}-{args.fix_no}", {"reason": args.reason}
     if cmd == "account" and what == "add":
         return "ACCOUNT_ADD", args.account_id, args.account_id, {"company_id": args.company_id, "alias": args.alias,
                                                                 "credential_ref": args.credential}
@@ -655,6 +666,11 @@ def _not_now(conn, args, today: dt.date, message: str) -> int:
     return 2
 
 
+def _ledger_of(conn):
+    """장부 배분 계좌의 ERP 전표(R-120)는 장부별 원장에서 만들어서 계좌 원장이 필요해요."""
+    return lambda account_id: load_books(conn, krx_calendar(), FeeSchedule.kis_paper(), account_id).ledger
+
+
 def _erp_export(url: str, connect, args, today: dt.date) -> int:
     from . import erp
     if args.action == "history":
@@ -696,7 +712,7 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
         mapping = erp.load_mapping(args.mapping) if args.mapping else None
         with connect(url) as conn:
             account_id = None if args.all_accounts else args.account
-            result = erp.export(conn, mapping, date_from, date_to, args.by, account_id)
+            result = erp.export(conn, mapping, date_from, date_to, args.by, account_id, ledger_of=_ledger_of(conn))
             conn.rollback()
             if not result.lines:
                 print(f"{date_from}~{date_to}에 {account_id or '모든 계좌'}의 내보낼 분개가 없어요.")
@@ -779,7 +795,7 @@ def _erp_recon(url: str, connect, args, today: dt.date) -> int:
         rows = erp.load_erp_balances(args.file)
         with connect(url) as conn:
             account_id = None if args.all_accounts else args.account
-            r = erp.reconcile(conn, mapping, rows, as_of, args.date_from, account_id)
+            r = erp.reconcile(conn, mapping, rows, as_of, args.date_from, account_id, ledger_of=_ledger_of(conn))
             conn.rollback()
         if args.out:
             erp.write_recon_csv(r, args.out)
@@ -1083,6 +1099,33 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("ratio_id", metavar="비율표ID|none")
     q = what.add_parser("ratio-stop", parents=[by_account], help="비율표 사용 중지 (이미 나눈 요청 줄의 근거로는 남아요)")
     q.add_argument("ratio_id", metavar="비율표ID")
+    what.add_parser("unassigned", parents=[by_account],
+                    help="장부를 정하지 않은 미배분 체결 (결재 요청 없이 나간 주문, 그날 마감 전에 규칙대로 확정해요)")
+    q = what.add_parser("assign", parents=[by_account],
+                        help="미배분 체결을 규칙대로 확정(장부는 고르지 않음, 체결 뒤 FVOCI 금지): 승인 권한자가 사유와 함께, 마감 전에")
+    q.add_argument("exec_id", metavar="체결ID")
+    q.add_argument("--reason", required=True, metavar="사유")
+    what.add_parser("fixes", parents=[by_account], help="배분 정정 요청과 결정 (승인을 기다리는 것이 먼저)")
+    q = what.add_parser("fix", parents=[by_account],
+                        help="배분 정정 요청: 체결의 장부 몫을 다른 장부로 옮겨요. 마감 전에만, FVOCI 장부로는 못 옮겨요")
+    q.add_argument("exec_id", metavar="체결ID")
+    q.add_argument("from_book", metavar="빼는장부")
+    q.add_argument("to_book", metavar="받는장부")
+    q.add_argument("qty", metavar="수량", type=int)
+    q.add_argument("--reason", required=True, metavar="사유")
+    for name, said in (("fix-approve", "배분 정정 승인 (요청한 사람이 아닌 승인 권한자)"), ("fix-reject", "배분 정정 반려 (사유 필수)")):
+        q = what.add_parser(name, parents=[by_account], help=said)
+        q.add_argument("fix_date", metavar="요청일", type=dt.date.fromisoformat)
+        q.add_argument("fix_no", metavar="정정번호", help="F0001 또는 1")
+        q.add_argument("--reason", required=name == "fix-reject", metavar="사유")
+    what.add_parser("budgets", parents=[by_account], help="장부 예산: 장부마다 매핑된 지침과 투자 합계·하루 매수 사용")
+    q = what.add_parser("guide", parents=[by_account],
+                        help="장부에 투자 지침 매핑(장부 예산: 투자 합계·하루 매수 한도를 장부별로). none이면 장부 한도 없음")
+    q.add_argument("book_id", metavar="장부ID")
+    q.add_argument("guide_id", metavar="지침ID|none")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, metavar="YYYY-MM-DD",
+                   help="적용 시작일 (기본 오늘)")
+    q.add_argument("--reason", required=True, metavar="사유")
     p = sub.add_parser("alloc", help="목표 자산배분: 종목 자산군, 지침별 목표, 현황, 리밸런싱 주문안 (R-122)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("classes", help="자산군·상세분류 코드와 자산군을 정한 종목")
@@ -1380,7 +1423,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "book":
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
-                return _books(conn, args, today)
+                return _books(conn, args, today, calendar, fees)
 
             if args.cmd == "alloc" and args.what in ("classes", "set", "target", "targets"):
                 require_current_schema(conn)    # 자산군·목표는 원장에 쓰지 않아요: run이 떠 있어도 돼요
@@ -1797,9 +1840,60 @@ def _alloc_account(conn, books, args, calendar, started: dt.datetime) -> int:
     print(f"결재 요청 ({day} 주문): 바스켓 요청 {keys[0].request_no} ({len(orders)}줄). 다른 승인자가 승인하면 run이 보내요.")
     return 0
 
-def _books(conn, args, today: dt.date) -> int:
-    """`book list | add` (R-120)."""
+
+def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
+    """`book list | add | ratio-* | unassigned | assign | fixes | fix | fix-approve | fix-reject | guide | budgets` (R-120)."""
     from . import allocation
+    if args.what == "unassigned":
+        rows = allocation.unallocated(conn, args.account)
+        if not rows:
+            print(f"계좌 {args.account}에 장부를 정하지 않은 체결이 없어요.")
+        for u in rows:
+            print(f"{u.exec_id} {u.trade_date} {u.symbol} {'매수' if u.side == 'BUY' else '매도'} {u.qty:,}주"
+                  " · 결재 요청 없이 낸 주문 (book assign으로 규칙대로 확정)")
+        return 0
+    if args.what == "guide":
+        allocation.assign_book_guide(conn, args.book_id, args.guide_id, args.effective_from or today, args.reason, today)
+        gid, since = allocation.book_guide_on(conn, args.book_id, args.effective_from or today)
+        print(f"장부 지침 매핑: {args.book_id} → {gid} ({since}부터). 결재 요청 때 이 장부 몫의 투자 합계·하루 매수를 검사해요.")
+        return 0
+    if args.what == "budgets":
+        books = load_books(conn, calendar, fees, args.account)
+        for x in allocation.book_budgets(conn, books.ledger, args.account, today).values():
+            lim = (f"투자 합계 {x.used:,} / {x.total_limit:,}원" if x.total_limit is not None else f"투자 합계 {x.used:,}원 (한도 없음)")
+            day = (f" · 오늘 매수 {x.bought_today + x.pending_buy:,} / {x.daily_limit:,}원" if x.daily_limit is not None else "")
+            print(f"{x.book_id} 지침 {x.guide_id} {x.guide_name} · {lim}{day}")
+        return 0
+    if args.what == "fixes":
+        rows = allocation.fixes(conn, args.account)
+        if not rows:
+            print(f"계좌 {args.account}에 배분 정정이 없어요.")
+        for f in sorted(rows, key=lambda f: (f.status != "PENDING", f.fix_date, f.fix_no)):
+            tail = f" · {f.decided_by} {f.decision_reason or ''}".rstrip() if f.decided_by else ""
+            print(f"{f.fix_date} {f.label} {allocation.FIX_STATUSES[f.status]} · {f.exec_id} {f.from_book} → {f.to_book}"
+                  f" {f.qty:,}주 · {f.requested_by}: {f.reason}{tail}")
+        return 0
+    if args.what == "fix":
+        books = load_books(conn, calendar, fees, args.account)
+        f = allocation.request_fix(conn, books.ledger, args.account, args.exec_id, args.from_book, args.to_book,
+                                   args.qty, args.reason, today)
+        print(f"배분 정정 요청: {f.fix_date} {f.label} {f.from_book} → {f.to_book} {f.qty:,}주. "
+              "요청한 사람이 아닌 승인 권한자가 승인해야 장부에 반영되고, 결정 전에는 그날 마감이 막혀요.")
+        return 0
+    if args.what in ("fix-approve", "fix-reject"):
+        books = load_books(conn, calendar, fees, args.account)
+        no = int(str(args.fix_no).upper().lstrip("F") or 0)
+        f = allocation.decide_fix(conn, books.ledger, args.account, args.fix_date, no, args.what == "fix-approve",
+                                  args.reason, today)
+        print(f"배분 정정 {f.label} {allocation.FIX_STATUSES[f.status]}: {f.from_book} → {f.to_book} {f.qty:,}주"
+              + (". 장부별 원장에 반영됐어요." if f.status == "APPROVED" else ". 장부는 그대로예요."))
+        return 0
+    if args.what == "assign":
+        books = load_books(conn, calendar, fees, args.account)
+        done = allocation.assign_execution(conn, books.ledger, args.account, args.exec_id, args.reason, today)
+        print(f"규칙대로 확정: {args.exec_id} → " + ", ".join(f"{b} {q:,}주" for b, q in done.items())
+              + ". 확정은 바꾸지 못하고 확정한 사람·사유가 체결 배분에 남아요.")
+        return 0
     if args.what == "add":
         b = allocation.add_book(conn, args.account, args.purpose, args.name, opened_on=args.opened_on or today,
                                 fund_source=args.source, book_id=args.book_id)

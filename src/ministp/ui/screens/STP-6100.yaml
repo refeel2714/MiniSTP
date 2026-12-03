@@ -55,7 +55,7 @@ grids:
       - {name: date, label: 기준일, format: date}
       - {name: nav_per_1000, label: 기준가, format: rate, hidden: true}
       - {name: day_return, label: 일 수익률(%), format: rate, color: sign}
-      - {name: month_to_date, label: 월초 이후(%), format: rate, color: sign}
+      - {name: month_to_date, label: 월간 누적(%), format: rate, color: sign}
       - {name: profit, label: 손익, format: money, color: sign}
       - {name: flows, label: 입출금, format: money}
       - {name: net_assets, label: 순자산, format: money, hidden: true}

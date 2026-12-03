@@ -684,12 +684,171 @@ create table if not exists execution_allocations (
     trade_date  date,
     request_no  integer,
     line_no     integer,
+    assigned_by   text check (assigned_by <> ''),
+    assign_reason text check (length(btrim(assign_reason)) > 0),
     primary key (account_id, exec_id, book_id),
     foreign key (event_seq, account_id) references ledger_events (seq, account_id),
     foreign key (trade_date, request_no, line_no) references order_request_lines (trade_date, request_no, line_no),
-    check ((trade_date is null) = (request_no is null) and (request_no is null) = (line_no is null))
+    check ((trade_date is null) = (request_no is null) and (request_no is null) = (line_no is null)),
+    check ((assigned_by is null) = (assign_reason is null)),
+    check (assigned_by is null or trade_date is null)
 );
 create index if not exists execution_allocations_line_idx on execution_allocations (trade_date, request_no, line_no);
+
+-- 미배분 체결 (ERD v2.24, 12/2 사용자 결정): 배분 여부 Y 계좌에서 결재 요청 없이 낸 주문의 체결은 장부에 넣지 않고
+-- 여기 남긴다. 승인 권한자가 사유와 함께 장부를 지정하면(`execution_allocations.assigned_by`) 지정된 것이고,
+-- 지정 전에는 그날 마감이 막힌다. 수정·삭제 금지.
+create table if not exists unallocated_executions (
+    event_seq   bigint not null references ledger_events (seq),
+    account_id  text not null references trading_accounts (account_id),
+    exec_id     text not null,
+    trade_date  date not null,
+    symbol      text not null,
+    side        text not null check (side in ('BUY', 'SELL')),
+    qty         bigint not null check (qty > 0),
+    created_at  timestamptz not null default now(),
+    primary key (account_id, exec_id),
+    foreign key (event_seq, account_id) references ledger_events (seq, account_id)
+);
+create index if not exists unallocated_executions_day_idx on unallocated_executions (account_id, trade_date);
+
+-- 배분 정정 (R-120, 12/2 사용자 '4번'): 체결 하나의 장부 몫을 다른 장부로 옮겨 다시 배분한다. 마감 전에만, 사유와 함께
+-- 요청하고 요청한 사람이 아닌 승인 권한자가 승인해야 장부별 원장에 반영된다. FVOCI 장부로는 옮기지 못한다
+-- (FVOCI는 취득 때 지정, 체결 뒤에 고르면 사전배분 통제를 비켜 감). 체결 배분 행은 그대로 두고 정정이 그 위에 얹힌다.
+-- 번호는 요청일마다 1부터(F0001). 둘 다 수정·삭제 금지.
+create table if not exists allocation_fixes (
+    fix_date     date not null,
+    fix_no       integer not null check (fix_no > 0),
+    account_id   text not null references trading_accounts (account_id),
+    exec_id      text not null,
+    trade_date   date not null,
+    from_book    text not null references ledger_books (book_id),
+    to_book      text not null references ledger_books (book_id),
+    qty          bigint not null check (qty > 0),
+    reason       text not null check (length(btrim(reason)) > 0),
+    requested_by text not null check (requested_by <> ''),
+    requested_at timestamptz not null default now(),
+    primary key (fix_date, fix_no),
+    check (from_book <> to_book)
+);
+create index if not exists allocation_fixes_exec_idx on allocation_fixes (account_id, exec_id);
+
+create table if not exists allocation_fix_decisions (
+    fix_date    date not null,
+    fix_no      integer not null,
+    decision    text not null,
+    decided_by  text not null check (decided_by <> ''),
+    reason      text check (reason is null or length(btrim(reason)) > 0),
+    decided_at  timestamptz not null default now(),
+    primary key (fix_date, fix_no),
+    foreign key (fix_date, fix_no) references allocation_fixes (fix_date, fix_no),
+    check (decision = 'APPROVED' or reason is not null)
+);
+
+-- 정정의 두 장부는 그 계좌의 장부, 옮겨 받는 장부는 FVOCI가 아니어야 한다. 승인은 요청한 사람이 아닌 사람만.
+create or replace function ministp_fix_books() returns trigger language plpgsql as $$
+begin
+    if exists (select 1 from ledger_books b where b.book_id in (new.from_book, new.to_book)
+                and b.account_id <> new.account_id) then
+        raise exception 'allocation fix %-%: books must belong to account %', new.fix_date, new.fix_no, new.account_id
+            using errcode = 'check_violation';
+    end if;
+    if (select purpose from ledger_books where book_id = new.to_book) = 'FVOCI' then
+        raise exception 'allocation fix %-%: moving into FVOCI book % is not allowed', new.fix_date, new.fix_no, new.to_book
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_fix_decider() returns trigger language plpgsql as $$
+begin
+    if new.decision not in ('APPROVED', 'REJECTED') then   -- 요청(PENDING)은 결정이 없는 상태라 행이 없어요
+        raise exception 'allocation fix %-%: decision % is not APPROVED or REJECTED', new.fix_date, new.fix_no, new.decision
+            using errcode = 'check_violation';
+    end if;
+    if new.decision = 'APPROVED' and new.decided_by = (select requested_by from allocation_fixes
+                                                       where fix_date = new.fix_date and fix_no = new.fix_no) then
+        raise exception 'allocation fix %-%: the requester cannot approve it', new.fix_date, new.fix_no
+            using errcode = 'insufficient_privilege';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'allocation_fixes_books') then
+        create trigger allocation_fixes_books before insert on allocation_fixes
+            for each row execute function ministp_fix_books();
+        create trigger allocation_fix_decisions_decider before insert on allocation_fix_decisions
+            for each row execute function ministp_fix_decider();
+    end if;
+end $$;
+
+-- 배분 정정의 지금 상태: 결정이 없으면 요청(PENDING).
+create or replace view allocation_fixes_v as
+select f.fix_date, f.fix_no, f.account_id, f.exec_id, f.trade_date, f.from_book, f.to_book, f.qty, f.reason,
+       f.requested_by, f.requested_at, coalesce(d.decision, 'PENDING') as status, d.decided_by,
+       d.reason as decision_reason, d.decided_at
+  from allocation_fixes f left join allocation_fix_decisions d using (fix_date, fix_no);
+
+comment on table allocation_fixes is '배분 정정 요청 (체결의 장부 몫을 다른 장부로 옮김, 마감 전에만, FVOCI로는 못 옮김, 수정·삭제 불가)';
+comment on column allocation_fixes.fix_date is '요청일';
+comment on column allocation_fixes.fix_no is '정정 번호 (요청일마다 1부터)';
+comment on column allocation_fixes.account_id is '계좌 ID';
+comment on column allocation_fixes.exec_id is '체결 ID';
+comment on column allocation_fixes.trade_date is '체결일';
+comment on column allocation_fixes.from_book is '빼는 장부';
+comment on column allocation_fixes.to_book is '받는 장부';
+comment on column allocation_fixes.qty is '옮기는 수량';
+comment on column allocation_fixes.reason is '정정 사유';
+comment on column allocation_fixes.requested_by is '요청한 사람';
+comment on column allocation_fixes.requested_at is '요청 시각';
+comment on table allocation_fix_decisions is '배분 정정 결정 (승인은 요청한 사람이 아닌 승인 권한자, 정정마다 한 번, 수정·삭제 불가)';
+comment on column allocation_fix_decisions.fix_date is '요청일';
+comment on column allocation_fix_decisions.fix_no is '정정 번호';
+comment on column allocation_fix_decisions.decision is '결정 (승인·반려)';
+comment on column allocation_fix_decisions.decided_by is '결정한 사람';
+comment on column allocation_fix_decisions.reason is '결정 사유 (반려는 필수)';
+comment on column allocation_fix_decisions.decided_at is '결정 시각';
+comment on view allocation_fixes_v is '배분 정정의 지금 상태 (결정이 없으면 요청)';
+comment on column allocation_fixes_v.fix_date is '요청일';
+comment on column allocation_fixes_v.fix_no is '정정 번호';
+comment on column allocation_fixes_v.account_id is '계좌 ID';
+comment on column allocation_fixes_v.exec_id is '체결 ID';
+comment on column allocation_fixes_v.trade_date is '체결일';
+comment on column allocation_fixes_v.from_book is '빼는 장부';
+comment on column allocation_fixes_v.to_book is '받는 장부';
+comment on column allocation_fixes_v.qty is '옮기는 수량';
+comment on column allocation_fixes_v.reason is '정정 사유';
+comment on column allocation_fixes_v.requested_by is '요청한 사람';
+comment on column allocation_fixes_v.requested_at is '요청 시각';
+comment on column allocation_fixes_v.status is '상태 (요청·승인·반려)';
+comment on column allocation_fixes_v.decided_by is '결정한 사람';
+comment on column allocation_fixes_v.decision_reason is '결정 사유';
+comment on column allocation_fixes_v.decided_at is '결정 시각';
+
+-- 장부 예산 (R-120, 12/2 '7번'): 투자 지침(R-107)을 장부에도 매핑해요. 투자 합계·하루 매수 한도를 장부별로 걸고,
+-- 계좌 지침과 둘 다 통과해야 해요. 행이 없거나 G00이면 그 장부에 따로 거는 한도가 없어요. 변경은 새 행으로.
+create table if not exists book_guides (
+    id             bigserial primary key,
+    book_id        text not null references ledger_books (book_id),
+    guide_id       text not null references investment_guides (guide_id),   -- G00이면 그날부터 장부 한도 없음
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now()
+);
+create index if not exists book_guides_book_idx on book_guides (book_id, effective_from);
+
+comment on table book_guides is '장부 지침 매핑 이력 (장부 예산, 변경은 새 행으로 추가)';
+comment on column book_guides.id is '행 번호';
+comment on column book_guides.book_id is '장부 ID';
+comment on column book_guides.guide_id is '지침 ID (G00은 장부 한도 없음)';
+comment on column book_guides.effective_from is '적용 시작일';
+comment on column book_guides.reason is '사유';
+comment on column book_guides.set_by is '정한 사람';
+comment on column book_guides.created_at is '기록 시각';
+
 
 -- ERP 전송 이력 (ERD v2.11, R-104): 내보낸 파일마다 한 행, 그 파일의 전표마다 한 행, ERP가 받지 않은 파일의 무효.
 create table if not exists erp_exports (
@@ -949,9 +1108,10 @@ begin
                              'institution_load_ends', 'institution_ids', 'institution_listings', 'institution_industries',
                              'instrument_issuers',
                              'company_institutions', 'ledger_books', 'order_request_allocations',
-                             'execution_allocations', 'allocation_ratios', 'allocation_ratio_books',
-                             'allocation_ratio_events', 'account_allocation_history',
-                             'instrument_asset_classes', 'allocation_target_sets', 'allocation_targets'] loop
+                             'execution_allocations', 'unallocated_executions', 'allocation_ratios', 'allocation_ratio_books',
+                             'allocation_ratio_events', 'account_allocation_history', 'allocation_fixes',
+                             'allocation_fix_decisions', 'book_guides', 'instrument_asset_classes',
+                             'allocation_target_sets', 'allocation_targets'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1161,9 +1321,10 @@ insert into close_steps (step_code, name, sort_order, in_use, required, screen, 
     ('PRICES', '시세', 4, true, true, 'STP-2300', null, '보유 종목 종가를 받았고 크게 튄 값이 없는지'),
     ('NAV', '순자산', 5, true, true, 'STP-2210', null, '순자산을 냈고 그 변동이 분개로 설명되는지'),
     ('RECON', '증권사 대사', 6, true, true, 'STP-2100', null, '일 마감 대사의 불일치를 모두 판단했는지'),
-    ('DAY_CLOSE', '일 마감', 7, true, true, 'STP-2200', null, '장부를 그날까지 마감했는지 (R-77)'),
-    ('ERP_EXPORT', 'ERP 전송', 8, true, false, null, null, '그날 전표를 ERP로 내보냈는지 (R-104). 기본은 선택 단계'),
-    ('INTEGRITY', '원장 내부 대사', 9, true, true, 'STP-2110', null, '지금 원장이 이벤트를 다시 계산한 결과와 같은지')
+    ('BOOKS', '장부 배분', 7, true, true, 'STP-1410', null, '배분 계좌만: 미배분 체결을 모두 확정했고 계좌 보유 = 장부 보유 합인지 (R-120)'),
+    ('DAY_CLOSE', '일 마감', 8, true, true, 'STP-2200', null, '장부를 그날까지 마감했는지 (R-77)'),
+    ('ERP_EXPORT', 'ERP 전송', 9, true, false, null, null, '그날 전표를 ERP로 내보냈는지 (R-104). 기본은 선택 단계'),
+    ('INTEGRITY', '원장 내부 대사', 10, true, true, 'STP-2110', null, '지금 원장이 이벤트를 다시 계산한 결과와 같은지')
 on conflict (step_code) do nothing;
 
 -- R-107: 한도 종류는 고치되 지우지 않는다(지침의 한도 행이 가리킴). 종류 코드와 계산 방식도 바꾸지 않는다.
@@ -2367,7 +2528,7 @@ comment on column ledger_books.account_id is '거래 계좌 ID';
 comment on column ledger_books.purpose is '보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함)';
 comment on column ledger_books.fund_source is '자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL)';
 comment on column ledger_books.name is '장부명';
-comment on column ledger_books.is_default is '계좌 기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)';
+comment on column ledger_books.is_default is '기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)';
 comment on column ledger_books.opened_on is '개설일';
 comment on column ledger_books.created_by is '만든 사람';
 comment on column ledger_books.created_at is '기록 시각';
@@ -2395,6 +2556,17 @@ comment on column execution_allocations.taxes is '배분 세금 (거래세·농�
 comment on column execution_allocations.trade_date is '요청 주문일 (요청 없이 낸 주문은 비움)';
 comment on column execution_allocations.request_no is '요청 번호';
 comment on column execution_allocations.line_no is '줄 번호';
+comment on column execution_allocations.assigned_by is '장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움)';
+comment on column execution_allocations.assign_reason is '지정 사유';
+comment on table unallocated_executions is '미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가)';
+comment on column unallocated_executions.event_seq is '원장 이벤트 순번';
+comment on column unallocated_executions.account_id is '계좌 ID';
+comment on column unallocated_executions.exec_id is '체결 ID';
+comment on column unallocated_executions.trade_date is '체결일';
+comment on column unallocated_executions.symbol is '종목코드';
+comment on column unallocated_executions.side is '매매구분';
+comment on column unallocated_executions.qty is '체결 수량';
+comment on column unallocated_executions.created_at is '기록 시각';
 
 -- 배분 비율표 (R-120): 비율표의 장부는 비율표 계좌의 장부, 비율 합계는 100(트랜잭션 끝에 확인), 이벤트의 비율표는 그 계좌 것.
 create or replace function ministp_ratio_book() returns trigger language plpgsql as $$
@@ -2477,7 +2649,7 @@ comment on column allocation_ratios_v.account_id is '계좌 ID';
 comment on column allocation_ratios_v.name is '비율표명';
 comment on column allocation_ratios_v.books is '구성 (장부명 비율)';
 comment on column allocation_ratios_v.in_use is '사용 여부';
-comment on column allocation_ratios_v.is_default is '계좌 기본 비율표 여부';
+comment on column allocation_ratios_v.is_default is '기본 비율표 여부';
 comment on column allocation_ratios_v.created_by is '만든 사람';
 comment on column allocation_ratios_v.created_at is '기록 시각';
 

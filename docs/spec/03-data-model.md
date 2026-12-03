@@ -324,7 +324,8 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | allocation_ratio_books | ratio_id, book_id, pct | R-120. 비율표의 장부별 비율. 비율표 계좌의 장부만, 합계 100%(트랜잭션 끝에 확인). 수정·삭제 금지 |
 | allocation_ratio_events | id, account_id, ratio_id, event, actor, at | R-120. 비율표 이력: DEFAULT 기본으로 · NO_DEFAULT 기본 없앰(비율표 비움) · STOP 사용 중지. 수정·삭제 금지 |
 | order_request_allocations | trade_date, request_no, line_no, book_id, qty, ratio_id | R-120. 장부 배분(요청 줄마다 장부별 수량). 요청 계좌의 장부만, 결재 요청 때 합계 = 줄 수량, 요청 뒤에는 더하지 못함. 비율표로 나눈 줄은 근거 비율표. 수정·삭제 금지. 뷰 `order_line_books_v`는 장부 배분이 없으면 기본 장부에 전부 |
-| execution_allocations | event_seq, account_id, exec_id, book_id, qty, commission, taxes, trade_date, request_no, line_no | R-120. 체결 배분(체결 × 장부). 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로. 요청 없이 낸 주문은 요청 줄이 비고 기본 장부. 수정·삭제 금지 |
+| execution_allocations | event_seq, account_id, exec_id, book_id, qty, commission, taxes, trade_date, request_no, line_no, assigned_by, assign_reason | R-120. 체결 배분(체결 × 장부). 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로. 요청 없이 낸 주문은 요청 줄이 비고, 배분 여부 N 계좌는 기본 장부, Y 계좌는 미배분 체결로 남았다가 승인 권한자가 지정한 행(지정자·사유)으로 들어옴. 수정·삭제 금지 |
+| unallocated_executions | event_seq, account_id, exec_id, trade_date, symbol, side, qty, created_at | R-120 (12/2). 미배분 체결: 배분 계좌에서 결재 요청 줄을 찾지 못한 체결. 지정되면 체결 배분에 행이 생기고, 지정 전엔 그날 마감이 막힘. 수정·삭제 금지 |
 | instrument_asset_classes | id, symbol, class_code, subclass_code, effective_from, reason, set_by, created_at | R-122. 종목별 자산군 이력. 상세분류는 자산군 코드로 시작(CHECK), 정하지 않은 주권은 국내주식. 수정·삭제 금지 |
 | allocation_target_sets | set_id, guide_id, effective_from, reason, set_by, created_at | R-122. 지침의 목표 한 벌(적용 시작일). G00 금지. 수정·삭제 금지 |
 | allocation_targets | set_id, class_code, target_pct, lower_pct, upper_pct, over_buy, rep_symbol | R-122. 자산군별 목표·하한·상한, 상한 넘는 매수, 대표 종목. 한 벌 합계 100(트랜잭션 끝 트리거). 수정·삭제 금지 |
@@ -349,6 +350,10 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | 배당 (v1.17) | `dividends_v`가 재생 결과와 같고, 미수배당금 잔액이 입금 전 인식 금액의 합과 같다 (R-57) |
 | 입출금 (v1.18) | `cash_movements_v`가 재생 결과와 같고, 투자원금 잔액이 입금·대체 입금·시작 보유의 합에서 출금·대체 출금을 뺀 값과 같다 (R-56) |
 | 조정 (v1.19) | `adjustments_v`가 재생 결과와 같고, 조정이 가리키는 대사 불일치 행이 같은 계좌의 불일치다 (R-66) |
+| 계정과 원장 맞물림 (v1.71) | 1100 FVPL 주식 = 보유 종목 장부금액 합계(`positions_v`), 1010 예수금 = 현금 원장 합계(`cash_balance_v`), 2010 매수미지급금·1020 매도미수금 = 결제 전 매수·매도의 정산금액 합계, 1110 평가조정 = 마지막 평가 전표 금액(앞 평가는 모두 되돌림) |
+| 매도원가 규칙 R-32 v2 (v1.71) | 보유 종목마다 장부금액이 R-32 v2를 처음부터 적용한 결과와 같다. 다르면 `cost-fix` 대상이다. 장부의 마지막 기록이 v2 적용일(2026-12-02) 전이면 그때 규칙대로라 맞는 것으로 보고 차이는 설명에만 적는다 |
+
+위 표에서 v1.71의 두 가지(계정과 원장 맞물림, 매도원가 규칙)를 뺀 나머지는 저장이 이벤트와 같은지, 그 두 가지는 이벤트로 만든 장부가 스스로 맞물리는지 본다. 저장이 맞아도 규칙 코드가 계정과 원장을 따로 움직이면 뒤의 두 가지에서 드러난다. 뒤의 두 가지는 보여 주기만 하고 명령을 막지 않는다(STP-2110 원장 내부 대사, STP-2400 마감 점검의 원장 내부 대사 단계).
 
 분개 재생부터 아래 여덟 가지(재생 비교)는 계좌마다 따로 확인한다(v1.12). 모든 명령이 시작할 때도 확인하며, 어긋나면 그 명령은 실행되지 않는다. 코드가 DB보다 앞서 있을 때는 `verify`도 시작하지 않는다. 대신 `db-migrate --dry-run`이 마이그레이션을 적용한 상태에서 같은 점검을 한 뒤 되돌리고, `--apply`는 그 리허설이 통과해야만 적용한 다음 한 번 더 점검한다(v1.12).
 

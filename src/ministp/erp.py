@@ -45,7 +45,7 @@ BY = ("entry", "day")
 UNITS = {"entry": "ENTRY", "day": "DAY"}          # erp_exports.unit (공통코드 ERP_EXPORT_UNIT)
 EXPORT_STATUSES = ("EXPORTED", "VOIDED")          # erp_exports_v.status (공통코드 ERP_EXPORT_STATUS)
 HEADER = ["회사코드", "전표유형", "증빙번호", "전표일자", "통화", "줄번호", "계정코드", "계정명", "차변", "대변", "적요",
-          "계좌", "계좌명", "종목코드", "MiniSTP계정", "원장이벤트", "반대전표대상"]
+          "계좌", "계좌명", "종목코드", "MiniSTP계정", "원장이벤트", "반대전표대상", "장부", "장부명", "보유목적"]
 KIND_NAMES = {"DEPOSIT": "본사 자금 입금", "OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제",
               "VALUATION": "공정가치 평가", "VALUATION_REVERSAL": "전일 평가 역분개",
               "LATE_EXECUTION": "마감 후 체결", "DIVIDEND_ACCRUAL": "배당 인식", "DIVIDEND": "배당 입금",
@@ -107,6 +107,9 @@ class DocLine:
     company: str = ""          # 회사코드: the account's company's ERP code that day, else the mapping's (v2.14)
     document_type: str = ""    # 전표유형·통화 from the company's ERP settings that day (v2.19), else the mapping's
     currency: str = ""
+    book_id: str = ""          # 장부 배분 계좌(R-120): 그 줄의 장부, 장부명, 보유 목적 (ERP 관리항목)
+    book_name: str = ""
+    purpose: str = ""
 
 
 @dataclass
@@ -171,6 +174,75 @@ def doc_no(seq: int, k: int) -> str:
 
 def day_doc_no(date: dt.date, account_id: str) -> str:
     return f"MSTP-D{date:%Y%m%d}-{account_id}"
+
+
+def book_accounts(conn: psycopg.Connection, accounts) -> set[str]:
+    """장부 배분 계좌(R-120: 배분 여부 Y이고 기본 장부 말고 장부가 있는 계좌). 이 계좌의 공식 전표는 장부 단위예요."""
+    from .allocation import _has_books
+    return {a for a in accounts if a and _has_books(conn, a)}
+
+
+def _book_rows(conn, account_id: str, ledger, date_from: dt.date, date_to: dt.date, openings: bool):
+    """장부별 원장(R-120)의 분개를 `_LINES_SQL`과 같은 모양의 행으로: 전표 번호는 계좌 원장 이벤트 번호와 그 이벤트가
+    만든 장부 전표의 차례(MSTP-<이벤트>-<k>). 행의 전표 ID는 음수(저장된 전표가 아니라 다시 계산한 전표). 평가 환입은
+    같은 장부의 직전 평가 전표를 되돌리는 전표로 가리켜요. (행, 전표 ID → _Entry, 전표 ID → (장부, 장부명, 보유 목적))."""
+    from .allocation import UNALLOCATED, book_ledger, unallocated
+    if unallocated(conn, account_id, upto=date_to):
+        raise ErpError(f"계좌 {account_id}에 장부를 정하지 않은 미배분 체결이 있어 장부 단위 전표를 만들 수 없어요. "
+                       "체결 배분(STP-1220)이나 book assign으로 먼저 장부를 지정해 주세요.")
+    bl = book_ledger(conn, ledger, account_id)
+    seqs = [q for (q,) in conn.execute("select seq from ledger_events where account_id = %s order by seq", (account_id,))]
+    if len(seqs) != len(ledger.events):
+        raise ErpError(f"계좌 {account_id}의 원장 이벤트 수가 DB와 달라요. verify로 확인해 주세요.")
+    skip = [] if not openings else conn.execute(
+        "select first_seq, last_seq from account_openings where account_id = %s", (account_id,)).fetchall()
+    k_of: dict[int, int] = defaultdict(int)
+    last_val: dict[str, tuple[int, int, int]] = {}
+    rows, entries, books = [], {}, {}
+    for i, e in enumerate(bl.entries):
+        seq = seqs[e.event]
+        k_of[seq] += 1
+        k, eid = k_of[seq], -(i + 1)
+        rev = last_val.get(e.book_id) if e.kind == "VALUATION_REVERSAL" else None
+        if e.kind == "VALUATION":
+            last_val[e.book_id] = (seq, k, eid)
+        b = bl.books[e.book_id]
+        books[eid] = ("" if e.book_id == UNALLOCATED else e.book_id, b.name, b.purpose)
+        entries[eid] = _Entry(e.kind, e.date, seq, account_id, rev[2] if rev else None,
+                              [(ln.code, ln.debit > 0) for ln in e.lines])
+        if not (date_from <= e.date <= date_to) or any(f <= seq <= t for f, t in skip):
+            continue
+        for ln in e.lines:
+            rows.append((eid, seq, k, e.date, e.kind, e.source_id, rev[0] if rev else None, rev[1] if rev else None,
+                         ln.code, ln.debit, ln.credit, account_id, rev[2] if rev else None))
+    return rows, entries, books
+
+
+ACCOUNT_COMMON = frozenset({"DEPOSIT", "WITHDRAWAL", "TRANSFER_OUT", "TRANSFER_IN", "ADJUSTMENT", "ADJUSTMENT_CANCEL"})
+# 장부 배분 계좌에서도 장부로 나누지 않는 계좌 원장 전표 (12/2 '6번'): 투자원금이 들고 나는 것과 수동 조정(예탁금 이용료,
+# 증권사와의 차이)은 계좌 전체의 일이라 장부 칸을 비워 공식 전표 그대로 내보내요. 장부별 원장은 이 이벤트로 전표를 만들지 않아요.
+
+
+def _journal_rows(conn, date_from: dt.date, date_to: dt.date, account_id: str | None, openings: bool, ledger_of):
+    """전표 줄: 계좌 공식 전표(`journal_entries`), 장부 배분 계좌는 장부별 원장의 전표로 바꿔서 (R-120, 12/2).
+    단 입출금·대체·조정(ACCOUNT_COMMON)은 장부 배분 계좌도 계좌 공식 전표 그대로(장부 칸 빈칸).
+    (행, 다시 계산한 전표의 _Entry, 전표 ID → 장부)."""
+    rows = conn.execute(_LINES_SQL, {"f": date_from, "t": date_to, "a": account_id, "o": openings}).fetchall()
+    accounts = {r[11] for r in rows} | ({account_id} if account_id else set())
+    by_book = book_accounts(conn, accounts)
+    if not by_book:
+        return rows, {}, {}
+    if ledger_of is None:
+        raise ErpError(f"장부 배분 계좌({', '.join(sorted(by_book))})는 장부 단위로 내보내는데 원장을 불러오지 못했어요.")
+    rows = [r for r in rows if r[11] not in by_book or r[4] in ACCOUNT_COMMON]   # 입출금·대체·조정은 계좌 공통
+    entries, books = {}, {}
+    for a in sorted(by_book):
+        brows, bents, bks = _book_rows(conn, a, ledger_of(a), date_from, date_to, openings)
+        rows += brows
+        entries.update(bents)
+        books.update(bks)
+    rows.sort(key=lambda r: (r[11], r[3], r[1], r[2]))      # 계좌, 날짜, 이벤트, 이벤트 안 차례 (줄 순서는 그대로)
+    return rows, entries, books
 
 
 def _symbols(conn: psycopg.Connection, seqs: set[int]) -> dict[int, str]:
@@ -267,9 +339,10 @@ def own_chart(conn: psycopg.Connection) -> Mapping:
 
 
 def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date, date_to: dt.date,
-           by: str = "entry", account_id: str | None = DEFAULT_ACCOUNT) -> Export:
+           by: str = "entry", account_id: str | None = DEFAULT_ACCOUNT, ledger_of=None) -> Export:
     """The documents for [date_from, date_to] of one account (`account_id`), or of all of them (None).
-    Raises ErpError instead of returning a file that would mislead. `mapping` None means MiniSTP's own codes."""
+    Raises ErpError instead of returning a file that would mislead. `mapping` None means MiniSTP's own codes.
+    장부 배분 계좌(R-120)는 장부별 원장의 전표를 내보내요: `ledger_of(계좌)`가 그 계좌의 원장을 줘요."""
     mapping = mapping or own_chart(conn)
     if by not in BY:
         raise ErpError(f"by는 {', '.join(BY)} 중 하나예요.")
@@ -279,10 +352,10 @@ def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date
     if account_id is not None and account_id not in aliases:
         raise ErpError(f"계좌 {account_id}가 없어요. account list로 확인하세요.")
     # 기초 잔고(R-110)의 전표는 이미 ERP 장부에 있어서 내보내지 않아요. 3자 대사(reconcile)는 넣어요.
-    rows = conn.execute(_LINES_SQL, {"f": date_from, "t": date_to, "a": account_id, "o": True}).fetchall()
+    rows, entries, books = _journal_rows(conn, date_from, date_to, account_id, True, ledger_of)
     tables = _tables(conn, rows, mapping, account_id)
     if tables is not None:
-        codes, settings = _table_codes(conn, rows, tables)
+        codes, settings = _table_codes(conn, rows, tables, entries=entries)
         mapping = Mapping("", "", "KRW", {}, company_chart.fingerprint(list(tables.values()), date_to))
     else:
         unmapped = sorted({r[8] for r in rows} - set(mapping.accounts))
@@ -291,7 +364,7 @@ def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date
                            + ", ".join(f"{c} {MINISTP_NAMES.get(c, '')}".strip() for c in unmapped))
         codes, settings = [mapping.accounts[r[8]] + (None,) for r in rows], None
     if by == "entry":
-        result = Export(by, _by_entry(conn, rows, codes, aliases), mapping, account_id)
+        result = Export(by, _by_entry(conn, rows, codes, aliases, books), mapping, account_id)
     else:
         through = _closed_through(conn)
         open_days = sorted({(r[11], r[3]) for r in rows if r[3] > through.get(r[11], dt.date.min)})
@@ -299,7 +372,7 @@ def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date
             raise ErpError("일 마감 전인 날은 일별 합계를 만들 수 없어요(마감 후 체결·배당으로 전표가 더 생길 수 있어요). "
                            "close 명령이나 daily로 마감한 뒤 내보내세요: "
                            + ", ".join(f"{a} {d.isoformat()}" for a, d in open_days))
-        result = Export(by, _by_day(rows, codes, aliases), mapping, account_id)
+        result = Export(by, _by_day(rows, codes, aliases, books), mapping, account_id)
     _check_balanced(result.lines)
     result.lines = _with_company(conn, result.lines, mapping)
     if settings is not None:
@@ -358,11 +431,13 @@ def _entries(conn, ids: set[int]) -> dict[int, _Entry]:
     return out
 
 
-def _resolve_entries(conn, ids: set[int], tables: dict[str, company_chart.Resolver]):
+def _resolve_entries(conn, ids: set[int], tables: dict[str, company_chart.Resolver], extra: dict | None = None):
     """Per entry id, {(MiniSTP code, is debit): Resolution} from its company's tables (R-109), and the lines that
-    have none. A reversal takes the accounts of the entry it reverses, sides swapped."""
+    have none. A reversal takes the accounts of the entry it reverses, sides swapped. `extra`: 다시 계산한
+    장부 전표(음수 ID, R-120)."""
     owner = _owners(conn)
-    entries = _entries(conn, ids)
+    entries = _entries(conn, {i for i in ids if i > 0})
+    entries.update(extra or {})
     symbols = _symbols(conn, {e.seq for e in entries.values()})
     assets = dict(conn.execute("select symbol, asset_type from instruments").fetchall())
     resolved: dict[int, dict[tuple[str, bool], company_chart.Resolution]] = {}
@@ -426,11 +501,12 @@ def company_lines(conn: psycopg.Connection, ids: set[int]) -> dict[tuple[int, st
     return {(eid, code, debit): res for eid, lines in resolved.items() for (code, debit), res in lines.items()}
 
 
-def _table_codes(conn, rows, tables: dict[str, company_chart.Resolver], need_settings: bool = True):
+def _table_codes(conn, rows, tables: dict[str, company_chart.Resolver], need_settings: bool = True,
+                 entries: dict | None = None):
     """Per row, (company account, its name, 적요 or None) from the company's tables (R-109), and per (account, day)
     the company's (전표유형, 통화). Raises ErpError naming every line or day that has nothing."""
     owner = _owners(conn)
-    resolved, gaps = _resolve_entries(conn, {r[0] for r in rows}, tables)
+    resolved, gaps = _resolve_entries(conn, {r[0] for r in rows}, tables, entries)
 
     codes = []
     for row in rows:
@@ -465,8 +541,9 @@ def _with_company(conn, lines: list[DocLine], mapping: Mapping) -> list[DocLine]
     return [replace(ln, company=code_on(ln.account_id, ln.date)) for ln in lines]
 
 
-def _by_entry(conn, rows, codes: list[tuple], aliases: dict[str, str]) -> list[DocLine]:
-    """`codes`: per row, (ERP code, ERP name, 적요 from a template line map or None)."""
+def _by_entry(conn, rows, codes: list[tuple], aliases: dict[str, str], books: dict | None = None) -> list[DocLine]:
+    """`codes`: per row, (ERP code, ERP name, 적요 from a template line map or None). `books`: 장부 전표의 장부."""
+    books = books or {}
     seqs = {r[1] for r in rows}
     memos, symbols, kinds = _memos(conn, seqs), _symbols(conn, seqs), _kind_names(conn)
     out, line_no, current = [], 0, None
@@ -481,18 +558,22 @@ def _by_entry(conn, rows, codes: list[tuple], aliases: dict[str, str]) -> list[D
         reverses = doc_no(rev_seq, rev_k) if rev_seq is not None else ""
         if reverses:
             memo = f"{kinds.get(kind, kind)} (반대전표: {reverses})"
+        book = books.get(entry_id, ("", "", ""))
         out.append(DocLine(doc_no(seq, k), date, line_no, erp_code, erp_name, dr, cr, memo, code, str(seq), reverses,
-                           acct, aliases.get(acct, ""), symbols.get(seq, "")))
+                           acct, aliases.get(acct, ""), symbols.get(seq, ""), book_id=book[0], book_name=book[1],
+                           purpose=book[2]))
     return out
 
 
-def _by_day(rows, codes: list[tuple], aliases: dict[str, str]) -> list[DocLine]:
+def _by_day(rows, codes: list[tuple], aliases: dict[str, str], books: dict | None = None) -> list[DocLine]:
     """One document per (account, day): an ERP posts each brokerage account's day on its own. Lines add up per
-    ERP account, so several MiniSTP accounts (or template lines) mapped to one company account make one line."""
+    ERP account, so several MiniSTP accounts (or template lines) mapped to one company account make one line.
+    장부 배분 계좌는 ERP 계정과 장부마다 한 줄이에요(장부가 관리항목)."""
+    books = books or {}
     days: dict[tuple[str, dt.date], dict] = {}
     for (entry_id, seq, k, date, kind, source_id, rev_seq, rev_k, code, dr, cr, acct, _), c in zip(rows, codes):
         d = days.setdefault((acct, date), {"net": defaultdict(int), "src": defaultdict(set), "entries": set(), "seqs": set()})
-        erp = (c[0], c[1])
+        erp = (c[0], c[1], *books.get(entry_id, ("", "", "")))
         d["net"][erp] += dr - cr
         d["src"][erp].add(code)
         d["entries"].add(entry_id)
@@ -504,12 +585,13 @@ def _by_day(rows, codes: list[tuple], aliases: dict[str, str]) -> list[DocLine]:
         memo = f"MiniSTP {acct} {date.isoformat()} 일계 (전표 {len(d['entries'])}건)"
         events = f"{min(d['seqs'])}~{max(d['seqs'])}"
         line_no = 0
-        for (erp_code, erp_name), net in sorted(d["net"].items()):
+        for (erp_code, erp_name, book_id, book_name, purpose), net in sorted(d["net"].items()):
             if net == 0:
                 continue
             line_no += 1
             out.append(DocLine(no, date, line_no, erp_code, erp_name, max(net, 0), max(-net, 0), memo,
-                               ",".join(sorted(d["src"][(erp_code, erp_name)])), events, "", acct, aliases.get(acct, "")))
+                               ",".join(sorted(d["src"][(erp_code, erp_name, book_id, book_name, purpose)])), events, "",
+                               acct, aliases.get(acct, ""), book_id=book_id, book_name=book_name, purpose=purpose))
     return out
 
 
@@ -533,7 +615,8 @@ def render_csv(result: Export) -> bytes:
         w.writerow([ln.company or mapping.company, ln.document_type or mapping.document_type, ln.doc_no,
                     ln.date.isoformat(), ln.currency or mapping.currency,
                     ln.line_no, ln.erp_code, ln.erp_name, ln.debit, ln.credit, ln.memo,
-                    ln.account_id, ln.account_name, ln.symbol, ln.ministp_accounts, ln.events, ln.reverses])
+                    ln.account_id, ln.account_name, ln.symbol, ln.ministp_accounts, ln.events, ln.reverses,
+                    ln.book_id, ln.book_name, ln.purpose])
     return buf.getvalue().encode("utf-8-sig")
 
 
@@ -839,7 +922,8 @@ def load_erp_balances(path: str | pathlib.Path) -> dict[str, tuple[str, int]]:
 
 
 def reconcile(conn: psycopg.Connection, mapping: Mapping | None, erp_rows: dict[str, tuple[str, int]],
-              as_of: dt.date, period_from: dt.date | None = None, account_id: str | None = None) -> Recon:
+              as_of: dt.date, period_from: dt.date | None = None, account_id: str | None = None,
+              ledger_of=None) -> Recon:
     """`erp recon`: MiniSTP against the ERP file and the broker, per ERP account (R-106). `account_id` None takes
     every brokerage account together, as the ERP keeps them."""
     mapping = mapping or own_chart(conn)
@@ -848,12 +932,12 @@ def reconcile(conn: psycopg.Connection, mapping: Mapping | None, erp_rows: dict[
         raise ErpError("기간 시작일이 기준일보다 늦어요.")
     if account_id is not None and account_id not in _aliases(conn):
         raise ErpError(f"계좌 {account_id}가 없어요. account list로 확인하세요.")
-    lines_all = conn.execute(_LINES_SQL, {"f": dt.date.min, "t": as_of, "a": account_id, "o": False}).fetchall()
+    lines_all, entries, books = _journal_rows(conn, dt.date.min, as_of, account_id, False, ledger_of)
     tables = _tables(conn, lines_all, mapping, account_id)
     amounts: dict[tuple[str, str, str], list[int]] = defaultdict(lambda: [0, 0])     # (MiniSTP, ERP code, name)
     if tables is not None:
         # 법인 매핑 표(R-109): 줄마다 정한 법인 계정으로 모아요. 모형 줄 예외가 있으면 MiniSTP 계정 하나가 둘로 갈려요.
-        codes, _ = _table_codes(conn, lines_all, tables, need_settings=False)
+        codes, _ = _table_codes(conn, lines_all, tables, need_settings=False, entries=entries)
         mapped = {c for r in tables.values() for c in r.accounts}
         for r, c in zip(lines_all, codes):
             a = amounts[(r[8], c[0], c[1])]
@@ -884,6 +968,10 @@ def reconcile(conn: psycopg.Connection, mapping: Mapping | None, erp_rows: dict[
         d["amount"] += int(period if basis == "기간" else balance)
         d["src"].add(code)
     broker, note = _broker_side(conn, as_of, account_id)
+    if books and "1100" in broker:     # 장부 배분 계좌: 1100은 FVPL 장부 몫뿐이라 증권사 매입금액(계좌 전체)과 바로 맞추지 않아요
+        broker.pop("1100")
+        note = (note + " " if note else "") + ("장부 배분 계좌는 매입금액이 장부(1100 FVPL·1120 FVOCI)로 나뉘어 증권사 "
+                                               "매입금액은 계좌 원장 대사(STP-2100)와 장부 대사(STP-2120)에서 맞춰요.")
     lines = []
     for (erp_code, erp_name), d in sorted(erp_side.items()):
         src = sorted(d["src"])

@@ -11,7 +11,7 @@ guide:
     text: 주문은 여기서 고른 계좌로 나가요. 콤보에는 장부 배분을 쓰지 않는 계좌(배분 여부 N)만 나와요. 맨 위 계좌 선택과 같은 값이라 바꾸면 화면이 그 계좌로 다시 열려요(쓰던 줄은 저장하지 않아요). 배분 여부가 Y인 계좌는 장부 배분 주문(STP-1230)에서 주문해요.
     rule: R-120
   - target: grid.lines.col.together
-    title: 단건과 묶음 결과
+    title: 단건·묶음 결과
     text: 줄 하나만 보면 통과해도, 체크한 줄과 이미 잡힌 요청·미체결 주문을 함께 보면 예수금이나 비중이 모자랄 수 있어요. 그래서 두 결과를 나란히 보여 줘요.
     rule: R-98
   - target: grid.set
@@ -19,12 +19,12 @@ guide:
     text: 체크한 줄을 보낼 순서대로 쌓아 다시 본 결과예요. 불합격이면 결재 요청이 잠겨요.
     rule: R-98
   - target: grid.lines.tools
-    title: 결재 요청과 승인하고 전송
+    title: 결재 요청·승인·전송
     text: "**결재 요청**은 체크한 줄을 결재 대기로 올리고, **승인하고 전송**은 셀프 승인 허용이 있는 승인 권한이 있을 때만 한 번에 승인까지 해요. 승인되면 장중 `run`이 다시 검증하고 보내요."
     rule: R-99~102
   - target: grid.history
     title: 결재·전송 이력
-    text: 고른 줄의 요청이 언제 누구에게 승인·반려되고 언제 나갔는지예요. 요청 번호는 주문일마다 1부터 매기는 순번이에요.
+    text: 고른 줄의 요청이 언제 누구에게 승인·반려되고 언제 나갔는지예요. 주문지 번호는 주문일마다 1부터 매기는 순번이에요(결재 요청 한 번이 주문지 하나).
 layout: split
 left: 64
 conditions:
@@ -61,10 +61,10 @@ grids:
       - {name: alone, label: 단건, display: pill, color: check}
       - {name: together, label: 묶음, display: pill, color: check}
       - {name: status, source: order_requests_v.status, display: pill, color: status}
-      - {name: request_no, source: order_requests.request_no, format: number, sub: line_no}
-      - {name: line_no, source: order_request_lines.line_no, format: number}
+      - {name: request_label, label: 주문지 번호, format: code}
+      - {name: line_no, source: order_request_lines.line_no, format: number, hidden: true}
       - {name: order_type, source: order_requests.order_type, format: code}
-      - {name: request_key, label: 요청 키, format: code, hidden: true}
+      - {name: request_key, label: 주문지 키, format: code, hidden: true}
       - {name: group, label: 묶음, format: code, hidden: true}
     actions:
       - id: request
@@ -89,7 +89,7 @@ grids:
     columns:
       - {name: item, label: 항목}
       - {name: result, label: 결과, display: pill, color: verdict}
-      - {name: value, label: 체크한 줄 + 이미 잡힌 주문, sub: detail}
+      - {name: value, label: 묶음 합계, sub: detail, help: "체크한 줄 + 이미 잡힌 주문"}
       - {name: detail, label: 기준}
   - id: history
     title: 결재·전송 이력
@@ -97,6 +97,7 @@ grids:
     load: master
     master: lines
     link: {request_key: request_key}
+    about: [request_label]
     weight: 2
     columns:
       - {name: at, source: order_approvals.at, format: datetime}
@@ -104,5 +105,5 @@ grids:
       - {name: actor, source: order_approvals.actor}
       - {name: self_approved, source: order_approvals.self_approved}
       - {name: line_no, source: order_sends.line_no, format: number}
-      - {name: client_id, source: order_sends.client_id, format: code}
+      - {name: order_seq, label: 주문 ID, format: code}
       - {name: reason, source: order_approvals.reason}

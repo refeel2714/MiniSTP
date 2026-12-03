@@ -10,11 +10,12 @@
 - 배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면, 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어
   수량이 고정돼요. 줄마다 장부를 고르면 그 줄은 비율표 대신 고른 대로예요. 비율표도 고치지 않고 새로 만들어요.
 """
+import dataclasses
 import datetime as dt
 import re
 from dataclasses import dataclass, field
-from fractions import Fraction
 from decimal import Decimal
+from fractions import Fraction
 
 import psycopg
 
@@ -173,14 +174,8 @@ def check_allocations(conn: psycopg.Connection, account_id: str, lines, allocati
             raise AllocationError(f"{i}번 줄 {ln.symbol}: 배분 합계 {total:,}주가 주문 수량 {ln.qty:,}주와 달라요.")
 
 
-def resolve_sells(conn: psycopg.Connection, ledger, account_id: str, lines, allocations) -> list:
-    """매도 줄의 장부를 정해요. 장부 배분이 없으면 그 종목을 가진 장부가 하나일 때 그 장부로, 둘 이상이면 장부 배분을 받아요.
-    장부 배분이 있으면 장부마다 (보유 - 아직 나가지 않은 매도 요청) 안에서만 (장부 간 공매도 막기)."""
-    from .ledger import Side
-    allocs = list(allocations) if allocations is not None else [None] * len(lines)
-    if not any(ln.side is Side.SELL for ln in lines):
-        return allocs
-    bl = book_ledger(conn, ledger, account_id)
+def pending_sells(conn: psycopg.Connection, account_id: str) -> dict[tuple[str, str], int]:
+    """(장부, 종목)마다 결재 중이거나 승인된(아직 나가지 않은) 매도 요청 수량."""
     pending: dict[tuple[str, str], int] = {}
     for book, sym, q in conn.execute(
             "select v.book_id, l.symbol, v.qty from order_line_books_v v"
@@ -188,18 +183,86 @@ def resolve_sells(conn: psycopg.Connection, ledger, account_id: str, lines, allo
             " join order_requests_v q using (trade_date, request_no)"
             " where q.account_id = %s and l.side = 'SELL' and q.status in ('PENDING', 'APPROVED')", (account_id,)):
         pending[(book, sym)] = pending.get((book, sym), 0) + q
+    return pending
+
+
+def book_sellable(conn: psycopg.Connection, ledger, account_id: str) -> dict[tuple[str, str], int]:
+    """(장부, 종목)마다 팔 수 있는 수량 = 장부 보유 − 결재 중인 매도 (장부 간 공매도 막기, 바스켓 매도에 써요)."""
+    bl = book_ledger(conn, ledger, account_id)
+    pending = pending_sells(conn, account_id)
+    return {(b, sym): max(p.qty - pending.get((b, sym), 0), 0)
+            for b, pos in bl.positions.items() for sym, p in pos.items() if p.qty > 0}
+
+
+def basket_book_amounts(conn: psycopg.Connection, account_id: str, text: str | None, total: int,
+                        buy: bool) -> tuple[dict[str, int] | None, str]:
+    """바스켓의 장부 금액 (R-120). 적은 값이 있으면 그 장부들(계좌의 장부여야), 비우면 매수는 총 주문금액을 기본 비율표로
+    나눈 값, 매도나 기본 비율표가 없으면 None(장부를 정하지 않은 줄). (장부별 금액, 근거 설명)."""
+    if not uses_allocation(conn, account_id):
+        return None, ""
+    given = parse_allocation(text or "")
+    if given:
+        mine = {b.book_id for b in books(conn, account_id=account_id)}
+        other = [b for b in given if b not in mine]
+        if other:
+            raise AllocationError(f"계좌 {account_id}의 장부가 아니에요: {', '.join(other)}")
+        return given, f"직접 입력 {len(given)}개"
+    r = default_ratio(conn, account_id) if buy else None
+    if r is None or total <= 0:
+        return None, "정하지 않음"
+    got = {b: a for b, a in split_by(total, {b: int(p * 100) for b, p in r.books.items()}).items() if a}
+    return got, f"기본 비율표 {r.ratio_id}"
+
+
+def sell_rule(mine: dict[str, "Book"], free: dict[str, int], symbol: str, qty: int) -> tuple[dict[str, int], str]:
+    """장부를 정하지 않은 매도 줄의 기본 규칙 (12/2 '9번'): 그 종목을 가진 FVOCI 아닌 장부들의 팔 수 있는 수량
+    (보유 − 결재 중인 매도) 비율대로 나눠요(큰 나머지 순). FVOCI 장부 처분은 지분 전략의 결정이라 줄에 장부를 직접
+    적었을 때만 해요. (장부별 수량, 근거 설명). 가진 장부가 없으면 ({}, "")로 두고 주문 검증이 매도가능수량에서 걸러요."""
+    held = {b: q for b, q in free.items() if q > 0 and b in mine}
+    fvpl = {b: q for b, q in held.items() if mine[b].purpose != "FVOCI"}
+    fvoci = sorted(b for b in held if b not in fvpl)
+    if not fvpl:
+        if fvoci:
+            raise AllocationError(f"{symbol}은 FVOCI 장부({', '.join(fvoci)})만 가지고 있어요. "
+                                  "FVOCI 장부에서 팔려면 장부를 직접 적어 주세요.")
+        return {}, ""
+    have = sum(fvpl.values())
+    if qty > have and not fvoci and len(fvpl) == 1:   # 한 장부뿐: 모자란 건 주문 검증이 매도가능수량에서 걸러요
+        return {next(iter(fvpl)): qty}, "가진 장부(FVOCI 아님)가 하나라 그 장부"
+    if qty > have:
+        raise AllocationError(f"FVOCI 아닌 장부가 팔 수 있는 {symbol}은 {have:,}주예요"
+                              + (f". FVOCI 장부({', '.join(fvoci)})에서도 팔려면 장부를 직접 적어 주세요." if fvoci else "."))
+    if len(fvpl) == 1:
+        return {next(iter(fvpl)): qty}, "가진 장부(FVOCI 아님)가 하나라 그 장부"
+    return {b: q for b, q in split_by(qty, fvpl).items() if q}, "FVOCI 아닌 장부의 보유 비율"
+
+
+def resolve_sells(conn: psycopg.Connection, ledger, account_id: str, lines, allocations) -> list:
+    """매도 줄의 장부를 정해요. 장부 배분이 없으면 기본 매도 규칙(`sell_rule`: FVOCI 아닌 장부의 보유 비율, 12/2 '9번'),
+    있으면 장부마다 (보유 − 아직 나가지 않은 매도 요청) 안에서만 (장부 간 공매도 막기)."""
+    from .ledger import Side
+    allocs = list(allocations) if allocations is not None else [None] * len(lines)
+    if not any(ln.side is Side.SELL for ln in lines):
+        return allocs
+    bl = book_ledger(conn, ledger, account_id)
+    mine = {b.book_id: b for b in books(conn, account_id=account_id)}
+    pending = pending_sells(conn, account_id)
     used: dict[tuple[str, str], int] = {}
     for i, (ln, al) in enumerate(zip(lines, allocs), 1):
         if ln.side is not Side.SELL:
             continue
         holders = {b: p.qty for b in bl.books if (p := bl.positions.get(b, {}).get(ln.symbol)) and p.qty > 0}
         if al is None:
-            if len(holders) > 1:
-                raise AllocationError(f"{i}번 줄 {ln.symbol} 매도: 이 종목을 가진 장부가 {len(holders)}개예요 "
-                                      f"({', '.join(sorted(holders))}). 어느 장부에서 팔지 배분을 적어 주세요.")
-            if len(holders) == 1:
-                allocs[i - 1] = {next(iter(holders)): ln.qty}
-            continue              # 한 장부 몫이 모자라면 주문 검증이 매도가능수량에서 걸러요
+            free = {b: q - pending.get((b, ln.symbol), 0) - used.get((b, ln.symbol), 0) for b, q in holders.items()}
+            try:
+                al, _ = sell_rule(mine, free, ln.symbol, ln.qty)
+            except AllocationError as e:
+                raise AllocationError(f"{i}번 줄 {ln.symbol} 매도: {e}") from None
+            if al:
+                allocs[i - 1] = al
+                for b, q in al.items():
+                    used[(b, ln.symbol)] = used.get((b, ln.symbol), 0) + q
+            continue              # 규칙은 팔 수 있는 수량 안에서 나눠요. 모자라면 주문 검증이 매도가능수량에서 걸러요
         for b, q in al.items():
             free = holders.get(b, 0) - pending.get((b, ln.symbol), 0) - used.get((b, ln.symbol), 0)
             if q > free:
@@ -491,10 +554,18 @@ def line_of_execution(conn: psycopg.Connection, account_id: str, exec_id: str) -
 
 
 def allocate_execution(conn: psycopg.Connection, account_id: str, seq: int, exec_id: str, qty: int,
-                       commission: int, taxes: int) -> dict[str, int]:
+                       commission: int, taxes: int, *, symbol: str | None = None, side: str | None = None,
+                       trade_date: dt.date | None = None) -> dict[str, int]:
     """체결 하나를 장부에 나눠 `execution_allocations`에 남겨요(원장이 체결을 기록하는 트랜잭션 안에서).
-    요청 줄의 장부 배분이 있으면 누적 목표 방식, 없으면 기본 장부에 전부. 수수료·세금은 수량 비율로."""
+    요청 줄의 장부 배분이 있으면 누적 목표 방식, 없으면 기본 장부에 전부. 수수료·세금은 수량 비율로.
+    배분 여부 Y 계좌에서 결재 요청 줄을 찾지 못한 체결(결재 요청 없이 시스템에서 보낸 주문)은 장부에 넣지 않고
+    미배분 체결로 남겨요(12/2 사용자 결정). 승인 권한자가 `assign_execution`으로 장부를 정할 때까지 그날 마감이 막혀요."""
     line = line_of_execution(conn, account_id, exec_id)
+    if line is None and symbol and _has_books(conn, account_id):
+        conn.execute("insert into unallocated_executions (event_seq, account_id, exec_id, trade_date, symbol, side, qty)"
+                     " values (%s, %s, %s, %s, %s, %s, %s)",
+                     (seq, account_id, exec_id, trade_date, symbol, side, qty))
+        return {}
     shares: dict[str, int] | None = None
     if line is not None:
         spec = {b: q for b, q in conn.execute(
@@ -520,13 +591,255 @@ def allocate_execution(conn: psycopg.Connection, account_id: str, seq: int, exec
     return shares
 
 
+def _has_books(conn: psycopg.Connection, account_id: str) -> bool:
+    """배분 여부 Y이고 기본 장부 말고 장부가 있는 계좌: 요청 없는 체결을 어느 장부에 둘지 사람이 정해야 해요."""
+    return uses_allocation(conn, account_id) and any(not b.is_default for b in books(conn, account_id=account_id))
+
+
+UNALLOCATED = "UNALLOC"      # 장부별 원장에서 아직 장부를 정하지 않은 체결이 모이는 자리 (장부 아님)
+
+
+@dataclass(frozen=True)
+class Unallocated:
+    exec_id: str
+    trade_date: dt.date
+    symbol: str
+    side: str
+    qty: int
+    event_seq: int
+
+
+def unallocated(conn: psycopg.Connection, account_id: str, *, upto: dt.date | None = None) -> list[Unallocated]:
+    """장부를 아직 정하지 않은 미배분 체결 (지정되면 빠져요)."""
+    return [Unallocated(*r) for r in conn.execute(
+        "select u.exec_id, u.trade_date, u.symbol, u.side, u.qty, u.event_seq from unallocated_executions u"
+        " where u.account_id = %s and (%s::date is null or u.trade_date <= %s)"
+        " and not exists (select 1 from execution_allocations a where a.account_id = u.account_id"
+        "                 and a.exec_id = u.exec_id) order by u.event_seq", (account_id, upto, upto))]
+
+
+def rule_split(conn: psycopg.Connection, ledger, account_id: str, u: "Unallocated", bl=None) -> tuple[dict[str, int], str]:
+    """미배분 체결을 나눌 규칙 (12/2 사용자 질문 뒤: 사전배분이 원칙이라 체결 뒤에는 사람이 장부를 고르지 않아요).
+    매수: 계좌 기본 비율표에 FVOCI 장부가 없으면 그 비율표대로, 아니면(또는 비율표가 없으면) 기본 장부에 전부.
+          FVOCI는 취득 전에 지정해야 해서 체결 뒤에는 FVOCI로 보내지 않아요.
+    매도: 그 종목을 가진 FVOCI 아닌 장부들의 보유 비율대로(큰 나머지 순). 모자라면 남는 수량만 FVOCI 장부 보유 비율대로.
+    돌려주는 값: (장부별 수량, 근거 설명). 매도 수량을 다 채우지 못하면 빈 몫을 남기지 않고 AllocationError."""
+    mine = {b.book_id: b for b in books(conn, account_id=account_id)}
+    if u.side == "BUY":
+        r = default_ratio(conn, account_id)
+        if r and not any(mine[b].purpose == "FVOCI" for b in r.books if b in mine):
+            return ratio_split(r, u.qty), f"기본 비율표 {r.name}"
+        default = next(b for b in mine.values() if b.is_default)
+        return {default.book_id: u.qty}, ("기본 장부 (기본 비율표에 FVOCI 장부가 있어 쓰지 않음)" if r else "기본 장부")
+    if bl is None:
+        bl = book_ledger(conn, ledger, account_id)
+    held = {b: ps[u.symbol].qty for b, ps in bl.positions.items()
+            if b in mine and u.symbol in ps and ps[u.symbol].qty > 0}
+    fvpl = {b: q for b, q in held.items() if mine[b].purpose != "FVOCI"}
+    fvoci = {b: q for b, q in held.items() if mine[b].purpose == "FVOCI"}
+    if u.qty > sum(held.values()):
+        raise AllocationError(f"장부들이 가진 {u.symbol}이 {sum(held.values()):,}주라 매도 {u.qty:,}주를 나눌 수 없어요.")
+    take = min(u.qty, sum(fvpl.values()))
+    out = {b: q for b, q in (split_by(take, fvpl) if take else {}).items() if q}
+    if u.qty > take:
+        out.update({b: q for b, q in split_by(u.qty - take, fvoci).items() if q})
+        return out, "보유 비율 (FVOCI 아닌 장부 먼저, 모자란 만큼 FVOCI 장부)"
+    return out, "FVOCI 아닌 장부의 보유 비율"
+
+
+def assign_execution(conn: psycopg.Connection, ledger, account_id: str, exec_id: str, reason: str,
+                     today: dt.date) -> dict[str, int]:
+    """미배분 체결 하나를 규칙(`rule_split`)대로 장부에 나눠 확정해요. 승인 권한자가 사유와 함께 그날 마감 전에 하고
+    (12/2 사용자 결정), 장부를 고르는 재량은 없어요(체결 뒤 가격을 보고 장부를 고르면 사전배분 통제를 비켜 가요).
+    수수료·세금은 수량 비율로 나누고 확정한 사람과 사유를 체결 배분 행에 남겨요. 한 번 확정하면 바꾸지 못해요."""
+    from . import approval, audit
+    user = approval.actor()
+    if not (reason or "").strip():
+        raise AllocationError("확정 사유를 적어 주세요.")
+    with conn.transaction():
+        approval.require(conn, user, "ORDER_APPROVE", account_id, today)
+        u = next((x for x in unallocated(conn, account_id) if x.exec_id == exec_id), None)
+        if u is None:
+            if conn.execute("select 1 from execution_allocations where account_id = %s and exec_id = %s",
+                            (account_id, exec_id)).fetchone():
+                raise AllocationError(f"{exec_id}는 이미 장부를 확정했어요. 확정은 바꾸지 못해요.")
+            raise AllocationError(f"미배분 체결이 아니에요: {exec_id}")
+        if conn.execute("select 1 from day_closes where account_id = %s and date >= %s",
+                        (account_id, u.trade_date)).fetchone():
+            raise AllocationError(f"{u.trade_date}은(는) 이미 마감했어요. 미배분 체결은 마감 전에 확정해요.")
+        alloc, basis = rule_split(conn, ledger, account_id, u)
+        r = ledger.execution_result(exec_id)
+        fees, tax = split_by(r.commission, alloc), split_by(r.tx_tax + r.rural_tax, alloc)
+        with conn.cursor() as cur:
+            cur.executemany(
+                "insert into execution_allocations (event_seq, account_id, exec_id, book_id, qty, commission, taxes,"
+                " assigned_by, assign_reason) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [(u.event_seq, account_id, exec_id, b, q, fees[b], tax[b], user, reason.strip())
+                 for b, q in alloc.items()])
+        audit.record(conn, "FILL_ASSIGN", account_id=account_id, target=exec_id,
+                     detail={"books": alloc, "rule": basis, "reason": reason.strip()})
+    return dict(alloc)
+
+
+# ---------- 장부 예산 (R-120, 12/2 '7번'): 투자 지침을 장부에도 매핑 ----------
+
+BOOK_MEASURES = ("TOTAL_STOCK", "DAILY_BUY")   # 장부에 거는 계산 방식. 종목 비중·외부 한도는 계좌·법인 단위 그대로
+
+
+def book_guide_on(conn: psycopg.Connection, book_id: str, day: dt.date) -> tuple[str, dt.date | None]:
+    """장부에 `day`에 매핑된 지침 ID와 적용 시작일. 매핑이 없으면 (G00, None): 장부에 따로 거는 한도 없음."""
+    from .limits import NONE_GUIDE
+    row = conn.execute("select guide_id, effective_from from book_guides where book_id = %s and effective_from <= %s"
+                       " order by effective_from desc, id desc limit 1", (book_id, day)).fetchone()
+    return (row[0], row[1]) if row else (NONE_GUIDE, None)
+
+
+def book_guide_history(conn: psycopg.Connection, book_id: str) -> list[tuple]:
+    """(지침 ID, 지침 이름, 적용 시작일, 사유, 정한 사람, 기록 시각), 늦은 것부터."""
+    return conn.execute("select g.guide_id, i.name, g.effective_from, g.reason, g.set_by, g.created_at"
+                        " from book_guides g join investment_guides i using (guide_id) where g.book_id = %s"
+                        " order by g.effective_from desc, g.id desc", (book_id,)).fetchall()
+
+
+def assign_book_guide(conn: psycopg.Connection, book_id: str, guide_id: str | None, effective_from: dt.date,
+                      reason: str, today: dt.date) -> None:
+    """장부를 투자 지침에 매핑해요(새 행, 장부 예산). 비우거나 '없음'이면 G00(그날부터 장부 한도 없음).
+    계좌 지침 매핑과 같은 권한(그 계좌의 권한 관리)이 있어야 해요."""
+    from . import audit
+    from .limits import NONE_GUIDE, NONE_WORDS, _admin, _lock
+    if guide_id is None or guide_id.strip().lower() in NONE_WORDS:
+        guide_id = NONE_GUIDE
+    guide_id = guide_id.strip().upper()
+    reason = (reason or "").strip()
+    if not reason:
+        raise AllocationError("장부 지침을 바꾸는 사유를 적어 주세요.")
+    b = get_book(conn, book_id)
+    if b.book_id == UNALLOCATED:
+        raise AllocationError("미배분 자리는 장부가 아니에요.")
+    with conn.transaction():
+        _lock(conn)
+        by = _admin(conn, b.account_id, today)
+        if conn.execute("select 1 from investment_guides where guide_id = %s", (guide_id,)).fetchone() is None:
+            raise AllocationError(f"없는 지침이에요: {guide_id}. guide list로 확인해 주세요.")
+        last = conn.execute("select guide_id, effective_from from book_guides where book_id = %s"
+                            " order by effective_from desc, id desc limit 1", (book_id,)).fetchone()
+        if (last and last[0] == guide_id) or (not last and guide_id == NONE_GUIDE):
+            raise AllocationError(f"{book_id}는 이미 {guide_id}{' (장부 한도 없음)' if guide_id == NONE_GUIDE else ''}이에요.")
+        if last and effective_from < last[1]:
+            raise AllocationError(f"적용 시작일이 지금 매핑의 시작일({last[1]})보다 빨라요.")
+        conn.execute("insert into book_guides (book_id, guide_id, effective_from, reason, set_by)"
+                     " values (%s, %s, %s, %s, %s)", (book_id, guide_id, effective_from, reason, by))
+        audit.record(conn, "BOOK_GUIDE", account_id=b.account_id, target=book_id,
+                     detail={"before": last[0] if last else None, "after": guide_id,
+                             "effective_from": effective_from, "reason": reason})
+
+
+@dataclass(frozen=True)
+class BookBudget:
+    """장부 하나의 그날 예산 사용 (STP-5300 장부별 지침, 결재 요청 검사). 금액은 원."""
+    book_id: str
+    guide_id: str
+    guide_name: str
+    total_limit: int | None      # 투자 합계 한도 (장부 보유 평가 + 결재 중·미체결 매수)
+    daily_limit: int | None      # 하루 매수 한도 (오늘 체결된 매수 + 결재 중·미체결 매수)
+    held_value: int              # 장부 보유 평가금액 (현재가, 없으면 마지막 종가, 없으면 장부금액)
+    pending_buy: int             # 결재 대기·승인 뒤 미전송 매수와 오늘 나간 매수의 덜 찬 몫 (주문가 기준)
+    bought_today: int            # 오늘 이 장부에 체결 배분된 매수 금액
+
+    @property
+    def used(self) -> int:
+        return self.held_value + self.pending_buy
+
+    @property
+    def left(self) -> int | None:
+        return None if self.total_limit is None else self.total_limit - self.used
+
+    @property
+    def daily_left(self) -> int | None:
+        return None if self.daily_limit is None else self.daily_limit - self.bought_today - self.pending_buy
+
+
+def book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: dt.date,
+                 prices: dict[str, int] | None = None, bl: "BookLedger | None" = None) -> dict[str, BookBudget]:
+    """계좌의 장부마다 그날 지침과 예산 사용. 지침이 없는 장부(G00)도 사용 금액은 보여요."""
+    from .limits import guide_of
+    bl = bl or book_ledger(conn, ledger, account_id)
+    prices = prices or {}
+    pending: dict[str, int] = {}
+    for book, sym, q, price in conn.execute(
+            "select v.book_id, l.symbol, v.qty, l.limit_price from order_line_books_v v"
+            " join order_request_lines l using (trade_date, request_no, line_no)"
+            " join order_requests_v q using (trade_date, request_no)"
+            " where q.account_id = %s and l.side = 'BUY' and q.status in ('PENDING', 'APPROVED')", (account_id,)):
+        pending[book] = pending.get(book, 0) + q * (price or prices.get(sym) or bl.closes.get(sym) or 0)
+    got = {(td, rno, lno, b): int(q) for td, rno, lno, b, q in conn.execute(
+        "select trade_date, request_no, line_no, book_id, sum(qty) from execution_allocations where account_id = %s"
+        " and trade_date = %s group by 1, 2, 3, 4", (account_id, day))}
+    for td, rno, lno, book, q, sym, price in conn.execute(       # 오늘 나간 매수 중 아직 덜 찬 몫 (미체결)
+            "select v.trade_date, v.request_no, v.line_no, v.book_id, v.qty, l.symbol, l.limit_price"
+            " from order_line_books_v v join order_request_lines l using (trade_date, request_no, line_no)"
+            " join order_requests q using (trade_date, request_no) join order_sends s using (trade_date, request_no, line_no)"
+            " left join oms_order_acks k on k.client_id = s.client_id"
+            " where q.account_id = %s and v.trade_date = %s and l.side = 'BUY' and s.outcome = 'SENT'"
+            " and coalesce(k.outcome, 'ACCEPTED') = 'ACCEPTED'", (account_id, day)):
+        left = q - got.get((td, rno, lno, book), 0)
+        if left > 0:
+            pending[book] = pending.get(book, 0) + left * (price or prices.get(sym) or bl.closes.get(sym) or 0)
+    bought: dict[str, int] = {}
+    for f in bl.fills:
+        if f.trade_date == day and f.side == "BUY":
+            bought[f.book_id] = bought.get(f.book_id, 0) + f.qty * f.price
+    out = {}
+    for b in bl.books.values():
+        if b.book_id == UNALLOCATED:
+            continue
+        gid, _ = book_guide_on(conn, b.book_id, day)
+        g = guide_of(conn, gid, day)
+        held = sum(x.qty * (prices.get(s) or bl.closes.get(s) or 0) or x.cost for s, x in bl.holdings(b.book_id).items())
+        out[b.book_id] = BookBudget(b.book_id, gid, g.name, g.total_stock, g.daily_buy, held,
+                                    pending.get(b.book_id, 0), bought.get(b.book_id, 0))
+    return out
+
+
+def check_book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: dt.date, lines, allocs,
+                       prices: dict[str, int] | None = None) -> list[str]:
+    """결재 요청 때 장부 예산 검사 (12/2 '7번'): 매수 줄의 장부 몫마다 (장부 보유 평가 + 결재 중·미체결 매수 + 앞 줄 + 이 몫)이
+    장부 지침의 투자 합계 한도를, (오늘 체결된 매수 + 결재 중·미체결 매수 + 앞 줄 + 이 몫)이 하루 매수 한도를 넘으면 걸러요.
+    계좌 지침 검사(묶음 검증)와 따로, 둘 다 통과해야 해요. 걸린 몫마다 한 줄씩 돌려줘요 (없으면 빈 목록)."""
+    from .ledger import Side
+    if not any(al and ln.side is Side.BUY for ln, al in zip(lines, allocs)):
+        return []
+    budgets = book_budgets(conn, ledger, account_id, day, prices)
+    if not any(x.total_limit is not None or x.daily_limit is not None for x in budgets.values()):
+        return []
+    prices = prices or {}
+    added: dict[str, int] = {}
+    out = []
+    for i, (ln, al) in enumerate(zip(lines, allocs), 1):
+        if ln.side is not Side.BUY or not al:
+            continue
+        unit = ln.limit_price or prices.get(ln.symbol) or 0
+        for b, q in al.items():
+            x = budgets.get(b)
+            if x is None:
+                continue
+            added[b] = added.get(b, 0) + q * unit
+            if x.total_limit is not None and x.used + added[b] > x.total_limit:
+                out.append(f"{i}번 줄 {ln.symbol} 장부 {b}: 투자 합계가 장부 예산을 넘어요 (주문 후 {x.used + added[b]:,}원,"
+                           f" 한도 {x.total_limit:,}원, 지침 {x.guide_id})")
+            if x.daily_limit is not None and x.bought_today + x.pending_buy + added[b] > x.daily_limit:
+                out.append(f"{i}번 줄 {ln.symbol} 장부 {b}: 오늘 매수가 장부 하루 매수 한도를 넘어요 "
+                           f"(주문 후 {x.bought_today + x.pending_buy + added[b]:,}원, 한도 {x.daily_limit:,}원, 지침 {x.guide_id})")
+    return out
+
+
 # ---------- 장부별 원장 (R-120): 계좌 원장 이벤트 + 체결 배분에서 다시 계산해요 ----------
 
 ACCOUNTS = {   # 장부 분개에 쓰는 계정. FVOCI 넷(1120·1130·3110·3120)은 계정과목표 v2에 더할 후보(장부 보기에서만 써요)
-    "1010": "증권예치금", "1020": "매도미수금", "1100": "FVPL 금융자산", "1110": "FVPL 금융자산 평가조정",
+    "1010": "증권예치금", "1020": "매도미수금", "1030": "미수배당금", "1040": "선납세금", "1100": "FVPL 금융자산", "1110": "FVPL 금융자산 평가조정",
     "1120": "FVOCI 금융자산", "1130": "FVOCI 금융자산 평가조정", "2010": "매수미지급금", "3010": "본사 자금 대체",
     "3110": "FVOCI 평가손익(기타포괄)", "3120": "이익잉여금(FVOCI 처분 대체)", "4010": "매매이익",
-    "4020": "평가이익", "5010": "매매손실", "5020": "평가손실", "5030": "지급수수료", "5040": "세금과공과",
+    "4020": "평가이익", "4030": "배당금수익", "4050": "분배금수익", "5010": "매매손실", "5020": "평가손실", "5030": "지급수수료", "5040": "세금과공과",
 }
 
 
@@ -569,9 +882,24 @@ class BookEntry:
     book_id: str
     date: dt.date
     kind: str            # OPENING / EXECUTION / SETTLEMENT / COST_CORRECTION / VALUATION_REVERSAL / VALUATION
+                         # / DIVIDEND_ACCRUAL / DIVIDEND / DIVIDEND_CANCEL
     source_id: str
     symbol: str
     lines: tuple[BookLine, ...]
+    event: int = -1      # 이 전표를 만든 계좌 원장 이벤트의 차례 (ledger.events 안 위치)
+
+
+@dataclass(frozen=True)
+class BookMove:
+    """장부 하나의 종목 수량·장부금액 변동 (계좌의 position_ledger와 같은 뜻, STP-3301 장부 보기)."""
+    book_id: str
+    symbol: str
+    date: dt.date
+    kind: str            # 이벤트 유형 이름 (ExecutionEvent 등)
+    qty_delta: int
+    cost_delta: int
+    realized: int | None
+    event: int = -1
 
 
 @dataclass(frozen=True)
@@ -589,6 +917,7 @@ class BookFill:
     realized: int | None
     request: str | None     # 요청 키:줄, 요청 없이 낸 주문이면 None
     specified: bool
+    fixed: str | None = None   # 이 체결 배분을 바꾼 승인된 배분 정정 (F0001, …)
 
 
 @dataclass
@@ -600,6 +929,25 @@ class BookLedger:
     entries: list[BookEntry]
     closes: dict[str, int]                          # 마지막 평가 종가
     last_valuation: dict[str, BookEntry] = field(default_factory=dict)   # 다음 평가 때 되돌릴 전표
+    moves: list[BookMove] = field(default_factory=list)
+    valued: dict[str, tuple[dt.date, dict[str, tuple[int, int, int]]]] = field(default_factory=dict)
+    # 장부 -> (마지막 평가일, 종목 -> (그때 수량, 종가, 장부금액))
+    fixed: dict[str, str] = field(default_factory=dict)    # 체결 ID -> 반영한 배분 정정 번호들
+    dividends: dict[str, int] = field(default_factory=dict)  # 장부 -> 배당·분배금 수익 (FVOCI도 당기손익)
+    lots: dict[tuple[str, str], list[tuple[dt.date, int]]] = field(default_factory=dict)
+    # (장부, 종목) -> [(결제된 날, 수량 ±)]: 배당기준일의 '결제된 보유'(R-58)를 장부마다 세는 데 써요
+    record_dates: dict[int, dt.date] = field(default_factory=dict)       # 권리 ID -> 배당기준일
+    div_shares: dict[int, dict[str, int]] = field(default_factory=dict)  # 권리 ID -> 장부 -> 기준일 결제 보유
+    div_accrued: dict[int, dict[str, int]] = field(default_factory=dict) # 권리 ID -> 장부 -> 잡은 미수배당금
+
+    def settled(self, book_id: str, symbol: str, as_of: dt.date) -> int:
+        """장부의 종목 보유 중 `as_of`까지 결제된 수량 (계좌 원장 settled_qty와 같은 셈: 매수는 결제일부터, 매도는 매매일부터 빠져요)."""
+        return sum(q for d, q in self.lots.get((book_id, symbol), ()) if d <= as_of)
+
+    def dividend_shares(self, symbol: str, as_of: dt.date) -> dict[str, int]:
+        """배당기준일에 장부마다 결제된 보유 (0인 장부는 빼요)."""
+        out = {b: self.settled(b, s, as_of) for b, s in self.lots if s == symbol}
+        return {b: q for b, q in out.items() if q > 0}
 
     def balances(self, upto: dt.date | None = None, book_id: str | None = None) -> dict[tuple[str, str], int]:
         """(장부, 계정) -> 차변 − 대변 잔액, upto까지."""
@@ -628,12 +976,12 @@ def _lines(*ls):
     return tuple(ln for ln in ls if ln.debit or ln.credit)
 
 
-def book_ledger(conn: psycopg.Connection, ledger, account_id: str) -> BookLedger:
+def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.date | None = None,
+                extra_fixes: tuple = ()) -> BookLedger:
     """계좌 원장(`ledger`)의 이벤트를 차례로 읽어 장부별 보유·평단·실현손익·분개를 만들어요.
     기초 보유와 배분 기록이 없는 체결은 기본 장부 몫이에요. FVPL은 수수료를 비용으로, FVOCI는 원가에 넣고
-    처분손익을 기타포괄손익에서 이익잉여금으로 옮겨요(재순환 없음)."""
-    from .ledger import (CostCorrectionEvent, ExecutionEvent, OpeningPositionEvent, RevaluationEvent,
-                         SettlementEvent, Side)
+    처분손익을 기타포괄손익에서 이익잉여금으로 옮겨요(재순환 없음). upto를 주면 그날까지의 이벤트만(기준일 보기)."""
+    import dataclasses
     bks = {b.book_id: b for b in books(conn, account_id=account_id)}
     default = next((b.book_id for b in bks.values() if b.is_default), None)
     stored: dict[str, list[tuple]] = {}
@@ -641,85 +989,177 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str) -> BookLedger
             "select exec_id, book_id, qty, commission, taxes, trade_date, request_no, line_no"
             " from execution_allocations where account_id = %s order by exec_id, book_id", (account_id,)):
         stored.setdefault(exec_id, []).append((book_id, qty, comm, tax, f"{td:%Y%m%d}-{rno}:{lno}" if td else None))
+    waiting = {x for (x,) in conn.execute("select exec_id from unallocated_executions where account_id = %s",
+                                          (account_id,))} - set(stored)
+    if waiting:
+        co = next(iter(bks.values())).company_id if bks else ""
+        bks[UNALLOCATED] = Book(UNALLOCATED, co, account_id, "FVPL", "", "미배분 (확정 전)", False, dt.date.min)
+        for x in waiting:
+            stored[x] = [(UNALLOCATED, None, None, None, None)]
+    fixed = _apply_fixes(stored, [*approved_fixes(conn, account_id), *extra_fixes])
     specified = {(f"{td:%Y%m%d}-{rno}:{lno}") for td, rno, lno in conn.execute(
         "select distinct trade_date, request_no, line_no from order_request_allocations a join order_requests q"
         " using (trade_date, request_no) where q.account_id = %s", (account_id,))}
-    bl = BookLedger(bks, {}, {}, [], [], {})
+    bl = BookLedger(bks, {}, {}, [], [], {}, fixed=fixed,
+                    record_dates=dict(conn.execute("select action_id, record_date from corporate_actions")))
     pay: dict[str, list[tuple[str, int, bool]]] = {}  # exec_id -> [(book, net, 매수인지)]
 
     def pos(book, sym):
         return bl.positions.setdefault(book, {}).setdefault(sym, BookPosition())
 
-    for ev in ledger.events:
-        if isinstance(ev, OpeningPositionEvent) and default:
-            p = pos(default, ev.symbol)
-            p.exact = p.exact_cost + ev.book_cost
-            p.qty += ev.qty
-            p.cost += ev.book_cost
-            asset = "1120" if bks[default].purpose == "FVOCI" else "1100"
-            bl.entries.append(BookEntry(default, ev.date, "OPENING", ev.symbol, ev.symbol,
-                                        _lines(_dr(asset, ev.book_cost), _cr("3010", ev.book_cost))))
-        elif isinstance(ev, ExecutionEvent):
-            r = ledger.execution_result(ev.exec_id)
-            parts = stored.get(ev.exec_id) or ([(default, ev.qty, r.commission, r.tx_tax + r.rural_tax, None)]
-                                               if default else [])
-            sell = ev.side is Side.SELL
-            for book, q, comm, tax, req in parts:
-                fvoci = bks[book].purpose == "FVOCI"
-                asset = "1120" if fvoci else "1100"
-                gross = q * ev.price
-                p = pos(book, ev.symbol)
-                cos = real = None
-                if not sell:
-                    cost = gross + (comm if fvoci else 0)
-                    p.exact = p.exact_cost + cost
-                    p.qty += q
-                    p.cost += cost
-                    net = gross + comm
-                    lines = _lines(_dr(asset, cost), _dr("5030", 0 if fvoci else comm), _cr("2010", net))
+    for n, ev in enumerate(ledger.events):
+        if upto and (getattr(ev, "trade_date", None) or ev.date) > upto:
+            continue
+        e0, m0 = len(bl.entries), len(bl.moves)
+        _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos)
+        bl.entries[e0:] = [dataclasses.replace(e, event=n) for e in bl.entries[e0:]]
+        bl.moves[m0:] = [dataclasses.replace(m, event=n) for m in bl.moves[m0:]]
+    return bl
+
+
+def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) -> None:
+    """계좌 원장 이벤트 하나를 장부에 반영해요 (book_ledger의 한 걸음)."""
+    from .ledger import (
+        CostCorrectionEvent,
+        DividendAccrualEvent,
+        DividendCancelEvent,
+        DividendPaymentEvent,
+        ExecutionEvent,
+        OpeningPositionEvent,
+        RevaluationEvent,
+        SettlementEvent,
+        Side,
+    )
+    kind = type(ev).__name__
+    if isinstance(ev, OpeningPositionEvent) and default:
+        p = pos(default, ev.symbol)
+        p.exact = p.exact_cost + ev.book_cost
+        p.qty += ev.qty
+        p.cost += ev.book_cost
+        bl.lots.setdefault((default, ev.symbol), []).append((ev.date, ev.qty))
+        bl.moves.append(BookMove(default, ev.symbol, ev.date, kind, ev.qty, ev.book_cost, None))
+        asset = "1120" if bks[default].purpose == "FVOCI" else "1100"
+        bl.entries.append(BookEntry(default, ev.date, "OPENING", ev.symbol, ev.symbol,
+                                    _lines(_dr(asset, ev.book_cost), _cr("3010", ev.book_cost))))
+    elif isinstance(ev, ExecutionEvent):
+        r = ledger.execution_result(ev.exec_id)
+        parts = stored.get(ev.exec_id) or ([(default, ev.qty, r.commission, r.tx_tax + r.rural_tax, None)]
+                                           if default else [])
+        if parts and parts[0][0] == UNALLOCATED:      # 미배분 체결: 체결 전부를 한 자리에, 계좌와 같은 금액으로
+            parts = [(UNALLOCATED, ev.qty, r.commission, r.tx_tax + r.rural_tax, None)]
+        sell = ev.side is Side.SELL
+        for book, q, comm, tax, req in parts:
+            fvoci = bks[book].purpose == "FVOCI"
+            asset = "1120" if fvoci else "1100"
+            gross = q * ev.price
+            p = pos(book, ev.symbol)
+            cos = real = None
+            bl.lots.setdefault((book, ev.symbol), []).append(
+                (ev.trade_date, -q) if sell else (r.settle_date or ev.trade_date, q))
+            if not sell:
+                cost = gross + (comm if fvoci else 0)
+                p.exact = p.exact_cost + cost
+                p.qty += q
+                p.cost += cost
+                bl.moves.append(BookMove(book, ev.symbol, ev.trade_date, kind, q, cost, None))
+                net = gross + comm
+                lines = _lines(_dr(asset, cost), _dr("5030", 0 if fvoci else comm), _cr("2010", net))
+            else:
+                if book == UNALLOCATED:     # 어느 장부의 주식인지 아직 몰라요: 계좌 매도원가로 자리만 맞춰요
+                    cos = r.cost_of_sale or 0
+                    p.qty, p.cost, p.exact = p.qty - q, p.cost - cos, p.exact_cost - cos
                 else:
                     cos = p.sell(q, ev.trade_date, ledger.sell_cost_v2_from)
-                    net = gross - comm - tax
-                    if fvoci:   # 처분 대가(순액)와 장부금액의 차이는 기타포괄손익, 곧바로 이익잉여금으로
-                        real = net - cos
-                        lines = _lines(_dr("1020", net), _cr(asset, cos), _cr("3110", max(real, 0)),
-                                       _dr("3110", max(-real, 0)), _dr("3110", max(real, 0)),
-                                       _cr("3110", max(-real, 0)), _cr("3120", max(real, 0)), _dr("3120", max(-real, 0)))
-                    else:
-                        real = gross - cos
-                        lines = _lines(_dr("1020", net), _dr("5030", comm), _dr("5040", tax), _cr(asset, cos),
-                                       _cr("4010", max(real, 0)), _dr("5010", max(-real, 0)))
-                    bl.realized[book] = bl.realized.get(book, 0) + real
-                pay.setdefault(ev.exec_id, []).append((book, net, not sell))
-                bl.entries.append(BookEntry(book, ev.trade_date, "EXECUTION", ev.exec_id, ev.symbol, lines))
-                bl.fills.append(BookFill(book, ev.exec_id, ev.trade_date, ev.symbol, ev.side.value, q, ev.price, comm,
-                                         tax, cos, real, req, req in specified if req else False))
-        elif isinstance(ev, SettlementEvent):
-            for book, net, side_buy in pay.get(ev.exec_id, ()):
-                lines = (_lines(_dr("2010", net), _cr("1010", net)) if side_buy
-                         else _lines(_dr("1010", net), _cr("1020", net)))
-                bl.entries.append(BookEntry(book, ev.date, "SETTLEMENT", ev.exec_id, "", lines))
-        elif isinstance(ev, CostCorrectionEvent):
-            # R-32 v2 정정(cost-fix)은 계좌의 종목 하나에 대한 금액이라, 그 종목을 가진 기본 장부에, 기본 장부가
-            # 없으면 가장 많이 가진 장부에 반영해요. 장부금액을 고치고 차이는 처분손익(FVOCI는 이익잉여금)으로.
-            holders = [(b, x) for b, held in bl.positions.items() for sym, x in held.items()
-                       if sym == ev.symbol and x.qty]
-            if not holders:
-                continue
-            book, p = max(holders, key=lambda h: (h[0] == default, h[1].qty, h[0]))
-            p.cost += ev.amount
-            p.exact = None
-            fvoci = bks[book].purpose == "FVOCI"
-            asset, gain, loss = ("1120", "3120", "3120") if fvoci else ("1100", "4010", "5010")
-            amt = ev.amount
-            bl.entries.append(BookEntry(book, ev.date, "COST_CORRECTION", ev.symbol, ev.symbol,
-                                        _lines(_dr(asset, max(amt, 0)), _cr(gain, max(amt, 0)),
-                                               _dr(loss, max(-amt, 0)), _cr(asset, max(-amt, 0)))))
-            bl.realized[book] = bl.realized.get(book, 0) + amt
-        elif isinstance(ev, RevaluationEvent):
-            bl.closes = dict(ev.closes)
-            _revalue_books(bl, ev.date, bl.closes)
-    return bl
+                net = gross - comm - tax
+                if fvoci:   # 처분 대가(순액)와 장부금액의 차이는 기타포괄손익, 곧바로 이익잉여금으로
+                    real = net - cos
+                    lines = _lines(_dr("1020", net), _cr(asset, cos), _cr("3110", max(real, 0)),
+                                   _dr("3110", max(-real, 0)), _dr("3110", max(real, 0)),
+                                   _cr("3110", max(-real, 0)), _cr("3120", max(real, 0)), _dr("3120", max(-real, 0)))
+                else:
+                    real = gross - cos
+                    lines = _lines(_dr("1020", net), _dr("5030", comm), _dr("5040", tax), _cr(asset, cos),
+                                   _cr("4010", max(real, 0)), _dr("5010", max(-real, 0)))
+                bl.realized[book] = bl.realized.get(book, 0) + real
+                bl.moves.append(BookMove(book, ev.symbol, ev.trade_date, kind, -q, -cos, real))
+            pay.setdefault(ev.exec_id, []).append((book, net, not sell))
+            bl.entries.append(BookEntry(book, ev.trade_date, "EXECUTION", ev.exec_id, ev.symbol, lines))
+            bl.fills.append(BookFill(book, ev.exec_id, ev.trade_date, ev.symbol, ev.side.value, q, ev.price, comm,
+                                     tax, cos, real, req, req in specified if req else False,
+                                     bl.fixed.get(ev.exec_id)))
+    elif isinstance(ev, SettlementEvent):
+        for book, net, side_buy in pay.get(ev.exec_id, ()):
+            lines = (_lines(_dr("2010", net), _cr("1010", net)) if side_buy
+                     else _lines(_dr("1010", net), _cr("1020", net)))
+            bl.entries.append(BookEntry(book, ev.date, "SETTLEMENT", ev.exec_id, "", lines))
+    elif isinstance(ev, CostCorrectionEvent):
+        # R-32 v2 정정(cost-fix)은 계좌의 종목 하나에 대한 금액이라, 그 종목을 가진 기본 장부에, 기본 장부가
+        # 없으면 가장 많이 가진 장부에 반영해요. 장부금액을 고치고 차이는 처분손익(FVOCI는 이익잉여금)으로.
+        holders = [(b, x) for b, held in bl.positions.items() for sym, x in held.items()
+                   if sym == ev.symbol and x.qty]
+        if not holders:
+            return
+        book, p = max(holders, key=lambda h: (h[0] == default, h[1].qty, h[0]))
+        p.cost += ev.amount
+        p.exact = None
+        fvoci = bks[book].purpose == "FVOCI"
+        asset, gain, loss = ("1120", "3120", "3120") if fvoci else ("1100", "4010", "5010")
+        amt = ev.amount
+        bl.entries.append(BookEntry(book, ev.date, "COST_CORRECTION", ev.symbol, ev.symbol,
+                                    _lines(_dr(asset, max(amt, 0)), _cr(gain, max(amt, 0)),
+                                           _dr(loss, max(-amt, 0)), _cr(asset, max(-amt, 0)))))
+        bl.realized[book] = bl.realized.get(book, 0) + amt
+        bl.moves.append(BookMove(book, ev.symbol, ev.date, kind, 0, amt, amt))
+    elif isinstance(ev, RevaluationEvent):
+        bl.closes = dict(ev.closes)
+        _revalue_books(bl, ev.date, bl.closes)
+    elif isinstance(ev, (DividendAccrualEvent, DividendPaymentEvent, DividendCancelEvent)):
+        _book_dividend(bl, ledger, ev, default)
+
+
+def _dividend_weights(bl: "BookLedger", action_id: int, symbol: str, default: str | None) -> dict[str, int]:
+    """배당을 나눌 무게: 기준일에 장부마다 결제된 보유(R-58). 기준일을 모르거나 장부 보유가 없으면 기본 장부에 전부."""
+    rec = bl.record_dates.get(action_id)
+    w = bl.dividend_shares(symbol, rec) if rec else {}
+    return w or ({default: 1} if default else {})
+
+
+def _book_dividend(bl: "BookLedger", ledger, ev, default: str | None) -> None:
+    """현금배당(R-57, JT-16~18)을 장부에 나눠요 (12/2 '6번'): 기준일에 장부마다 결제된 보유 비율로 세전 배당금을 나누고
+    (끝수는 split_by), 지급 때 세전 금액·원천징수도 기준일에 잡은 비율로 나눠요. 배당·분배금은 FVOCI 장부도 당기손익
+    (배당금수익 4030·분배금수익 4050)이에요. 계좌 전표와 같은 모양이라 장부 전표의 합이 계좌 전표와 같아요."""
+    from .ledger import DividendAccrualEvent, DividendCancelEvent, dividend_ref
+    income = ledger.income_account(ev.symbol).code
+    ref = dividend_ref(ev.action_id)
+
+    def book(b, kind, lines, amount):
+        if lines:
+            bl.entries.append(BookEntry(b, ev.date, kind, ref, ev.symbol, lines))
+        bl.dividends[b] = bl.dividends.get(b, 0) + amount
+
+    if isinstance(ev, DividendAccrualEvent):
+        w = _dividend_weights(bl, ev.action_id, ev.symbol, default)
+        if not w:
+            return
+        bl.div_shares[ev.action_id] = w
+        bl.div_accrued[ev.action_id] = got = split_by(ev.gross, w) if ev.gross else {b: 0 for b in w}
+        for b, g in got.items():
+            book(b, "DIVIDEND_ACCRUAL", _lines(_dr("1030", g), _cr(income, g)), g)
+    elif isinstance(ev, DividendCancelEvent):
+        for b, g in bl.div_accrued.pop(ev.action_id, {}).items():
+            book(b, "DIVIDEND_CANCEL", _lines(_dr(income, g), _cr("1030", g)), -g)
+    else:
+        w = bl.div_shares.get(ev.action_id) or _dividend_weights(bl, ev.action_id, ev.symbol, default)
+        if not w:
+            return
+        accrued = bl.div_accrued.pop(ev.action_id, {})
+        gross = split_by(ev.gross, w) if ev.gross else dict.fromkeys(w, 0)
+        tax = split_by(ev.tax, w) if ev.tax else dict.fromkeys(w, 0)
+        for b in w:
+            g, t, a = gross[b], tax[b], accrued.get(b, 0)
+            more = g - a
+            book(b, "DIVIDEND", _lines(_dr("1010", g - t), _dr("1040", t), _cr("1030", a),
+                                       _cr(income, max(more, 0)), _dr(income, max(-more, 0))), more)
 
 
 def valuation_lines(purpose: str, diff: int) -> tuple[BookLine, ...]:
@@ -745,7 +1185,272 @@ def _revalue_books(bl: "BookLedger", day: dt.date, closes: dict[str, int]) -> No
         if not held or any(s not in closes for s in held):
             continue
         diff = sum(x.qty * closes[s] - x.cost for s, x in held.items())
+        bl.valued[book_id] = (day, {s: (x.qty, closes[s], x.cost) for s, x in held.items()})
         if diff:
             e = BookEntry(book_id, day, "VALUATION", day.isoformat(), "", valuation_lines(book.purpose, diff))
             bl.entries.append(e)
             bl.last_valuation[book_id] = e
+
+
+# ---------- 계좌와 장부 합 대사 (R-120, 마감 점검 12/2) ----------
+
+@dataclass(frozen=True)
+class BookTie:
+    """종목 하나의 계좌 보유와 장부 보유 합. 수량은 반드시 같아야 해요. 장부금액은 장부마다 평단이 달라 매도원가가 달라지면
+    그만큼 차이 나요(그 차이는 장부 실현손익으로 가요). 그래서 금액은 '취득원가 보존'으로 맞춰요: 남은 장부금액 + 판 주식의
+    매도원가 합이 계좌와 장부 합에서 같아야 하고, 다른 건 FVOCI 장부가 원가에 넣은 매수 수수료뿐이어야 해요."""
+    symbol: str
+    account_qty: int
+    books_qty: int
+    account_cost: int
+    books_cost: int
+    account_sold: int       # 계좌 매도원가 합
+    books_sold: int         # 장부 매도원가 합
+    fvoci_fee: int          # FVOCI 장부가 원가에 넣은 매수 수수료
+    result: str
+
+    @property
+    def ok(self) -> bool:
+        return self.result.startswith("일치")
+
+    @property
+    def unexplained(self) -> int:
+        """취득원가 보존에서 설명되지 않는 차이 (0이어야 해요)."""
+        return (self.books_cost + self.books_sold - self.fvoci_fee) - (self.account_cost + self.account_sold)
+
+
+def book_tie(ledger, bl: "BookLedger") -> list[BookTie]:
+    """계좌 원장(`ledger`)의 지금 보유와 장부별 원장(`bl`) 보유 합을 종목마다 맞춰 봐요 (STP-2120 장부 대사, 일 마감 점검).
+    미배분 체결 자리(UNALLOC)도 합에 들어가요: 미배분은 따로 마감을 막아요."""
+    from .ledger import ExecutionEvent, Side
+    acct = {s: (x.qty, x.book_cost) for s, x in ledger.positions().items()}
+    acct_sold: dict[str, int] = {}
+    for ev in ledger.events:
+        if isinstance(ev, ExecutionEvent) and ev.side is Side.SELL:
+            acct_sold[ev.symbol] = acct_sold.get(ev.symbol, 0) + (ledger.execution_result(ev.exec_id).cost_of_sale or 0)
+    sums: dict[str, list[int]] = {}
+    for held in bl.positions.values():
+        for s, x in held.items():
+            t = sums.setdefault(s, [0, 0])
+            t[0] += x.qty
+            t[1] += x.cost
+    sold: dict[str, int] = {}
+    fvoci_fee: dict[str, int] = {}
+    for f in bl.fills:
+        if f.side == "SELL":
+            sold[f.symbol] = sold.get(f.symbol, 0) + (f.cost_of_sale or 0)
+        elif bl.books[f.book_id].purpose == "FVOCI":
+            fvoci_fee[f.symbol] = fvoci_fee.get(f.symbol, 0) + f.commission
+    out = []
+    for s in sorted(set(acct) | {k for k, v in sums.items() if v[0]} | set(acct_sold) | set(sold)):   # 다 판 종목도 원가 보존을 봐요
+        aq, ac = acct.get(s, (0, 0))
+        bq, bc = sums.get(s, (0, 0))
+        t = BookTie(s, aq, bq, ac, bc, acct_sold.get(s, 0), sold.get(s, 0), fvoci_fee.get(s, 0), "")
+        if aq != bq:
+            result = "수량 불일치"
+        elif t.unexplained:
+            result = "장부금액 차이"
+        elif bc == ac:
+            result = "일치"
+        elif bc - ac == t.fvoci_fee:
+            result = "일치 (FVOCI 수수료 원가 포함)"
+        else:
+            result = "일치 (장부별 평단 차이는 실현손익으로)"
+        out.append(dataclasses.replace(t, result=result))
+    return out
+
+
+def close_blocker(conn: psycopg.Connection, ledger, account_id: str, day: dt.date) -> str | None:
+    """배분 계좌의 일 마감 조건 (R-120, 12/2): 그날까지 미배분 체결 0건(UNALLOCATED), 결정하지 않은 배분 정정 0건
+    (FIX_PENDING), 계좌 보유 = 장부 보유 합(BOOK_TIE).
+    마감은 그날 기준가 바로 뒤에만 하므로(NAV_NOT_LAST) 지금 원장이 곧 그날의 원장이에요."""
+    if unallocated(conn, account_id, upto=day):
+        return "UNALLOCATED"
+    if fixes(conn, account_id, status="PENDING", upto=day):
+        return "FIX_PENDING"
+    if not uses_allocation(conn, account_id):
+        return None
+    if any(not t.ok for t in book_tie(ledger, book_ledger(conn, ledger, account_id))):
+        return "BOOK_TIE"
+    return None
+
+
+# ---------- 배분 정정 (R-120, 12/2 사용자 '4번') ----------
+# 체결 하나의 장부 몫을 다른 장부로 옮겨요(되돌리고 다시 배분). 마감 전에만, 사유와 함께 요청하고 요청한 사람이 아닌
+# 승인 권한자가 승인해야 장부별 원장에 반영돼요. FVOCI 장부로는 옮기지 못해요(취득 때 지정, 체결 뒤 고르면 사전배분 통제를
+# 비켜 가요). 체결 배분 행은 그대로이고 승인된 정정이 그 위에 얹혀요. 수수료·세금은 바뀐 수량 비율로 다시 나눠요.
+
+FIX_STATUSES = {"PENDING": "요청", "APPROVED": "승인", "REJECTED": "반려"}
+
+
+@dataclass(frozen=True)
+class Fix:
+    fix_date: dt.date
+    fix_no: int
+    account_id: str
+    exec_id: str
+    trade_date: dt.date
+    from_book: str
+    to_book: str
+    qty: int
+    reason: str
+    requested_by: str
+    status: str
+    decided_by: str | None = None
+    decision_reason: str | None = None
+
+    @property
+    def label(self) -> str:
+        """화면 번호: 요청일과 따로 보이는 F + 4자리 (요청일마다 1부터)."""
+        return f"F{self.fix_no:04d}"
+
+
+_FIX_COLS = ("fix_date, fix_no, account_id, exec_id, trade_date, from_book, to_book, qty, reason, requested_by, status,"
+             " decided_by, decision_reason")
+
+
+def fixes(conn: psycopg.Connection, account_id: str, *, status: str | None = None,
+          upto: dt.date | None = None) -> list[Fix]:
+    """계좌의 배분 정정, 요청 순서대로. upto는 체결일 기준."""
+    if not conn.execute("select to_regclass('allocation_fixes_v') is not null").fetchone()[0]:
+        return []
+    return [Fix(*r) for r in conn.execute(
+        f"select {_FIX_COLS} from allocation_fixes_v where account_id = %s and (%s::text is null or status = %s)"
+        " and (%s::date is null or trade_date <= %s) order by requested_at, fix_date, fix_no",
+        (account_id, status, status, upto, upto))]
+
+
+def approved_fixes(conn: psycopg.Connection, account_id: str) -> list[tuple]:
+    """장부별 원장에 얹을 승인된 정정: (체결 ID, 빼는 장부, 받는 장부, 수량, 번호), 승인 순서대로."""
+    if not conn.execute("select to_regclass('allocation_fixes_v') is not null").fetchone()[0]:
+        return []
+    return [(x, f, t, q, f"F{n:04d}") for x, f, t, q, n in conn.execute(
+        "select exec_id, from_book, to_book, qty, fix_no from allocation_fixes_v where account_id = %s"
+        " and status = 'APPROVED' order by decided_at, fix_date, fix_no", (account_id,))]
+
+
+def _apply_fixes(stored: dict[str, list[tuple]], moves: list[tuple]) -> dict[str, str]:
+    """체결 배분(`stored`: 체결 ID -> [(장부, 수량, 수수료, 세금, 요청 줄)])에 정정을 얹어요. 고친 체결 -> 정정 번호들."""
+    by_exec: dict[str, list[tuple]] = {}
+    for x, f, t, q, label in moves:
+        by_exec.setdefault(x, []).append((f, t, q, label))
+    out = {}
+    for x, ms in by_exec.items():
+        parts = stored.get(x)
+        if not parts or parts[0][0] == UNALLOCATED:
+            continue
+        qty = {b: q for b, q, *_ in parts}
+        req = {b: r for b, _, _, _, r in parts}
+        comm, tax = sum(p[2] for p in parts), sum(p[3] for p in parts)
+        for f, t, q, _ in ms:
+            qty[f] = qty.get(f, 0) - q
+            qty[t] = qty.get(t, 0) + q
+        if any(v < 0 for v in qty.values()):
+            raise AllocationError(f"{x}의 장부 몫보다 많이 옮기는 정정이에요.")
+        left = {b: q for b, q in qty.items() if q}
+        fees, taxes = split_by(comm, left), split_by(tax, left)
+        stored[x] = [(b, q, fees[b], taxes[b], req.get(b)) for b, q in sorted(left.items())]
+        out[x] = ", ".join(label for *_, label in ms)
+    return out
+
+
+def _execution(ledger, exec_id: str):
+    from .ledger import ExecutionEvent
+    ev = next((e for e in ledger.events if isinstance(e, ExecutionEvent) and e.exec_id == exec_id), None)
+    if ev is None:
+        raise AllocationError(f"원장에 없는 체결이에요: {exec_id}")
+    return ev
+
+
+def _check_fix(conn: psycopg.Connection, ledger, account_id: str, exec_id: str, from_book: str, to_book: str,
+               qty: int, *, skip: tuple | None = None):
+    """정정 하나를 지금 원장에 얹을 수 있는지 (요청할 때와 승인할 때 둘 다). 체결 이벤트를 돌려줘요."""
+    if not uses_allocation(conn, account_id):
+        raise AllocationError("배분 여부 N 계좌는 모든 체결이 기본 장부 몫이라 정정할 장부가 없어요.")
+    ev = _execution(ledger, exec_id)
+    if any(u.exec_id == exec_id for u in unallocated(conn, account_id)):
+        raise AllocationError(f"{exec_id}는 아직 미배분 체결이에요. 규칙대로 확정한 뒤에 정정해요.")
+    if ledger.is_closed(ev.trade_date) or conn.execute(
+            "select 1 from day_closes where account_id = %s and date >= %s", (account_id, ev.trade_date)).fetchone():
+        raise AllocationError(f"{ev.trade_date}은(는) 이미 마감했어요. 배분 정정은 그날 마감 전에만 해요.")
+    if qty <= 0:
+        raise AllocationError("옮길 수량은 1주 이상이에요.")
+    mine = {b.book_id: b for b in books(conn, account_id=account_id)}
+    for b in (from_book, to_book):
+        if b not in mine:
+            raise AllocationError(f"{account_id} 계좌의 장부가 아니에요: {b}")
+    if from_book == to_book:
+        raise AllocationError("빼는 장부와 받는 장부가 같아요.")
+    if mine[to_book].purpose == "FVOCI":
+        raise AllocationError(f"{to_book}({mine[to_book].name})은 FVOCI 장부예요. FVOCI는 취득 때 지정해야 해서 "
+                              "체결 뒤 정정으로는 옮기지 못해요.")
+    bl = book_ledger(conn, ledger, account_id)
+    have = sum(f.qty for f in bl.fills if f.exec_id == exec_id and f.book_id == from_book)
+    waiting = sum(f.qty for f in fixes(conn, account_id, status="PENDING")
+                  if f.exec_id == exec_id and f.from_book == from_book and (f.fix_date, f.fix_no) != skip)
+    if qty > have - waiting:
+        more = f" (승인을 기다리는 정정 {waiting:,}주 제외)" if waiting else ""
+        raise AllocationError(f"{from_book}이 이 체결에서 받은 몫은 {have:,}주예요{more}. {qty:,}주를 옮길 수 없어요.")
+    after = book_ledger(conn, ledger, account_id, extra_fixes=((exec_id, from_book, to_book, qty, "정정"),))
+    running: dict[tuple[str, str], int] = {}
+    for m in after.moves:
+        k = (m.book_id, m.symbol)
+        running[k] = running.get(k, 0) + m.qty_delta
+        if running[k] < 0:
+            raise AllocationError(f"정정하면 {m.book_id}의 {m.symbol} 보유가 {m.date}에 {running[k]:,}주가 돼요. "
+                                  "그 장부가 판 수량보다 적게 갖게 되는 정정은 할 수 없어요.")
+    return ev
+
+
+def request_fix(conn: psycopg.Connection, ledger, account_id: str, exec_id: str, from_book: str, to_book: str,
+                qty: int, reason: str, today: dt.date) -> Fix:
+    """배분 정정 요청. 주문 작성이나 승인 권한이 있는 사람이 사유와 함께. 승인 전에는 장부가 바뀌지 않고 그날 마감이 막혀요."""
+    from . import approval
+    user = approval.actor()
+    if not (reason or "").strip():
+        raise AllocationError("정정 사유를 적어 주세요.")
+    with conn.transaction():
+        try:
+            approval.require(conn, user, "ORDER_WRITE", account_id, today)
+        except approval.ApprovalError:
+            approval.require(conn, user, "ORDER_APPROVE", account_id, today)
+        conn.execute("select pg_advisory_xact_lock(hashtext('ministp.fix_no'))")
+        ev = _check_fix(conn, ledger, account_id, exec_id, from_book, to_book, qty)
+        no = conn.execute("select coalesce(max(fix_no), 0) + 1 from allocation_fixes where fix_date = %s",
+                          (today,)).fetchone()[0]
+        conn.execute("insert into allocation_fixes (fix_date, fix_no, account_id, exec_id, trade_date, from_book, to_book,"
+                     " qty, reason, requested_by) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                     (today, no, account_id, exec_id, ev.trade_date, from_book, to_book, qty, reason.strip(), user))
+        audit.record(conn, "FIX_REQUEST", account_id=account_id, target=f"{today:%Y%m%d}-F{no:04d}",
+                     detail={"exec_id": exec_id, "from": from_book, "to": to_book, "qty": qty, "reason": reason.strip()})
+    return Fix(today, no, account_id, exec_id, ev.trade_date, from_book, to_book, qty, reason.strip(), user, "PENDING")
+
+
+def decide_fix(conn: psycopg.Connection, ledger, account_id: str, fix_date: dt.date, fix_no: int, approve: bool,
+               reason: str | None, today: dt.date) -> Fix:
+    """배분 정정 승인·반려. 승인 권한자만, 승인은 요청한 사람이 아닌 사람만(DB 트리거도 막아요). 승인하면 그 순간부터
+    장부별 원장(보유·평단·분개·ERP 장부 전표)이 정정대로 다시 계산돼요. 반려는 사유가 필요해요."""
+    from . import approval
+    user = approval.actor()
+    reason = (reason or "").strip() or None
+    if not approve and not reason:
+        raise AllocationError("반려 사유를 적어 주세요.")
+    with conn.transaction():
+        approval.require(conn, user, "ORDER_APPROVE", account_id, today)
+        f = next((x for x in fixes(conn, account_id) if (x.fix_date, x.fix_no) == (fix_date, fix_no)), None)
+        if f is None:
+            raise AllocationError(f"{account_id} 계좌에 {fix_date} F{fix_no:04d} 배분 정정이 없어요.")
+        if f.status != "PENDING":
+            raise AllocationError(f"{f.label}는 이미 {FIX_STATUSES[f.status]}됐어요.")
+        if approve:
+            if user == f.requested_by:
+                raise AllocationError("배분 정정은 요청한 사람이 아닌 승인 권한자가 승인해요.")
+            _check_fix(conn, ledger, account_id, f.exec_id, f.from_book, f.to_book, f.qty, skip=(fix_date, fix_no))
+        decision = "APPROVED" if approve else "REJECTED"
+        conn.execute("insert into allocation_fix_decisions (fix_date, fix_no, decision, decided_by, reason)"
+                     " values (%s, %s, %s, %s, %s)", (fix_date, fix_no, decision, user, reason))
+        audit.record(conn, "FIX_APPROVE" if approve else "FIX_REJECT", account_id=account_id,
+                     target=f"{fix_date:%Y%m%d}-{f.label}",
+                     detail={"exec_id": f.exec_id, "from": f.from_book, "to": f.to_book, "qty": f.qty, "reason": reason})
+    import dataclasses
+    return dataclasses.replace(f, status=decision, decided_by=user, decision_reason=reason)
