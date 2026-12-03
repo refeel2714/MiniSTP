@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import accounts, approval, audit, company_chart, limits
+from . import accounts, approval, audit, codes, company_chart, limits
 from .ops import OpsError
 
 ACTIONS = {"NEW": "새로", "CHANGE": "바뀜", "SAME": "같음", "ERROR": "오류"}
@@ -869,6 +869,77 @@ def _current_fee_rates(conn, today: dt.date) -> list[list]:
     return out
 
 
+# ---------- 공통코드명 (R-112, v2.22) ----------
+
+COMMON_CODE_COLUMNS = (
+    Column("group_id", "그룹ID", True, "이미 있는 코드 그룹 (code list로 확인)"),
+    Column("code", "코드", True, "프로그램이 정한 그룹은 이미 있는 코드만. 운영자 그룹은 없으면 새로 더해요"),
+    Column("name", "코드명", True, "화면·명령에 보이는 이름. 같은 그룹 안에서 겹치지 않게"),
+    Column("description", "설명", False, "비우면 그대로"),
+    Column("in_use", "사용", False, "Y/N, 운영자 그룹만. 비우면 그대로"),
+)
+
+
+def _plan_common_code(conn, row: Row, today: dt.date) -> Plan:
+    gid, code, name = row.get("group_id").upper(), row.get("code"), row.get("name").strip()
+    desc = row.get("description").strip() or None
+    use = _flag(row.get("in_use"), "사용")
+    g = conn.execute("select fixed from code_groups where group_id = %s", (gid,)).fetchone()
+    if g is None:
+        raise RowError(f"없는 코드 그룹이에요: {gid}. 그룹은 code group-add로 먼저 만들어 주세요.", "그룹ID")
+    fixed = g[0]
+    have = conn.execute("select name, description, in_use from common_codes where group_id = %s and code = %s",
+                        (gid, code)).fetchone()
+    if have is None:
+        if fixed:
+            raise RowError(f"{gid}는 프로그램이 정한 그룹이라 코드를 더할 수 없어요: {code}. 이름만 바꿔요.", "코드")
+        changes = {"name": [None, name], "description": [None, desc]}
+        if use is False:
+            changes["in_use"] = [None, "N"]
+
+        def add():
+            codes.add_code(conn, gid, code, name, desc or "")
+            if use is False:
+                codes.set_in_use(conn, gid, code, False)
+        return Plan("NEW", changes, add)
+    old_name, old_desc, old_use = have
+    if use is not None and use != old_use and fixed:
+        raise RowError(f"{gid}는 프로그램이 정한 그룹이라 사용 여부를 바꿀 수 없어요.", "사용")
+    changes = {}
+    if name != old_name:
+        changes["name"] = [old_name, name]
+    if desc is not None and desc != old_desc:
+        changes["description"] = [old_desc, desc]
+    if use is not None and use != old_use:
+        changes["in_use"] = [_yn(old_use), _yn(use)]
+    if not changes:
+        return Plan("SAME")
+
+    def apply():
+        if "name" in changes or "description" in changes:
+            codes.rename(conn, gid, code, name, desc if "description" in changes else None)
+        if "in_use" in changes:
+            codes.set_in_use(conn, gid, code, use)
+    return Plan("CHANGE", changes, apply)
+
+
+def _current_common_codes(conn, today: dt.date) -> list[list]:
+    return [[g, c, n, d or "", _yn(u)] for g, c, n, d, u in conn.execute(
+        "select group_id, code, name, description, in_use from common_codes order by group_id, sort_order, code")]
+
+
+def _code_name_clashes(conn, sheets: list[Sheet]) -> list[tuple[Sheet, str]]:
+    """After every row went in: two codes of one group with the same name cannot be told apart on a screen."""
+    sheet = next((s for s in sheets if s.kind.code == "COMMON_CODE" and not s.problems), None)
+    if sheet is None:
+        return []
+    groups = sorted({r.get("group_id").upper() for r in sheet.rows if r.get("group_id")})
+    return [(sheet, f"{g}에 코드명 '{n}'이 겹쳐요: {', '.join(cs)}. 화면에서 구분되도록 이름을 달리 주세요.")
+            for g, n, cs in conn.execute(
+                "select group_id, name, array_agg(code order by code) from common_codes where group_id = any(%s)"
+                " group by group_id, name having count(*) > 1 order by group_id, name", (groups,))]
+
+
 # ---------- 종류 목록 (적용 순서) ----------
 
 KINDS: dict[str, Kind] = {k.code: k for k in (
@@ -901,6 +972,9 @@ KINDS: dict[str, Kind] = {k.code: k for k in (
          _plan_fee_rate, lambda r: f"{r.get('account_id')}:{r.get('effective_from')}", _current_fee_rates),
     Kind("OPENING", "opening", "기초잔고", "법인 장부가로 계좌의 원장 첫날 (예수금·종목별 보유)", OPENING_COLUMNS,
          _plan_opening, _opening_key, _current_openings),
+    Kind("COMMON_CODE", "common-code", "공통코드", "공통코드명·설명 (운영자 그룹은 코드 추가·사용 여부도)",
+         COMMON_CODE_COLUMNS, _plan_common_code, lambda r: f"{r.get('group_id').upper()}.{r.get('code')}",
+         _current_common_codes),
 )}
 GUIDE_SHEET = "안내"
 
@@ -1153,7 +1227,7 @@ def _run_rows(conn: psycopg.Connection, sheets: list[Sheet], today: dt.date) -> 
             put("ERROR", message=str(e), column=e.column)
         except (OpsError, psycopg.Error) as e:
             put("ERROR", message=(str(e).splitlines()[0] if str(e) else type(e).__name__))
-    for s, msg in _mapping_conflicts(conn, sheets, today):
+    for s, msg in _mapping_conflicts(conn, sheets, today) + _code_name_clashes(conn, sheets):
         out.append((sheets.index(s), 10 ** 9, Result(s.kind.code, s.name, 0, "", "ERROR", {}, msg)))
     _record_openings(conn)
     return [r for _, _, r in sorted(out, key=lambda t: (t[0], t[1]))]

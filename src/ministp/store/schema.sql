@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.21  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.22  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -530,7 +530,8 @@ create table if not exists upload_rows (
     row_no    integer not null check (row_no > 0),
     kind      text not null check (kind in ('COMPANY', 'ACCOUNT', 'USER', 'RIGHT', 'LIMIT_KIND', 'GUIDE',
                                             'GUIDE_LIMIT', 'ACCOUNT_GUIDE', 'COMPANY_ACCOUNT', 'ACCOUNT_MAP',
-                                            'TEMPLATE_MAP', 'ERP_SETTING', 'OPENING', 'FEE_RATE')),
+                                            'TEMPLATE_MAP', 'ERP_SETTING', 'OPENING', 'FEE_RATE',
+                                            'COMMON_CODE')),
     sheet_row integer not null check (sheet_row >= 0),
     row_key   text not null,
     action    text not null check (action in ('NEW', 'CHANGE', 'SAME', 'ERROR')),
