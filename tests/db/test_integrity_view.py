@@ -43,7 +43,7 @@ def test_every_check_of_a_clean_database_has_numbers_and_they_all_agree(conn):
         got = rows(conn, check.key)
         assert got, check.key
         assert all(r.ok and r.diff == 0 for r in got.values()), check.key
-    assert set(PLAIN) | set(REPLAYED) == {"events", "guards", "balanced", "journal", "accounts", "positions", "cash", "closes", "audit", "rights", "dividends", "transfers", "movements"}
+    assert set(PLAIN) | set(REPLAYED) == {"events", "guards", "balanced", "journal", "accounts", "positions", "cash", "closes", "audit", "rights", "dividends", "transfers", "movements", "ties", "cost_rule"}
 
 
 def test_the_numbers_are_the_ones_the_books_hold(conn):
@@ -98,7 +98,9 @@ def test_the_screen_opens_on_the_break_while_every_other_screen_refuses(conn, sa
             tx(conn, sample, "STP1100R02")
         res = tx(conn, sample, "STP2110R01")
         broken = [r["key"] for r in res.datasets["main"].records() if r["result"] == "불일치"]
-        assert broken == ["guards", "cash"] and res.meta == {"all_ok": False, "breaks": 2, "selected": "guards"}
+        # the changed cash row: the 예수금 account (journal) and the cash ledger no longer tie either
+        assert broken == ["guards", "cash", "ties"]
+        assert res.meta == {"all_ok": False, "breaks": 3, "selected": "guards"}
         one = tx(conn, sample, "STP2110R02", title="현금").datasets
         assert one["check"].records()[0]["result"] == "불일치" and "저장에만" in one["check"].records()[0]["detail"]
         cash = next(r for r in one["rows"].records() if r["item"] == "예수금")
