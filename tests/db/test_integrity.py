@@ -206,7 +206,7 @@ def _an_approval_flow(conn, tmp):
             tick = tick_size(price, books.instruments[sym].asset_type)
             approval.submit(books, day, day, [approval.Line(sym, Side.BUY, 1, price // tick * tick)],
                             self_approve=True, now=now(day))
-    sent = approval.send_approved(load_books(conn, CAL, FEES), SimpleNamespace(on_submit=None, broker=None), day,
+    sent = approval.send_approved(load_books(conn, CAL, FEES), SimpleNamespace(on_submit=None, broker=None, unacked=()), day,
                                   weight_limit=Decimal(0), now=now(day))
     assert sent and not any(s.client_id for s in sent)
 
