@@ -28,7 +28,7 @@ def test_a_new_database_maps_the_default_account_to_the_default_guide(conn, brok
     assert limits.guide_on(conn, A, DAY) == Guide(guide_id="G01", name="기본 지침")      # 종목당 30%, 나머지 없음
     assert [(r.kind, r.value) for r in limits.rows_on(conn, "G01", DAY)] == [
         ("SYMBOL_WEIGHT", Decimal(30)), ("TOTAL_STOCK", None), ("DAILY_BUY", None), ("ORDER_VALUE", None),
-        ("OWNERSHIP", None), ("PRICE_DEVIATION", None), ("FLAGGED_BUY", None)]
+        ("OWNERSHIP", None), ("PRICE_DEVIATION", None), ("FLAGGED_BUY", None), ("VOLUME_SHARE", None)]
     assert limits.accounts_of(conn, "G01", DAY)[0][:2] == (A, "기본 계좌")
     with as_("kim"):                                                 # 새 계좌는 G00(지침 없음)으로 시작
         add_account(conn, "A0002", DEFAULT_COMPANY, "단일종목 계좌", credential_ref="KIS_2", opened_on=DAY)
@@ -101,7 +101,7 @@ def test_users_make_limit_kinds_and_set_the_gap_below_the_breach_line(conn, brok
     assert seeded["SYMBOL_WEIGHT"].breach is None and seeded["OWNERSHIP"].scope == "외부"
     with as_("kim"):
         k = limits.add_kind(conn, "major_holder", " 주요주주   지분율 ", "OWNERSHIP", DAY, "10", "주요주주 10%")
-        assert (k.code, k.name, k.breach, k.sort_order, k.in_use) == ("MAJOR_HOLDER", "주요주주 지분율", 10, 8, True)
+        assert (k.code, k.name, k.breach, k.sort_order, k.in_use) == ("MAJOR_HOLDER", "주요주주 지분율", 10, 9, True)
         for code, measure, breach, why in (("MAJOR_HOLDER", "OWNERSHIP", None, "이미 있는"),
                                            ("1BAD", "OWNERSHIP", None, "코드"), ("NEW_KIND", "VOLUME", None, "계산 방식"),
                                            ("NEW_KIND", "FLAGGED_BUY", "1", "위반 기준을 두지"),

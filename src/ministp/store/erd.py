@@ -169,8 +169,8 @@ GROUPS = [
      ["companies", "company_profiles", "company_erp_codes", "trading_accounts", "account_status_history"]),
     ("원장", "모든 기록의 원천. 이벤트가 쌓이면 분개·보유·예수금이 함께 남아요. 마감한 날로는 더 들어가지 않아요.",
      ["ledger_events", "journal_entries", "journal_lines", "position_ledger", "cash_ledger", "day_closes"]),
-    ("기준정보", "계정과목, 등록 종목, 종목에 생긴 권리(현금배당), 시장 전 종목의 마스터 이력(바뀐 날에만 한 행).",
-     ["accounts_chart", "instruments", "corporate_actions", "master_loads", "instrument_master"]),
+    ("기준정보", "계정과목, 등록 종목, 종목에 생긴 권리(현금배당), 시장 전 종목의 마스터 이력(바뀐 날에만 한 행)과 적재마다 전일 거래량.",
+     ["accounts_chart", "instruments", "corporate_actions", "master_loads", "instrument_master", "master_volumes"]),
     ("주문", "주문 의도를 먼저 저장하고, 증권사 접수 결과를 따로 남겨요.", ["oms_orders", "oms_order_acks"]),
     ("증권사 응답과 대사", "증권사 응답 원본과 그 실행에서 나온 대사 결과.", ["broker_snapshots", "recon_results"]),
     ("공통코드", "코드와 코드명. 다른 테이블의 코드 컬럼은 여기를 FK로 묶지 않고, 점검(code check)이 어긋남을 찾아요.",
@@ -183,7 +183,7 @@ GROUPS = [
      ["close_steps", "close_checks", "close_check_steps"]),
     ("투자 지침", "한도 종류(사용자가 만들고 고침, 계산 방식 하나와 위반 기준), 이름 붙은 한도 묶음(지침)과 종류별 한도 "
      "이력, 계좌마다 지침(또는 지침 없음) 매핑 이력. 계산 방식은 내부(종목 비중·투자 합계·하루 매수·주문 한 줄 금액)와 "
-     "외부(지분율·가격 괴리·주의 종목). 주문 전 검증과 바스켓 시뮬레이션은 계좌의 그날 지침을 읽어요.",
+     "외부(지분율·가격 괴리·주의 종목·거래량 비율). 주문 전 검증과 바스켓 시뮬레이션은 계좌의 그날 지침을 읽어요.",
      ["limit_kinds", "investment_guides", "guide_limits", "account_guides"]),
 ]
 
@@ -202,7 +202,7 @@ LAYOUT = [
     ("주문 · 권리", [["instruments"], ["oms_orders", "corporate_actions"], ["oms_order_acks"], []]),
     ("증권사 응답과 대사", [["broker_snapshots"], ["recon_results"], [], []]),
     ("공통코드 · 감사 로그", [["code_groups"], ["common_codes"], ["audit_log"], []]),
-    ("종목 마스터 이력", [["master_loads"], ["instrument_master"], [], []]),
+    ("종목 마스터 이력", [["master_loads"], ["instrument_master", "master_volumes"], [], []]),
     ("주문 결재", [["app_users"], ["user_rights"], ["order_requests", "order_request_lines"], ["order_approvals", "order_sends"]]),
     ("ERP 전송", [["erp_exports"], ["erp_export_docs"], ["erp_export_voids"], []]),
     ("마감 점검", [["close_steps"], ["close_checks"], ["close_check_steps"], []]),

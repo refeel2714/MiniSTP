@@ -45,7 +45,7 @@ def test_the_screen_lists_guides_their_limits_and_the_accounts_mapped_to_them(co
     with audit.acting_as("UI", "kim.trader"):
         assert "권한 관리 권한이 없어요" in run_tx("STP5300R01", ctx, {}).meta["guide_lock"]
     lim = {r["kind"]: r for r in rows(run_tx("STP5300R02", ctx, {"guide_id": "G02"}))}
-    assert list(lim) == [*limits.MEASURES, "MAJOR_HOLDER"]                        # 샘플이 만든 종류도 나와요
+    assert list(lim) == [*limits.MEASURES, "MAJOR_HOLDER"] and lim["VOLUME_SHARE"]["limit_text"] == "5%"                        # 샘플이 만든 종류도 나와요
     assert lim["OWNERSHIP"]["scope"] == "외부" and lim["TOTAL_STOCK"]["limit_text"] == "한도 없음"
     assert (lim["OWNERSHIP"]["breach_text"], lim["OWNERSHIP"]["gap_text"], lim["OWNERSHIP"]["applied"]) == (
         "5%", "4.99%p", "걸림")                                                    # 위반 기준까지 남은 차이
@@ -85,6 +85,7 @@ def test_the_account_usage_shows_what_is_used_today(conn, sample):
     assert got["FLAGGED_BUY"]["limit_text"] == "켬" and got["OWNERSHIP"]["breach_text"] == "5%"
     assert got["MAJOR_HOLDER"]["applied"] == "더 엄한 지분율" and got["OWNERSHIP"]["applied"] == "걸림"
     assert got["OWNERSHIP"]["breach_room"].endswith("%")
+    assert got["VOLUME_SHARE"]["limit_text"] == "5%" and "전일 거래량" in got["VOLUME_SHARE"]["basis"]
     picked = run_tx("STP5300R06", ctx, {"account_id": "A0002"})                 # 계좌별 지침 탭에서 고른 계좌
     assert picked.meta["guide"].startswith("G02") and rows(picked) == rows(run_tx("STP5300R06", second, {}))
     assert rows(run_tx("STP5300R06", ctx, {"account_id": "A0999"})) == []

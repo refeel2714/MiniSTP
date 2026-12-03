@@ -41,7 +41,8 @@ def test_the_first_load_holds_every_code_and_the_next_only_what_changed(conn, en
     assert len(history(conn)) == 5
 
     # the next day: prices move (not history), 삼성전자우 leaves, a code is renamed and one is halted, one is new
-    fetch(env, D2, [line(Market.KOSPI, "005930", "삼성전자", base_price=56_000, market_cap=3_300_000),
+    fetch(env, D2, [line(Market.KOSPI, "005930", "삼성전자", base_price=56_000, market_cap=3_300_000,
+                         prev_volume=12_345_678),
                     line(Market.KOSPI, "069500", "KODEX 200", group="EF", base_price=81_000),
                     line(Market.KOSPI, "000660", "SK하이닉스", base_price=500_000)],
           [line(Market.KOSDAQ, "247540", "에코프로비엠", base_price=150_000, warning="01", halted="Y"),
@@ -55,6 +56,15 @@ def test_the_first_load_holds_every_code_and_the_next_only_what_changed(conn, en
     assert [r for r in rows if r[0] == "005930"] == [("005930", D1, True, "삼성전자", False)]   # price only: no row
     assert ("247540", D2, True, "에코프로비엠", True) in rows and ("0088M0", D2, True, "에이치엠씨스팩5호", True) in rows
     assert master_db.history(conn, "0088M0")[0][4] == "에이치엠씨제5호스팩"
+    # v2.17: every load keeps each code's 전일 거래량, changed or not; the investment limits read the day's last load
+    vols = dict(conn.execute("select v.symbol, v.prev_volume from master_volumes v join master_loads l using (load_id)"
+                             " where l.base_date = %s", (D2,)).fetchall())
+    assert len(vols) == 5 and vols["005930"] == 12_345_678 and vols["069500"] == 0
+    from ministp.limits import market_facts
+    facts = market_facts(conn, ["005930", "069500"], D2 + dt.timedelta(days=3))
+    assert (facts["005930"].prev_volume, facts["005930"].volume_of) == (12_345_678, D2)
+    assert market_facts(conn, ["005930"], D1)["005930"].prev_volume == 0
+    assert master_db.problems(conn) == []
 
     # 삼성전자우 comes back: a new listed row, the old ones stay
     fetch(env, D3, [line(Market.KOSPI, "005935", "삼성전자우", preferred="1", base_price=46_000)], KOSDAQ[:1])

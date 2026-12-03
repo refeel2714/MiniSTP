@@ -241,3 +241,21 @@ def test_flagged_instruments_cannot_be_bought_but_can_be_sold():
     assert check_set(st, [sell("000660", 1)]).ok
     assert check_set(st, [buy("005930", 1)]).ok                                    # 마스터 행이 없으면 상태도 몰라요
     assert check_set(replace(st, guide=Guide(weight_pct=None)), [buy("000660", 1)]).ok
+
+
+def test_volume_share_counts_todays_same_side_quantity_over_yesterdays_volume_on_both_sides():
+    from ministp.limits import Guide, MarketFacts
+    # 전일 거래량 10,000주, 한도 5%(500주): 오늘 산 150 + 미체결 매수 100 → 이 줄 250주까지, 매도는 따로 셈
+    facts = MarketFacts(1_000_000, (), prev_volume=10_000)
+    st = replace(CASH_ONLY, held_qty={"005930": 400}, market={"005930": facts}, open_buy_qty={"005930": 100},
+                 bought_qty_today={"005930": 150}, sold_qty_today={"005930": 300},
+                 guide=Guide(weight_pct=None, volume_pct=D(5)))
+    r = check_set(st, [buy("005930", 250)])
+    assert r.ok and r.lines[0].post_volume == D("5.0000")
+    r = check_set(st, [buy("005930", 200), buy("005930", 51)])                       # 앞 줄 수량도 쌓여요
+    assert [ln.together for ln in r.lines] == [(), ("VOLUME_LIMIT",)]
+    assert check_set(st, [sell("005930", 200)]).ok                                 # 매도: 오늘 판 300 + 200 = 5%
+    assert check_set(st, [sell("005930", 201)]).lines[0].together == ("VOLUME_LIMIT",)   # 시장 영향이라 매도도 봐요
+    for gone in ({}, {"005930": MarketFacts(1_000_000, (), prev_volume=0)}):        # 거래량을 모르면 막아요
+        assert check_set(replace(st, market=gone), [buy("005930", 1)]).lines[0].together == ("NO_VOLUME",)
+    assert check_set(replace(st, guide=Guide(weight_pct=None)), [sell("005930", 400)]).ok    # 한도 없음 (7%)

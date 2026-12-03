@@ -729,7 +729,7 @@ CHECK_SHORT = {   # 칸에 들어가는 짧은 말. 긴 설명은 묶음 검증 
     "WEIGHT_LIMIT": "비중 한도", "GROUP_BLOCKED": "묶음 막힘",
     "TOTAL_STOCK_LIMIT": "총 투자한도", "DAILY_BUY_LIMIT": "일일 매수 한도",
     "OWNERSHIP_LIMIT": "지분율 한도", "NO_LISTED_SHARES": "상장주식수 없음", "PRICE_DEVIATION": "가격 괴리",
-    "FLAGGED_ISSUE": "주의 종목",
+    "FLAGGED_ISSUE": "주의 종목", "VOLUME_LIMIT": "거래량 한도", "NO_VOLUME": "거래량 없음",
 }
 NOT_PICKED = "선택 안 함"
 DRAFT = "작성 중"
@@ -845,6 +845,15 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
         priced = any(ln.item.limit_price for ln in lines)
         rows.append(("가격 괴리", "지정가 줄" if priced else "지정가 없음", f"한도 현재가 ±{g.price_dev_pct}%",
                      "초과" if bad else ("통과" if priced else "없음"), False if bad else (True if priced else None)))
+    if g.volume_pct is not None:
+        sized = [ln for ln in lines if ln.post_volume is not None]
+        big = max(sized, key=lambda ln: ln.post_volume, default=None)
+        bad = [i for i in ("VOLUME_LIMIT", "NO_VOLUME") if i in together]
+        rows.append(("거래량 비율", f"최대 {state.instruments[big.item.symbol].name} {big.post_volume}%"
+                     if big and big.item.symbol in state.instruments else "없음",
+                     f"한도 {g.volume_pct}% (오늘 같은 방향 체결 + 미체결·앞 줄 + 이 줄 ÷ 전일 거래량)",
+                     check_short(bad) if bad else ("통과" if lines else "없음"),
+                     False if bad else (True if lines else None)))
     if g.block_flagged:
         bad = "FLAGGED_ISSUE" in together
         rows.append(("주의 종목", "거래정지·정리매매·관리종목·투자경고·투자위험", "매수를 막아요 (종목 마스터)",
@@ -861,7 +870,7 @@ def _set_rows(state, result, limits, weight_limit, picked_n: int) -> list[tuple]
     form = [i for i in dict.fromkeys([*result.issues, *together])
             if i not in ("INSUFFICIENT_CASH", "WEIGHT_LIMIT", "SHORT_SELL", "MAX_ORDER_VALUE", "GROUP_BLOCKED",
                          "TOTAL_STOCK_LIMIT", "DAILY_BUY_LIMIT", "OWNERSHIP_LIMIT", "NO_LISTED_SHARES",
-                         "PRICE_DEVIATION", "FLAGGED_ISSUE")]
+                         "PRICE_DEVIATION", "FLAGGED_ISSUE", "VOLUME_LIMIT", "NO_VOLUME")]
     rows.append(("주문 형식·계좌", "호가단위, 수량, 가격, 영업일, 계좌 상태, 킬 스위치",
                  check_short(form) if form else "모두 맞아요", check_short(form), not form))
     if not picked_n:
@@ -1385,6 +1394,16 @@ def _limit_usage(state) -> dict:
         w = (Decimal(qty) * 100 / facts.listed_shares).quantize(Decimal("0.0001"))
         if own is None or w > own:
             own, own_sym = w, s
+    vol, vol_sym = None, None
+    for s, facts in state.market.items():
+        if not facts.prev_volume:
+            continue
+        for qty in (state.bought_qty_today.get(s, 0) + state.open_buy_qty.get(s, 0),
+                    state.sold_qty_today.get(s, 0) + state.open_sell_qty.get(s, 0)):
+            w = (Decimal(qty) * 100 / facts.prev_volume).quantize(Decimal("0.0001"))
+            if qty and (vol is None or w > vol):
+                vol, vol_sym = w, s
+    day = next((f.volume_of for f in state.market.values() if f.volume_of), None)
     flagged = [f"{name(s)} {'·'.join(state.market[s].flags)}" for s in sorted(state.held_qty)
                if s in state.market and state.market[s].flags]
     return {"SYMBOL_WEIGHT": (top, f"가장 큰 종목 {name(top_sym)}" if top_sym else "보유 없음"),
@@ -1393,7 +1412,9 @@ def _limit_usage(state) -> dict:
             "ORDER_VALUE": (None, "주문 한 줄마다 봐요"),
             "OWNERSHIP": (own, f"가장 큰 종목 {name(own_sym)} (법인 전체)" if own_sym else "보유 주식 없음"),
             "PRICE_DEVIATION": (None, "주문 한 줄마다 봐요"),
-            "FLAGGED_BUY": (None, ("보유 중 " + ", ".join(flagged)) if flagged else "보유 중 주의 종목 없음")}
+            "FLAGGED_BUY": (None, ("보유 중 " + ", ".join(flagged)) if flagged else "보유 중 주의 종목 없음"),
+            "VOLUME_SHARE": (vol, (f"가장 큰 종목 {name(vol_sym)}, 오늘 체결 + 미체결" if vol_sym else "오늘 체결·미체결 없음")
+                             + (f" (마스터 {day} 전일 거래량)" if day else " (전일 거래량 없음)"))}
 
 
 USAGE_COLUMNS = ("kind", "kind_name", "scope", "limit_text", "used_text", "room_text", "usage", "state", "applied",
