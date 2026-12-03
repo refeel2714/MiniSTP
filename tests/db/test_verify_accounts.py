@@ -42,7 +42,7 @@ def test_every_account_has_its_own_clean_set_of_checks_and_days(conn, sample):
     for account_id in ids:
         checks = tx(conn, sample, account_id, "STP2110R01")
         titles = [r["title"] for r in checks.datasets["main"].records()]
-        assert len(titles) == len(set(titles)) == 7 and checks.meta == {"all_ok": True, "breaks": 0}
+        assert len(titles) == len(set(titles)) == 9 and checks.meta == {"all_ok": True, "breaks": 0}
         cash = tx(conn, sample, account_id, "STP2110R02", title="현금").datasets["rows"].records()
         stored = int(conn.execute("select coalesce(sum(amount), 0) from cash_ledger where account_id = %s",
                                   (account_id,)).fetchone()[0])
