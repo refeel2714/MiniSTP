@@ -6,7 +6,7 @@ purpose: 왼쪽에서 이벤트 하나를 고르면 그 이벤트가 만든 분�
 summary: 이벤트 하나가 만든 분개를 ERP 전표처럼 차변·대변으로 봐요.
 guide:
   - target: grid.events
-    title: 분개를 만든 이벤트
+    title: 원천 이벤트
     text: 이벤트마다 전표 수, 줄 수, 차변 합계예요. 두 번 누르면 STP-3100에서 보유·예수금 변동을 열어요.
   - target: grid.journal
     title: 분개
@@ -23,7 +23,7 @@ conditions:
   - {name: seq, type: number, source: ledger_events.seq}
 grids:
   - id: events
-    title: 분개를 만든 이벤트
+    title: 원천 이벤트
     live: true
     tx: STP3200R01
     load: open

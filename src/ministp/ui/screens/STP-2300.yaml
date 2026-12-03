@@ -58,6 +58,6 @@ grids:
       - {name: prev_close, label: 전일 종가, format: money, hidden: true}
       - {name: diff, label: 전일 대비, format: money, color: sign}
       - {name: change, label: 전일 대비(%), format: rate, color: sign}
-      - {name: exec_gap, label: 체결단가 − 종가(%), format: rate, color: sign}
+      - {name: exec_gap, label: 체결 괴리(%), format: rate, color: sign}
       - {name: level, label: 점검, color: status, display: pill}
       - {name: reasons, label: 점검 내용}
