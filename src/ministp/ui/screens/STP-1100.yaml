@@ -4,7 +4,7 @@ purpose: 장중 보유·예수금·주문가능금액(IBOR)을 한 화면에서 
 summary: 장중 보유·예수금·주문가능금액을 한 화면에서 봐요(IBOR).
 guide:
   - target: grid.cash
-    title: 예수금과 주문가능금액
+    title: 예수금·주문가능
     text: 예수금 D+0, 결제 후 예수금, 미체결 매수 예약을 빼고 남은 **주문가능금액**이에요. 주문 검증과 같은 계산이에요.
     rule: R-37
   - target: grid.mix
@@ -15,7 +15,7 @@ guide:
     text: '`run`이 켜져 있으면 1분마다 받은 현재가로, 꺼져 있으면 원장이 아는 가장 최근 종가로 평가해요. 어떤 가격인지 여기에 적혀요.'
     rule: R-68
   - target: grid.holdings.col.price
-    title: 현재가와 시각
+    title: 현재가·시각
     text: 가격 아래 작은 글씨는 그 가격을 받은 시각이에요. 종가로 평가하면 종가 날짜가 보여요.
   - target: grid.holdings.col.day_change
     title: 전일 대비
@@ -26,7 +26,7 @@ guide:
     text: 평가금액 기준 비중을 막대로 보여 줘요. 예수금은 빼고 계산해요.
 grids:
   - id: cash
-    title: 예수금과 주문가능금액
+    title: 예수금·주문가능
     live: true
     tx: STP1100R02
     load: open
@@ -36,7 +36,7 @@ grids:
       - {name: projected_cash, label: 결제 후 예수금, format: money}
       - {name: pending_buy_value, label: 미체결 매수 예약, format: money}
       - {name: available_cash, label: 주문가능금액, format: money}
-      - {name: unpriced_buy_orders, label: 가격 미정 시장가 매수, format: number}
+      - {name: unpriced_buy_orders, label: 가격 미정 매수, format: number}
   - id: mix
     title: 자산 유형별
     live: true
@@ -47,7 +47,7 @@ grids:
       - {name: asset_type_name, label: 자산 유형}
       - {name: count, label: 종목 수, format: number}
       - {name: market_value, label: 평가금액, format: money}
-      - {name: weight, label: 비중(평가금액), format: rate, display: meter}
+      - {name: weight, label: 비중, format: rate, display: meter, help: "평가금액 기준"}
       - {name: unrealized_pnl, label: 평가손익, format: money, color: sign}
   - id: holdings
     title: 종목별 보유
@@ -69,5 +69,5 @@ grids:
       - {name: unrealized_pnl, label: 평가손익, format: money, color: sign, sub: pnl_rate}
       - {name: pnl_rate, label: 평가손익률, format: text}
       - {name: book_cost, source: positions_v.book_cost, format: money}
-      - {name: weight, label: 비중(평가금액), format: rate, display: meter}
+      - {name: weight, label: 비중, format: rate, display: meter, help: "평가금액 기준"}
       - {name: today_qty, label: 오늘 체결 수량, format: number, color: sign}
