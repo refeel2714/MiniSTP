@@ -10,7 +10,8 @@ Kinds: 체결 (a fill), 결제 (settlements of one day), 마감 (the day's NAV, 
 step of `daily`), 입출금 (a deposit; withdrawals come with #46), 주문 (an order the broker accepted or refused) and
 대사 (a reconciliation run) and 시세 (a price that moved past a new step from the previous close, R-121:
 `run` writes it as a PRICE_MOVE broker record). 장부 마감 (R-77, a DayClosedEvent) is a 마감 notice too, and a fill
-learned after its day closed (R-78) a 체결 notice that says so. Approvals join when their tables do.
+learned after its day closed (R-78) a 체결 notice that says so. 결재 (R-99~102) is every step of an
+order request (요청, 승인, 반려, 취소, 만료) and a line the sender could not send.
 
 A notice is a dict: id (stable, so a browser can remember it read), kind, level
 (info | ok | warn: warn stays on screen until closed), at, title, detail,
@@ -40,12 +41,14 @@ def _iso(v) -> str:
 
 def head_cursor(conn) -> dict:
     """Where the stream starts: now. A page that opens is not told about the past (the history list is)."""
-    seq, ack, recon, move = conn.execute(
+    seq, ack, recon, appr, send, move = conn.execute(
         "select (select coalesce(max(seq), 0) from ledger_events),"
         "       (select max(created_at) from oms_order_acks),"
         "       (select coalesce(max(run_id), 0) from recon_results),"
+        "       (select coalesce(max(id), 0) from order_approvals),"
+        "       (select coalesce(max(id), 0) from order_sends),"
         "       (select coalesce(max(snapshot_id), 0) from broker_snapshots where kind = %s)", (MOVE_KIND,)).fetchone()
-    return {"seq": seq, "ack": ack, "recon": recon, "move": move}
+    return {"seq": seq, "ack": ack, "recon": recon, "appr": appr, "send": send, "move": move}
 
 
 def since(conn, cursor: dict) -> tuple[list[dict], dict]:
@@ -61,7 +64,10 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
         (cursor["ack"], cursor["ack"])).fetchall()
     runs = _runs(conn, "run_id > %s", (cursor["recon"],))
     moves = _moves(conn, "snapshot_id > %s order by snapshot_id", (cursor.get("move", 0),))
+    steps = _approvals(conn, "o.id > %s order by o.id", (cursor.get("appr", 0),))
+    fails = _failed_sends(conn, "x.id > %s order by x.id", (cursor.get("send", 0),))
     out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
+           + [_from_step(s) for s in steps] + [_from_fail(conn, f) for f in fails]
            + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"])
     nxt = dict(cursor)
@@ -72,6 +78,10 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
         nxt["ack"] = acks[-1][3]
     if runs:
         nxt["recon"] = max(r[0] for r in runs)
+    if steps:
+        nxt["appr"] = steps[-1][0]
+    if fails:
+        nxt["send"] = fails[-1][0]
     if moves:
         nxt["move"] = moves[-1][0]
     return out, nxt
@@ -98,7 +108,11 @@ def recent(conn, limit: int = 60) -> list[dict]:
     runs = _runs(conn, "run_id in (select run_id from recon_results group by run_id order by run_id desc limit %s)",
                  (limit,))
     moves = _moves(conn, "true order by snapshot_id desc limit %s", (limit,))
+    steps = _approvals(conn, "o.id in (select id from order_approvals order by id desc limit %s) order by o.id", (limit,))
+    fails = _failed_sends(conn, "x.id in (select id from order_sends where outcome = 'FAILED' order by id desc limit %s)"
+                                " order by x.id", (limit,))
     out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
+           + [_from_step(s) for s in steps] + [_from_fail(conn, f) for f in fails]
            + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"], reverse=True)
     return out[:limit]
@@ -246,6 +260,62 @@ def _from_runs(conn, runs) -> list[dict]:
         out.append({"id": f"r{run_id}", "kind": "대사", "at": _iso(at), "screen": "STP-2100", "params": params,
                     "account": acct, **note})
     return out
+
+
+# ---------- 결재 (R-99~102) ----------
+
+STEP_NAMES = {"REQUEST": "결재 요청", "APPROVE": "승인", "REJECT": "반려", "CANCEL": "요청 취소", "EXPIRE": "만료"}
+STEP_STATUS = {"REQUEST": "PENDING", "APPROVE": "APPROVED", "REJECT": "REJECTED", "CANCEL": "CANCELED",
+               "EXPIRE": "EXPIRED"}
+
+
+def _approvals(conn, where: str, args) -> list:
+    """(id, trade_date, request_no, action, actor, self_approved, reason, at, account, type, lines, amount, created_by)."""
+    return conn.execute(
+        "select o.id, o.trade_date, o.request_no, o.action, o.actor, o.self_approved, o.reason, o.at,"
+        "       q.account_id, q.order_type, n.lines, n.amount, q.created_by"
+        "  from order_approvals o join order_requests q using (trade_date, request_no)"
+        "  join lateral (select count(*) as lines, sum(qty * limit_price) as amount from order_request_lines r"
+        "                 where r.trade_date = o.trade_date and r.request_no = o.request_no) n on true"
+        f" where {where}", args).fetchall()
+
+
+def _failed_sends(conn, where: str, args) -> list:
+    """(id, trade_date, request_no, line_no, reason, at, account, symbol, side, qty)."""
+    return conn.execute(
+        "select x.id, x.trade_date, x.request_no, x.line_no, x.reason, x.at, q.account_id, r.symbol, r.side, r.qty"
+        "  from order_sends x join order_requests q using (trade_date, request_no)"
+        "  join order_request_lines r using (trade_date, request_no, line_no)"
+        f" where x.outcome = 'FAILED' and {where}", args).fetchall()
+
+
+def _key(trade_date, request_no) -> str:
+    return f"{trade_date:%Y%m%d}-{request_no}"
+
+
+def _from_step(row) -> dict:
+    sid, day, no, action, actor, self_ok, reason, at, acct, otype, lines, amount, created_by = row
+    key = _key(day, no)
+    what = f"{key} · {'바스켓 ' if otype == 'BASKET' else ''}{lines}줄"
+    detail = {"REQUEST": f"{created_by} 작성 · 주문금액 {won(amount or 0)}",
+              "APPROVE": f"{actor} 승인{' (셀프 승인)' if self_ok else ''} · 장중 run이 다시 검증한 뒤 보내요",
+              "REJECT": f"{actor} 반려 · 사유: {reason or '없음'}",
+              "CANCEL": f"{actor} 취소" + (f" · {reason}" if reason else ""),
+              "EXPIRE": "장 마감까지 보내지 못해 끝났어요"}[action]
+    level = {"APPROVE": "ok", "REJECT": "warn"}.get(action, "info")
+    return {"id": f"p{sid}", "kind": "결재", "level": level, "at": _iso(at), "account": acct, "group": f"p{key}",
+            "title": f"{STEP_NAMES[action]} {what}", "detail": detail, "screen": "STP-5100",
+            "params": {"status": STEP_STATUS[action], "trade_date": _iso(day), "row": key}}
+
+
+def _from_fail(conn, row) -> dict:
+    fid, day, no, line_no, reason, at, acct, symbol, side, qty = row
+    key = _key(day, no)
+    name = _names(conn, [symbol]).get(symbol, symbol)
+    return {"id": f"f{fid}", "kind": "결재", "level": "warn", "at": _iso(at), "account": acct,
+            "title": f"전송 실패 요청 {key} {line_no}줄 · {name} {SIDES.get(side, side)} {qty:,}주",
+            "detail": f"보내지 않았어요: {reason}", "screen": "STP-5100",
+            "params": {"status": "SEND_FAILED", "trade_date": _iso(day), "row": key}}
 
 
 # ---------- 시세 (R-121) ----------
