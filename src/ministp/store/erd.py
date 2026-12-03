@@ -188,6 +188,9 @@ GROUPS = [
     ("일괄 업로드", "법인이 가진 기준정보(법인·계좌·사용자·권한·한도 종류·투자 지침)를 엑셀·CSV 한 파일로 넣은 이력. "
      "파일마다 한 행과 행별 결과(새로·바뀜·같음·오류)가 남고, 오류가 있던 파일은 거부로 남아요.",
      ["upload_batches", "upload_rows"]),
+    ("법인 계정 매핑", "법인이 올린 ERP 계정과목표와 매핑. 원장은 MiniSTP 계정으로 분개하고, ERP 전표와 화면의 계정은 "
+     "모형 줄 매핑(모형·차대·MiniSTP 계정·자산유형) → 계정 매핑(MiniSTP 계정) 순서로 정해요. 넷 다 적용시작일 이력이에요.",
+     ["company_accounts", "company_account_maps", "company_template_maps", "company_erp_settings"]),
 ]
 
 
@@ -211,6 +214,7 @@ LAYOUT = [
     ("마감 점검", [["close_steps"], ["close_checks"], ["close_check_steps"], []]),
     ("투자 지침", [["limit_kinds", "investment_guides"], ["guide_limits"], ["account_guides"], []]),
     ("일괄 업로드", [["upload_batches"], ["upload_rows"], [], []]),
+    ("법인 계정 매핑", [["company_accounts"], ["company_account_maps"], ["company_template_maps"], ["company_erp_settings"]]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22

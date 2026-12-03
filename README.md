@@ -299,7 +299,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 일괄 업로드 (ERD v2.18부터, R-108): 법인이 도입할 때 기준정보는 그 법인이 주인이라 위 명령을 한 건씩 치지 않고 엑셀 한 파일로 넣습니다.
 
 ```bat
-.venv\Scripts\python -m ministp upload template                   :: upload\도입양식.xlsx: 시트 8개(법인·위탁계좌·사용자·결재권한·한도종류·투자지침·지침한도·계좌지침)와 안내
+.venv\Scripts\python -m ministp upload template                   :: upload\도입양식.xlsx: 시트 12개(법인·법인계정·계정매핑·모형매핑·ERP설정·위탁계좌·사용자·결재권한·한도종류·투자지침·지침한도·계좌지침)와 안내
 .venv\Scripts\python -m ministp upload template --current --out upload\지금.xlsx   :: 지금 DB 값을 채운 양식 (고쳐서 다시 올리기)
 .venv\Scripts\python -m ministp upload check upload\도입양식.xlsx      :: 미리보기: 행마다 새로·바뀜·같음·오류 (DB에 쓰지 않음, 오류가 있으면 종료코드 2)
 .venv\Scripts\python -m ministp upload apply upload\도입양식.xlsx      :: 오류가 하나도 없을 때만 파일 전체를 넣고 이력에 남김
@@ -308,6 +308,12 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 ```
 
 빈칸은 지금 값 그대로, 값을 지우려면 `없음`. 파일에 없는 행은 지우지 않습니다. 계좌번호·인증키 열은 받지 않습니다. CSV는 종류 하나씩(UTF-8·CP949).
+
+법인 계정과목표와 매핑 (ERD v2.19부터, R-109): 같은 양식의 시트 넷(법인계정·계정매핑·모형매핑·ERP설정)으로 법인 ERP 계정을 올리면, 원장은 그대로 MiniSTP 계정으로 분개하고 ERP 전표·3자 대사·화면(STP-4500, STP-3200)은 법인 계정을 씁니다. 계정은 모형 줄 매핑(예: JT-04 대변 4010을 ETF만 다른 처분이익 계정으로) → 계정 매핑 순서로 정하고, 둘 다 없는 줄이 있으면 내보내지 않습니다. 표를 올린 법인에는 `--mapping` 파일을 쓰지 않습니다.
+
+```bat
+.venv\Scripts\python -m ministp erp mapping check --company C0001 --as-of 2026-12-21   :: 계정·모형 줄마다 어느 법인 계정으로 가는지, 빈 줄이 있으면 종료코드 3
+```
 
 공통코드 (ERD v2.1부터):
 

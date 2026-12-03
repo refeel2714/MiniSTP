@@ -301,7 +301,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("GUIDE_ASSIGN", "계좌 지침 매핑", "계좌에 지침(또는 지침 없음)을 적용시작일과 함께 기록"),
         ("LIMIT_KIND_ADD", "한도 종류 등록", "계산 방식 하나를 골라 한도 종류를 만듦"),
         ("LIMIT_KIND_SET", "한도 종류 변경", "한도 종류의 이름·위반 기준·사용·순서·설명을 바꿈"),
-        ("UPLOAD", "일괄 업로드", "엑셀·CSV 파일 하나로 기준정보를 넣음 (행마다 원래 명령의 행위도 함께 남음)"))),
+        ("UPLOAD", "일괄 업로드", "엑셀·CSV 파일 하나로 기준정보를 넣음 (행마다 원래 명령의 행위도 함께 남음)"),
+        ("COMPANY_MAPPING", "법인 계정 매핑 변경", "법인 계정과목표·계정 매핑·모형 줄 매핑·ERP 설정에 새 행을 더함"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -310,7 +311,11 @@ SEED: tuple[CodeGroup, ...] = (
         ("LIMIT_KIND", "한도종류", "투자 지침 한도 종류"),
         ("GUIDE", "투자지침", "투자 지침(한도 묶음)"),
         ("GUIDE_LIMIT", "지침한도", "지침별 한도"),
-        ("ACCOUNT_GUIDE", "계좌지침", "계좌별 투자 지침 매핑"))),
+        ("ACCOUNT_GUIDE", "계좌지침", "계좌별 투자 지침 매핑"),
+        ("COMPANY_ACCOUNT", "법인계정", "법인 ERP의 계정과목표"),
+        ("ACCOUNT_MAP", "계정매핑", "MiniSTP 계정 → 법인 계정 (기본 매핑)"),
+        ("TEMPLATE_MAP", "모형매핑", "분개 모형 줄 → 법인 계정 (계정 매핑을 줄 단위로 덮어씀)"),
+        ("ERP_SETTING", "ERP설정", "ERP 전표유형·통화"))),
     CodeGroup("UPLOAD_ACTION", "업로드 행 처리", "업로드 파일의 행을 지금 DB와 비교한 결과.", "upload_rows.action", (
         ("NEW", "새로", "DB에 없던 것을 넣음"),
         ("CHANGE", "바뀜", "있던 것의 값을 바꿈 (이력형은 새 행)"),
@@ -528,7 +533,8 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
-              "close_steps.asset_type": "ASSET_TYPE"}
+              "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
+              "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE"}
 
 
 def check(conn: psycopg.Connection) -> list[str]:

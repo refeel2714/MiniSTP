@@ -280,7 +280,18 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 | 테이블 | 컬럼 | 설명 |
 |---|---|---|
 | upload_batches | batch_id, file_name, file_sha256, kinds, outcome, rows_total, rows_new, rows_changed, rows_same, rows_error, uploaded_by, uploaded_at | 일괄 업로드(R-108)마다 한 행. 결과는 APPLIED(오류 0) 또는 REFUSED(오류가 있어 아무것도 넣지 않음). 행 수 = 새로 + 바뀜 + 같음 + 오류. 미리보기는 남기지 않음. 수정·삭제 금지 |
-| upload_rows | batch_id, row_no, kind, sheet_row, row_key, action, changes, message | 업로드의 행별 결과. 종류(공통코드 UPLOAD_KIND), 파일의 행 번호(0이면 시트 전체), 키, 처리(NEW·CHANGE·SAME·ERROR), 바뀌는 값(항목마다 [전, 후]), 오류 사유(오류일 때만). 수정·삭제 금지 |
+| upload_rows | batch_id, row_no, kind, sheet_row, row_key, action, changes, message, warning | 업로드의 행별 결과. 종류(공통코드 UPLOAD_KIND), 파일의 행 번호(0이면 시트 전체), 키, 처리(NEW·CHANGE·SAME·ERROR), 바뀌는 값(항목마다 [전, 후]), 오류 사유(오류일 때만), 경고(v2.19, 적용은 됨). 수정·삭제 금지 |
+
+## 법인 계정과목표·매핑 (v1.53, ERD v2.19, 초안)
+
+R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화면의 계정은 이 표로 정한다. 넷 다 적용시작일 이력이고 날짜마다 그날 적용되는 행을 쓴다. 수정·삭제 금지.
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| company_accounts | id, company_id, code, name, normal_side, in_use, effective_from, reason, created_by, created_at | 법인 ERP의 계정과목표. 계정코드는 영문·숫자·-·. 20자 이내. 이름·정상잔액·사용이 바뀌면 새 행. 사용 안 함이면 그날부터 새 매핑이 가리킬 수 없음 |
+| company_account_maps | id, company_id, ministp_account, company_account, effective_from, reason, created_by, created_at | 계정 매핑(기본): MiniSTP 계정 → 법인 계정. 여러 MiniSTP 계정을 한 법인 계정으로 모아도 됨 |
+| company_template_maps | id, company_id, template_code, side, ministp_account, asset_type, company_account, memo, effective_from, reason, created_by, created_at | 모형 줄 매핑: (모형, 차대, MiniSTP 계정, 자산유형 조건) → 법인 계정. 계정 매핑보다 먼저. 법인 계정이 비면 그날부터 예외를 끔. 적요는 비면 MiniSTP 적요. 평가 환입·조정 취소는 받지 않음 |
+| company_erp_settings | id, company_id, document_type, currency, effective_from, reason, created_by, created_at | ERP 전표유형·통화(기본 KRW). 회사코드는 company_erp_codes |
 
 ## 원장 무결성 점검 (v1.11)
 

@@ -235,9 +235,10 @@ def _upload(conn, args, today: dt.date) -> int:
                   f" 새로 {new} · 바뀜 {changed} · 같음 {same}" + (f" · 오류 {err}" if err else ""))
         return 0
     if args.what == "show":
-        for no, kind, sheet_row, key, action, changes, message in up.rows_of(conn, args.batch_id):
+        for no, kind, sheet_row, key, action, changes, message, warning in up.rows_of(conn, args.batch_id):
             print(f"  {no:>4} {up.KINDS[kind].sheet} {sheet_row:>4}행 {key or '-'}: {up.ACTIONS[action]}"
-                  + (f" {_changes_text(changes)}" if changes else "") + (f" - {message}" if message else ""))
+                  + (f" {_changes_text(changes)}" if changes else "") + (f" - {message}" if message else "")
+                  + (f" (경고: {warning})" if warning else ""))
         return 0
     try:
         out = (up.check if args.what == "check" else up.apply)(conn, args.file, today, args.kind)
@@ -273,6 +274,8 @@ def _upload_report(out, up, errors_only: bool = False) -> None:
             where = f"{r.sheet_row}행" if r.sheet_row else "시트"
             text = (f"[{r.column}] " if r.column else "") + r.message if r.action == "ERROR" else _changes_text(r.changes)
             print(f"  {where} {r.key or ''} {up.ACTIONS[r.action]}: {text}")
+            if r.warning and not errors_only:
+                print(f"    경고: {r.warning}")
 
 def _guides(conn, args, today: dt.date) -> int:
     """`guide list | kinds | kind-add | kind-set | add | limit | assign`: 한도 종류, 투자 지침과 계좌 매핑 (R-107)."""
@@ -492,7 +495,14 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
         return 0
     if args.action == "recon":
         return _erp_recon(url, connect, args, today)
+    if args.action == "mapping":
+        return _erp_mapping(url, connect, args, today)
     if args.action == "void":
+        try:
+            args.export_id = None if args.export_id is None else int(str(args.export_id).removeprefix("ERP-"))
+        except ValueError:
+            print(f"내보내기 번호는 숫자예요: {args.export_id}")
+            return 2
         if args.export_id is None:
             print("무효로 할 내보내기 번호를 주세요: erp void 3 --reason \"ERP 업로드 오류\"")
             return 2
@@ -541,6 +551,45 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
     for code, name, dr, cr in result.by_account():
         print(f"  {code:10} {name:24} 차변 {dr:>15,}  대변 {cr:>15,}")
     return 0
+
+
+def _erp_mapping(url: str, connect, args, today: dt.date) -> int:
+    """`erp mapping check --company C0002 [--as-of]`: where each MiniSTP account and template line goes (R-109).
+    Exit 3 when a line has no company account, co-fitting templates disagree, or the ERP settings are missing."""
+    from . import company_chart as cc
+    if args.export_id != "check" or not args.company:
+        print("사용법: erp mapping check --company C0002 [--as-of 2026-12-21]")
+        return 2
+    as_of = args.as_of or today
+    try:
+        with connect(url) as conn:
+            r = cc.report(conn, args.company, as_of)
+            conn.rollback()
+    except cc.MappingError as e:
+        print(f"점검하지 않았어요: {e}")
+        return 1
+    print(f"법인 {r.company_id} 계정 매핑 점검 ({r.as_of} 기준)")
+    print("ERP 설정: " + (f"전표유형 {r.setting[0]}, 통화 {r.setting[1]}" if r.setting else "없음 (ERP설정 시트로 넣어요)"))
+    print("계정 매핑 (MiniSTP 계정 → 법인 계정):")
+    for code, name, mapped, mapped_name, warn in r.accounts:
+        print(f"  {code} {name:18} → " + (f"{mapped} {mapped_name}" if mapped else "(없음)")
+              + (f"  경고: {warn}" if warn else ""))
+    print("분개 모형 줄 (모형 줄 매핑이 계정 매핑보다 먼저):")
+    for ln in r.lines:
+        res = ln.resolution
+        where = f"{res.code} {res.name} [{cc.SOURCES[res.source]}]" + (f" 적요 '{res.memo}'" if res.memo else "") \
+            if res else "(빈 줄)"
+        asset = f" {ln.asset}" if ln.asset else ""
+        print(f"  {ln.template}{asset} {ln.case[:16]:16} {cc.SIDES[ln.side]} {ln.ministp} → {where}")
+    print("평가 환입(JT-08)·조정 취소(JT-28)는 원 전표의 법인 계정을 차대만 바꿔 써요.")
+    for msg in r.conflicts:
+        print(f"  충돌: {msg}")
+    if r.ok:
+        print("빈 줄이 없어요. 이 날의 전표는 모두 법인 계정으로 내보낼 수 있어요.")
+        return 0
+    print(f"빈 줄 {len(r.gaps)}개, 충돌 {len(r.conflicts)}개" + ("" if r.setting else ", ERP 설정 없음")
+          + ". upload로 계정매핑·모형매핑·ERP설정을 채워 주세요.")
+    return 3
 
 
 def _erp_recon(url: str, connect, args, today: dt.date) -> int:
@@ -886,12 +935,14 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p = sub.add_parser("erp", parents=[by_account],
                        help="분개를 ERP 일반전표 업로드 파일(CSV)과 통제 파일로 내보내기. 계좌 하나씩(--account), "
                             "낸 전표는 전송 이력에 남고 다시 내지 않아요 (R-96, R-104)")
-    p.add_argument("action", choices=["export", "history", "void", "recon"],
+    p.add_argument("action", choices=["export", "history", "void", "recon", "mapping"],
                    help="export: 파일 만들기, history: 전송 이력, void: ERP가 받지 않은 파일을 무효로, "
-                        "recon: ERP 계정별 금액 파일과 MiniSTP·증권사를 맞춰 보기 (R-106)")
+                        "recon: ERP 계정별 금액 파일과 MiniSTP·증권사를 맞춰 보기 (R-106), "
+                        "mapping check: 법인 계정 매핑 표의 빈 줄 점검 (R-109)")
     p.add_argument("--file", help="recon: ERP에서 받은 계정별 금액 CSV (계정코드, 잔액 또는 차변·대변)")
     p.add_argument("--as-of", type=dt.date.fromisoformat, help="recon: 기준일 (기본: 오늘)")
-    p.add_argument("export_id", nargs="?", type=int, help="void: 무효로 할 내보내기 번호 (history의 ERP-번호)")
+    p.add_argument("export_id", nargs="?", help="void: 무효로 할 내보내기 번호 (history의 ERP-번호). mapping: check")
+    p.add_argument("--company", help="mapping check: 법인 ID (예: C0002)")
     p.add_argument("--reason", help="void: 무효 사유")
     p.add_argument("--new-only", action="store_true", help="export: 이미 내보낸 전표는 빼고 새 전표만")
     p.add_argument("--preview", action="store_true", help="export: 합계와 겹치는 전표만 보기 (파일·이력 없음)")
