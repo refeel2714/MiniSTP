@@ -183,9 +183,39 @@ def _a_master_load(conn, tmp):
     assert cli.run(["master", "load"], environ=env, now=now) == 0
 
 
+def _an_approval_flow(conn, tmp):
+    """From the approval branch on the sample registers users and requests but never runs `run`. Whatever of
+    that is missing is done here: a user with every right, a self-approved request, then a send with a weight
+    limit of 0, so the set check right before sending refuses it and the failure is recorded without a broker."""
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from ministp import approval, audit
+    from ministp.ledger import Side
+    from ministp.ticks import tick_size
+    books = load_books(conn, CAL, FEES)
+    day = conn.execute("select max(trade_date) from order_requests").fetchone()[0]
+    now = lambda d: dt.datetime.combine(d, dt.time(10))   # noqa: E731
+    if day is None:
+        day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+        with audit.acting_as("CLI", "kim"):
+            approval.add_user(conn, "kim", "김", day)
+            for right in ("RIGHTS_ADMIN", "ORDER_WRITE"):
+                approval.grant(conn, "kim", right, day)
+            approval.grant(conn, "kim", "ORDER_APPROVE", day, self_approve=True)
+            sym, price = min(approval.account_state(books, day).prices.items())
+            tick = tick_size(price, books.instruments[sym].asset_type)
+            approval.submit(books, day, day, [approval.Line(sym, Side.BUY, 1, price // tick * tick)],
+                            self_approve=True, now=now(day))
+    sent = approval.send_approved(load_books(conn, CAL, FEES), SimpleNamespace(on_submit=None, broker=None), day,
+                                  weight_limit=Decimal(0), now=now(day))
+    assert sent and not any(s.client_id for s in sent)
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
-                       "instrument_master": _a_master_load}
+                       "instrument_master": _a_master_load,
+                       **dict.fromkeys(("app_users", "user_rights", "order_requests", "order_request_lines",
+                                        "order_approvals", "order_sends"), _an_approval_flow)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
