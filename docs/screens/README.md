@@ -20,10 +20,11 @@
 |  | 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |
 |  | 33 시산표 | [STP-3300](STP-3300.md) 시산표 (딸린 화면 [STP-3301](STP-3301.md) 종목별 보조원장) |
 |  | 34 계좌 현황 | [STP-3400](STP-3400.md) 예수금·결제 현황 |
-| **4 기준정보**<br>위 세 단계가 함께 쓰는, 내가 정해 코드로 둔 거래 기준과 분개 모형, 계좌 등록 정보, 공통코드 (보유와 잔액은 1~3에 있어요) | 43 거래 기준 | [STP-4300](STP-4300.md) 거래 기준 |
+| **4 기준정보**<br>위 세 단계가 함께 쓰는, 내가 정해 코드로 둔 거래 기준과 분개 모형, 계좌 등록 정보, 공통코드, 기관 (보유와 잔액은 1~3에 있어요) | 43 거래 기준 | [STP-4300](STP-4300.md) 거래 기준 |
 |  | 44 계좌 관리 | [STP-4400](STP-4400.md) 계좌 관리 |
 |  | 45 회계 기준 | [STP-4500](STP-4500.md) 분개 모형 |
 |  | 46 공통코드 | [STP-4600](STP-4600.md) 코드 관리 |
+|  | 47 기관 | [STP-4700](STP-4700.md) 기관 정보 (딸린 화면 [STP-4701](STP-4701.md) 기관 외부 적재) |
 | **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력) |
 |  | 72 공시·기업 | [STP-7200](STP-7200.md) 공시·기업 |
 |  | 73 시세·지수 | [STP-7300](STP-7300.md) 시세·지수 |
@@ -58,6 +59,8 @@
 | [STP-4400](STP-4400.md) | 계좌 관리 | 2 | `STP4400R01`, `STP4400R02`, `STP4400U01`, `STP4400U02` |
 | [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
 | [STP-4600](STP-4600.md) | 코드 관리 | 2 | `STP4600R01`, `STP4600R02`, `STP4600U01`, `STP4600U02`, `STP4600U03`, `STP4600U04` |
+| [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U02`, `STP4700U03`, `STP4700U04`, `STP4700U06`, `STP4700U07`, `STP4700U05` |
+| [STP-4701](STP-4701.md) | 기관 외부 적재 | 2 | `STP4701R01`, `STP4701R02`, `STP4701U01`, `STP4701U02` |
 | [STP-5100](STP-5100.md) | 주문 결재 | 3 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100U01`, `STP5100U02`, `STP5100U03` |
 | [STP-5101](STP-5101.md) | 요청의 줄 | 3 | `STP5101R01`, `STP5101R02` |
 | [STP-5200](STP-5200.md) | 결재 권한 | 2 | `STP5200R01`, `STP5200R02`, `STP5200U01`, `STP5200U02`, `STP5200U03` |
@@ -74,7 +77,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 31개 모두 |
+| 화면 | - | 화면 33개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -120,6 +123,7 @@
 | `company_erp_codes.effective_from` | 적용 시작일 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.erp_company_code` | ERP 회사코드 | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.reason` | 사유 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
+| `company_institutions.company_id` | 법인 ID | STP-4700 institutions |
 | `company_positions_v.book_cost` | 장부금액 | STP-1400 positions |
 | `company_positions_v.qty` | 보유수량 | STP-1400 positions |
 | `company_positions_v.symbol` | 종목코드 | STP-1400 positions |
@@ -136,6 +140,52 @@
 | `guide_limits.limit_value` | 한도 | STP-5300 limits 버튼 set |
 | `guide_limits.reason` | 사유 | STP-5300 limits, STP-5300 limits 버튼 set, STP-5300 history |
 | `guide_limits.set_by` | 정한 사람 | STP-5300 limits, STP-5300 history |
+| `institution_ids.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 ident, STP-4700 ids |
+| `institution_ids.load_id` | 적재 번호 | STP-4700 ids |
+| `institution_ids.reason` | 사유 | STP-4700 institutions 버튼 ident, STP-4700 ids |
+| `institution_ids.scheme` | 식별자 종류 | STP-4700 institutions 버튼 ident, STP-4700 ids |
+| `institution_ids.source` | 출처 | STP-4700 ids |
+| `institution_ids.value` | 식별자 값 | STP-4700 institutions 버튼 ident, STP-4700 ids |
+| `institution_industries.business_type` | 업태 | STP-4700 institutions 버튼 industry |
+| `institution_industries.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 industry |
+| `institution_industries.industry_name` | 업종명 | STP-4700 institutions, STP-4700 institutions 버튼 industry |
+| `institution_industries.ksic_code` | 업종 코드 | STP-4700 institutions, STP-4700 institutions 버튼 industry |
+| `institution_industries.reason` | 사유 | STP-4700 institutions 버튼 industry |
+| `institution_listings.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 listing |
+| `institution_listings.market` | 상장 시장 | STP-4700 institutions, STP-4700 institutions 버튼 listing |
+| `institution_listings.reason` | 사유 | STP-4700 institutions 버튼 listing |
+| `institution_listings.stock_code` | 거래코드 | STP-4700 institutions, STP-4700 institutions 버튼 listing |
+| `institution_load_ends.reason` | 사유 | STP-4701 loads 버튼 discard |
+| `institution_load_items.after` | 받은 값 | STP-4701 items |
+| `institution_load_items.before` | 지금 값 | STP-4701 items |
+| `institution_load_items.field` | 항목 | STP-4701 items |
+| `institution_load_items.inst_id` | 기관 ID | STP-4701 items |
+| `institution_load_items.item_no` | 줄 번호 | STP-4701 items |
+| `institution_load_items.kind` | 차이 구분 | STP-4701 items |
+| `institution_load_items.note` | 판단 | STP-4701 items |
+| `institution_load_items.subject` | 대상 | STP-4701 items |
+| `institution_loads.load_id` | 적재 번호 | STP-4701 조회조건 |
+| `institution_loads_v.as_of` | 기준일 | STP-4701 loads |
+| `institution_loads_v.change_count` | 변경 | STP-4701 loads |
+| `institution_loads_v.file_rows` | 파일 행 수 | STP-4701 loads |
+| `institution_loads_v.load_id` | 적재 번호 | STP-4701 loads, STP-4701 loads 버튼 apply, STP-4701 loads 버튼 discard |
+| `institution_loads_v.new_count` | 신규 | STP-4701 loads |
+| `institution_loads_v.sha256` | 받은 파일 SHA-256 | STP-4701 loads |
+| `institution_loads_v.source` | 출처 | STP-4701 loads |
+| `institution_loads_v.status` | 상태 | STP-4701 loads |
+| `institution_loads_v.unmatched_count` | 못 맞춤 | STP-4701 loads |
+| `institution_profiles.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 add, STP-4700 institutions 버튼 rename |
+| `institution_profiles.name` | 기관명 | STP-4700 institutions, STP-4700 institutions 버튼 add, STP-4700 institutions 버튼 rename |
+| `institution_profiles.reason` | 사유 | STP-4700 institutions 버튼 rename |
+| `institution_roles.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 role |
+| `institution_roles.reason` | 사유 | STP-4700 institutions 버튼 role |
+| `institution_roles.role` | 역할 | STP-4700 institutions 버튼 add, STP-4700 institutions 버튼 role |
+| `institutions.inst_class` | 기관 상세 분류 | STP-4700 institutions, STP-4700 institutions 버튼 add |
+| `institutions.inst_id` | 기관 ID | STP-4700 institutions, STP-4700 institutions 버튼 rename, STP-4700 institutions 버튼 role, STP-4700 institutions 버튼 ident, STP-4700 institutions 버튼 listing, STP-4700 institutions 버튼 industry, STP-4700 institutions 버튼 issuer |
+| `institutions.inst_type` | 기관 구분 | STP-4700 institutions, STP-4700 institutions 버튼 add |
+| `instrument_issuers.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 issuer |
+| `instrument_issuers.reason` | 사유 | STP-4700 institutions 버튼 issuer |
+| `instrument_issuers.symbol` | 종목코드 | STP-4700 institutions 버튼 issuer |
 | `instrument_master.load_id` | 적재 번호 | STP-7100 attrs |
 | `instrument_master.market` | 시장 | STP-7100 instruments |
 | `instrument_master.name` | 종목명 | STP-7100 instruments, STP-7101 changes |

@@ -291,6 +291,14 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp guide limit G01 DAILY_BUY 50000000 "지침 제정"   :: 바꾸면 이력에 새 행, none이면 한도 없음 (--from)
 .venv\Scripts\python -m ministp guide limit G02 OWNERSHIP 3 "보고선 5%에서 2%p 아래"   :: 종류 코드로, 위반 기준보다 크게는 못 넣음 (FLAGGED_BUY는 on)
 .venv\Scripts\python -m ministp guide assign none "단일종목 투자 계좌" --account A0003   :: 계좌 매핑, G00(또는 none)이면 지침 없음
+.venv\Scripts\python -m ministp inst list                  :: 기관(우리 법인·증권사·은행·발행사·운용사·평가사), ID는 구분 글자 + 상세 분류 글자 + 순번 (R-113)
+.venv\Scripts\python -m ministp inst add FIN FB "신한은행" --role BANK --id BANK_CODE=088   :: 구분과 상세 분류 둘 다 (FB 은행 → FB00001)
+.venv\Scripts\python -m ministp inst listing BC00001 KOSPI 005930 --reason "상장"   :: 상장 시장(KOSPI·KOSDAQ·KONEX)·거래코드, 상장/시장 이전은 알아서 (--off는 상장 폐지)
+.venv\Scripts\python -m ministp inst industry BC00001 264 "통신 및 방송 장비 제조업" --type 제조업 --reason "DART 기업개황"   :: 업종(KSIC) 이력
+.venv\Scripts\python -m ministp inst logo BC00001 C:\logos\samsung.png   :: 로고 그림을 이 PC의 data\logos에 (DB·저장소에는 안 들어감)
+.venv\Scripts\python -m ministp inst issuer 069500 FA00001 "운용사"   :: 종목 → 발행사(ETF는 운용사) 기관 (role, id, rename도 이력에 새 행)
+.venv\Scripts\python -m ministp inst fetch dart             :: DART 고유번호 파일 받기 (키 MINISTP_DART_KEY, fsc는 MINISTP_DATA_GO_KEY)
+.venv\Scripts\python -m ministp inst stage dart             :: 받은 파일과 DB의 차이를 적재로 저장 → inst apply 번호 / inst discard 번호 "사유" (R-114)
 .venv\Scripts\python -m ministp account add A0002 C0002 "연습 계좌" --credential KIS_2
 .venv\Scripts\python -m ministp open --account A0002          :: open, run, order, daily, status에 --account
 .venv\Scripts\python -m ministp account status A0002 SUSPENDED "점검"
@@ -382,6 +390,8 @@ MiniSTP는 돈을 옮기지 않습니다. 증권사 앱에서 넣거나 뺀 돈�
 `master fetch`는 한국투자증권이 매일 아침 공개하는 코스피·코스닥 종목정보 마스터 파일(상장 종목과 ETF·ETN·리츠 전부, 기준가, 거래정지·관리종목, 상장주수 등)을 받아 `data/master/날짜/`에 받은 그대로 두고 해시를 남깁니다(`--csv`를 붙이면 엑셀용 `master.csv`도 만듭니다). `master check`는 상품 구분별 종목 수, 전날 대비 신규·빠짐·이름 변경, 등록 종목의 이름·시장·구분, 보유 종목의 기준가와 원장이 평가한 전 영업일 종가를 대조합니다. DB에는 쓰지 않아서 `run`과 함께 돌려도 됩니다(R-90~92). `--no-db`를 붙이면 DB 없이 파일만 점검합니다.
 
 `master load`는 받아 둔 날의 파일을 DB 이력(`instrument_master`, ERD v2.7)에 넣습니다. 종목명·시장·구분·상장주수·거래정지 같은 속성이 바뀐 종목만 그 기준일로 한 행이 더해지고, 파일에서 빠진 종목은 비상장 행으로 남습니다. 가격은 넣지 않습니다. 파일의 종목별 전일 거래량은 적재마다 모두 따로 남깁니다(`master_volumes`, ERD v2.17, 투자 지침의 거래량 비율이 읽음). 기준일 하나는 한 번만, 날짜 순서로만 넣고(날짜를 주지 않으면 아직 넣지 않은 날을 모두), 끝나면 등록 종목이 마스터와 다른 곳을 보여 줍니다(R-94, R-95).
+
+`inst`는 기관 마스터입니다(R-113, R-114, ERD v2.23). 증권사·은행·발행사·운용사·평가사·신용평가사와 우리 법인을 한 표에 두고, 기관 ID는 기관 구분 글자(F 금융회사, B 일반기업, P 공공기관, X 외국 기관)와 상세 분류 글자(금융회사는 FS 증권사, FA 자산운용사 등, 일반기업은 업종 KSIC 대분류 BC 제조업, BK 금융 및 보험업 등, 모르면 BZ)와 순번입니다(예 FS00001, BC00001). 상장은 구분과 따로 시장(코스피·코스닥·코넥스)과 거래코드(005930), 상장·시장 이전·상장 폐지 이벤트를 이력으로 두어 종목정보와 바로 이어집니다. 로고 그림은 `inst logo`로 PC의 `data\logos`에만 넣고, 화면은 기관명과 종목명 왼쪽에 보입니다(없으면 글자 배지). 이름·역할·식별자(법인등록번호, DART 고유번호, 금융공동망 코드 등)는 적용시작일 이력이라 한 기관이 증권사이면서 발행사일 수 있습니다. 바깥에서 받는 값은 종목 마스터처럼 `inst fetch`로 파일을 그대로 보관하고, `inst stage`로 DB와의 차이(신규·변경·못 맞춤)를 저장한 뒤, 사람이 `inst apply`(또는 STP-4701 적용)해야 들어갑니다. DART는 등록 종목의 발행사를(기업개황의 업종·시장까지), 금융위원회 금융회사기본정보는 등록한 금융회사의 번호를 채웁니다. 키는 PC 환경변수에만 둡니다.
 
 `erp export`는 분개를 회사 ERP의 일반전표 업로드 파일(CSV)로 내보냅니다(R-96, D9 "체결이 곧 전표다"). 회계 담당자가 증권사 거래내역을 보고 전표를 다시 치는 대신 이 파일을 ERP 엑셀 업로드로 올리면 됩니다. `--by entry`(기본)는 분개 1건이 전표 1건이고 증빙번호가 `MSTP-이벤트번호-순번`이라, ERP가 이미 받은 전표를 다시 받지 않게 할 수 있습니다. 평가 역분개 같은 반대전표에는 되돌리는 전표의 증빙번호가 붙습니다. `--by day`는 장부를 마감한 날(`daily`가 깨끗한 대사로 마감했거나 `close`로 마감한 날)마다 계정별 순액 전표 1건입니다. 평가만 하고 마감하지 않은 날은 내보내지 않습니다. 계좌는 하나씩 냅니다(`--account`, 기본 A0001). `--all-accounts`는 모든 계좌를 한 파일로 내고, 어느 경우든 줄마다 계좌·계좌명·종목코드 관리항목 열이 붙습니다. 계정은 기본으로 MiniSTP 계정을 그대로 쓰고, `--mapping`으로 회사 계정코드 매핑 파일을 주면 바꿔서 냅니다([예시](docs/erp/mapping.example.yaml): 투자원금은 법인 장부에서 보통예금 이체, 원천징수 법인세는 선납세금). 매핑이 빠진 계정이 있거나 차대가 안 맞거나 같은 파일이 이미 있으면 만들지 않습니다. 끝에 ERP 총계정원장과 맞춰 볼 계정별 합계를 보여 줍니다. 파일마다 같은 이름의 통제 파일(`.ctl`: 해시, 전표 수, 차대 합계)이 함께 생기고, 낸 전표는 전송 이력에 남아서 파일 이름을 바꿔도 다시 나가지 않습니다(R-104). 새 전표만 내려면 `--new-only`, 낸 것을 보려면 `erp history`, ERP가 받지 않은 파일은 `erp void 번호 --reason 사유`로 무효로 한 뒤 다시 냅니다. 미리 합계만 보려면 `--preview`. 올린 뒤에는 `erp recon --file ERP계정별금액.csv --as-of 날짜`로 ERP 총계정원장, MiniSTP, 증권사를 ERP 계정마다 맞춰 봅니다(R-106): 자산·부채는 잔액, 손익과 본사 자금 대체·선납세금은 기간 발생액으로 비교하고, 증권예치금과 FVPL 금융자산은 그날 일 마감 대사의 증권사 예수금·매입금액과도 맞춥니다. 원장에는 쓰지 않아서 `run`과 함께 돌려도 됩니다. 샘플 DB로 보려면 `erp export --sample --from 2026-09-01 --to 2026-09-30 --mapping docs/erp/mapping.example.yaml`.
 

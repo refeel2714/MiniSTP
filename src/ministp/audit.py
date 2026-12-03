@@ -77,6 +77,16 @@ ACTIONS = {
     "UPLOAD": "일괄 업로드",
     "COMPANY_MAPPING": "법인 계정 매핑 변경",
     "FEE_RATE": "계좌 수수료율 변경",
+    "INST_ADD": "기관 등록",
+    "INST_PROFILE": "기관 정보 변경",
+    "INST_ROLE": "기관 역할 지정",
+    "INST_ID": "기관 식별자 추가",
+    "INST_LINK": "기관 연결",
+    "INST_LISTING": "기관 상장 정보",
+    "INST_INDUSTRY": "기관 업종",
+    "INST_LOAD": "기관 외부 적재",
+    "INST_LOAD_APPLY": "기관 적재 적용",
+    "INST_LOAD_DISCARD": "기관 적재 버림",
 }
 MESSAGE_MAX = 500
 

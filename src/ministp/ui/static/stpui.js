@@ -45,6 +45,7 @@
     "작성 중": "info", APPROVED: "info", SENT: "ok", SEND_FAILED: "bad", EXPIRED: "miss",   // 주문 결재 (R-100)
     "여유": "ok", "한도 근접": "warn", "초과": "bad", "한도 없음": "info", "주문마다": "info",   // 투자 지침 (R-107)
     "지침 없음": "miss", "개설 전": "miss", "내부": "info", "외부": "warn",
+    PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
   };
   // 검사 칸(check): 통과는 초록, 걸린 사유는 빨강, 아직 볼 것이 없는 칸은 색 없이
   const CHECK_QUIET = new Set(["", "선택 안 함", "보낸 요청", "없음"]);
@@ -239,12 +240,27 @@
     for (const ch of String(code ?? "")) n = (n * 31 + ch.codePointAt(0)) % 9973;
     return n % HUES;   // the same code is the same colour on every screen
   }
+  // 로고: the institutions with a picture in the PC's logo folder, and the instrument codes that show their issuer's.
+  const LOGOS = DATA.logos || { inst: [], symbol: {} };
+  const LOGO_INST = new Set(LOGOS.inst || []);
+  function logoOf(code) {
+    if (code === null || code === undefined) return null;
+    const id = LOGO_INST.has(code) ? code : (LOGOS.symbol || {})[code];
+    return id ? `/logo/${encodeURIComponent(id)}` : null;
+  }
   function badge(r, c, cols) {
     const name = String(r[c.name] ?? "").trim();
     const code = c.code ? r[c.code] : null, kind = c.shape ? r[c.shape] : null;
     const kindName = codeName((cols || []).find(x => x.name === c.shape), kind) ?? kind;
     const mark = h("span", { class: `ib h${hue(code ?? name)} ${ROUND.has(kind) ? "round" : ""}`.trim(), "aria-hidden": "true",
       text: (Array.from(name)[0] || "?").toUpperCase() });
+    const logo = logoOf(code);
+    if (logo) {   // 법인 로고 (이 PC의 로고 폴더): the letter stays underneath if the picture does not load
+      const img = h("img", { src: logo, alt: "", loading: "lazy" });
+      img.addEventListener("error", () => img.remove());
+      mark.classList.add("logo");
+      mark.append(img);
+    }
     const sub = [code, kindName].filter(v => v !== null && v !== undefined && v !== "").join(" · ");
     return h("div", { class: "ibox" }, mark,
       h("div", { class: "iname" }, h("b", { text: name || "-" }), sub ? h("span", { text: sub }) : null));

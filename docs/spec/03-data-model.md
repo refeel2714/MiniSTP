@@ -299,6 +299,25 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 |---|---|---|
 | account_openings | account_id, opening_date, cash, positions, first_seq, last_seq, created_by, created_at | R-110. 법인 장부가로 올린 계좌의 원장 첫날, 계좌마다 한 행. 원장에는 입금·기초 보유 이벤트(증권사 매입금액이 다르면 payload `broker_cost`)로 들어가고, 이 이벤트 범위의 전표는 ERP로 내보내지 않음. 수정·삭제 금지 |
 | account_fee_rates | id, account_id, effective_from, commission_rate, commission_unit, reason, created_by, created_at | R-111. 계좌별 위탁수수료율·절사 단위 이력. 원장은 체결일에 적용 중인 행으로 수수료 계산, 같은 계좌·같은 날은 나중 행이 이김, 이미 체결이 있는 날에는 더하지 못함. 행이 없으면 시스템 기본값. 수정·삭제 금지 |
+## 기관 마스터 (v1.58, ERD v2.23, 초안)
+
+| 테이블 | 주요 컬럼 | 비고 |
+|---|---|---|
+| institutions | inst_id, inst_type, inst_class, created_at | 기관(R-113). ID는 구분 글자(F 금융회사, B 일반기업, P 공공기관, X 외국) + 상세 분류 글자(FS 증권사, 일반기업은 KSIC 대분류 BC 제조업 ..., 모르면 BZ) + 순번 5자리. ID 앞 두 글자 = 상세 분류, 상세 분류 첫 글자 = 구분은 DB 제약. 수정·삭제 금지 |
+| institution_industries | id, inst_id, ksic_code, industry_name, business_type, source, load_id, effective_from, reason, created_at | 업종 이력(KSIC 코드·업종명, 업태는 선택, DART 기업개황 행은 업종명 없이 코드만) |
+| institution_listings | id, inst_id, market, stock_code, event, source, load_id, effective_from, reason, created_at | 상장 이력: 시장(KOSPI·KOSDAQ·KONEX)·거래코드·이벤트(LISTED·TRANSFER·DELISTED). 거래코드 = `instruments.symbol` |
+| institution_profiles | id, inst_id, name, effective_from, reason, created_at | 기관명 이력 |
+| institution_roles | id, inst_id, role, active, effective_from, reason, created_at | 역할 이력. 역할마다 마지막 행이 그날의 켬·끔 |
+| institution_ids | id, inst_id, scheme, value, source, load_id, effective_from, reason, created_at | 식별자 이력. 종류마다 마지막 행이 그날의 값. 외부 적재(DART·FSC)로 들어온 값은 적재 번호가 있음 |
+| instrument_issuers | id, symbol, inst_id, effective_from, reason, created_at | 종목의 발행사(ETF는 운용사) 이력 |
+| company_institutions | id, company_id, inst_id, effective_from, reason, created_at | 우리 법인과 그 기관 |
+| institution_loads | load_id, source, as_of, fetched_at, sha256, file_rows, created_at | 외부 적재(R-114). 받은 파일 하나에 한 행 |
+| institution_load_items | load_id, item_no, kind, inst_id, subject, field, before, after, note, payload | 적재의 차이 줄. payload는 적용할 내용 |
+| institution_load_ends | load_id, outcome, reason, ended_by, ended_at | 적재의 끝(적용 또는 버림), 적재마다 한 번 |
+
+| 뷰 | 주요 컬럼 | 비고 |
+|---|---|---|
+| institution_loads_v | load_id, source, as_of, status, new_count, change_count, unmatched_count, … | 상태는 끝 행이 없으면 PREVIEW |
 
 ## 원장 무결성 점검 (v1.11)
 

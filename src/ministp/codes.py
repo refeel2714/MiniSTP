@@ -46,7 +46,8 @@ class CodeGroup:
 # 0007 the adjustment codes and their reasons (v2.6), 0008 the market master groups and match results (v2.7),
 # 0009 the approval groups (v2.9), 0010 two status codes (v2.10), 0011 the ERP export groups and actions (v2.11),
 # 0012 the close check states (v2.12), 0014 the company audit actions (v2.14), 0015 one more (v2.15),
-# 0016 the investment limit measures and the guide actions (v2.16), 0017 one more measure (v2.17).
+# 0016 the investment limit measures and the guide actions (v2.16), 0017 one more measure (v2.17),
+# 0023 the institution groups and actions (v2.23).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -257,6 +258,95 @@ SEED: tuple[CodeGroup, ...] = (
         ("PRICE_DEVIATION", "가격 괴리", "지정가와 현재가의 차이 ÷ 현재가 (%), 매수·매도 모두 (시장가는 안 봄)"),
         ("FLAGGED_BUY", "주의 종목", "거래정지·정리매매·관리종목·투자경고·투자위험 종목 매수를 막음 (켬/끔)"),
         ("VOLUME_SHARE", "거래량 비율", "(오늘 같은 방향 체결 + 미체결·앞 줄 + 이 줄 수량) ÷ 전일 거래량 (%), 매수·매도 모두"))),
+    CodeGroup("INST_TYPE", "기관 구분", "기관 ID의 앞 글자를 정하는 구분 (R-113). 등록 때 정하고 바꾸지 않아요.",
+              "institutions.inst_type", (
+        ("FIN", "금융회사", "은행·증권·자산운용·보험 등 금융위원회 인가 회사. ID 앞 글자 F"),
+        ("BIZ", "일반기업", "상장사 등 일반 법인과 우리 법인, 평가사·신용평가사. ID 앞 글자 B, 둘째 글자는 업종 대분류"),
+        ("PUB", "공공기관", "거래소·예탁결제원·금융결제원·한국은행 등. ID 앞 글자 P"),
+        ("FOREIGN", "외국 기관", "국내 법인등록번호가 없는 외국 법인. ID 앞 글자 X"))),
+    CodeGroup("INST_CLASS", "기관 상세 분류", "기관 구분 안의 분류. 코드가 기관 ID의 앞 두 글자예요 (R-113). 등록 때 정하고 바꾸지 않아요.",
+              "institutions.inst_class", (
+        ("FS", "증권사", "금융회사: 주문을 내는 증권사"),
+        ("FB", "은행", "금융회사: 은행"),
+        ("FA", "자산운용사", "금융회사: ETF·펀드 운용사"),
+        ("FI", "보험사", "금융회사: 생명·손해보험"),
+        ("FC", "여신금융회사", "금융회사: 카드·캐피탈"),
+        ("FE", "기타 금융회사", "금융회사: 저축은행·신탁·금융지주 등"),
+        ("BA", "농업, 임업 및 어업", "일반기업: KSIC 대분류 A"),
+        ("BB", "광업", "일반기업: KSIC 대분류 B"),
+        ("BC", "제조업", "일반기업: KSIC 대분류 C"),
+        ("BD", "전기, 가스, 증기 및 공기 조절 공급업", "일반기업: KSIC 대분류 D"),
+        ("BE", "수도, 하수 및 폐기물 처리, 원료 재생업", "일반기업: KSIC 대분류 E"),
+        ("BF", "건설업", "일반기업: KSIC 대분류 F"),
+        ("BG", "도매 및 소매업", "일반기업: KSIC 대분류 G"),
+        ("BH", "운수 및 창고업", "일반기업: KSIC 대분류 H"),
+        ("BI", "숙박 및 음식점업", "일반기업: KSIC 대분류 I"),
+        ("BJ", "정보통신업", "일반기업: KSIC 대분류 J"),
+        ("BK", "금융 및 보험업", "일반기업: KSIC 대분류 K"),
+        ("BL", "부동산업", "일반기업: KSIC 대분류 L"),
+        ("BM", "전문, 과학 및 기술 서비스업", "일반기업: KSIC 대분류 M"),
+        ("BN", "사업시설 관리, 사업 지원 및 임대 서비스업", "일반기업: KSIC 대분류 N"),
+        ("BO", "공공 행정, 국방 및 사회보장 행정", "일반기업: KSIC 대분류 O"),
+        ("BP", "교육 서비스업", "일반기업: KSIC 대분류 P"),
+        ("BQ", "보건업 및 사회복지 서비스업", "일반기업: KSIC 대분류 Q"),
+        ("BR", "예술, 스포츠 및 여가관련 서비스업", "일반기업: KSIC 대분류 R"),
+        ("BS", "협회 및 단체, 수리 및 기타 개인 서비스업", "일반기업: KSIC 대분류 S"),
+        ("BZ", "업종 미분류", "일반기업: 등록할 때 업종을 모름 (우리 법인은 처음에 여기). 업종은 뒤에 이력으로"),
+        ("PX", "거래소", "공공기관: 한국거래소"),
+        ("PD", "예탁·결제기관", "공공기관: 예탁결제원·금융결제원"),
+        ("PB", "중앙은행", "공공기관: 한국은행"),
+        ("PG", "정부·공공기관", "공공기관: 정부 부처·공공기관"),
+        ("XF", "외국 금융회사", "외국 기관: 금융회사"),
+        ("XB", "외국 일반기업", "외국 기관: 일반 법인"))),
+    CodeGroup("INST_ROLE", "기관 역할", "기관이 우리와 맺는 관계. 한 기관이 여러 역할을 가질 수 있고 적용시작일 이력으로 쌓여요 (R-113).",
+              "institution_roles.role", (
+        ("OWN", "우리 법인", "장부를 가진 법인 (법인 테이블과 연결)"),
+        ("ISSUER", "발행사", "우리가 가진 종목을 발행한 회사"),
+        ("ASSET_MANAGER", "운용사", "ETF·펀드를 운용하는 회사 (ETF의 발행사 칸에 연결)"),
+        ("BROKER", "증권사", "주문을 내고 잔고를 받아 오는 증권사"),
+        ("BANK", "은행", "본사 자금 계좌가 있는 은행"),
+        ("VALUATION", "평가사", "채권·비상장 가격을 주는 채권평가사"),
+        ("RATING", "신용평가사", "신용등급을 주는 회사"),
+        ("COUNTERPARTY", "거래상대방", "장외 거래의 상대방"))),
+    CodeGroup("INST_ID_SCHEME", "기관 식별자 종류", "기관마다 가진 번호가 달라서 종류와 값으로 쌓아요 (R-113).",
+              "institution_ids.scheme", (
+        ("CRNO", "법인등록번호", "숫자 13자리"),
+        ("BZNO", "사업자등록번호", "숫자 10자리"),
+        ("DART", "DART 고유번호", "전자공시 고유번호, 숫자 8자리"),
+        ("FSS", "금감원 고유번호", "금융감독원 법인 고유번호"),
+        ("BANK_CODE", "금융공동망 기관코드", "이체할 때 쓰는 숫자 3자리"),
+        ("LEI", "LEI", "국제 법인 식별자, 영문·숫자 20자리"),
+        ("BROKER_CODE", "증권사 코드 (MiniSTP)", "계좌의 증권사 칸에 적는 코드 (예: KIS)"))),
+    CodeGroup("INST_SOURCE", "기관 정보 출처", "기관 식별자를 어디서 받았는지 (R-113).", "institution_ids.source", (
+        ("DART", "DART", "전자공시 고유번호 파일"),
+        ("FSC", "금융위", "공공데이터포털 금융위원회_금융회사기본정보"),
+        ("MANUAL", "수기", "사람이 명령이나 화면으로 넣음"),
+        ("MIGRATION", "이전 값", "0023 적용 때 기존 법인·증권사 코드에서 옮김"))),
+    CodeGroup("INST_MARKET", "상장 시장", "기관이 상장된 시장 (R-113). 상장 이력의 시장 칸.", "institution_listings.market", (
+        ("KOSPI", "유가증권시장", "한국거래소 유가증권시장"),
+        ("KOSDAQ", "코스닥시장", "한국거래소 코스닥시장"),
+        ("KONEX", "코넥스시장", "한국거래소 코넥스시장"))),
+    CodeGroup("INST_LISTING_EVENT", "상장 이벤트", "상장 이력 한 줄이 무슨 일인지 (R-113). 입력하지 않고 지금 상장 상태로 정해져요.",
+              "institution_listings.event", (
+        ("LISTED", "상장", "상장돼 있지 않던 기관이 상장 (신규·재상장)"),
+        ("TRANSFER", "시장 이전·코드 변경", "상장된 채로 시장이나 거래코드가 바뀜"),
+        ("DELISTED", "상장 폐지", "상장 폐지"))),
+    CodeGroup("INST_LOAD_ITEM", "기관 적재 차이", "받은 파일과 DB의 차이 한 줄의 종류 (R-114).", "institution_load_items.kind", (
+        ("NEW", "신규", "없는 기관을 만들어요"),
+        ("CHANGE", "변경", "있는 기관에 이름·식별자·종목 연결을 더해요"),
+        ("UNMATCHED", "못 맞춤", "넣지 않아요. 사람이 기관 정보 화면에서 연결해요"))),
+    CodeGroup("INST_LOAD_STATUS", "기관 적재 상태", "외부 적재가 어디까지 갔는지 (R-114).", "institution_loads_v.status", (
+        ("PREVIEW", "차이 확인 중", "차이를 저장했고 아직 넣지 않음"),
+        ("APPLIED", "적용", "차이를 DB에 넣음"),
+        ("DISCARDED", "버림", "넣지 않고 끝냄"))),
+    CodeGroup("INST_LOAD_SOURCE", "기관 적재 출처", "외부 적재가 받은 곳 (R-114). 기관 정보 출처 가운데 바깥 둘이에요.",
+              "institution_loads.source", (
+        ("DART", "DART 고유번호", "전자공시 고유번호 파일 (corpCode.xml)과 등록 종목 회사의 기업개황 (company.json)"),
+        ("FSC", "금융위 금융회사기본정보", "공공데이터포털 금융위원회_금융회사기본정보"))),
+    CodeGroup("INST_LOAD_OUTCOME", "기관 적재 결과", "끝난 외부 적재가 어떻게 끝났는지 (R-114).",
+              "institution_load_ends.outcome", (
+        ("APPLIED", "적용", "차이를 DB에 넣음"),
+        ("DISCARDED", "버림", "넣지 않고 끝냄"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -303,7 +393,17 @@ SEED: tuple[CodeGroup, ...] = (
         ("LIMIT_KIND_SET", "한도 종류 변경", "한도 종류의 이름·위반 기준·사용·순서·설명을 바꿈"),
         ("UPLOAD", "일괄 업로드", "엑셀·CSV 파일 하나로 기준정보를 넣음 (행마다 원래 명령의 행위도 함께 남음)"),
         ("COMPANY_MAPPING", "법인 계정 매핑 변경", "법인 계정과목표·계정 매핑·모형 줄 매핑·ERP 설정에 새 행을 더함"),
-        ("FEE_RATE", "계좌 수수료율 변경", "계좌의 위탁수수료율·절사 단위에 새 행을 더함"))),
+        ("FEE_RATE", "계좌 수수료율 변경", "계좌의 위탁수수료율·절사 단위에 새 행을 더함"),
+        ("INST_ADD", "기관 등록", "기관을 구분·이름·첫 역할과 함께 등록 (ID는 구분 앞 글자 + 순번)"),
+        ("INST_PROFILE", "기관 정보 변경", "기관명을 적용시작일과 함께 기록"),
+        ("INST_ROLE", "기관 역할 지정", "기관의 역할을 켜거나 끔"),
+        ("INST_ID", "기관 식별자 추가", "법인등록번호·DART 고유번호 등 식별자를 적용시작일과 함께 기록"),
+        ("INST_LINK", "기관 연결", "종목의 발행사 또는 법인과 기관을 연결"),
+        ("INST_LISTING", "기관 상장 정보", "상장·시장 이전·상장 폐지를 시장·거래코드와 함께 적용시작일로 기록"),
+        ("INST_INDUSTRY", "기관 업종", "업종(KSIC 코드·업종명)과 업태를 적용시작일과 함께 기록"),
+        ("INST_LOAD", "기관 외부 적재", "받은 파일과 DB의 차이를 저장 (아직 넣지 않음)"),
+        ("INST_LOAD_APPLY", "기관 적재 적용", "저장한 차이를 한 트랜잭션으로 넣음"),
+        ("INST_LOAD_DISCARD", "기관 적재 버림", "저장한 차이를 넣지 않고 끝냄"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -538,7 +638,9 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
               "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
-              "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE"}
+              "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
+              "institution_listings.source": "INST_SOURCE",
+              "institution_industries.source": "INST_SOURCE"}
 
 
 def check(conn: psycopg.Connection) -> list[str]:

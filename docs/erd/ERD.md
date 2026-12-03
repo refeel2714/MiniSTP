@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.22 · 스키마 해시: `24bcd16d9687`
+ERD 버전: v2.23 · 스키마 해시: `680da892981c`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -176,6 +176,108 @@ erDiagram
         bigint load_id PK,FK "적재 번호"
         text symbol PK "종목코드"
         bigint prev_volume "전일 거래량 (주)"
+    }
+    institutions {
+        text inst_id PK "기관 ID"
+        text inst_type "기관 구분"
+        text inst_class "기관 상세 분류 (ID 앞 두 글자)"
+        timestamptz created_at "등록 시각"
+    }
+    institution_profiles {
+        bigint id PK "행 번호"
+        text inst_id FK "기관 ID"
+        text name "기관명"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    institution_roles {
+        bigint id PK "행 번호"
+        text inst_id FK "기관 ID"
+        text role "역할"
+        boolean active "사용 여부"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    institution_loads {
+        bigint load_id PK "적재 번호"
+        text source "출처"
+        date as_of "기준일"
+        timestamptz fetched_at "받은 시각"
+        text sha256 "받은 파일 SHA-256"
+        integer file_rows "파일 행 수"
+        timestamptz created_at "차이 저장 시각"
+    }
+    institution_load_items {
+        bigint load_id PK,FK "적재 번호"
+        integer item_no PK "줄 번호"
+        text kind "차이 구분"
+        text inst_id FK "기관 ID (신규는 적용 때 정해요)"
+        text subject "대상"
+        text field "항목"
+        text before "지금 값"
+        text after "받은 값"
+        text note "판단"
+        jsonb payload "적용할 내용"
+    }
+    institution_load_ends {
+        bigint load_id PK,FK "적재 번호"
+        text outcome "결과"
+        text reason "사유"
+        text ended_by "처리한 사람"
+        timestamptz ended_at "처리 시각"
+    }
+    institution_ids {
+        bigint id PK "행 번호"
+        text inst_id FK "기관 ID"
+        text scheme "식별자 종류"
+        text value "식별자 값"
+        text source "출처"
+        bigint load_id FK "적재 번호 (외부 적재로 들어온 값)"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    institution_listings {
+        bigint id PK "행 번호"
+        text inst_id FK "기관 ID"
+        text market "상장 시장"
+        text stock_code "거래코드 (종목코드)"
+        text event "상장 이벤트 (상장·시장 이전·상장 폐지)"
+        text source "출처"
+        bigint load_id FK "외부 적재 번호"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    institution_industries {
+        bigint id PK "행 번호"
+        text inst_id FK "기관 ID"
+        text ksic_code "업종 코드 (KSIC)"
+        text industry_name "업종명 (DART 기업개황은 코드만)"
+        text business_type "업태 (사업자등록증, 선택)"
+        text source "출처"
+        bigint load_id FK "외부 적재 번호"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    instrument_issuers {
+        bigint id PK "행 번호"
+        text symbol FK "종목코드"
+        text inst_id FK "기관 ID"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    company_institutions {
+        bigint id PK "행 번호"
+        text company_id FK "법인 ID"
+        text inst_id FK "기관 ID"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
     }
     oms_orders {
         text client_id PK "내부 주문번호"
@@ -509,6 +611,21 @@ erDiagram
     corporate_actions ||--o{ corporate_actions : "cancels_id"
     master_loads ||--o{ instrument_master : "load_id"
     master_loads ||--o{ master_volumes : "load_id"
+    institutions ||--o{ institution_profiles : "inst_id"
+    institutions ||--o{ institution_roles : "inst_id"
+    institution_loads ||--o{ institution_load_items : "load_id"
+    institutions ||--o{ institution_load_items : "inst_id"
+    institution_loads ||--o{ institution_load_ends : "load_id"
+    institutions ||--o{ institution_ids : "inst_id"
+    institution_loads ||--o{ institution_ids : "load_id"
+    institutions ||--o{ institution_listings : "inst_id"
+    institution_loads ||--o{ institution_listings : "load_id"
+    institutions ||--o{ institution_industries : "inst_id"
+    institution_loads ||--o{ institution_industries : "load_id"
+    instruments ||--o{ instrument_issuers : "symbol"
+    institutions ||--o{ instrument_issuers : "inst_id"
+    companies ||--o{ company_institutions : "company_id"
+    institutions ||--o{ company_institutions : "inst_id"
     instruments ||--o{ oms_orders : "symbol"
     trading_accounts ||--o{ oms_orders : "account_id"
     oms_orders ||--o{ oms_order_acks : "client_id"
@@ -772,6 +889,141 @@ erDiagram
 | `load_id` | 적재 번호 | bigint | Y | PK, FK → master_loads.load_id |
 | `symbol` | 종목코드 | text | Y | PK |
 | `prev_volume` | 전일 거래량 (주) | bigint | Y |  |
+
+### institutions — 기관 (ID는 기관 구분 앞 글자 + 상세 분류 글자 + 순번 5자리, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `inst_id` | 기관 ID | text | Y | PK |
+| `inst_type` | 기관 구분 | text | Y |  |
+| `inst_class` | 기관 상세 분류 (ID 앞 두 글자) | text | Y |  |
+| `created_at` | 등록 시각 | timestamp with time zone | Y |  |
+
+### institution_profiles — 기관 정보 이력 (변경은 새 행으로 추가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `inst_id` | 기관 ID | text | Y | FK → institutions.inst_id |
+| `name` | 기관명 | text | Y |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### institution_roles — 기관 역할 이력 (역할마다 켬·끔을 새 행으로 추가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `inst_id` | 기관 ID | text | Y | FK → institutions.inst_id |
+| `role` | 역할 | text | Y |  |
+| `active` | 사용 여부 | boolean | Y |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### institution_loads — 기관 외부 적재 (받은 파일 하나에 한 행) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint | Y | PK |
+| `source` | 출처 | text | Y |  |
+| `as_of` | 기준일 | date | Y |  |
+| `fetched_at` | 받은 시각 | timestamp with time zone | Y |  |
+| `sha256` | 받은 파일 SHA-256 | text | Y |  |
+| `file_rows` | 파일 행 수 | integer | Y |  |
+| `created_at` | 차이 저장 시각 | timestamp with time zone | Y |  |
+
+### institution_load_items — 기관 적재 차이 (적용하면 이렇게 들어가요) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint | Y | PK, FK → institution_loads.load_id |
+| `item_no` | 줄 번호 | integer | Y | PK |
+| `kind` | 차이 구분 | text | Y |  |
+| `inst_id` | 기관 ID (신규는 적용 때 정해요) | text |  | FK → institutions.inst_id |
+| `subject` | 대상 | text | Y |  |
+| `field` | 항목 | text | Y |  |
+| `before` | 지금 값 | text |  |  |
+| `after` | 받은 값 | text |  |  |
+| `note` | 판단 | text |  |  |
+| `payload` | 적용할 내용 | jsonb | Y |  |
+
+### institution_load_ends — 기관 적재 끝 (적용 또는 버림, 적재마다 한 번) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint | Y | PK, FK → institution_loads.load_id |
+| `outcome` | 결과 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `ended_by` | 처리한 사람 | text | Y |  |
+| `ended_at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### institution_ids — 기관 식별자 이력 (종류마다 마지막 행이 그날의 값) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `inst_id` | 기관 ID | text | Y | FK → institutions.inst_id |
+| `scheme` | 식별자 종류 | text | Y |  |
+| `value` | 식별자 값 | text | Y |  |
+| `source` | 출처 | text | Y |  |
+| `load_id` | 적재 번호 (외부 적재로 들어온 값) | bigint |  | FK → institution_loads.load_id |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### institution_listings — 기관 상장 이력 (시장·거래코드·이벤트, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `inst_id` | 기관 ID | text | Y | FK → institutions.inst_id |
+| `market` | 상장 시장 | text | Y |  |
+| `stock_code` | 거래코드 (종목코드) | text | Y |  |
+| `event` | 상장 이벤트 (상장·시장 이전·상장 폐지) | text | Y |  |
+| `source` | 출처 | text | Y |  |
+| `load_id` | 외부 적재 번호 | bigint |  | FK → institution_loads.load_id |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### institution_industries — 기관 업종 이력 (한국표준산업분류, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `inst_id` | 기관 ID | text | Y | FK → institutions.inst_id |
+| `ksic_code` | 업종 코드 (KSIC) | text | Y |  |
+| `industry_name` | 업종명 (DART 기업개황은 코드만) | text |  |  |
+| `business_type` | 업태 (사업자등록증, 선택) | text |  |  |
+| `source` | 출처 | text | Y |  |
+| `load_id` | 외부 적재 번호 | bigint |  | FK → institution_loads.load_id |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### instrument_issuers — 종목 발행사 이력 (ETF는 운용사) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `symbol` | 종목코드 | text | Y | FK → instruments.symbol |
+| `inst_id` | 기관 ID | text | Y | FK → institutions.inst_id |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### company_institutions — 법인과 기관의 연결 이력 (우리 법인도 기관 하나) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `inst_id` | 기관 ID | text | Y | FK → institutions.inst_id |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
 
 ### oms_orders — 주문 의도 (증권사 전송 전 기록) (테이블)
 
@@ -1472,6 +1724,25 @@ erDiagram
 | `checked_by` | 점검한 사람 | text |  |  |
 | `checked_at` | 점검 시각 | timestamp with time zone |  |  |
 
+### institution_loads_v — 기관 외부 적재와 그 상태·차이 건수 (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint |  |  |
+| `source` | 출처 | text |  |  |
+| `as_of` | 기준일 | date |  |  |
+| `fetched_at` | 받은 시각 | timestamp with time zone |  |  |
+| `sha256` | 받은 파일 SHA-256 | text |  |  |
+| `file_rows` | 파일 행 수 | integer |  |  |
+| `created_at` | 차이 저장 시각 | timestamp with time zone |  |  |
+| `status` | 상태 | text |  |  |
+| `new_count` | 신규 | bigint |  |  |
+| `change_count` | 변경 | bigint |  |  |
+| `unmatched_count` | 못 맞춤 | bigint |  |  |
+| `ended_at` | 처리 시각 | timestamp with time zone |  |  |
+| `ended_by` | 처리한 사람 | text |  |  |
+| `reason` | 사유 | text |  |  |
+
 ## 변경 이력
 
 | 버전 | 일자 | 변경 내용 |
@@ -1501,3 +1772,4 @@ erDiagram
 | v2.20 | 2026-11-30 | 기초 잔고(R-110, 법인 도입 마이그레이션 PR 3, 초안). 법인 장부가로 올린 계좌의 원장 첫날 기록 `account_openings`(계좌마다 한 행: 기준일, 예수금, 종목 수, 첫·마지막 이벤트 번호, 올린 사람, 수정·삭제 금지) 신설. 원장에는 기존 이벤트(입금, 기초 보유)로 들어가고 기초 보유 이벤트 payload에 증권사 매입금액(`broker_cost`, 다를 때만)이 붙는다. ERP 내보내기는 이 범위의 전표를 뺀다. 업로드 종류 CHECK에 OPENING, 공통코드 하나. 기존 행은 그대로. 마이그레이션 `0020_openings`. |
 | v2.21 | 2026-11-30 | 계좌별 수수료율(R-111, 법인 도입 마이그레이션 PR 4, 초안). 계좌 수수료율 이력 `account_fee_rates`(계좌, 적용시작일, 수수료율(소수, 1% 미만), 절사 단위(1·10·100원), 사유, 올린 사람, 수정·삭제 금지) 신설. 원장은 체결일에 적용 중인 행으로 위탁수수료를 계산하고, 행이 없는 계좌나 첫 행 전에는 시스템 기본값. 같은 계좌·같은 날은 나중 행이 이기고, 이미 체결이 있는 날에는 더하지 못함(프로그램 검사). 세율은 그대로 시스템 공통. 업로드 종류 CHECK에 FEE_RATE, 공통코드 둘(업로드 종류, 감사 행위). 기존 행은 그대로. 마이그레이션 `0021_fee_rates`. |
 | v2.22 | 2026-11-30 | 공통코드명 일괄 변경(R-112, 법인 도입 마이그레이션 PR 5, 초안). 테이블은 그대로다. 업로드 종류 CHECK에 COMMON_CODE, 공통코드 하나(업로드 종류). 코드명 변경은 기존 `common_codes` 행을 고치고 이전 이름은 감사 로그(CODE_RENAME)에 남는다. 기존 행은 그대로. 마이그레이션 `0022_common_code_upload`. |
+| v2.23 | 2026-11-30 | 기관 마스터(스펙 R-113·R-114, 11/30 사용자: 범위는 금융기관뿐 아니라 평가사·일반기업까지, 기관 ID는 기관 구분 글자 + 상세 분류 글자 + 순번, 일반기업의 상세 분류는 업종(KSIC) 대분류, 상장은 구분과 따로 이벤트 이력, 초안). `institutions`(기관 ID 두 글자 + 순번 5자리, 기관 구분, 상세 분류: ID 앞 두 글자 = 상세 분류, 상세 분류 첫 글자 = 구분은 DB 제약), `institution_listings`(상장 이력: 시장 KOSPI·KOSDAQ·KONEX, 거래코드 = 종목코드, 이벤트 상장·시장 이전·상장 폐지), `institution_industries`(업종 KSIC 코드·업종명·업태 이력, 일반기업 ID 둘째 글자는 등록 때 업종 대분류, 모르면 BZ), `institution_profiles`(기관명 이력), `institution_roles`(역할마다 켬·끔 이력: 우리 법인·발행사·운용사·증권사·은행·평가사·신용평가사·거래상대방), `institution_ids`(식별자 종류·값·출처·적재 번호 이력: 법인등록번호, 사업자등록번호, DART 고유번호, 금감원 고유번호, 금융공동망 기관코드, LEI, 증권사 코드), `instrument_issuers`(종목의 발행사, ETF는 운용사), `company_institutions`(우리 법인과 그 기관), 외부 적재 `institution_loads`·`institution_load_items`·`institution_load_ends`와 뷰 `institution_loads_v`. 모두 수정·삭제·비우기 금지. 공통코드 그룹 열하나(기관 구분, 기관 상세 분류, 기관 역할, 기관 식별자 종류, 기관 정보 출처, 상장 시장, 상장 이벤트, 기관 적재 차이, 기관 적재 상태, 기관 적재 출처, 기관 적재 결과)과 감사 행위 열. 기존 테이블은 그대로이고, 0023이 계좌의 증권사 코드마다 증권사(FS00001부터), 법인마다 업종 미분류 일반기업(BZ00001부터) 기관을 만든다(마이그레이션 `0023_institutions`). |
