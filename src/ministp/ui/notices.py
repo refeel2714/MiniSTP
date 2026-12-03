@@ -11,7 +11,8 @@ step of `daily`), 입출금 (a deposit; withdrawals come with #46), 주문 (an o
 대사 (a reconciliation run) and 시세 (a price that moved past a new step from the previous close, R-121:
 `run` writes it as a PRICE_MOVE broker record). 장부 마감 (R-77, a DayClosedEvent) is a 마감 notice too, and a fill
 learned after its day closed (R-78) a 체결 notice that says so. 결재 (R-99~102) is every step of an
-order request (요청, 승인, 반려, 취소, 만료) and a line the sender could not send.
+order request (요청, 승인, 반려, 취소, 만료) and a line the sender could not send. An order sent with no usable
+answer (R-103) has no ack row on purpose; its audit row (ORDER FAILED, unknown) is the 주문 notice that says so.
 
 A notice is a dict: id (stable, so a browser can remember it read), kind, level
 (info | ok | warn: warn stays on screen until closed), at, title, detail,
@@ -48,7 +49,8 @@ def head_cursor(conn) -> dict:
         "       (select coalesce(max(id), 0) from order_approvals),"
         "       (select coalesce(max(id), 0) from order_sends),"
         "       (select coalesce(max(snapshot_id), 0) from broker_snapshots where kind = %s)", (MOVE_KIND,)).fetchone()
-    return {"seq": seq, "ack": ack, "recon": recon, "appr": appr, "send": send, "move": move}
+    return {"seq": seq, "ack": ack, "recon": recon, "appr": appr, "send": send, "move": move,
+            "audit": conn.execute("select coalesce(max(id), 0) from audit_log").fetchone()[0]}
 
 
 def since(conn, cursor: dict) -> tuple[list[dict], dict]:
@@ -66,8 +68,10 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
     moves = _moves(conn, "snapshot_id > %s order by snapshot_id", (cursor.get("move", 0),))
     steps = _approvals(conn, "o.id > %s order by o.id", (cursor.get("appr", 0),))
     fails = _failed_sends(conn, "x.id > %s order by x.id", (cursor.get("send", 0),))
+    unknown = _unknowns(conn, "l.id > %s order by l.id", (cursor.get("audit", 0),))
     out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
            + [_from_step(s) for s in steps] + [_from_fail(conn, f) for f in fails]
+           + [_from_unknown(conn, u) for u in unknown]
            + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"])
     nxt = dict(cursor)
@@ -82,6 +86,7 @@ def since(conn, cursor: dict) -> tuple[list[dict], dict]:
         nxt["appr"] = steps[-1][0]
     if fails:
         nxt["send"] = fails[-1][0]
+    nxt["audit"] = conn.execute("select coalesce(max(id), 0) from audit_log").fetchone()[0]
     if moves:
         nxt["move"] = moves[-1][0]
     return out, nxt
@@ -111,8 +116,11 @@ def recent(conn, limit: int = 60) -> list[dict]:
     steps = _approvals(conn, "o.id in (select id from order_approvals order by id desc limit %s) order by o.id", (limit,))
     fails = _failed_sends(conn, "x.id in (select id from order_sends where outcome = 'FAILED' order by id desc limit %s)"
                                 " order by x.id", (limit,))
+    unknown = _unknowns(conn, "l.id in (select id from audit_log where action = 'ORDER' and detail->>'unknown' = 'true'"
+                              " order by id desc limit %s) order by l.id", (limit,))
     out = (_from_events(conn, events) + [_from_ack(conn, a) for a in acks] + _from_runs(conn, runs)
            + [_from_step(s) for s in steps] + [_from_fail(conn, f) for f in fails]
+           + [_from_unknown(conn, u) for u in unknown]
            + [_from_move(conn, m) for m in moves])
     out.sort(key=lambda n: n["at"], reverse=True)
     return out[:limit]
@@ -316,6 +324,27 @@ def _from_fail(conn, row) -> dict:
             "title": f"전송 실패 요청 {key} {line_no}줄 · {name} {SIDES.get(side, side)} {qty:,}주",
             "detail": f"보내지 않았어요: {reason}", "screen": "STP-5100",
             "params": {"status": "SEND_FAILED", "trade_date": _iso(day), "row": key}}
+
+
+# ---------- 주문 결과 미확인 (R-103) ----------
+
+def _unknowns(conn, where: str, args) -> list:
+    """(id, at, account, client_id, message, trade_date, symbol, side, qty) of orders sent with no usable answer."""
+    return conn.execute(
+        "select l.id, l.at, l.account_id, l.target, l.message, o.trade_date, o.symbol, o.side, o.qty"
+        "  from audit_log l join oms_orders o on o.client_id = l.target"
+        " where l.action = 'ORDER' and l.outcome = 'FAILED' and l.detail->>'unknown' = 'true' and " + where,
+        args).fetchall()
+
+
+def _from_unknown(conn, row) -> dict:
+    aid, at, acct, client_id, message, day, symbol, side, qty = row
+    name = _names(conn, [symbol]).get(symbol, symbol)
+    return {"id": f"u{aid}", "kind": "주문", "level": "warn", "at": _iso(at), "account": acct,
+            "title": f"{name} {SIDES.get(side, side)} {qty:,}주 접수 결과 미확인",
+            "detail": "증권사 답이 없어요. 확인될 때까지 이 계좌는 다른 주문을 보내지 않아요 (주문내역 조회 또는 confirm)"
+                      + (f" · {message}" if message else ""),
+            "screen": "STP-1200", "params": {"day": _iso(day), "row": client_id}}
 
 
 # ---------- 시세 (R-121) ----------
