@@ -11,7 +11,7 @@ The states: 완료 · 대상 없음 (nothing to do that day) · 대기 (today, n
 import datetime as dt
 from dataclasses import dataclass
 
-from .ledger import ExecutionEvent, Ledger
+from .ledger import ExecutionEvent, Ledger, NavEvent
 
 DONE, NONE, WAIT, WARN, BAD, MISSING = "완료", "대상 없음", "대기", "주의", "확인 필요", "누락"
 DAY_DONE, DAY_OPEN, DAY_BAD = "점검 완료", "진행 중", "확인 필요"
@@ -66,6 +66,19 @@ def first_day(ledger: Ledger) -> dt.date | None:
     return None
 
 
+def fills_after_nav(ledger: Ledger) -> dict[dt.date, int]:
+    """Executions of a day booked after that day's NAV was struck: `daily` run again, or `run` left open past
+    the close. `daily` strikes NAV once a day, so those fills are in no NAV of their own day."""
+    navved: set[dt.date] = set()
+    late: dict[dt.date, int] = {}
+    for ev in ledger.events:
+        if isinstance(ev, NavEvent):
+            navved.add(ev.date)
+        elif isinstance(ev, ExecutionEvent) and ev.trade_date in navved:
+            late[ev.trade_date] = late.get(ev.trade_date, 0) + 1
+    return late
+
+
 def board(ledger: Ledger, calendar, today: dt.date, outside: Outside) -> dict[dt.date, list[Step]]:
     """Every business day from the day the books started to today, newest first, with its six steps."""
     from .pricecheck import BAD as PRICE_BAD, WARN as PRICE_WARN, closes_by_day, price_checks
@@ -84,6 +97,7 @@ def board(ledger: Ledger, calendar, today: dt.date, outside: Outside) -> dict[dt
     for ev in ledger.events:
         if isinstance(ev, ExecutionEvent):
             booked[ev.trade_date] = booked.get(ev.trade_date, 0) + 1
+    after_nav = fills_after_nav(ledger)
     valued = closes_by_day(ledger)
     prices: dict[dt.date, list[str]] = {}
     for c in price_checks(ledger):
@@ -140,6 +154,9 @@ def board(ledger: Ledger, calendar, today: dt.date, outside: Outside) -> dict[dt
             return owed(day), "순자산을 아직 내지 않았어요" if day >= today else "이날 낸 순자산이 없어요"
         if c.unexplained:
             return BAD, f"순자산 변동 {c.change:+,}원 중 {c.unexplained:+,}원이 분개로 설명되지 않아요"
+        if after_nav.get(day):
+            return WARN, (f"순자산 {c.net_assets:,}원을 낸 뒤 이날 체결 {after_nav[day]}건이 더 반영돼 그날 순자산·평가에"
+                          " 빠졌어요 (다음 영업일 순자산에 들어가요)")
         return DONE, f"순자산 {c.net_assets:,}원 (전일 대비 {c.change:+,}원, 모두 분개로 설명돼요)"
 
     def recon(day):
