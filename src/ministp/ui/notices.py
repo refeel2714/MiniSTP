@@ -8,9 +8,9 @@ read is kept in that viewer's browser only.
 
 Kinds: 체결 (a fill), 결제 (settlements of one day), 마감 (the day's NAV, the last
 step of `daily`), 입출금 (a deposit; withdrawals come with #46), 주문 (an order the broker accepted or refused) and
-대사 (a reconciliation run) and 시세 (a price that moved past a new step from the previous
-close, R-121: `run` writes it as a PRICE_MOVE broker record). Approvals and the day-close steps join when their
-tables do (draft stack).
+대사 (a reconciliation run) and 시세 (a price that moved past a new step from the previous close, R-121:
+`run` writes it as a PRICE_MOVE broker record). 장부 마감 (R-77, a DayClosedEvent) is a 마감 notice too, and a fill
+learned after its day closed (R-78) a 체결 notice that says so. Approvals join when their tables do.
 
 A notice is a dict: id (stable, so a browser can remember it read), kind, level
 (info | ok | warn: warn stays on screen until closed), at, title, detail,
@@ -27,7 +27,7 @@ SIDES = {"BUY": "매수", "SELL": "매도"}
 # A change worth a card. Intraday reconciliation runs all day: only a change of state is news.
 RECON_KINDS = ("DAILY_RECON", "INTRADAY_RECON")
 MOVE_KIND = "PRICE_MOVE"
-LEDGER_KINDS = ("ExecutionEvent", "SettlementEvent", "NavEvent", "DepositEvent")
+LEDGER_KINDS = ("ExecutionEvent", "LateExecutionEvent", "SettlementEvent", "NavEvent", "DayClosedEvent", "DepositEvent")
 
 
 def won(v) -> str:
@@ -124,16 +124,27 @@ def _order_of(conn, account_id: str, trade_date: str, order_no: str):
 def _filled_until(conn, account_id: str, exec_prefix: str, seq: int) -> int:
     return conn.execute(
         "select coalesce(sum((payload->>'qty')::bigint), 0) from ledger_events"
-        " where account_id = %s and event_type = 'ExecutionEvent' and payload->>'exec_id' like %s and seq <= %s",
+        " where account_id = %s and event_type in ('ExecutionEvent', 'LateExecutionEvent')"
+        " and payload->>'exec_id' like %s and seq <= %s",
         (account_id, exec_prefix + "%", seq)).fetchone()[0]
 
 
 def _from_events(conn, events) -> list[dict]:
-    names = _names(conn, {p["symbol"] for _, t, p, _, _ in events if t == "ExecutionEvent"})
+    names = _names(conn, {p["symbol"] for _, t, p, _, _ in events if t in ("ExecutionEvent", "LateExecutionEvent")})
     out, settled = [], {}
     for seq, etype, p, at, acct in events:
         if etype == "ExecutionEvent":
             out.append(_fill(conn, seq, p, at, names, acct))
+        elif etype == "LateExecutionEvent":           # R-78: booked on the first open day, traded on its own
+            n = _fill(conn, seq, p, at, names, acct)
+            n.update(level="warn", title=n["title"] + " (마감 후 정정)",
+                     detail=n["detail"] + f" · {p.get('booked_on', '')} 장부에 기록")
+            out.append(n)
+        elif etype == "DayClosedEvent":
+            out.append({"id": f"d{seq}", "kind": "마감", "level": "ok", "at": _iso(at), "account": acct,
+                        "title": f"{p['date']} 장부 마감",
+                        "detail": "이 날짜까지가 확정 장부예요. 이 날짜로는 더 기록되지 않아요",
+                        "screen": "STP-2400", "params": {"date_from": p["date"], "date_to": p["date"], "row": p["date"]}})
         elif etype == "SettlementEvent":
             settled.setdefault((acct, p["date"]), []).append((seq, p, at))
         elif etype == "NavEvent":
