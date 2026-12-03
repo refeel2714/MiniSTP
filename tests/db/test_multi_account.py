@@ -203,7 +203,7 @@ def test_apply_refuses_a_database_whose_ledger_would_not_verify_afterwards(old, 
     before, shape = mg.fingerprint(old), _shape(old)
     assert cli.run(["db-migrate", "--apply"], environ={"MINISTP_DATABASE_URL": URL}) == 1
     out = capsys.readouterr().out
-    assert "문제  현금" in out and "무결성 점검 1건이 어긋나서 되돌렸어요" in out and "적용: 0001" not in out
+    assert "문제  현금" in out and "무결성 점검 2건이 어긋나서 되돌렸어요" in out and "적용: 0001" not in out
     assert mg.fingerprint(old) == before and _shape(old) == shape and not mg._has_table(old, mg.TABLE)
 
 
@@ -246,7 +246,7 @@ def test_the_integrity_report_checks_every_account(two):
     conn, _, _, (calendar, fees, instruments) = two
     checks = integrity_report(conn, calendar, fees, instruments)
     assert all(c.ok for c in checks), [c for c in checks if not c.ok]
-    assert [c.account for c in checks] == [""] * 3 + ["A0001"] * 4 + ["A0002"] * 4 + ["A0003"] * 4
+    assert [c.account for c in checks] == [""] * 3 + ["A0001"] * 6 + ["A0002"] * 6 + ["A0003"] * 6
     # a row moved to the wrong account is found in both accounts
     with conn.transaction(force_rollback=True):
         conn.execute("alter table cash_ledger disable trigger user")
