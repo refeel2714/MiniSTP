@@ -111,3 +111,46 @@ ratio:
     - {name: name, source: allocation_ratios.name}
     - {name: books, source: allocation_ratios_v.books}
     - {name: is_default, source: allocation_ratios_v.is_default}
+ledger_book:
+  # 장부 보기 (R-120): 분개 조회·시산표·종목별 보조원장의 장부 조건. 비우면 계좌 공식 전표, ALL이면 모든 장부(lookup_params all: Y).
+  title: 장부 고르기
+  jump: false
+  tx: STP3200R03
+  value: book_id
+  shows: name
+  columns:
+    - {name: book_id, source: ledger_books.book_id, format: code}
+    - {name: name, source: ledger_books.name}
+    - {name: purpose, source: ledger_books.purpose, format: code}
+    - {name: fund_source, source: ledger_books.fund_source, format: code}
+basket_books:
+  # 바스켓 장부 금액 (R-120): 장부마다 이번 바스켓에 쓸 금액을 적어요. 합계가 총 주문금액이 돼요.
+  title: 장부 금액
+  tx: STP1310R03
+  value: book_id
+  shows: name
+  split: amount
+  split_free: true
+  split_unit: 원
+  sum_to: amount
+  split_fill: default_amount
+  from_form: {amount: amount}
+  jump: false
+  columns:
+    - {name: book_id, source: ledger_books.book_id, format: code}
+    - {name: name, source: ledger_books.name}
+    - {name: purpose, source: ledger_books.purpose, format: code}
+    - {name: fund_source, source: ledger_books.fund_source, format: code}
+    - {name: default_amount, label: 기본 비율표 몫, format: money}
+fix_book:
+  # 배분 정정 (R-120): 체결 몫을 받을 장부. FVOCI 장부는 정정으로 옮기지 못해서 목록에 없어요.
+  title: 받을 장부 고르기
+  jump: false
+  tx: STP1220R05
+  value: book_id
+  shows: name
+  columns:
+    - {name: book_id, source: ledger_books.book_id, format: code}
+    - {name: name, source: ledger_books.name}
+    - {name: purpose, source: ledger_books.purpose, format: code}
+    - {name: fund_source, source: ledger_books.fund_source, format: code}

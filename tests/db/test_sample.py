@@ -130,7 +130,9 @@ def test_screen_queries_stay_inside_one_account(conn):
     for (day,) in shared:
         for acct in ("A0001", "A0002", "A0003"):
             rows = q.order_blotter(conn, day, acct).records()
-            assert all(r["client_id"].startswith("S" if acct == "A0001" else f"{acct}-S") for r in rows)
+            mine = {c for c, in conn.execute("select client_id from oms_orders where trade_date = %s and account_id = %s",
+                                             (day, acct))}
+            assert {r["client_id"] for r in rows} == mine      # 주문 ID는 계좌 공통으로 세서 계좌가 키에 없어요 (12/2)
             booked = conn.execute("select coalesce(sum(abs(qty_delta)), 0) from position_ledger"
                                   " where account_id = %s and trade_date = %s and exec_id not like 'OPEN-%%'",
                                   (acct, day)).fetchone()[0]

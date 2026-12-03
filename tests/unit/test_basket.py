@@ -135,3 +135,32 @@ def test_each_line_runs_the_order_check_as_if_the_earlier_lines_were_sent():
     pf = replace(PF, available_cash=5_000_000, projected_cash=5_000_000)
     r = simulate(pf, [Target("069500", D("60")), Target("360750", D("40"))], 8_000_000, weight_limit=D(100))
     assert r.lines[0].issues == () and r.lines[1].issues == ("INSUFFICIENT_CASH",)
+
+
+def test_book_amounts_split_each_book_then_add_up():
+    """장부 금액 (R-120): 장부마다 배분 금액·수량을 따로 내려서 더해요. 총 주문금액은 장부 금액 합계예요."""
+    targets = [Target("005930", D("60")), Target("069500", D("40"))]
+    amounts = {"B0001": 6_000_000, "B0003": 2_500_000, "B0002": 1_500_000}
+    r = simulate(PF, targets, 1, fees=FEES, book_amounts=amounts)   # 넣은 총 주문금액(1)은 쓰지 않아요
+    assert r.total_amount == 10_000_000
+    sam, kodex = r.lines
+    assert [(x.book_id, x.target_amount, x.qty) for x in sam.books] == [
+        ("B0001", 3_600_000, 61), ("B0003", 1_500_000, 25), ("B0002", 900_000, 15)]
+    assert sam.qty == 101 and sam.target_amount == 6_000_000 and sam.amount == 101 * 58_100
+    assert sum(x.amount for x in kodex.books) == kodex.amount and kodex.qty == sum(x.qty for x in kodex.books)
+    one = simulate(PF, targets, 10_000_000, fees=FEES)
+    assert one.lines[0].qty >= sam.qty and not one.lines[0].books   # 한 번에 내리면 같거나 많아요
+    with pytest.raises(BasketError, match="1원 이상"):
+        simulate(PF, targets, 1, book_amounts={"B0001": 0})
+
+
+def test_book_amounts_sell_stays_within_each_book():
+    """매도는 장부마다 그 장부가 팔 수 있는 수량 안에서만 (장부 간 공매도 막기)."""
+    targets = [Target("069500", D("100"))]
+    amounts = {"B0001": 1_000_000, "B0003": 500_000}
+    ok = simulate(PF, targets, 1, Side.SELL, book_amounts=amounts,
+                  book_sellable={("B0001", "069500"): 200, ("B0003", "069500"): 43})
+    assert [(x.book_id, x.qty, x.held) for x in ok.lines[0].books] == [("B0001", 12, 200), ("B0003", 6, 43)]
+    assert ok.ok
+    short = simulate(PF, targets, 1, Side.SELL, book_amounts=amounts, book_sellable={("B0001", "069500"): 200})
+    assert "BOOK_SHORT" in short.lines[0].issues and not short.ok

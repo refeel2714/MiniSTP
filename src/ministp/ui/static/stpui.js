@@ -45,6 +45,8 @@
     "작성 중": "info", APPROVED: "info", SENT: "ok", SEND_FAILED: "bad", EXPIRED: "miss",   // 주문 결재 (R-100)
     "여유": "ok", "한도 근접": "warn", "초과": "bad", "한도 없음": "info", "주문마다": "info",   // 투자 지침 (R-107)
     "지침 없음": "miss", "개설 전": "miss", "내부": "info", "외부": "warn",
+    "범위 안": "ok", "상한 초과": "bad", "하한 미달": "warn", "목표 없음": "info", "미분류": "miss",   // 목표 자산배분 (R-122)
+    "지정": "ok", "자동(주권)": "info", "지난 목표": "miss",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
   };
   // 검사 칸(check): 통과는 초록, 걸린 사유는 빨강, 아직 볼 것이 없는 칸은 색 없이
@@ -89,6 +91,7 @@
     const keep = (list, name) => list.filter(x => on(x) || (gone.push(name(x)), false));
     def.conditions = keep(def.conditions, c => "cond." + c.name);
     def.grids = keep(def.grids, g => "grid." + g.id);
+    if (def.tabs) def.tabs = def.tabs.filter(t => def.grids.some(g => g.tab === t.id));   // 그리드가 모두 빠진 탭은 안 보여요
     for (const g of def.grids) {
       g.columns = keep(g.columns, c => `grid.${g.id}.col.${c.name}`);
       if (g.draft) g.draft.fields = g.draft.fields.filter(on);
@@ -243,6 +246,25 @@
     return h("a", { class: "olink", href: s, target: "_blank", rel: "noopener noreferrer", text: (text || s.replace(/^https?:\/\//i, "")) + " ↗",
       onclick: e => e.stopPropagation() });
   }
+  // 작은 창 칸 (display: pop): 칸에는 요약만, 누르면 그 행의 딸린 표({title, head, num, rows, foot})가 떠요.
+  // 셀 하나는 글자이거나 [글자, 작은 글자]예요. 여러 값을 한 칸에 늘어놓지 않으려고 써요.
+  function popCell(text, data) {
+    if (!text || !data) return document.createTextNode(text || "");
+    const b = h("button", { type: "button", class: "poplink", text, "aria-haspopup": "dialog",
+      onclick: e => { e.stopPropagation(); const at = b.getBoundingClientRect(); popMenu(at.left, at.bottom + 4, [popTable(data)], { label: data.title, wide: true, above: at.height + 8 }); },
+      ondblclick: e => e.stopPropagation() });
+    return b;
+  }
+  function popTable(d) {
+    const num = d.num || [];
+    const cell = (v, i, tag) => h(tag, { class: num[i] ? "r" : null, scope: tag === "th" ? "col" : null },
+      Array.isArray(v) ? [h("span", { text: v[0] }), h("span", { class: "csub", text: v[1] })] : (v ?? ""));
+    return h("div", { class: "popt" }, h("div", { class: "psec", text: d.title || "" }),
+      h("table", { class: "grid", "aria-label": d.title || "" },
+        h("thead", {}, h("tr", {}, (d.head || []).map((v, i) => cell(v, i, "th")))),
+        h("tbody", {}, (d.rows || []).map(r => h("tr", {}, r.map((v, i) => cell(v, i, "td"))))),
+        d.foot ? h("tfoot", {}, h("tr", {}, d.foot.map((v, i) => cell(v, i, "td")))) : null));
+  }
   function tone(v, rule, row) {
     if (rule === "verdict") return row && row.ok === true ? "st-ok" : row && row.ok === false ? "st-bad" : "";
     if (v === null || v === undefined) return "";
@@ -301,6 +323,24 @@
     return h("div", { class: "meter" }, h("span", { text: whole === undefined ? pf.format(v) : `${nf.format(v)} / ${nf.format(whole ?? 0)}` }),
       h("div", { class: "mtrack", "aria-hidden": "true" }, fill));
   }
+  // 목표 막대 (R-122): 비중을 막대로, 목표는 검은 선, 하한~상한은 옅은 띠. 막대 끝은 이 목록의 가장 큰 값(비중·상한)이에요.
+  function goalBar(v, goal, top) {
+    if (v === null || v === undefined) return h("span", { class: "none", text: "-" });
+    const [t, lo, up] = goal.map(x => (x === null || x === undefined ? null : Number(x)));
+    const at = x => (Math.max(0, Math.min(1, top ? x / top : x)) * 100).toFixed(1) + "%";
+    const fill = h("i", { class: t === null ? null : Number(v) > up ? "over" : Number(v) < lo ? "under" : "in" });
+    fill.style.width = at(Number(v));
+    const track = h("div", { class: "gtrack", "aria-hidden": "true" }, fill);
+    if (t !== null) {
+      const band = h("b", { class: "gband" });
+      band.style.left = at(lo); band.style.width = `calc(${at(up)} - ${at(lo)})`;
+      const mark = h("u", { class: "gmark" });
+      mark.style.left = at(t);
+      track.prepend(band); track.append(mark);
+    }
+    return h("div", { class: "goal", title: t === null ? "목표 없음" : `목표 ${pf.format(t)} · 범위 ${pf.format(lo)}~${pf.format(up)}` },
+      h("span", { text: pf.format(v) + (t === null ? "" : ` / 목표 ${pf.format(t)}`) }), track);
+  }
   // 진행 단계: a dot a step. done 끝 (filled) · now 진행 중 (ring) · stop 멈춤 (×) · wait 전 (hollow).
   const STEP_TEXT = { done: "끝", now: "진행 중", stop: "멈춤", wait: "전" };
   function steps(values, names) {
@@ -329,8 +369,9 @@
   // ---------- 찾기 팝업 ----------
   // An input that takes a code gets a 찾기 button (F2): a list to pick from, narrowed as you type.
   // Typing the code directly still works; the list is help, not a gate.
-  function withLookup(input, lk, fixed, form) {
+  function withLookup(input, lk, fixed, form, els) {
     const name = h("span", { class: "lkname" });
+    if (lk.split_free) return freeSplit(input, lk, fixed, form, els);
     const put = (value, shown) => {
       input.value = value;
       name.textContent = shown;
@@ -348,9 +389,48 @@
       h("button", { type: "button", class: "find", title: lk.title + " (F2)", onclick: open }, "찾기"), name);
   }
 
+  // 합계가 정해지지 않은 나눠 담기 (장부 금액 R-120): 칸에는 'ID=금액/ID=금액' 대신 '장부 N개 · 합계' 요약만 보이고,
+  // '설정'으로 창을 열어 행마다 적어요. sum_to 조건에는 합계를 넣고 잠가요(비우면 다시 풀어요).
+  function splitText(text) {
+    return (text || "").split(/[\/,\s]+/).filter(Boolean).map(x => x.split("=")).filter(([k, v]) => k && v)
+      .map(([k, v]) => [k.toUpperCase(), Number(v)]);
+  }
+  function freeSplit(input, lk, fixed, form, els) {
+    input.hidden = true;
+    const unit = lk.split_unit || "";
+    const shown = h("button", { type: "button", class: "lksum", title: lk.title + " (F2)" });
+    const target = () => lk.sum_to && els ? els[lk.sum_to] : null;
+    function show() {
+      const got = splitText(input.value);
+      const total = got.reduce((a, [, v]) => a + v, 0);
+      shown.textContent = got.length ? `장부 ${got.length}개 · ${nf.format(total)}${unit === "원" ? "" : unit}` : "정하지 않음";
+      shown.classList.toggle("none", !got.length);
+      const t = target();
+      if (t) {
+        if (got.length) t.value = String(total);
+        t.readOnly = !!got.length;
+        t.classList.toggle("summed", !!got.length);
+        t.title = got.length ? `${lk.title} 합계예요. ${lk.title}을 비우면 다시 적을 수 있어요.` : "";
+      }
+    }
+    const put = value => {
+      input.value = value;
+      show();
+      (target() || input).dispatchEvent(new Event("input", { bubbles: true }));
+      shown.focus();
+    };
+    const open = () => openSplit(lk, fixed || {}, form ? form() : {}, input.value.trim(), put);
+    shown.addEventListener("click", open);
+    shown.addEventListener("keydown", e => { if (e.key === "F2" || (e.altKey && e.key === "ArrowDown")) { e.preventDefault(); open(); } });
+    show();
+    return h("span", { class: "lk free" }, input, shown,
+      h("button", { type: "button", class: "find", title: lk.title + " (F2)", onclick: open }, "설정"));
+  }
+
   // 나눠 담기 팝업 (장부 배분 R-120): 행을 체크하고 행마다 수량을 적어요. 입력 창의 lk.split 항목(수량)을 나눈 값이
   // `ID=수량/ID=수량`으로 들어가요. 하나만 체크하면 수량을 비워도 전부, 아무것도 체크하지 않으면 비움(기본값).
   function openSplit(lk, fixed, form, typed, onPut) {
+    if (lk.split_free) return openFreeSplit(lk, fixed, form, typed, onPut);
     const total = lk.split_total ?? Number(form[lk.split] || 0), unit = lk.split_unit || "주";
     const same = (a, b) => Math.round(a * 100) === Math.round(b * 100);   // 비율은 소수 둘째 자리까지
     const params = Object.assign({}, fixed);
@@ -409,6 +489,68 @@
             lk.columns.map(c => h("td", { class: c.align === "right" ? "r" : null, text: codeName(c, r[c.name]) ?? fmt(r[c.name], c.format) })),
             h("td", { class: "r" }, qtys[id]));
         }))));
+      recount();
+    }).catch(e => box.replaceChildren(h("div", { class: "err", role: "alert", text: e.message })));
+  }
+
+  // 합계가 정해지지 않은 나눠 담기 창: 행마다 값을 적고(비우면 빠짐), 적은 값의 합계가 곧 전체예요.
+  function openFreeSplit(lk, fixed, form, typed, onPut) {
+    const unit = lk.split_unit || "";
+    const params = Object.assign({}, fixed);
+    Object.entries(lk.from_form || {}).forEach(([p, f]) => { if (form[f]) params[p] = form[f]; });
+    const had = Object.fromEntries(splitText(typed));
+    let rows = [];
+    const vals = {};
+    const sum = h("span", { class: "count" });
+    const foot = h("td", { class: "r" });
+    const err = h("div", { class: "ferr", role: "alert" });
+    const box = h("div", { class: "lkbody" }, h("div", { class: "empty", text: "불러오는 중이에요" }));
+    const ok = h("button", { type: "button", class: "primary", onclick: apply }, "적용");
+    const fill = lk.split_fill ? h("button", { type: "button", class: "ghost", disabled: true, onclick: () => {
+      rows.forEach(r => { vals[r[lk.value]].value = r[lk.split_fill] ? nf.format(r[lk.split_fill]) : ""; }); recount();
+    } }, "기본 비율표로 채우기") : null;
+    const dlg = h("dialog", { class: "dlg lookup wide", "aria-label": lk.title },
+      h("div", { class: "dhead" }, h("h2", { text: lk.title }), sum, h("span", { class: "txid", title: "조회 트랜잭션", text: lk.tx })),
+      h("p", { class: "dnote", text: `행마다 이번에 쓸 ${lk.title}을 적어요. 비운 행은 빠지고, 적은 값의 합계가 전체예요. 모두 비우면 정하지 않은 채로 둬요.` }),
+      box, err,
+      h("div", { class: "dfoot" }, fill, h("span", { class: "hint", text: "" }),
+        h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "닫기"), ok));
+    const entered = () => rows.map(r => [r, vals[r[lk.value]].value.replaceAll(",", "").trim()]).filter(([, v]) => v !== "");
+    const comma = el => { const v = el.value.replaceAll(",", "").trim(); if (/^[0-9]+$/.test(v)) el.value = nf.format(Number(v)); };
+    function recount() {
+      const on = entered();
+      const bad = on.filter(([, v]) => !/^[0-9]+$/.test(v) || Number(v) <= 0);
+      const got = on.reduce((a, [, v]) => a + (Number(v) || 0), 0);
+      sum.textContent = on.length ? `${on.length}개 · 합계 ${nf.format(got)}${unit}` : "정하지 않음";
+      foot.textContent = nf.format(got);
+      sum.className = "count " + (bad.length ? "st-bad" : "st-ok");
+      err.textContent = bad.length ? `${unit || "값"}은 1 이상의 정수로 적어요: ${bad.map(([r]) => r[lk.shows] ?? r[lk.value]).join(", ")}` : "";
+      ok.disabled = !!bad.length;
+    }
+    function apply() {
+      const on = entered();
+      dlg.close();
+      onPut(on.map(([r, v]) => `${r[lk.value]}=${Number(v)}`).join("/"));
+    }
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    call(lk.tx, params).then(res => {
+      const ds = res.datasets.main;
+      rows = ds.rows.map(r => Object.fromEntries(ds.columns.map((c, i) => [c, r[i]])));
+      if (!rows.length) return box.replaceChildren(h("div", { class: "empty", text: "항목이 없어요" }));
+      if (fill) fill.disabled = !rows.some(r => r[lk.split_fill]);
+      box.replaceChildren(h("table", { class: "grid", "aria-label": lk.title },
+        h("thead", {}, h("tr", {}, lk.columns.map(c => h("th", { scope: "col", class: c.align === "right" ? "r" : null, text: c.label })),
+          h("th", { scope: "col", class: "r", text: `${lk.title}${unit ? `(${unit})` : ""}` }))),
+        h("tbody", {}, rows.map(r => {
+          const id = r[lk.value];
+          vals[id] = h("input", { type: "text", inputmode: "numeric", class: "qty amt", value: id in had ? nf.format(had[id]) : "",
+            "aria-label": `${r[lk.shows] ?? id} ${lk.title}`, placeholder: "0", oninput: recount, onblur: e => comma(e.target) });
+          return h("tr", {}, lk.columns.map(c => h("td", { class: c.align === "right" ? "r" : null, text: codeName(c, r[c.name]) ?? fmt(r[c.name], c.format) })),
+            h("td", { class: "r" }, vals[id]));
+        })),
+        h("tfoot", {}, h("tr", {}, h("td", { colspan: lk.columns.length, text: "합계" }), foot))));
       recount();
     }).catch(e => box.replaceChildren(h("div", { class: "err", role: "alert", text: e.message })));
   }
@@ -1062,7 +1204,7 @@
       const lk = c.lookup ? def.lookups[c.lookup] : null;
       return h("label", { class: "cond" + (c.type === "bool" ? " bool" : ""), for: id, "data-cond": c.name },
         h("span", {}, c.label, c.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
-        lk ? withLookup(el, lk, c.lookup_params) : el);
+        lk ? withLookup(el, lk, c.lookup_params, condValues, condEls) : el);
     }
 
     // Grids that share a transaction and parameters share one call.
@@ -1233,7 +1375,13 @@
     // while its tab is hidden, so switching shows the rows and the picked row as they were.
     function tabbed() {
       const key = "tab." + def.id, panes = {}, buttons = {};
+      // 탭에 딸린 조건(tab)은 그 탭에서만 보여요. 값은 그대로 두고, 그 조건을 받는 트랜잭션만 읽어요.
+      const condsFor = id => def.conditions.forEach(c => {
+        const box = condEls[c.name] && condEls[c.name].closest("[data-cond]");
+        if (box) box.style.display = c.tab && c.tab !== id ? "none" : "";
+      });
       const show = id => {
+        condsFor(id);
         def.tabs.forEach(t => {
           panes[t.id].hidden = t.id !== id;
           buttons[t.id].setAttribute("aria-selected", String(t.id === id));
@@ -1254,9 +1402,10 @@
       });
       const list = t => def.grids.filter(g => g.tab === t.id);
       const out = def.tabs.map(t => panes[t.id] = h("div", { class: "tabpane", role: "tabpanel", "aria-labelledby": "tab-" + t.id },
-        def.layout === "split" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
+        def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
       const saved = prefs.get(key);
       const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
+      condsFor(first);
       def.tabs.forEach(t => { panes[t.id].hidden = t.id !== first; buttons[t.id].setAttribute("aria-selected", String(t.id === first));
         buttons[t.id].tabIndex = t.id === first ? 0 : -1; });
       return [strip, ...out];
@@ -1271,8 +1420,16 @@
     }
     // 위아래 구성: the last list reaches down to the bottom of the window, so a long list shows as many rows as fit
     // and scrolls in place (the others keep their 360px). It is worked out again when something above it grows.
-    const stacked = () => def.layout === "split" || (def.tabs && def.tabs.length) ? null
-      : [...app.querySelectorAll(".grids > .panel")].filter(p => !p.classList.contains("cards-panel")).pop();
+    // 탭이면 보이는 탭이 위아래 구성일 때(layout: stack) 그 탭의 마지막 목록이에요.
+    const lists = parent => [...parent.querySelectorAll(":scope > .panel")].filter(p => !p.classList.contains("cards-panel"));
+    const stacked = () => {
+      if (def.tabs && def.tabs.length) {
+        const pane = [...app.querySelectorAll(".tabpane")].find(p => !p.hidden);
+        return pane && !pane.querySelector(".split") ? lists(pane).pop() : null;
+      }
+      const all = app.querySelector(".grids");
+      return def.layout === "split" || !all ? null : lists(all).pop();
+    };
     function fitLast() {
       const last = stacked(), body = last && last.querySelector(".gbody");
       if (!body || window.innerWidth <= 900) { if (body) body.style.maxHeight = body.style.minHeight = ""; return; }
@@ -1280,7 +1437,7 @@
       const room = Math.max(360, Math.round(window.innerHeight - body.getBoundingClientRect().top - window.scrollY - below - 56));
       body.style.maxHeight = room + "px";
       // 맨 아래 목록이면 행이 적어도 창 끝까지 그리드 자리로 써요(좌우 구성과 같게). 아래에 다른 패널이 있으면 밀어내지 않아요.
-      body.style.minHeight = last === app.querySelector(".grids > .panel:last-child") ? room + "px" : "";
+      body.style.minHeight = last === last.parentElement.lastElementChild ? room + "px" : "";
     }
 
     // 설명 보기: 화면 정의의 guide 단계를 차례로, 화면의 한 곳을 밝히고 그 옆에 말풍선을 띄워요.
@@ -2187,9 +2344,10 @@
         text: dr ? `${dr.label} 버튼으로 주문을 한 줄씩 써요` : "조회된 내역이 없어요" }));
       const cols = g.columns.filter(c => !c.inside && !c.hidden && !gone.has(c.name));   // drawn inside another cell, only there to name the row, or put away
       // 셀 안 막대, 비중 막대: each bar is the value against the largest one in its column
-      const scaled = c => c.display === "bar" || (c.display === "meter" && !c.of);
+      const scaled = c => c.display === "bar" || (c.display === "meter" && !c.of) || c.display === "target";
       const peak = Object.fromEntries(cols.filter(scaled).map(c =>
-        [c.name, Math.max(0, ...rows.map(r => Math.abs(Number(r[c.name]) || 0)))]));
+        [c.name, Math.max(0, ...rows.map(r => Math.max(Math.abs(Number(r[c.name]) || 0),
+          ...(c.goal || []).map(x => Number(r[x]) || 0))))]));
       const edges = new Set();   // 묶음 머리: a line down the table where each band after the first starts
       g.bands.reduce((at, b) => { if (at) edges.add(at); return at + b.span; }, 0);
       allBox = pk ? h("input", { type: "checkbox", class: "pkbox", "aria-label": "보이는 행 중 체크할 수 있는 행 모두",
@@ -2246,9 +2404,11 @@
         if (c.display === "badge") td.append(badge(r, c, g.columns));
         else if (c.display === "meter") td.append(c.of ? meter(v, r[c.of]) : meter(v, undefined, peak[c.name]));
         else if (c.display === "steps") td.append(steps(v, c.steps));
+        else if (c.display === "target") td.append(goalBar(v, c.goal.map(x => r[x]), peak[c.name]));
         else if (c.display === "spark") td.append(spark(v));
         else if (c.display === "pill" && text) td.append(h("span", { class: ("pill " + tone(v, c.color, r)).trim(), text }));
         else if (c.display === "link") td.append(outLink(v, "원문"));
+        else if (c.display === "pop") td.append(popCell(text, r[c.pop]));
         else if (c.display === "bar" && peak[c.name]) td.style.setProperty("--p", (Math.abs(Number(v) || 0) / peak[c.name] * 100).toFixed(1) + "%");
         if (NUMERIC.has(c.format) && !drawn && !c.sub && flashed(r, c.name)) {
           const was = previous.get(rowKey(r));

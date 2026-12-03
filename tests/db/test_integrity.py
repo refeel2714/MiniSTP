@@ -1,4 +1,5 @@
 """Integrity report on a sample database: clean as built, and every kind of damage is named."""
+import datetime as dt
 import os
 
 import pytest
@@ -50,10 +51,9 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends",
-                       "movements", "adjustments"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "61개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "68개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -128,7 +128,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 16 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 18 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -139,3 +139,224 @@ def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
         conn.execute("alter table recon_results enable trigger recon_results_no_truncate")
     out = capsys.readouterr().out
     assert rc == 1 and "recon_results_no_truncate" in out and "문제 1건" in out
+
+
+# ---------- the books against themselves ----------
+
+def test_a_journal_line_moved_between_accounts_breaks_the_ties_but_not_the_balance(conn):
+    """A line booked to the wrong account keeps every entry balanced; only the ties see it.
+    (The replay checks see it too: the stored journal no longer matches the events.)"""
+    with damaged(conn, "alter table journal_lines disable trigger journal_lines_append_only",
+                 "update journal_lines set account_code = '1010' where line_id = (select min(line_id)"
+                 " from journal_lines where account_code = '1100' and debit > 0)"):
+        r = report(conn)
+        assert r["balanced"].ok
+        assert not r["ties"].ok and "1100" in r["ties"].detail and "보유 종목 장부금액 합계" in r["ties"].detail
+
+
+def test_the_ties_compare_the_payables_with_the_unsettled_executions(conn):
+    from ministp.store.integrity import tie_rows
+    from ministp.store.integrity_view import replay
+    rows = {item[:4]: (bal, want) for item, bal, want, _ in tie_rows(conn, replay(conn, CAL, FEES,
+                                                                                    load_instruments(conn)))}
+    assert set(rows) == {"1100", "1010", "2010", "1020", "1110"}
+    assert all(bal == want for bal, want in rows.values())
+    assert rows["1100"][0] > 0      # the sample holds stocks, so the check compares something
+
+
+def test_cost_rule_is_a_note_on_books_that_end_before_the_new_rule(conn):
+    r = report(conn)
+    assert r["cost_rule"].ok
+
+
+# ---------- append-only: every guarded table, with rows in it ----------
+
+def _a_dividend(conn, tmp):
+    from ministp import rights
+    rights.add_dividend(conn, min(load_instruments(conn)), dt.date(2027, 3, 31), dt.date(2027, 4, 20), "100", "점검용")
+
+
+def _a_master_load(conn, tmp):
+    from unit.test_master import KOSDAQ, KOSPI, downloads
+    env, now = {"MINISTP_DATABASE_URL": URL, "MINISTP_MASTER_DIR": str(tmp)}, lambda: dt.datetime(2026, 11, 24, 8, 30)
+    assert cli.run(["master", "fetch"], environ=env, now=now, master_download=downloads(KOSPI, KOSDAQ)) == 0
+    assert cli.run(["master", "load"], environ=env, now=now) == 0
+
+
+def _an_approval_flow(conn, tmp):
+    """From the approval branch on the sample registers users and requests but never runs `run`. Whatever of
+    that is missing is done here: a user with every right, a self-approved request, then a send with a weight
+    limit of 0, so the set check right before sending refuses it and the failure is recorded without a broker."""
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from ministp import approval, audit
+    from ministp.ledger import Side
+    from ministp.ticks import tick_size
+    books = load_books(conn, CAL, FEES)
+    day = conn.execute("select max(trade_date) from order_requests").fetchone()[0]
+    now = lambda d: dt.datetime.combine(d, dt.time(10))   # noqa: E731
+    if day is None:
+        day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+        with audit.acting_as("CLI", "kim"):
+            approval.add_user(conn, "kim", "김", day)
+            for right in ("RIGHTS_ADMIN", "ORDER_WRITE"):
+                approval.grant(conn, "kim", right, day)
+            approval.grant(conn, "kim", "ORDER_APPROVE", day, self_approve=True)
+            sym, price = min(approval.account_state(books, day).prices.items())
+            tick = tick_size(price, books.instruments[sym].asset_type)
+            approval.submit(books, day, day, [approval.Line(sym, Side.BUY, 1, price // tick * tick)],
+                            self_approve=True, now=now(day))
+    sent = approval.send_approved(load_books(conn, CAL, FEES), SimpleNamespace(on_submit=None, broker=None, unacked=()), day,
+                                  weight_limit=Decimal(0), now=now(day))
+    assert sent and not any(s.client_id for s in sent)
+
+
+def _an_erp_export_voided(conn, tmp):
+    from ministp import erp
+    first, last = conn.execute("select min(date), max(date) from journal_entries").fetchone()
+    done = erp.deliver(conn, erp.export(conn, None, first, last), tmp / "erp.csv", first, last)
+    erp.void(conn, done.export_id, "점검용")
+
+
+def _a_close_check(conn, tmp):
+    day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+    cli.run(["close-check", "--date", day.isoformat()], environ={"MINISTP_DATABASE_URL": URL},
+            now=lambda: dt.datetime.combine(day, dt.time(18)))   # kept in the history whatever it found
+
+
+def _an_erp_code(conn, tmp):
+    from ministp.accounts import set_erp_code
+    company = conn.execute("select min(company_id) from companies").fetchone()[0]
+    set_erp_code(conn, company, "CHK1", dt.date(2026, 11, 2), "점검용")
+
+
+def _a_profile(conn, tmp):
+    from ministp.accounts import set_profile
+    company = conn.execute("select min(company_id) from companies").fetchone()[0]
+    set_profile(conn, company, dt.date(2026, 11, 2), "점검용", legal_name="점검 법인")
+
+
+def _an_upload(conn, tmp):
+    from db.test_upload import workbook
+    from ministp import audit, upload
+    with audit.acting_as("CLI", "choi.cfo"):    # the sample's rights admin
+        upload.apply(conn, workbook(tmp / "도입.xlsx", {"투자지침": [["지침ID*", "이름*", "설명"], ["G09", "점검 지침", None]]}),
+                     dt.date(2026, 11, 20))
+
+
+def _a_company_chart(conn, tmp):
+    from db.test_company_mapping import START, _chart_from_example
+    from ministp import company_chart as cc
+    _chart_from_example(conn)
+    cc.set_template_map(conn, "C0001", "JT-05", "C", "1100", None, "1130100", None, START, "점검용")
+
+
+def _upload_csv(conn, path, rows):
+    """Apply a one-kind CSV upload as the sample's rights admin."""
+    import csv
+    from ministp import audit, upload
+    with path.open("w", encoding="utf-8-sig", newline="") as fh:
+        csv.writer(fh).writerows(rows)
+    with audit.acting_as("CLI", "choi.cfo"):
+        assert upload.apply(conn, path, dt.date(2026, 11, 30), calendar=CAL, fees=FEES).applied
+
+
+def _an_opening(conn, tmp):
+    from ministp import accounts
+    accounts.add_account(conn, "A0009", "C0001", "이관 계좌", credential_ref="KIS_9", opened_on=dt.date(2026, 11, 2))
+    _upload_csv(conn, tmp / "기초.csv", [["계좌ID", "기준일", "종목코드", "수량", "장부금액", "증권사매입금액"],
+                                        ["A0009", "2026-11-20", "", "", "1,000,000", ""]])
+
+
+def _a_fee_rate(conn, tmp):
+    _upload_csv(conn, tmp / "수수료.csv", [["계좌ID", "적용시작일", "수수료율(%)", "절사단위", "사유"],
+                                         ["A0001", "2027-01-04", "0.0035", "1", "점검용"]])
+
+
+def _an_allocation_flow(conn, tmp):
+    """The sample keeps every account without books, so the allocation tables are filled on a fresh schema by
+    the flow of test_allocation: books on, a ratio table, a book guide, a request with books, a fill without a
+    request, and a book fix that someone else approves."""
+    from db import test_ops as t
+    from db.test_allocation import BUY, DAY, _three_books, _trade, as_
+    from ministp import allocation, approval, limits
+    from ministp.ops import open_books, session_for
+    from ministp.store import PostgresLedgerStore
+    conn.execute("drop schema if exists public cascade; create schema public")
+    PostgresLedgerStore(conn).init_schema()
+    t.add_instrument(conn, t.KODEX)
+    broker = t.SimBroker()
+    broker.fill(broker.place_order("069500", "BUY", 1, None).order_no, 80_540)
+    broker.set_day(DAY)
+    open_books(t.books(conn), broker, DAY)
+    broker.orders[DAY] = {}
+    with as_("kim"):
+        approval.add_user(conn, "kim", "김", DAY)
+        approval.grant(conn, "kim", "RIGHTS_ADMIN", DAY)
+        approval.add_user(conn, "park", "박", DAY)
+        for u in ("kim", "park"):
+            approval.grant(conn, u, "ORDER_WRITE", DAY)
+            approval.grant(conn, u, "ORDER_APPROVE", DAY, max_order_value=10_000_000, self_approve=True)
+    _three_books(conn)
+    allocation.add_ratio(conn, "A0001", "기본 운용", allocation.parse_ratio("B0001=60/B0003=40"), make_default=True)
+    with as_("kim"):
+        limits.add_guide(conn, "G05", "신사업 예산", DAY)
+        allocation.assign_book_guide(conn, "B0003", "G05", DAY, "예산 배정", DAY)
+    x = _trade(conn, broker, BUY, 10, 80_000, {"B0001": 6, "B0003": 4})
+    session = session_for(t.books(conn), broker, DAY)                 # an order sent without a request
+    cid = session.submit(DAY, "069500", BUY, 1, limit_price=80_000)
+    broker.fill(conn.execute("select order_no from oms_order_acks where client_id = %s", (cid,)).fetchone()[0], 80_000)
+    session.sync(DAY)
+    with as_("park"):
+        allocation.request_fix(conn, t.books(conn).ledger, "A0001", x, "B0001", "B0003", 2, "자금 출처 정정", DAY)
+    with as_("kim"):
+        allocation.decide_fix(conn, t.books(conn).ledger, "A0001", DAY, 1, True, "확인함", DAY)
+
+
+def _an_asset_allocation(conn, tmp):
+    """목표 자산배분 (R-122): 종목 자산군 하나와 지침의 목표 한 벌."""
+    from ministp import audit, limits
+    from ministp import asset_allocation as aa
+    day = dt.date(2026, 11, 2)
+    admin = conn.execute("select user_id from user_rights where right_code = 'RIGHTS_ADMIN' limit 1").fetchone()
+    with audit.acting_as("CLI", admin[0] if admin else "ops"):
+        limits.add_guide(conn, "G07", "자산배분 점검", day)
+        symbol = conn.execute("select min(symbol) from instruments").fetchone()[0]
+        aa.set_class(conn, symbol, "KR_EQ", None, day, "점검용", day)
+        aa.set_targets(conn, "G07", aa.parse_targets("KR_EQ=60:50:70:WARN,CASH=40:30:50"), day, "점검용", day)
+
+
+# guarded tables the six-day sample never writes: rows from the table's own operation
+SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
+                       "instrument_master": _a_master_load,
+                       **dict.fromkeys(("app_users", "user_rights", "order_requests", "order_request_lines",
+                                        "order_approvals", "order_sends"), _an_approval_flow),
+                       **dict.fromkeys(("erp_exports", "erp_export_docs", "erp_export_voids"), _an_erp_export_voided),
+                       **dict.fromkeys(("close_checks", "close_check_steps"), _a_close_check),
+                       "company_erp_codes": _an_erp_code, "company_profiles": _a_profile,
+                       **dict.fromkeys(("upload_batches", "upload_rows"), _an_upload),
+                       **dict.fromkeys(("company_accounts", "company_account_maps", "company_template_maps",
+                                        "company_erp_settings"), _a_company_chart),
+                       "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
+                       **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
+                                        "allocation_ratio_events", "book_guides", "order_request_allocations",
+                                        "unallocated_executions", "allocation_fixes", "allocation_fix_decisions"),
+                                       _an_allocation_flow),
+                       **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),
+                                       _an_asset_allocation)}
+
+
+@pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
+@pytest.mark.parametrize("stmt", ["update {t} set {c} = {c}", "delete from {t}", "truncate {t} cascade"])
+def test_every_append_only_table_refuses_change_on_a_sample_built_by_the_real_operations(conn, table, stmt, tmp_path):
+    """test_postgres_store covers the five ledger tables on hand-made rows; this covers all of
+    APPEND_ONLY_TABLES (R-04) on rows the operations wrote, so a row-level guard cannot pass on an empty table."""
+    if table in SAMPLE_LEAVES_EMPTY and not conn.execute(f"select count(*) from {table}").fetchone()[0]:
+        SAMPLE_LEAVES_EMPTY[table](conn, tmp_path)
+    assert conn.execute(f"select count(*) from {table}").fetchone()[0] > 0, table
+    col = conn.execute("select column_name from information_schema.columns where table_schema = current_schema()"
+                       " and table_name = %s and is_identity = 'NO'"   # an identity column refuses the update itself
+                       " order by ordinal_position limit 1", (table,)).fetchone()[0]
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with conn.transaction():
+            conn.execute(stmt.format(t=table, c=col))

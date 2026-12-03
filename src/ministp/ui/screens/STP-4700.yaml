@@ -10,10 +10,10 @@ guide:
     text: 기관 ID는 기관 구분 글자(F 금융회사, B 일반기업, P 공공기관, X 외국 기관)와 상세 분류 글자, 순번이에요. 역할로 거를 때는 찾기에 '발행사'처럼 적어요.
     rule: R-113
   - target: grid.institutions.tools
-    title: 기관 등록과 이력 더하기
+    title: 기관 등록·이력 추가
     text: 평가사처럼 몇 곳뿐인 기관은 **기관 등록**으로 넣고, 이름·역할·식별자·상장·업종은 고치지 않고 이력으로 더해요. 우리 법인은 법인 등록(STP-1400) 때 함께 만들어져요.
   - target: grid.ids
-    title: 이 기관의 식별자
+    title: 식별자
     text: 법인등록번호·DART 고유번호·금융공동망 코드처럼 '종류 + 값' 이력이에요. DART·금융위에서 받은 값을 두 번 누르면 그 외부 적재(STP-4701)가 열려요.
     rule: R-114
   - target: grid.history
@@ -34,14 +34,14 @@ grids:
       - {name: name, source: institution_profiles.name, display: badge, code: inst_id, shape: inst_class}
       - {name: inst_type, source: institutions.inst_type, format: code}
       - {name: inst_class, source: institutions.inst_class, format: code}
-      - {name: roles, label: 현재 역할 (역할 이력)}
+      - {name: roles, label: 현재 역할, help: "지금 맡은 역할. 바뀐 내역은 기관 이력에 있어요"}
       - {name: industry_name, source: institution_industries.industry_name}
       - {name: ksic_code, source: institution_industries.ksic_code, format: code, hidden: true}
       - {name: listing_state, label: 상장 여부}
       - {name: market, source: institution_listings.market, format: code}
       - {name: stock_code, source: institution_listings.stock_code, format: code}
       - {name: company_id, source: company_institutions.company_id, format: code}
-      - {name: last_source, label: 마지막 식별자 출처, format: code, codes: INST_SOURCE}
+      - {name: last_source, label: 식별자 출처, format: code, codes: INST_SOURCE}
       - {name: symbols, label: 연결 종목 수, format: number}
     actions:
       - id: add
@@ -127,7 +127,7 @@ grids:
           - {name: effective_from, source: instrument_issuers.effective_from, type: date, default: today}
           - {name: reason, source: instrument_issuers.reason}
   - id: ids
-    title: 이 기관의 식별자
+    title: 식별자
     tx: STP4700R02
     load: master
     master: institutions
@@ -142,7 +142,7 @@ grids:
       - {name: load_id, source: institution_ids.load_id, format: number}
       - {name: reason, source: institution_ids.reason}
   - id: history
-    title: 이 기관의 이름·역할·상장·업종 이력
+    title: 기관 이력
     tx: STP4700R03
     load: master
     master: institutions
@@ -153,7 +153,7 @@ grids:
       - {name: effective_from, label: 적용 시작일, format: date}
       - {name: reason, label: 사유}
   - id: links
-    title: 이 기관과 연결된 종목·법인·계좌
+    title: 연결 대상
     tx: STP4700R04
     load: master
     master: institutions

@@ -13,10 +13,10 @@ guide:
     title: 외부 적재
     text: 적재 한 줄이 받은 파일 하나와 그 차이예요. 고르면 오른쪽에 적용하면 들어갈 차이가 나와요.
   - target: grid.items
-    title: 이 적재의 차이
+    title: 적재 차이
     text: 신규는 기관을 만들고, 변경은 이름·식별자·종목 연결을 더하고, **못 맞춤**은 넣지 않아요(사람이 STP-4700에서 연결).
   - target: grid.loads.tools
-    title: 적용과 버림
+    title: 적용·버림
     text: 적용은 차이 전체를 한 트랜잭션으로 넣고, 그 사이 DB가 바뀌어 맞지 않는 줄이 하나라도 있으면 아무것도 넣지 않아요. 적재는 적용이든 버림이든 한 번만 끝나요.
 conditions:
   - {name: load_id, type: number, source: institution_loads.load_id}
@@ -58,7 +58,7 @@ grids:
           - {name: load_id, source: institution_loads_v.load_id, column: load_id, readonly: true}
           - {name: reason, source: institution_load_ends.reason}
   - id: items
-    title: 이 적재의 차이 (적용하면 이렇게 들어가요)
+    title: 적재 차이
     tx: STP4701R02
     load: master
     master: loads

@@ -137,7 +137,9 @@ def test_tabs_split_a_long_screen_and_each_tab_is_laid_out_on_its_own():
     assert any("탭이 없는 화면" in e for e in validate(loose, CATALOG))
     shipped = load_screens()["STP-5300"]
     assert [(t["id"], [g.id for g in gs]) for t, gs in tab_groups(shipped)] == [
-        ("guides", ["guides", "limits", "history", "accounts", "kinds"]), ("accounts", ["mapping", "usage"])]
+        ("guides", ["guides", "limits", "history", "accounts", "kinds"]), ("accounts", ["mapping", "usage"]),
+        ("books", ["budgets", "book_usage", "book_history"]),
+            ("targets", ["target_guides", "targets", "target_history"])]
 
 
 def test_live_stream_says_what_finished_after_a_move_of_the_head_not_at_start():
@@ -493,7 +495,7 @@ def test_the_jump_box_offers_a_code_for_every_screen_that_takes_it():
     assert jump_targets(screen([], [Condition("day", "date", label="기준일")]), CATALOG, {"symbol": lk}) == []
 
     real = {j["name"]: [t["id"] for t in j["into"]] for j in jump_targets(load_screens(), CATALOG, load_lookups())}
-    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"]}    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회
+    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"]}    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회 (a tab condition is not offered)
 
 
 # ---------- 화면 분류 (menu.yaml): 화면번호의 첫 자리 대분류, 둘째 자리까지 중분류 ----------
@@ -515,7 +517,7 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each
     assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-1401", "STP-3301", "STP-4701", "STP-5101", "STP-7101"]   # 딸린 화면 under their parent
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
-    assert placed[:6] == ["STP-1100", "STP-1300", "STP-1310", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·장부 배분 주문이 블로터보다 먼저 (first)
+    assert placed[:7] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
     for a in tree:
         for g in a["groups"]:                                                    # the number says where a screen is
             assert g["id"].startswith(a["id"]) and all(s["id"][4:6] == g["id"] for s in g["screens"])

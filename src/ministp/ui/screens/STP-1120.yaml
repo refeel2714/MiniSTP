@@ -1,0 +1,98 @@
+id: STP-1120
+title: 자산배분 현황
+purpose: 계좌의 총자산(보유 평가 + 결제 후 예수금)을 자산군으로 나눠 목표 자산배분과 비교해요(R-122, D10). 목표는 계좌에 매핑된 투자 지침(STP-5300의 '목표 자산배분' 탭)에서 읽고, 자산군은 종목마다 자산군 분류(STP-4310)에서 정해요. 정하지 않은 주권은 국내주식이고, 정하지 않은 ETF는 미분류 줄로 따로 보여요. 예수금은 늘 현금성이에요. 평가는 바스켓 시뮬레이션(STP-1310)과 같은 계좌의 지금 모습(오늘 run이 받은 현재가, 없으면 최근 종가, 원장에 없는 종목은 마스터 기준가)이에요. 막대의 검은 선이 목표, 옅은 띠가 허용 범위(하한~상한)이고 막대 색은 범위 안이면 초록, 상한을 넘으면 빨강, 하한에 못 미치면 노랑이에요. 목표까지 금액 = 목표 % × 총자산 − 평가금액이에요. 아래 리밸런싱 주문안은 범위 밖 자산군(조건에서 전부를 고르면 목표가 있는 모든 자산군)의 목표까지 금액을 그 자산군의 대표 종목 수량으로 바꾼 것이에요. 수량은 1주 단위로 내리고, 매도는 대표 종목을 가진 수량까지만이에요. 현금성은 다른 자산군을 사고판 결과로 맞춰져서 주문안에 넣지 않아요. 미분류 종목이 있거나 평가 가격이 없는 종목이 있으면 주문안을 만들지 않아요. 결재 요청을 누르면 주문안을 바스켓 한 건(시장가)으로 결재 요청해요. 묶음 검증(R-98)을 통과해야 올라가고, 매도 대금은 결제(T+2) 전에는 주문가능금액에 들어오지 않아서 매수가 크면 걸릴 수 있어요. 승인과 전송은 다른 주문과 같아요(STP-5100, run). 같은 일을 `alloc status`, `alloc rebalance [--all] [--request]` 명령으로도 해요.
+summary: 계좌의 자산군 비중을 목표와 비교하고, 목표까지 금액만큼 대표 종목 주문안을 만들어 결재로 넘겨요.
+guide:
+  - target: grid.classes
+    title: 목표 대 현재
+    text: 총자산(보유 평가 + 결제 후 예수금)을 자산군으로 나눈 비중이에요. 막대의 검은 선이 **목표**, 옅은 띠가 **허용 범위**예요.
+    rule: R-122
+  - target: grid.classes.col.to_target
+    title: 조정 금액
+    text: 목표 % × 총자산 − 평가금액이에요. 양수면 사야 할 금액, 음수면 팔아야 할 금액이에요. 현금성은 다른 자산군을 사고판 결과로 맞춰져요.
+  - target: grid.members
+    title: 담긴 종목
+    text: 고른 자산군에 담긴 종목과 상세분류, 정한 방법(지정 · 자동(주권) · 미분류)이에요. 자산군은 자산군 분류(STP-4310)에서 바꿔요.
+  - target: grid.plan
+    title: 리밸런싱 주문안
+    text: 범위 밖 자산군의 목표까지 금액을 **대표 종목** 수량으로 바꿨어요. 결재 요청을 누르면 바스켓 한 건으로 묶음 검증을 거쳐 올라가요. 자동으로 나가지 않아요.
+    rule: R-98 · R-122
+layout: split
+left: 60
+tabs:
+  - {id: status, title: 자산군 비중}
+  - {id: rebalance, title: 리밸런싱 주문안, layout: stack}
+conditions:
+  - {name: scope, type: select, label: 주문안 대상, options: [범위 밖만, 전부], default: 범위 밖만, tab: rebalance}
+grids:
+  - id: classes
+    tab: status
+    title: 자산군 비중
+    tx: STP1120R01
+    load: open
+    key: class_code
+    live: true
+    totals: [value]
+    meta: {guide: 지침, total: 총자산, cash: 결제 후 예수금, basis: 계산 기준, drift: 괴리, verdict: 판단}
+    columns:
+      - {name: class_code, source: instrument_asset_classes.class_code, hidden: true}
+      - {name: class_name, label: 자산군}
+      - {name: value, label: 평가금액, format: money}
+      - {name: weight, label: 비중 / 목표, format: rate, display: target, goal: [target_rate, lower_rate, upper_rate]}
+      - {name: target_rate, source: allocation_targets.target_pct, format: rate, hidden: true}
+      - {name: lower_rate, source: allocation_targets.lower_pct, format: rate, hidden: true}
+      - {name: upper_rate, source: allocation_targets.upper_pct, format: rate, hidden: true}
+      - {name: range_text, label: 범위}
+      - {name: diff_text, label: 차이(%p), help: 지금 비중 − 목표}
+      - {name: to_target, label: 조정 금액, format: money, color: sign, help: "목표 % × 총자산 − 평가금액. 양수면 살 금액, 음수면 팔 금액이에요."}
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: over_buy, label: 상한 초과 매수, help: 상한을 넘기는 매수를 묶음 검증이 어떻게 볼지예요(그대로 · 경고 · 막음).}
+      - {name: rep_symbol, source: allocation_targets.rep_symbol, format: code, hidden: true}
+      - {name: rep_name, label: 대표 종목}
+      - {name: symbols, label: 종목 수, format: number}
+  - id: members
+    tab: status
+    title: 구성 종목
+    tx: STP1120R02
+    load: master
+    master: classes
+    link: {class_code: class_code}
+    totals: [market_value]
+    drill: {screen: STP-7100, params: {keyword: symbol}}
+    columns:
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: subclass_name, label: 상세분류}
+      - {name: method, label: 분류 방식}
+      - {name: qty, label: 수량, format: number}
+      - {name: price, label: 평가가, format: money}
+      - {name: market_value, label: 평가금액, format: money}
+      - {name: class_weight, label: 자산군 내 비중, format: rate, display: meter}
+      - {name: weight, label: 총자산 비중(%), format: rate}
+  - id: plan
+    tab: rebalance
+    title: 리밸런싱 주문안
+    tx: STP1120R03
+    load: input
+    meta: {verdict: 판단}
+    totals: [order_value]
+    columns:
+      - {name: class_code, source: instrument_asset_classes.class_code, hidden: true}
+      - {name: class_name, label: 자산군}
+      - {name: side, source: oms_orders.side, display: pill, color: side}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: instrument_name, label: 대표 종목}
+      - {name: amount, label: 조정 금액, format: money}
+      - {name: price, label: 주문 기준가, format: money}
+      - {name: qty, label: 수량, format: number}
+      - {name: order_value, label: 주문금액, format: money}
+      - {name: after_weight, label: 주문 후 비중(%), format: rate, help: 이 줄을 낸 뒤 그 자산군의 비중이에요.}
+      - {name: note, label: 비고}
+    actions:
+      - id: request
+        label: 결재 요청
+        tx: STP1120U01
+        note: 주문안의 줄(수량 0인 줄 빼고)을 바스켓 한 건, 시장가로 결재 요청해요. 묶음 검증을 통과해야 올라가요. 매도 대금은 결제 전에는 주문가능금액에 들어오지 않아요. 다른 승인자가 STP-5100에서 승인하면 장중 run이 보내요.
+        fields:
+          - {name: scope, label: 주문안 대상, type: select, options: [범위 밖만, 전부], default: 범위 밖만}
