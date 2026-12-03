@@ -5,6 +5,7 @@ never edited directly, so `replay(events)` rebuilds the same ledger (spec R-04,
 spec 03 불변 조건 5).
 """
 import datetime as dt
+import math
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
@@ -549,6 +550,14 @@ class Ledger:
         return {sym: v2.position(sym).book_cost - pos.book_cost for sym, pos in sorted(self.positions().items())
                 if v2.position(sym).book_cost != pos.book_cost}
 
+    def _v2_exact(self, symbol: str) -> Fraction:
+        """원 미만까지의 취득원가를 모든 매도에 R-32 v2를 적용해 다시 계산한 값 (원가 정정은 빼고: `cost_gaps`와 같은 기준)."""
+        v2 = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, dt.date.min)
+        for ev in self._events:
+            if not isinstance(ev, CostCorrectionEvent):
+                v2._apply(ev)
+        return v2.position(symbol).exact_cost
+
     def correct_costs(self, date: dt.date, note: str) -> dict[str, int]:
         """Book one CostCorrectionEvent per symbol `cost_gaps` finds. Returns what it booked."""
         if not note.strip():
@@ -977,7 +986,11 @@ class Ledger:
             raise ValueError(f"{ev.symbol}: 보유하지 않은 종목은 원가를 정정할 수 없어요")
         if ev.amount == 0 or pos.book_cost + ev.amount <= 0:
             raise ValueError(f"{ev.symbol}: 정정 금액이 맞지 않아요 ({ev.amount:+,})")
-        self._s.positions[ev.symbol] = Position(pos.qty, pos.book_cost + ev.amount)
+        book = pos.book_cost + ev.amount
+        exact = self._v2_exact(ev.symbol)
+        # R-32 v2 정정은 장부금액만이 아니라 원 미만 취득원가도 증권사(평균단가 그대로)와 맞춰요. 버리면 정정 뒤
+        # 더 사고 일부 팔 때 다시 1원 차이가 나요. 금액이 v2 결과와 다른 정정이면 정정한 장부금액 그대로.
+        self._s.positions[ev.symbol] = Position(pos.qty, book, exact if math.floor(exact) == book else Fraction(book))
         if ev.amount > 0:   # 매도원가를 더 잡았던 만큼 장부금액을 올리고 그만큼 이익
             lines = (Dr(Account.FVPL_STOCK, ev.amount), Cr(Account.TRADING_GAIN, ev.amount))
         else:               # 매도원가를 덜 잡았던 만큼 장부금액을 내리고 그만큼 손실
