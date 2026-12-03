@@ -4,14 +4,14 @@ purpose: 왼쪽 달력에서 날마다의 대사 결과와 게이트까지 남�
 summary: 날마다의 증권사 대사 결과를 달력으로 보고, 불일치는 원인을 판단해 기록해요.
 guide:
   - target: grid.days.meta.clean_streak
-    title: 무오류 연속과 게이트
+    title: 무오류 연속·게이트
     text: 불일치 없이 이어진 영업일 수와 게이트까지 남은 날, 기간 안 매도 체결·결제 여부예요.
     rule: R-74
   - target: grid.days
     title: 대사 달력
     text: 불일치가 있던 날만 색으로 표시해요. **빨강**은 불일치, **노랑**은 불일치를 모두 판단한 날이에요. 날짜를 누르면 오른쪽에 그날 결과가 나와요.
   - target: grid.results
-    title: 그날의 대사 결과
+    title: 대사 결과
     text: 예수금 D+0·D+2, 체결 수량, 보유 수량·장부금액 다섯 항목의 내부 값과 증권사 값이에요. 판단 전 불일치가 맨 위에 와요.
   - target: grid.results.tools
     title: 원인 판단
@@ -34,13 +34,13 @@ grids:
     meta: {clean_streak: 무오류 연속 영업일, gate_left: 게이트까지 남은 날, gate_sell: 기간 안 매도}
     columns:
       - {name: date, source: recon_results.date, format: date}
-      - {name: state, label: 그날의 대사 결과, color: status}
+      - {name: state, label: 대사 결과, color: status}
       - {name: kind, source: broker_snapshots.kind, format: code}
       - {name: items, label: 대사 항목 수, format: number}
       - {name: breaks, label: 불일치 수, format: number}
-      - {name: open_breaks, label: 판단 전 불일치 수, format: number}
+      - {name: open_breaks, label: 미판단 불일치, format: number}
   - id: results
-    title: 그날의 대사 결과
+    title: 대사 결과
     key: id
     tx: STP2100R01
     load: master
