@@ -1789,7 +1789,7 @@ def _print_targets(conn, t) -> None:
     nm = aa.names(conn)
     for x in t.targets:
         print(f"  {nm.get(x.class_code, x.class_code):8} 목표 {x.target}% (범위 {x.lower}~{x.upper}%)"
-              f" · 상한 넘는 매수 {aa.OVER_BUY[x.over_buy]}" + (f" · 대표 종목 {x.rep_symbol}" if x.rep_symbol else ""))
+              f" · 상한 초과 매수 {aa.OVER_BUY[x.over_buy]}" + (f" · 대표 종목 {x.rep_symbol}" if x.rep_symbol else ""))
 
 
 def _alloc_account(conn, books, args, calendar, started: dt.datetime) -> int:

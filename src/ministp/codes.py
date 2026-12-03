@@ -404,7 +404,7 @@ SEED: tuple[CodeGroup, ...] = (
         ("KR_DRV_CRS", "통화스왑", "통화스왑(CRS)"),
         ("KR_DRV_TRS", "TRS", "총수익스왑"),
         ("KR_DRV_ETF", "파생형 ETF", "레버리지·인버스 등 파생형 ETF")), fixed=False),
-    CodeGroup("TARGET_OVER_BUY", "상한 넘는 매수", "목표 자산배분 상한을 넘기는 매수를 어떻게 할지 (R-122).",
+    CodeGroup("TARGET_OVER_BUY", "상한 초과 매수", "목표 자산배분 상한을 넘기는 매수를 어떻게 할지 (R-122).",
               "allocation_targets.over_buy", (
         ("NONE", "그대로", "검사하지 않음"),
         ("WARN", "경고", "주문은 받고 묶음 검증에 경고"),

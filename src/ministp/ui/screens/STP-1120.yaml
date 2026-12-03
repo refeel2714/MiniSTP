@@ -8,7 +8,7 @@ guide:
     text: 총자산(보유 평가 + 결제 후 예수금)을 자산군으로 나눈 비중이에요. 막대의 검은 선이 **목표**, 옅은 띠가 **허용 범위**예요.
     rule: R-122
   - target: grid.classes.col.to_target
-    title: 목표까지 금액
+    title: 조정 금액
     text: 목표 % × 총자산 − 평가금액이에요. 양수면 사야 할 금액, 음수면 팔아야 할 금액이에요. 현금성은 다른 자산군을 사고판 결과로 맞춰져요.
   - target: grid.members
     title: 담긴 종목
@@ -17,17 +17,23 @@ guide:
     title: 리밸런싱 주문안
     text: 범위 밖 자산군의 목표까지 금액을 **대표 종목** 수량으로 바꿨어요. 결재 요청을 누르면 바스켓 한 건으로 묶음 검증을 거쳐 올라가요. 자동으로 나가지 않아요.
     rule: R-98 · R-122
+layout: split
+left: 60
+tabs:
+  - {id: status, title: 자산군 비중}
+  - {id: rebalance, title: 리밸런싱 주문안, layout: stack}
 conditions:
-  - {name: scope, type: select, label: 주문안 대상, options: [범위 밖만, 전부], default: 범위 밖만}
+  - {name: scope, type: select, label: 주문안 대상, options: [범위 밖만, 전부], default: 범위 밖만, tab: rebalance}
 grids:
   - id: classes
-    title: 자산군 비중 대 목표
+    tab: status
+    title: 자산군 비중
     tx: STP1120R01
     load: open
     key: class_code
     live: true
     totals: [value]
-    meta: {guide: 지침, total: 총자산, cash: 결제 후 예수금, basis: 계산 기준, drift: 목표와 차이 합의 절반, verdict: 판단}
+    meta: {guide: 지침, total: 총자산, cash: 결제 후 예수금, basis: 계산 기준, drift: 괴리, verdict: 판단}
     columns:
       - {name: class_code, source: instrument_asset_classes.class_code, hidden: true}
       - {name: class_name, label: 자산군}
@@ -37,15 +43,16 @@ grids:
       - {name: lower_rate, source: allocation_targets.lower_pct, format: rate, hidden: true}
       - {name: upper_rate, source: allocation_targets.upper_pct, format: rate, hidden: true}
       - {name: range_text, label: 범위}
-      - {name: diff_text, label: 목표와 차이}
-      - {name: to_target, label: 목표까지 금액, format: money, color: sign}
+      - {name: diff_text, label: 차이(%p), help: 지금 비중 − 목표}
+      - {name: to_target, label: 조정 금액, format: money, color: sign, help: "목표 % × 총자산 − 평가금액. 양수면 살 금액, 음수면 팔 금액이에요."}
       - {name: state, label: 상태, display: pill, color: status}
-      - {name: over_buy, label: 상한 넘는 매수}
+      - {name: over_buy, label: 상한 초과 매수, help: 상한을 넘기는 매수를 묶음 검증이 어떻게 볼지예요(그대로 · 경고 · 막음).}
       - {name: rep_symbol, source: allocation_targets.rep_symbol, format: code, hidden: true}
       - {name: rep_name, label: 대표 종목}
       - {name: symbols, label: 종목 수, format: number}
   - id: members
-    title: 이 자산군에 담긴 종목
+    tab: status
+    title: 구성 종목
     tx: STP1120R02
     load: master
     master: classes
@@ -57,17 +64,18 @@ grids:
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: asset_type, source: instruments.asset_type, format: code}
       - {name: subclass_name, label: 상세분류}
-      - {name: method, label: 정한 방법}
+      - {name: method, label: 분류 방식}
       - {name: qty, label: 수량, format: number}
-      - {name: price, label: 평가 가격, format: money}
+      - {name: price, label: 평가가, format: money}
       - {name: market_value, label: 평가금액, format: money}
-      - {name: class_weight, label: 자산군 안 비중, format: rate, display: meter}
+      - {name: class_weight, label: 자산군 내 비중, format: rate, display: meter}
       - {name: weight, label: 총자산 비중(%), format: rate}
   - id: plan
+    tab: rebalance
     title: 리밸런싱 주문안
     tx: STP1120R03
     load: input
-    meta: {verdict: 판단, after: 주문 후 비중}
+    meta: {verdict: 판단}
     totals: [order_value]
     columns:
       - {name: class_code, source: instrument_asset_classes.class_code, hidden: true}
@@ -75,11 +83,11 @@ grids:
       - {name: side, source: oms_orders.side, display: pill, color: side}
       - {name: symbol, source: instruments.symbol, format: code, hidden: true}
       - {name: instrument_name, label: 대표 종목}
-      - {name: amount, label: 목표까지 금액, format: money}
+      - {name: amount, label: 조정 금액, format: money}
       - {name: price, label: 주문 기준가, format: money}
       - {name: qty, label: 수량, format: number}
       - {name: order_value, label: 주문금액, format: money}
-      - {name: after_weight, label: 주문 후 자산군 비중(%), format: rate}
+      - {name: after_weight, label: 주문 후 비중(%), format: rate, help: 이 줄을 낸 뒤 그 자산군의 비중이에요.}
       - {name: note, label: 비고}
     actions:
       - id: request

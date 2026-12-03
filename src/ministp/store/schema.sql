@@ -2747,5 +2747,5 @@ comment on column allocation_targets.class_code is '자산군';
 comment on column allocation_targets.target_pct is '목표 (%)';
 comment on column allocation_targets.lower_pct is '하한 (%)';
 comment on column allocation_targets.upper_pct is '상한 (%)';
-comment on column allocation_targets.over_buy is '상한 넘는 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음)';
+comment on column allocation_targets.over_buy is '상한 초과 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음)';
 comment on column allocation_targets.rep_symbol is '대표 종목 (리밸런싱 주문안에 쓰는 종목)';

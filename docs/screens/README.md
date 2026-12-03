@@ -61,7 +61,7 @@
 | [STP-3301](STP-3301.md) | 종목별 보조원장 | 2 | `STP3301R01`, `STP3301R02` |
 | [STP-3400](STP-3400.md) | 예수금·결제 현황 | 3 | `STP3400R01`, `STP3400R02`, `STP3400R03` |
 | [STP-4300](STP-4300.md) | 거래 기준 | 6 | `STP4300R01`, `STP4300R06`, `STP4300R02`, `STP4300R03`, `STP4300R04`, `STP4300R05` |
-| [STP-4310](STP-4310.md) | 자산군 분류 | 3 | `STP4310R02`, `STP4310R03`, `STP4310R01`, `STP4310U01`, `STP4310U02` |
+| [STP-4310](STP-4310.md) | 자산군 분류 | 4 | `STP4310R02`, `STP4310R03`, `STP4310R01`, `STP4310R04`, `STP4310U01`, `STP4310U02` |
 | [STP-4400](STP-4400.md) | 계좌 관리 | 3 | `STP4400R01`, `STP4400R02`, `STP4400R03`, `STP4400U01`, `STP4400U02`, `STP4400U03` |
 | [STP-4410](STP-4410.md) | 장부 관리 | 2 | `STP4410R01`, `STP4410R02`, `STP4410U01`, `STP4410U02`, `STP4410U03`, `STP4410U04`, `STP4410U05` |
 | [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
@@ -136,7 +136,7 @@
 | `allocation_target_sets.set_id` | 목표 번호 | STP-5300 target_history |
 | `allocation_targets.class_code` | 자산군 | STP-5300 targets |
 | `allocation_targets.lower_pct` | 하한 | STP-1120 classes, STP-5300 targets |
-| `allocation_targets.over_buy` | 상한 넘는 매수 | STP-5300 targets |
+| `allocation_targets.over_buy` | 상한 초과 매수 | STP-5300 targets |
 | `allocation_targets.rep_symbol` | 대표 종목 | STP-1120 classes, STP-5300 targets |
 | `allocation_targets.target_pct` | 목표 | STP-1120 classes, STP-5300 targets |
 | `allocation_targets.upper_pct` | 상한 | STP-1120 classes, STP-5300 targets |
@@ -241,7 +241,7 @@
 | `instrument_asset_classes.effective_from` | 적용 시작일 | STP-4310 symbols, STP-4310 symbols 버튼 set, STP-4310 symbols 버튼 hint, STP-4310 history |
 | `instrument_asset_classes.reason` | 사유 | STP-4310 symbols, STP-4310 symbols 버튼 set, STP-4310 symbols 버튼 hint, STP-4310 history |
 | `instrument_asset_classes.set_by` | 정한 사람 | STP-4310 symbols, STP-4310 history |
-| `instrument_asset_classes.subclass_code` | 상세분류 | STP-4310 symbols, STP-4310 symbols 버튼 set, STP-4310 history |
+| `instrument_asset_classes.subclass_code` | 상세분류 | STP-4310 symbols, STP-4310 symbols 버튼 set, STP-4310 history, STP-4310 subclasses |
 | `instrument_asset_classes.symbol` | 종목코드 | STP-4310 symbols, STP-4310 symbols 버튼 set, STP-4310 symbols 버튼 hint |
 | `instrument_issuers.effective_from` | 적용 시작일 | STP-4700 institutions 버튼 issuer |
 | `instrument_issuers.reason` | 사유 | STP-4700 institutions 버튼 issuer |

@@ -320,7 +320,7 @@ def set_targets(conn, guide_id: str, targets: list[Target], effective_from: dt.d
         if not (t.lower <= t.target <= t.upper):
             raise AssetAllocationError(f"{t.class_code}: 하한 {t.lower} ≤ 목표 {t.target} ≤ 상한 {t.upper}이어야 해요.")
         if t.over_buy not in OVER_BUY:
-            raise AssetAllocationError(f"{t.class_code}: 상한 넘는 매수는 {', '.join(OVER_BUY)} 가운데 하나예요.")
+            raise AssetAllocationError(f"{t.class_code}: 상한 초과 매수는 {', '.join(OVER_BUY)} 가운데 하나예요.")
     reason = _reason(reason, "목표를 정하는")
     with conn.transaction():
         _lock(conn)

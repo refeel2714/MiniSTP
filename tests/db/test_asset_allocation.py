@@ -89,7 +89,7 @@ def test_targets_are_one_set_per_guide_that_adds_up_to_100(conn, broker):  # noq
         assert [(x.class_code, x.target, x.lower, x.upper, x.over_buy, x.rep_symbol) for x in t.targets] == [
             ("KR_EQ", 40, 35, 45, "WARN", "069500"), ("BOND", 25, 20, 30, "NONE", None), ("CASH", 35, 30, 40, "NONE", None)]
         for text, msg in (("KR_EQ=40,BOND=50", "합계가 90"), ("KR_EQ=50:55:60,BOND=50", "하한"),
-                          ("KR_EQ=50,KR_EQ=50", "두 번"), ("KR_EQ=50:::MAYBE,BOND=50", "넘는 매수"),
+                          ("KR_EQ=50,KR_EQ=50", "두 번"), ("KR_EQ=50:::MAYBE,BOND=50", "초과 매수"),
                           ("NOPE=50,BOND=50", "사용 중인 자산군"), ("KR_EQ=50:::NONE:005930,BOND=50", "없어요"),
                           ("KR_EQ=100.001", "0.01 단위"), ("KR_EQ", "형식")):
             with pytest.raises(AssetAllocationError, match=msg):

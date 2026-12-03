@@ -4,8 +4,8 @@ purpose: 목표 자산배분(R-122, D10)에 쓰는 자산군과 상세분류, �
 summary: 자산군·상세분류와 종목별 자산군을 정해요. 정하지 않은 ETF는 미분류예요.
 guide:
   - target: grid.classes
-    title: 자산군과 상세분류
-    text: 법인이 정하는 공통코드예요. 새 자산군이나 상세분류는 코드 관리(STP-4600)에서 더해요. 상세분류 코드는 자산군 코드로 시작해요.
+    title: 자산군·상세분류
+    text: 법인이 정하는 공통코드예요. 자산군을 고르면 오른쪽에 그 상세분류가 나와요. 새 자산군이나 상세분류는 코드 관리(STP-4600)에서 더해요. 상세분류 코드는 자산군 코드로 시작해요.
     rule: R-122
   - target: grid.symbols
     title: 종목별 자산군
@@ -15,9 +15,13 @@ guide:
     text: 종목명으로 추정한 값이에요. 맞으면 **추천대로 정하기**, 아니면 **자산군 정하기**로 골라요.
 layout: split
 left: 62
+tabs:
+  - {id: symbols, title: 종목별 자산군}
+  - {id: codes, title: 자산군·상세분류}
 grids:
   - id: symbols
-    title: 종목별 자산군 (오늘)
+    tab: symbols
+    title: 종목별 자산군
     tx: STP4310R02
     load: open
     key: symbol
@@ -26,12 +30,12 @@ grids:
       - {name: symbol, source: instrument_asset_classes.symbol, format: code, hidden: true}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: asset_type, source: instruments.asset_type, format: code}
-      - {name: hint, label: 추천 (종목명으로 추정)}
+      - {name: hint, label: 추천, help: 종목명으로 추정한 자산군·상세분류예요. 정하는 것은 사람이에요.}
       - {name: hint_class, label: 추천 자산군, hidden: true}
       - {name: hint_subclass, label: 추천 상세분류, hidden: true}
       - {name: class_code, source: instrument_asset_classes.class_code, format: code}
       - {name: subclass_code, source: instrument_asset_classes.subclass_code, format: code}
-      - {name: method, label: 정한 방법, display: pill, color: status}
+      - {name: method, label: 분류 방식, display: pill, color: status, help: "지정: 사람이 정함 · 자동(주권): 정하지 않은 주권은 국내주식 · 미분류: 정하지 않은 ETF"}
       - {name: effective_from, source: instrument_asset_classes.effective_from, format: date}
       - {name: reason, source: instrument_asset_classes.reason}
       - {name: set_by, source: instrument_asset_classes.set_by}
@@ -62,7 +66,8 @@ grids:
           - {name: effective_from, source: instrument_asset_classes.effective_from, type: date, default: today}
           - {name: reason, source: instrument_asset_classes.reason}
   - id: history
-    title: 이 종목의 자산군 이력
+    tab: symbols
+    title: 자산군 이력
     tx: STP4310R03
     load: master
     master: symbols
@@ -75,12 +80,25 @@ grids:
       - {name: set_by, source: instrument_asset_classes.set_by}
       - {name: created_at, source: instrument_asset_classes.created_at, format: datetime}
   - id: classes
+    tab: codes
     title: 자산군
     tx: STP4310R01
     load: open
     key: class_code
     columns:
-      - {name: class_code, source: instrument_asset_classes.class_code, format: code}
-      - {name: class_name, label: 자산군명}
-      - {name: subclasses, label: 상세분류}
-      - {name: symbols, label: 정한 종목 수, format: number}
+      - {name: class_code, source: instrument_asset_classes.class_code, format: code, hidden: true}
+      - {name: class_name, label: 자산군}
+      - {name: subclasses, label: 상세분류 수, format: number}
+      - {name: symbols, label: 지정 종목 수, format: number, help: 사람이 자산군을 정한 종목 수예요. 자동으로 세는 주권은 빠져요.}
+  - id: subclasses
+    tab: codes
+    title: 상세분류
+    tx: STP4310R04
+    load: master
+    master: classes
+    link: {class_code: class_code}
+    columns:
+      - {name: subclass_code, source: instrument_asset_classes.subclass_code, format: code, hidden: true}
+      - {name: subclass_name, label: 상세분류}
+      - {name: description, label: 설명}
+      - {name: symbols, label: 지정 종목 수, format: number}

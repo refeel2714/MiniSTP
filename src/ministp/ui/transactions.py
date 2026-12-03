@@ -2423,6 +2423,50 @@ def _book_event_journal(c: TxContext, p, bl, want) -> TxResult:
 def _book_trial(c: TxContext, day: dt.date, bl, want) -> TxResult:
     """STP-3300 장부 보기: 시산표와 같은 합계잔액시산표 모양으로 장부 분개를 더해요(고른 장부, 또는 모든 장부 합).
     FVOCI 장부의 3110 대변 잔액이 그날 보유의 기타포괄손익 누계예요. 금융자산·평가조정 줄은 장부 보기 보조원장으로 열려요."""
+    from ..allocation import ACCOUNTS
+    from ..queries import ACCOUNT_CLASSES
+    sums: dict[str, list[int]] = {}           # 계정 -> [전일잔액(차−대), 당일 차변, 당일 대변]
+    for e in bl.entries:
+        if e.date > day or (want and e.book_id != want):
+            continue
+        for ln in e.lines:
+            t = sums.setdefault(ln.code, [0, 0, 0])
+            if e.date < day:
+                t[0] += ln.debit - ln.credit
+            else:
+                t[1] += ln.debit
+                t[2] += ln.credit
+    opens_codes = {"1100", "1110", "1120", "1130"} if want else set()
+
+    def line(code, name, sd, prev, dr, cr, level):
+        now = prev + dr - cr
+        d_now, d_prev = (now, prev) if sd == "D" else (None, None)
+        c_prev, c_now = (-prev, -now) if sd == "C" else (None, None)
+        opens = "STP-3301" if code in opens_codes else None
+        return (d_now, dr or None, d_prev, code, name, c_prev, cr or None, c_now, level, opens,
+                day if opens else None, want if opens else None)
+
+    out, totals = [], {"D": [0, 0, 0, 0], "C": [0, 0, 0, 0]}
+    for cls, cls_name in ACCOUNT_CLASSES.items():
+        mine = sorted((k, v) for k, v in sums.items() if k.startswith(cls) and any(v))
+        if not mine:
+            continue
+        sd = "D" if cls in "15" else "C"
+        prev, dr, cr = (sum(v[i] for _, v in mine) for i in range(3))
+        out.append(line(cls + "000", f"{cls_name} 합계", sd, prev, dr, cr, "class"))
+        out.extend(line(k, ACCOUNTS.get(k, k), sd, *v, "account") for k, v in mine)
+        t = totals[sd]
+        for i, v in enumerate((prev + dr - cr, dr, prev, cr)):
+            t[i] += v
+    d, cc = totals["D"], totals["C"]
+    out.append((d[0], (d[1] + cc[1]) or None, d[2], "", "총합계", -cc[2], (d[3] + cc[3]) or None, -cc[0], "total",
+                None, None, None))
+    oci = sums.get("3110")
+    oci_now = -(oci[0] + oci[1] - oci[2]) if oci else 0
+    return TxResult({"main": Dataset(TRIAL_COLUMNS, tuple(out))},
+                    {"day": day.isoformat(), "balanced": "예" if d[0] == -cc[0] else "아니요",
+                     "view": _view_label(bl, want), "oci": f"{oci_now:+,}원" if oci_now else None})
+
 
 # ---------- 목표 자산배분 (R-122) ----------
 
@@ -2502,15 +2546,14 @@ def _alloc_plan(c: TxContext, p) -> TxResult:
     try:
         st, lines = aa.plan_for(c.conn, c.books, pf, c.today, all_classes=p.get("scope") == "전부")
     except aa.AssetAllocationError as e:
-        return TxResult({"main": Dataset(ALLOC_PLAN_COLUMNS, ())}, {"verdict": str(e), "after": ""})
+        return TxResult({"main": Dataset(ALLOC_PLAN_COLUMNS, ())}, {"verdict": str(e)})
     after = aa.after_weights(st, lines)
     rows = tuple((ln.class_code, ln.class_name, ln.side or "", ln.symbol or "", ln.instrument_name, ln.amount, ln.price,
                   ln.qty, ln.order_value, float(after[ln.class_code]) if after.get(ln.class_code) is not None else None,
                   ln.note) for ln in lines)
     n = sum(1 for ln in lines if ln.side and ln.qty)
     return TxResult({"main": Dataset(ALLOC_PLAN_COLUMNS, rows)},
-                    {"verdict": f"주문 {n}줄" if n else "낼 줄 없음",
-                     "after": ", ".join(f"{x.name} {after.get(x.class_code)}%" for x in st.classes)})
+                    {"verdict": f"주문 {n}줄" if n else "낼 줄 없음"})
 
 
 ALLOC_PLAN_COLUMNS = ("class_code", "class_name", "side", "symbol", "instrument_name", "amount", "price", "qty", "order_value",
@@ -2524,10 +2567,23 @@ def _asset_classes(c: TxContext, p) -> TxResult:
     counts = {code: n for code, n in c.conn.execute(
         "select class_code, count(*) from (select distinct on (symbol) symbol, class_code from instrument_asset_classes"
         " where effective_from <= %s order by symbol, effective_from desc, id desc) m group by class_code", (c.today,))}
-    rows = tuple((code, name, ", ".join(n for sc, n in subs if sc.startswith(code + "_")), counts.get(code, 0))
+    rows = tuple((code, name, sum(1 for sc, _ in subs if sc.startswith(code + "_")), counts.get(code, 0))
                  for code, name in aa.class_codes(c.conn))
     return TxResult({"main": Dataset(("class_code", "class_name", "subclasses", "symbols"), rows)},
                     {"guide_lock": _guide_lock(c)})
+
+
+def _asset_subclasses(c: TxContext, p) -> TxResult:
+    """STP-4310 자산군·상세분류 탭 오른쪽: 고른 자산군의 상세분류와 오늘 그 상세분류인 종목 수."""
+    want = (p.get("class_code") or "").upper()
+    counts = {code: n for code, n in c.conn.execute(
+        "select subclass_code, count(*) from (select distinct on (symbol) symbol, subclass_code"
+        " from instrument_asset_classes where effective_from <= %s order by symbol, effective_from desc, id desc) m"
+        " where subclass_code is not null group by subclass_code", (c.today,))}
+    rows = tuple((code, name, desc, counts.get(code, 0)) for code, name, desc in c.conn.execute(
+        "select code, name, description from common_codes where group_id = 'ASSET_SUBCLASS' and in_use"
+        " and code like %s order by sort_order, code", (want + "\\_%",))) if want else ()
+    return TxResult({"main": Dataset(("subclass_code", "subclass_name", "description", "symbols"), rows)})
 
 
 def _asset_symbols(c: TxContext, p) -> TxResult:
@@ -2558,6 +2614,17 @@ def _asset_history(c: TxContext, p) -> TxResult:
                                      tuple(aa.class_history(c.conn, p.get("symbol") or "")))})
 
 
+def _target_pop(nm: dict, t, title: str):
+    """목표 한 벌을 칸에는 요약('자산군 6개')만, 누르면 자산군별 목표·범위 작은 표로 (한 칸에 여러 값 늘어놓지 않기)."""
+    if t is None or not t.targets:
+        return "없음", None
+    parts = {"title": title, "head": ["자산군", "목표", "범위"], "num": [False, True, True],
+             "rows": [[nm.get(x.class_code, x.class_code), f"{_pct_text(x.target)}%",
+                       f"{_pct_text(x.lower)}~{_pct_text(x.upper)}%"] for x in t.targets],
+             "foot": ["합계", f"{_pct_text(sum(x.target for x in t.targets))}%", ""]}
+    return f"자산군 {len(t.targets)}개", parts
+
+
 def _target_guides(c: TxContext, p) -> TxResult:
     """STP-5300 목표 자산배분 탭 왼쪽: 지침마다 오늘의 목표 요약."""
     from .. import asset_allocation as aa
@@ -2569,9 +2636,9 @@ def _target_guides(c: TxContext, p) -> TxResult:
             continue
         t = aa.targets_on(c.conn, gid, c.today)
         rows.append((gid, name, len(limits.accounts_of(c.conn, gid, c.today)),
-                     ", ".join(f"{nm.get(x.class_code, x.class_code)} {_pct_text(x.target)}%" for x in t.targets) if t else "없음",
-                     t.effective_from if t else None))
-    return TxResult({"main": Dataset(("guide_id", "name", "accounts", "summary", "effective_from"), tuple(rows))},
+                     *_target_pop(nm, t, f"{gid} 오늘 목표"), t.effective_from if t else None))
+    return TxResult({"main": Dataset(("guide_id", "name", "accounts", "summary", "summary_parts", "effective_from"),
+                                     tuple(rows))},
                     {"guide_lock": _guide_lock(c), "day": str(c.today)})
 
 
@@ -2602,65 +2669,10 @@ def _target_history(c: TxContext, p) -> TxResult:
     now = aa.targets_on(c.conn, gid, c.today) if gid else None
     rows = tuple((t.set_id, t.effective_from,
                   "적용 중" if now and t.set_id == now.set_id else ("예정" if t.effective_from > c.today else "지난 목표"),
-                  ", ".join(f"{nm.get(x.class_code, x.class_code)} {_pct_text(x.target)}% ({_pct_text(x.lower)}~{_pct_text(x.upper)})"
-                            for x in t.targets),
-                  t.reason, t.set_by, t.created_at)
+                  *_target_pop(nm, t, f"{t.effective_from} 목표"), t.reason, t.set_by, t.created_at)
                  for t in (aa.target_history(c.conn, gid) if gid else []))
-    return TxResult({"main": Dataset(("set_id", "effective_from", "state", "summary", "reason", "set_by", "created_at"),
-                                     rows)})
-
-BOOK_BALANCE_COLUMNS = ("book_id", "book_name", "purpose", "account_code", "account_name", "where", "debit", "credit")
-BOOK_BALANCE_WHERE = {"1110": "당기손익 평가조정", "1130": "기타포괄 평가조정", "3110": "기타포괄손익 누계",
-                      "3120": "이익잉여금", "4020": "당기손익", "5020": "당기손익", "4010": "당기손익",
-                      "5010": "당기손익"}
-
-
-def _book_balances(c: TxContext, p) -> TxResult:
-    """STP-3210 장부별 계정 잔액: 종료일까지의 장부 분개를 계정별로 더한 잔액. 차변이 크면 차변, 대변이 크면 대변 칸.
-    FVOCI 장부의 1130·3110은 그날 보유의 평가손익(기타포괄), FVPL 장부의 1110은 당기손익 평가조정이에요."""
-    from ..allocation import ACCOUNTS
-    from ..queries import ACCOUNT_CLASSES
-    sums: dict[str, list[int]] = {}           # 계정 -> [전일잔액(차−대), 당일 차변, 당일 대변]
-    for e in bl.entries:
-        if e.date > day or (want and e.book_id != want):
-            continue
-        for ln in e.lines:
-            t = sums.setdefault(ln.code, [0, 0, 0])
-            if e.date < day:
-                t[0] += ln.debit - ln.credit
-            else:
-                t[1] += ln.debit
-                t[2] += ln.credit
-    opens_codes = {"1100", "1110", "1120", "1130"} if want else set()
-
-    def line(code, name, sd, prev, dr, cr, level):
-        now = prev + dr - cr
-        d_now, d_prev = (now, prev) if sd == "D" else (None, None)
-        c_prev, c_now = (-prev, -now) if sd == "C" else (None, None)
-        opens = "STP-3301" if code in opens_codes else None
-        return (d_now, dr or None, d_prev, code, name, c_prev, cr or None, c_now, level, opens,
-                day if opens else None, want if opens else None)
-
-    out, totals = [], {"D": [0, 0, 0, 0], "C": [0, 0, 0, 0]}
-    for cls, cls_name in ACCOUNT_CLASSES.items():
-        mine = sorted((k, v) for k, v in sums.items() if k.startswith(cls) and any(v))
-        if not mine:
-            continue
-        sd = "D" if cls in "15" else "C"
-        prev, dr, cr = (sum(v[i] for _, v in mine) for i in range(3))
-        out.append(line(cls + "000", f"{cls_name} 합계", sd, prev, dr, cr, "class"))
-        out.extend(line(k, ACCOUNTS.get(k, k), sd, *v, "account") for k, v in mine)
-        t = totals[sd]
-        for i, v in enumerate((prev + dr - cr, dr, prev, cr)):
-            t[i] += v
-    d, cc = totals["D"], totals["C"]
-    out.append((d[0], (d[1] + cc[1]) or None, d[2], "", "총합계", -cc[2], (d[3] + cc[3]) or None, -cc[0], "total",
-                None, None, None))
-    oci = sums.get("3110")
-    oci_now = -(oci[0] + oci[1] - oci[2]) if oci else 0
-    return TxResult({"main": Dataset(TRIAL_COLUMNS, tuple(out))},
-                    {"day": day.isoformat(), "balanced": "예" if d[0] == -cc[0] else "아니요",
-                     "view": _view_label(bl, want), "oci": f"{oci_now:+,}원" if oci_now else None})
+    return TxResult({"main": Dataset(("set_id", "effective_from", "state", "summary", "summary_parts", "reason", "set_by",
+                                      "created_at"), rows)})
 
 
 TRIAL_COLUMNS = ("d_now", "d_change", "d_prev", "code", "name", "c_prev", "c_change", "c_now", "level", "opens", "day",
@@ -2825,6 +2837,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP4310R01", "자산군과 상세분류", {}, _asset_classes),
     Tx("STP4310R02", "종목별 자산군", {}, _asset_symbols),
     Tx("STP4310R03", "종목의 자산군 이력", {"symbol": "text"}, _asset_history),
+    Tx("STP4310R04", "자산군의 상세분류", {"class_code": "text"}, _asset_subclasses),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines_simple),

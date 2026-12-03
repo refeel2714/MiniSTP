@@ -104,13 +104,13 @@ comment on column allocation_targets.class_code is '자산군';
 comment on column allocation_targets.target_pct is '목표 (%)';
 comment on column allocation_targets.lower_pct is '하한 (%)';
 comment on column allocation_targets.upper_pct is '상한 (%)';
-comment on column allocation_targets.over_buy is '상한 넘는 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음)';
+comment on column allocation_targets.over_buy is '상한 초과 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음)';
 comment on column allocation_targets.rep_symbol is '대표 종목 (리밸런싱 주문안에 쓰는 종목)';
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
     ('ASSET_CLASS', '자산군', '목표 자산배분의 자산군 (R-122, D10). 법인이 정하는 값이라 코드 관리(STP-4600)에서 더하고 이름을 바꿔요. 예수금은 늘 현금성(CASH)이고, 정하지 않은 주권은 국내주식(KR_EQ)으로 세요.', 'instrument_asset_classes.class_code', false),
     ('ASSET_SUBCLASS', '자산 상세분류', '자산군 아래 상세분류 (R-122). 코드는 자산군 코드와 밑줄로 시작해요(예 BOND_KTB). 법인이 더하고 이름을 바꿔요.', 'instrument_asset_classes.subclass_code', false),
-    ('TARGET_OVER_BUY', '상한 넘는 매수', '목표 자산배분 상한을 넘기는 매수를 어떻게 할지 (R-122).', 'allocation_targets.over_buy', true);
+    ('TARGET_OVER_BUY', '상한 초과 매수', '목표 자산배분 상한을 넘기는 매수를 어떻게 할지 (R-122).', 'allocation_targets.over_buy', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
     ('ASSET_CLASS', 'KR_EQ', '국내주식', '국내 상장 주식과 국내 주식형 ETF', 1),
     ('ASSET_CLASS', 'GL_EQ', '해외주식', '해외 주식과 해외 주식형 ETF', 2),
