@@ -145,6 +145,12 @@ def test_approving_checks_the_set_and_the_limit_of_the_approver(ctx):
     lines = rows(run_tx("STP5100R04", ctx, {"request_key": bk["request_key"]}))
     assert [r["line_no"] for r in lines] == [1, 2] and bk["amount"] == sum(r["amount"] for r in lines)
     assert all(r["send_outcome"] is None for r in lines)
+    wide = run_tx("STP5101R01", ctx, {"request_key": bk["request_key"]})   # 딸린 화면: 같은 줄에 요청 안 비중
+    assert [r["line_no"] for r in rows(wide)] == [1, 2] and round(sum(r["share"] for r in rows(wide)), 2) == 1
+    (head,) = wide.datasets["head"].records()
+    assert (head["request_key"], head["order_type"], head["line_count"], head["total"], head["sent"]) == (
+        bk["request_key"], "바스켓", 2, bk["amount"], "0 / 2")
+    assert head["people"].endswith("→ 승인 전")
     res = run_tx("STP5100R01", ctx, {"status": "PENDING", "picked": bk["request_key"]})
     assert [r["together"] for r in rows(res) if r["order_type"] == "BASKET"] == ["통과"]
     with audit.acting_as("UI", "lee.fin"):
@@ -226,7 +232,7 @@ def test_the_screens_sit_in_the_new_area_and_split_as_drawn():
     left, right, below = split_sides(screens["STP-1210"])
     assert [g.id for g in left] == ["lines"] and [g.id for g in right] == ["set", "history"] and below == []
     left, right, _ = split_sides(screens["STP-5100"])
-    assert [g.id for g in left] == ["requests"] and [g.id for g in right] == ["set", "lines", "history"]
+    assert [g.id for g in left] == ["requests"] and [g.id for g in right] == ["set", "lines"]   # 결재·전송 이력은 STP-5101로
     assert screens["STP-1310"].grids[1].handoff["screen"] == "STP-1210"
 
 
