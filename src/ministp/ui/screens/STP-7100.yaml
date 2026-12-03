@@ -23,9 +23,9 @@ grids:
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: market, source: instruments.market, format: code}
       - {name: asset_type, source: instruments.asset_type, format: code}
-      - {name: sell_tax, label: 매도 세율(거래세+농특세)}
+      - {name: sell_tax, label: 매도 세율, help: "증권거래세 + 농어촌특별세"}
   - id: rules
-    title: 이 종목에 적용되는 거래 기준
+    title: 적용 거래 기준
     tx: STP7100R02
     load: master
     master: instruments

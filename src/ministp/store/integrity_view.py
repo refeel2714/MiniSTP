@@ -17,7 +17,7 @@ import psycopg
 
 from ..accounting import Account
 from ..ledger import Ledger
-from .integrity import APPEND_ONLY_TABLES, BALANCE_TRIGGERS
+from .integrity import APPEND_ONLY_TABLES, BALANCE_TRIGGERS, tie_rows
 from .postgres import cash_rows, from_payload, position_row
 
 REPLAY = "이벤트를 처음부터 다시 계산한 값"
@@ -130,9 +130,20 @@ def compare_cash(conn: psycopg.Connection, ledger: Ledger) -> list[Compared]:
             Compared("한쪽에만 있는 현금 원장 행 수", _unlike(stored, expected), 0, "하나도 없어야 함")]
 
 
+def compare_ties(conn: psycopg.Connection, ledger: Ledger) -> list[Compared]:
+    return [Compared(item, bal, want, basis) for item, bal, want, basis in tie_rows(conn, ledger)]
+
+
+def compare_cost_rule(conn: psycopg.Connection, ledger: Ledger) -> list[Compared]:
+    gaps = ledger.cost_gaps()
+    return [Compared(f"{s} 장부금액", p.book_cost, p.book_cost + gaps.get(s, 0),
+                     "매도원가 새 규칙(R-32 v2)으로 처음부터 다시 계산한 값")
+            for s, p in sorted(ledger.positions().items())]
+
+
 PLAIN = {"events": compare_events, "guards": compare_guards, "balanced": compare_balanced}
 REPLAYED = {"journal": compare_journal, "accounts": compare_accounts, "positions": compare_positions,
-            "cash": compare_cash}
+            "cash": compare_cash, "ties": compare_ties, "cost_rule": compare_cost_rule}
 
 
 def compared(conn: psycopg.Connection, key: str, calendar, fees, instruments) -> list[Compared]:
