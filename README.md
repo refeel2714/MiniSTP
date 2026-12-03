@@ -296,6 +296,19 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp account status A0002 SUSPENDED "점검"
 ```
 
+일괄 업로드 (ERD v2.18부터, R-108): 법인이 도입할 때 기준정보는 그 법인이 주인이라 위 명령을 한 건씩 치지 않고 엑셀 한 파일로 넣습니다.
+
+```bat
+.venv\Scripts\python -m ministp upload template                   :: upload\도입양식.xlsx: 시트 8개(법인·위탁계좌·사용자·결재권한·한도종류·투자지침·지침한도·계좌지침)와 안내
+.venv\Scripts\python -m ministp upload template --current --out upload\지금.xlsx   :: 지금 DB 값을 채운 양식 (고쳐서 다시 올리기)
+.venv\Scripts\python -m ministp upload check upload\도입양식.xlsx      :: 미리보기: 행마다 새로·바뀜·같음·오류 (DB에 쓰지 않음, 오류가 있으면 종료코드 2)
+.venv\Scripts\python -m ministp upload apply upload\도입양식.xlsx      :: 오류가 하나도 없을 때만 파일 전체를 넣고 이력에 남김
+.venv\Scripts\python -m ministp upload history                    :: 업로드 이력 (거부된 것 포함)
+.venv\Scripts\python -m ministp upload show 1                     :: 업로드 한 건의 행별 결과
+```
+
+빈칸은 지금 값 그대로, 값을 지우려면 `없음`. 파일에 없는 행은 지우지 않습니다. 계좌번호·인증키 열은 받지 않습니다. CSV는 종류 하나씩(UTF-8·CP949).
+
 공통코드 (ERD v2.1부터):
 
 ```bat

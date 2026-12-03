@@ -185,6 +185,9 @@ GROUPS = [
      "이력, 계좌마다 지침(또는 지침 없음) 매핑 이력. 계산 방식은 내부(종목 비중·투자 합계·하루 매수·주문 한 줄 금액)와 "
      "외부(지분율·가격 괴리·주의 종목·거래량 비율). 주문 전 검증과 바스켓 시뮬레이션은 계좌의 그날 지침을 읽어요.",
      ["limit_kinds", "investment_guides", "guide_limits", "account_guides"]),
+    ("일괄 업로드", "법인이 가진 기준정보(법인·계좌·사용자·권한·한도 종류·투자 지침)를 엑셀·CSV 한 파일로 넣은 이력. "
+     "파일마다 한 행과 행별 결과(새로·바뀜·같음·오류)가 남고, 오류가 있던 파일은 거부로 남아요.",
+     ["upload_batches", "upload_rows"]),
 ]
 
 
@@ -207,6 +210,7 @@ LAYOUT = [
     ("ERP 전송", [["erp_exports"], ["erp_export_docs"], ["erp_export_voids"], []]),
     ("마감 점검", [["close_steps"], ["close_checks"], ["close_check_steps"], []]),
     ("투자 지침", [["limit_kinds", "investment_guides"], ["guide_limits"], ["account_guides"], []]),
+    ("일괄 업로드", [["upload_batches"], ["upload_rows"], [], []]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22

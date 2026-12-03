@@ -300,7 +300,25 @@ SEED: tuple[CodeGroup, ...] = (
         ("LIMIT_SET", "투자 지침 한도 변경", "지침의 한도를 적용시작일과 함께 기록 (비우면 한도 없음)"),
         ("GUIDE_ASSIGN", "계좌 지침 매핑", "계좌에 지침(또는 지침 없음)을 적용시작일과 함께 기록"),
         ("LIMIT_KIND_ADD", "한도 종류 등록", "계산 방식 하나를 골라 한도 종류를 만듦"),
-        ("LIMIT_KIND_SET", "한도 종류 변경", "한도 종류의 이름·위반 기준·사용·순서·설명을 바꿈"))),
+        ("LIMIT_KIND_SET", "한도 종류 변경", "한도 종류의 이름·위반 기준·사용·순서·설명을 바꿈"),
+        ("UPLOAD", "일괄 업로드", "엑셀·CSV 파일 하나로 기준정보를 넣음 (행마다 원래 명령의 행위도 함께 남음)"))),
+    CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
+        ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
+        ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
+        ("USER", "사용자", "결재 사용자"),
+        ("RIGHT", "결재권한", "주문 작성·주문 승인(1건 한도, 셀프 승인)·권한 관리"),
+        ("LIMIT_KIND", "한도종류", "투자 지침 한도 종류"),
+        ("GUIDE", "투자지침", "투자 지침(한도 묶음)"),
+        ("GUIDE_LIMIT", "지침한도", "지침별 한도"),
+        ("ACCOUNT_GUIDE", "계좌지침", "계좌별 투자 지침 매핑"))),
+    CodeGroup("UPLOAD_ACTION", "업로드 행 처리", "업로드 파일의 행을 지금 DB와 비교한 결과.", "upload_rows.action", (
+        ("NEW", "새로", "DB에 없던 것을 넣음"),
+        ("CHANGE", "바뀜", "있던 것의 값을 바꿈 (이력형은 새 행)"),
+        ("SAME", "같음", "지금 값과 같아서 건너뜀"),
+        ("ERROR", "오류", "넣을 수 없는 행 (하나라도 있으면 파일 전체를 거부)"))),
+    CodeGroup("UPLOAD_OUTCOME", "업로드 결과", "일괄 업로드 파일 하나의 결과.", "upload_batches.outcome", (
+        ("APPLIED", "적용", "오류 행이 없어 파일 전체를 넣음"),
+        ("REFUSED", "거부", "오류 행이 있어 아무것도 넣지 않음"))),
 )
 
 
@@ -354,6 +372,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
+    from . import upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -382,6 +401,9 @@ def program_codes() -> dict[str, set[str]]:
         "CLOSE_STEP_STATE": set(closeboard.STATE_CODES.values()),
         "LIMIT_MEASURE": set(LIMIT_MEASURES),
         "CLOSE_DAY_STATE": set(closeboard.DAY_STATE_CODES.values()),
+        "UPLOAD_KIND": set(upload.KINDS),
+        "UPLOAD_ACTION": set(upload.ACTIONS),
+        "UPLOAD_OUTCOME": set(upload.OUTCOMES),
     }
 
 

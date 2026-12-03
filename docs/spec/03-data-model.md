@@ -275,6 +275,13 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 | guide_limits | id, guide_id, limit_kind, limit_value, effective_from, reason, set_by, created_at | 지침의 한도 이력. limit_kind는 limit_kinds의 종류, 값의 단위는 그 종류의 계산 방식(%는 100 이하, 금액은 원 단위, 주의 종목은 1=켬, 트리거). 위반 기준보다 큰 값은 프로그램이 받지 않는다. 같은 계산 방식의 종류가 여럿이면 검증은 가장 엄한 값을 건다. G00 행은 넣을 수 없다(CHECK). 값이 비면 그날부터 한도 없음. 종류마다 그날 적용되는 행은 적용 시작일이 가장 늦은 행(같으면 나중 행). 수정·삭제 금지 |
 | account_guides | id, account_id, guide_id, effective_from, reason, set_by, created_at | 계좌의 지침 매핑 이력. guide_id는 비지 않고 G00이면 그날부터 지침 없음(지침 한도를 걸지 않음). 계좌 등록 때 G00 행이 함께 생긴다. 0016이 있던 계좌를 개설일부터 G01에 매핑. 수정·삭제 금지 |
 
+## 일괄 업로드 (v1.52, ERD v2.18, 초안)
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| upload_batches | batch_id, file_name, file_sha256, kinds, outcome, rows_total, rows_new, rows_changed, rows_same, rows_error, uploaded_by, uploaded_at | 일괄 업로드(R-108)마다 한 행. 결과는 APPLIED(오류 0) 또는 REFUSED(오류가 있어 아무것도 넣지 않음). 행 수 = 새로 + 바뀜 + 같음 + 오류. 미리보기는 남기지 않음. 수정·삭제 금지 |
+| upload_rows | batch_id, row_no, kind, sheet_row, row_key, action, changes, message | 업로드의 행별 결과. 종류(공통코드 UPLOAD_KIND), 파일의 행 번호(0이면 시트 전체), 키, 처리(NEW·CHANGE·SAME·ERROR), 바뀌는 값(항목마다 [전, 후]), 오류 사유(오류일 때만). 수정·삭제 금지 |
+
 ## 원장 무결성 점검 (v1.11)
 
 `python -m ministp verify`는 저장된 원장이 이벤트를 처음부터 다시 계산한 결과와 같은지 읽기 전용으로 확인한다. 쓰기 잠금을 잡지 않으므로 `run`이 떠 있어도 실행할 수 있다. 하나라도 어긋나면 종료 코드 1을 돌려준다.
