@@ -818,6 +818,57 @@ def _record_openings(conn) -> None:
                      detail={"cash": o["cash"], "positions": o["positions"], "source": "UPLOAD"})
 
 
+# ---------- 계좌별 수수료율 (R-111, v2.21) ----------
+
+FEE_RATE_COLUMNS = (
+    Column("account_id", "계좌ID", True, "위탁계좌 시트나 이미 있는 계좌"),
+    Column("effective_from", "적용시작일", True, "체결일 기준. 그 계좌의 마지막 체결일보다 뒤. 같은 날을 다시 올리면 새 값이 대신해요"),
+    Column("rate", "수수료율(%)", True, "퍼센트, 소수 넷째 자리까지 (예: 0.015). 0 이상 1 미만"),
+    Column("unit", "절사단위", False, "1·10·100원 중 하나, 비우면 1원"),
+    Column("reason", "사유", False, f"비우면 '{DEFAULT_REASON}'"),
+)
+
+
+def _plan_fee_rate(conn, row: Row, today: dt.date) -> Plan:
+    from . import fee_rates
+    aid = row.get("account_id")
+    eff = _date(row.get("effective_from"), "적용시작일")
+    try:
+        rate = fee_rates.parse_percent(row.get("rate"))
+    except fee_rates.FeeRateError as e:
+        raise RowError(str(e), "수수료율(%)") from None
+    try:
+        unit = fee_rates.parse_unit(row.get("unit"))
+    except fee_rates.FeeRateError as e:
+        raise RowError(str(e), "절사단위") from None
+    if conn.execute("select 1 from trading_accounts where account_id = %s", (aid,)).fetchone() is None:
+        raise RowError(f"등록되지 않은 계좌예요: {aid}. 위탁계좌 시트에 넣거나 account list로 확인해 주세요.", "계좌ID")
+    have = next((r for r in fee_rates.history(conn, aid) if r.effective_from == eff), None)
+    if have is not None and have.rate == rate and have.unit == unit:
+        return Plan("SAME")
+    try:
+        fee_rates.check(conn, aid, eff)
+    except fee_rates.FeeRateError as e:
+        raise RowError(str(e), "적용시작일") from None
+    pct = f"{(rate * 100).normalize():f}"
+    changes = {"rate": [None if have is None else f"{have.percent:f}", pct],
+               "unit": [None if have is None else have.unit, unit], "effective_from": eff.isoformat()}
+    warning = None
+    if eff < today:
+        warning = f"적용시작일 {eff}가 오늘보다 앞서요. 그날 뒤 체결이 없으니 받지만, 증권사 실제 수수료와 맞는지 봐 주세요."
+    return Plan("NEW" if have is None else "CHANGE", changes,
+                lambda: fee_rates.set_rate(conn, aid, eff, rate, unit, _reason(row), today), warning)
+
+
+def _current_fee_rates(conn, today: dt.date) -> list[list]:
+    from . import fee_rates
+    out = []
+    for (aid,) in conn.execute("select distinct account_id from account_fee_rates order by account_id").fetchall():
+        for r in fee_rates.history(conn, aid):
+            out.append([aid, r.effective_from.isoformat(), f"{r.percent:f}", r.unit, r.reason])
+    return out
+
+
 # ---------- 종류 목록 (적용 순서) ----------
 
 KINDS: dict[str, Kind] = {k.code: k for k in (
@@ -846,6 +897,8 @@ KINDS: dict[str, Kind] = {k.code: k for k in (
          lambda r: f"{r.get('guide_id').upper()}:{r.get('kind_code').upper()}", _current_guide_limits),
     Kind("ACCOUNT_GUIDE", "account-guide", "계좌지침", "계좌별 투자 지침 매핑", ACCOUNT_GUIDE_COLUMNS,
          _plan_account_guide, lambda r: r.get("account_id"), _current_account_guides),
+    Kind("FEE_RATE", "fee-rate", "계좌수수료", "계좌별 위탁수수료율·절사 단위 (적용시작일 이력)", FEE_RATE_COLUMNS,
+         _plan_fee_rate, lambda r: f"{r.get('account_id')}:{r.get('effective_from')}", _current_fee_rates),
     Kind("OPENING", "opening", "기초잔고", "법인 장부가로 계좌의 원장 첫날 (예수금·종목별 보유)", OPENING_COLUMNS,
          _plan_opening, _opening_key, _current_openings),
 )}

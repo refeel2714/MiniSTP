@@ -45,7 +45,8 @@ def replay(conn: psycopg.Connection, calendar, fees, instruments, account_id: st
     the rules reject."""
     events = [from_payload(t, p) for t, p in conn.execute(
         "select event_type, payload from ledger_events where account_id = %s order by seq", (account_id,))]
-    return Ledger.replay(events, calendar, fees, instruments)
+    from ..fee_rates import for_account
+    return Ledger.replay(events, calendar, for_account(conn, fees, account_id), instruments)
 
 
 def _unlike(stored: list[tuple], expected: list[tuple]) -> int:

@@ -960,7 +960,7 @@ class Ledger:
         inst = self.instruments[ev.symbol]
         gross = ev.qty * ev.price
         is_sell = ev.side is Side.SELL
-        c = self.fees.costs(inst, is_sell, gross)
+        c = self.fees.costs(inst, is_sell, gross, ev.trade_date)   # R-111: the account rate on the trade date
         settle_date = self.calendar.settlement_date(ev.trade_date, self.settlement_cycle)
         pos = self.position(ev.symbol)
 

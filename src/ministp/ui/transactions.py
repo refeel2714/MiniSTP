@@ -541,7 +541,13 @@ def _settlements(c: TxContext, p) -> TxResult:
 
 
 def _fees(c: TxContext, p) -> TxResult:
-    return TxResult({"main": q.fee_rules(c.fees)})
+    """The selected account's rate in force today (R-111), the system taxes."""
+    from ..fee_rates import for_account
+    return TxResult({"main": q.fee_rules(for_account(c.conn, c.fees, c.account_id).on(c.today))})
+
+
+def _fee_rates(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.account_fee_rates(c.conn, c.fees, c.account_id, c.today)})
 
 
 def _settlement_rules(c: TxContext, p) -> TxResult:
@@ -639,7 +645,9 @@ def _basket_plan(c: TxContext, p) -> TxResult:
     if basis is None:
         raise TxError(f"주문가 기준은 {', '.join(BASKET_BASES)} 가운데 하나예요")
     try:
-        r = simulate(pf, targets, p.get("amount") or 0, Side(side), PriceBasis(basis), c.fees,
+        from ..fee_rates import for_account
+        r = simulate(pf, targets, p.get("amount") or 0, Side(side), PriceBasis(basis),
+                     for_account(c.conn, c.fees, c.account_id).on(c.today),
                      Decimal(str(p["limit"])) if p.get("limit") not in (None, "") else None)
     except BasketError as e:
         raise TxError(str(e)) from e
@@ -1537,6 +1545,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP4300R03", "호가단위", {}, _ticks),
     Tx("STP4300R04", "휴장일", {}, _holidays),
     Tx("STP4300R05", "주문 검증 기준", {}, _risk),
+    Tx("STP4300R06", "계좌 수수료율 이력", {}, _fee_rates),
     Tx("STP4400R01", "계좌 목록", {}, _accounts),
     Tx("STP4400R02", "계좌 상태 이력", {"account_id": "text"}, _account_status),
     Tx("STP1400R01", "법인 목록", {}, _companies),
