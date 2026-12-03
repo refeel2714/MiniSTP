@@ -29,7 +29,7 @@ def listing(tmp_path):
 
 
 def with_master(conn, listing):  # noqa: F811
-    return load_books(conn, CAL, FEES, listing)
+    return load_books(conn, CAL, FEES, listing=listing)
 
 
 def registered(conn):  # noqa: F811

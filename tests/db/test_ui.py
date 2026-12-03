@@ -66,7 +66,7 @@ def test_committed_screen_docs_are_current(conn):
 def test_ui_connection_cannot_write(sample):
     with ui_app.connect_read_only(URL) as c:
         with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
-            c.execute("insert into ledger_events (event_type, payload) values ('X', '{}')")
+            c.execute("insert into ledger_events (event_type, payload, account_id) values ('X', '{}', 'A0001')")
 
 
 def test_server_refuses_to_start_when_a_screen_drifts_from_the_schema(sample, monkeypatch):
@@ -311,8 +311,8 @@ def test_db_head_moves_when_the_writer_records(sample, conn):
         before = ui_app.read_head(ro)
         conn.execute("insert into instruments (symbol, name, market, asset_type) values ('LIVE01', '테스트', 'KOSPI', 'ETF')")
         assert ui_app.read_head(ro) == before            # instruments are not on the head
-        conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty)"
-                     " values ('LIVE-1', %s, 'LIVE01', 'BUY', 1)", (sample.last_day,))
+        conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty, account_id)"
+                     " values ('LIVE-1', %s, 'LIVE01', 'BUY', 1, 'A0001')", (sample.last_day,))
         assert ui_app.read_head(ro)["orders"] == before["orders"] + 1
 
 
@@ -358,20 +358,21 @@ def test_notices_after_a_cursor_are_only_what_was_recorded_since(sample, conn):
     with ui_app.connect_read_only(URL) as ro:
         cursor = notices.head_cursor(ro)
         assert notices.since(ro, cursor)[0] == []
-        conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty, limit_price)"
-                     " values ('NOTE-1', %s, '069500', 'BUY', 4, 10000)", (far,))
+        conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty, limit_price, account_id)"
+                     " values ('NOTE-1', %s, '069500', 'BUY', 4, 10000, 'A0001')", (far,))
         conn.execute("insert into oms_order_acks (client_id, outcome, detail) values ('NOTE-1', 'REJECTED', '주문가능금액 부족')")
         found, cursor = notices.since(ro, cursor)
         assert [(n["kind"], n["level"]) for n in found] == [("주문", "warn")]
         assert "접수 거부" in found[0]["title"] and "주문가능금액 부족" in found[0]["detail"]
         assert found[0]["params"] == {"day": far.isoformat(), "row": "NOTE-1"}
+        assert found[0]["account"] == "A0001"           # every record is one account's (ERD v2.0)
         assert notices.since(ro, cursor)[0] == []        # said once
 
         def intraday(breaks):
-            run = conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'INTRADAY_RECON', '{}')"
-                               " returning snapshot_id", (far,)).fetchone()[0]
-            conn.execute("insert into recon_results (run_id, date, item, key, internal_value, broker_value, diff, status)"
-                         " values (%s, %s, 'CASH_D0', '-', 100, %s, %s, %s)",
+            run = conn.execute("insert into broker_snapshots (date, kind, payload, account_id)"
+                               " values (%s, 'INTRADAY_RECON', '{}', 'A0001') returning snapshot_id", (far,)).fetchone()[0]
+            conn.execute("insert into recon_results (run_id, date, item, key, internal_value, broker_value, diff, status,"
+                         " account_id) values (%s, %s, 'CASH_D0', '-', 100, %s, %s, %s, 'A0001')",
                          (run, far, 100 - breaks, breaks, "BREAK" if breaks else "MATCH"))
         # 장중 대사 runs all day: only a turn to a break, and back, is news
         intraday(0)
@@ -386,7 +387,7 @@ def test_notices_after_a_cursor_are_only_what_was_recorded_since(sample, conn):
         assert again == []
         assert [n["title"] for n in back] == ["장중 대사 다시 일치"]
         # 시세 (R-121): `run`이 남긴 급등락 기록이 알림이 되고, 누르면 실시간 잔고의 그 종목 줄로 가요
-        conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'PRICE_MOVE', %s)",
+        conn.execute("insert into broker_snapshots (date, kind, payload, account_id) values (%s, 'PRICE_MOVE', %s, 'A0001')",
                      (far, psycopg.types.json.Jsonb({"at": f"{far}T10:05:00", "symbol": "069500", "price": 76_000,
                                                      "ref": 80_540, "ref_source": "전일 종가", "change_pct": -5.64,
                                                      "threshold": 5.0, "band": -1})))
@@ -433,8 +434,8 @@ def test_index_screen_reads_only_what_run_recorded(client, conn, sample):
     # broker_snapshots is append-only: write on a day no other test reads, and open the screen on that day
     day = sample.last_day + dt.timedelta(days=3650)
     for at, kospi, prices in (("09:05", "2640.00", {"005930": 61_000}), ("09:10", "2650.12", {"005930": 61_500})):
-        conn.execute("insert into broker_snapshots (date, kind, payload) values (%s, 'INDEX_QUOTE', %s),"
-                     " (%s, 'INTRADAY_PRICE', %s)",
+        conn.execute("insert into broker_snapshots (date, kind, payload, account_id) values (%s, 'INDEX_QUOTE', %s, 'A0001'),"
+                     " (%s, 'INTRADAY_PRICE', %s, 'A0001')",
                      (day, psycopg.types.json.Jsonb({"at": f"{day}T{at}:00", "failed": {"1001": "응답 없음"},
                                                      "indices": {"0001": {"value": kospi, "change": "-3.21",
                                                                           "rate": "-0.12"}}}),

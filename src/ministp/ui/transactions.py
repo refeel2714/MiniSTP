@@ -36,7 +36,7 @@ class TxContext:
             listing = latest_listing(self.master_dir, self.today) if self.master_dir else Listing()
         except (MasterError, OSError, ValueError):   # 화면은 계속 열리고, 원장에 없는 종목만 찾지 못해요
             listing = Listing()
-        return load_books(self.conn, self.calendar, self.fees, listing)
+        return load_books(self.conn, self.calendar, self.fees, listing=listing)
 
 
 @dataclass(frozen=True)
