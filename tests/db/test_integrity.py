@@ -244,6 +244,13 @@ def _an_upload(conn, tmp):
                      dt.date(2026, 11, 20))
 
 
+def _a_company_chart(conn, tmp):
+    from db.test_company_mapping import START, _chart_from_example
+    from ministp import company_chart as cc
+    _chart_from_example(conn)
+    cc.set_template_map(conn, "C0001", "JT-05", "C", "1100", None, "1130100", None, START, "점검용")
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -252,7 +259,9 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        **dict.fromkeys(("erp_exports", "erp_export_docs", "erp_export_voids"), _an_erp_export_voided),
                        **dict.fromkeys(("close_checks", "close_check_steps"), _a_close_check),
                        "company_erp_codes": _an_erp_code, "company_profiles": _a_profile,
-                       **dict.fromkeys(("upload_batches", "upload_rows"), _an_upload)}
+                       **dict.fromkeys(("upload_batches", "upload_rows"), _an_upload),
+                       **dict.fromkeys(("company_accounts", "company_account_maps", "company_template_maps",
+                                        "company_erp_settings"), _a_company_chart)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)
