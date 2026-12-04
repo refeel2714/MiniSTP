@@ -354,10 +354,16 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     # 주문지(12/2 사용자): 체결에서 주문지 번호 → 주문 ID → 증권사 주문번호로 거슬러 가요
     assert {(r["request"], r["order_seq"], r["order_no"], r["exec_no"]) for r in fills} == {("R0001-01", "S0001", no, "E0001-01")}
     assert {r["order_seq"] for r in prog} == {"S0001"} and order["order_no"] == no
-    bks = {r["book_id"]: r for r in run_tx("STP1410R01", ctx, {}).datasets["main"].records()}
-    assert bks["B0002"]["purpose"] == "FVOCI" and bks["B0001"]["is_default"]
-    pos = run_tx("STP1410R02", ctx, {"book_id": "B0002"}).datasets["main"].records()
+    # 보유 명세(STP-1400, 12/4 1410을 합침): 장부 단위로 고르면 장부마다 한 줄, 고른 장부의 종목별 보유
+    bks = {r["book_id"]: r for r in run_tx("STP1400R06", ctx, {"account_id": "A0001"}).datasets["main"].records()}
+    assert bks["B0002"]["purpose"] == "FVOCI" and bks["B0002"]["level"] == "장부"
+    assert {r["book_id"]: r["is_default"] for r in run_tx("STP1400R05", ctx, {"account_id": "A0001"})
+            .datasets["main"].records()}["B0001"]
+    pos = run_tx("STP1400R07", ctx, {"account_id": "A0001", "book_id": "B0002"}).datasets["main"].records()
     assert pos[0]["qty"] == 2 and pos[0]["where"] == "기타포괄손익"
+    acct = run_tx("STP1400R06", ctx, {"account_id": "A0001", "level": "계좌"}).datasets["main"].records()
+    assert len(acct) == 1 and acct[0]["purpose"] == "FVOCI · FVPL" and acct[0]["book_id"] is None
+    assert acct[0]["cost"] == sum(b["cost"] for b in bks.values())          # 장부를 더하면 계좌
     recon = run_tx("STP2120R01", ctx, {})
     assert recon.meta["verdict"] == "계좌 = 장부 합"
     assert recon.datasets["main"].records()[0]["result"] == "일치 (FVOCI 수수료 원가 포함)"
@@ -389,8 +395,8 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     assert two[0]["note"] == "가진 장부(FVOCI 아님)가 하나라 그 장부"
     picks = run_tx("STP1230R05", ctx, {"symbol": "069500"}).datasets["main"].records()
     assert [(r["book_id"], r["held"]) for r in picks] == [("B0001", 4), ("B0002", 2)]      # 기본 장부 먼저
-    bk = run_tx("STP1410R01", ctx, {})
-    assert bk.meta["account"].startswith("A0001") and bk.datasets["main"].records()[0]["account_id"] == "A0001"
+    bk = run_tx("STP1400R06", ctx, {"account_id": "A0001"})
+    assert bk.meta["scope"] == "법인 전체 · 계좌 A0001 · 장부 전체" and bk.datasets["main"].records()[0]["account_id"] == "A0001"
 
 
 def test_ratio_screens_manage_the_table_and_the_order_screen_splits_by_it(team):

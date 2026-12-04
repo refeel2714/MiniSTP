@@ -540,8 +540,9 @@ def test_journal_templates_show_each_event_types_entry_and_its_lines(client):
     assert [t["code"] for t in templates][:3] == ["JT-01", "JT-02", "JT-03"]
     buy = next(t for t in templates if t["case"] == "매수 체결")
     assert buy["event_type"] == "ExecutionEvent" and buy["kind_name"] == "체결" and buy["line_count"] == 3
+    assert buy["event_name"] == "매수 체결" and len({t["event_name"] for t in templates}) == len(templates)
     lines, meta = _rows(client, "STP4500R02", {"code": buy["code"]})
-    assert meta["case"] == "매수 체결" and "JT-06" in meta["note"]
+    assert meta["case"] == "매수 체결" and meta["name"] == "매수 체결" and "JT-06" in meta["note"]
     # 순번마다 차변 한 줄 | 대변 한 줄 (12/4 사용자): 대변이 모자란 순번은 오른쪽이 비어요
     assert [(r["seq"], r["d_code"], r["c_code"]) for r in lines] == [(1, "1100", "2010"), (2, "5030", None)]
     assert lines[0]["c_rule"] == "R-51" and lines[1]["c_amount"] is None
@@ -726,6 +727,13 @@ def test_market_master_screens_show_the_history_the_sample_loaded(client, sample
     found, _ = _rows(client, "STP7100R03", {"keyword": "오피스", "registered_only": "false"})
     assert [r["symbol"] for r in found] == ["900030"]
     assert _rows(client, "STP7100R03", {"registered_only": "true"})[0] == [r for r in rows if r["registered"]]
+    # 자산별 탭 (12/4 사용자): 탭마다 같은 조회를 자산 구분만 달리 불러요
+    groups = {r["symbol"]: r["sec_group"] for r in rows}
+    for cls, kinds in (("STOCK", {"ST"}), ("ETF", {"EF"}), ("ETN", {"EN"}), ("OTHER", {"RT"})):
+        got, _ = _rows(client, "STP7100R03", {"asset_class": cls})
+        assert got and {r["sec_group"] for r in got} == kinds
+        assert {r["symbol"] for r in got} == {s for s, g in groups.items() if g in kinds}
+    assert "없는 자산 구분" in client.post("/api/tx/STP7100R03", json={"params": {"asset_class": "BOND"}}).text
 
     attrs, _ = _rows(client, "STP7100R04", {"symbol": "900010"})
     item = {r["item"]: (r["value"], r["since"]) for r in attrs}

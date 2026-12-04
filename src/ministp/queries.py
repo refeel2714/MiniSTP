@@ -1530,9 +1530,9 @@ def journal_templates() -> Dataset:
     def shape(t):
         return " / ".join(f"{SIDE_NAMES[ln.side]} {ln.account.value[1] if ln.account else '직전 평가 전표'}"
                           for ln in t.lines)
-    return Dataset(("code", "event_type", "kind", "kind_name", "asset", "asset_name", "market_name", "purpose", "case",
-                    "shape", "line_count", "note"),
-                   tuple((t.code, t.event_type, t.kind, KIND_NAMES.get(t.kind, t.kind), t.asset or None,
+    return Dataset(("code", "event_name", "event_type", "kind", "kind_name", "asset", "asset_name", "market_name",
+                    "purpose", "case", "shape", "line_count", "note"),
+                   tuple((t.code, t.name, t.event_type, t.kind, KIND_NAMES.get(t.kind, t.kind), t.asset or None,
                           ASSET_NAMES[t.asset], "전체", t.purpose or "-", t.case, shape(t), len(t.lines), t.note)
                          for t in TEMPLATES))
 
@@ -1581,7 +1581,7 @@ def journal_template_lines(code: str, conn: psycopg.Connection | None = None, co
     debits = [ln for ln in t.lines if ln.side == "D"]
     credits = [ln for ln in t.lines if ln.side == "C"]
     rows = tuple((n,) + side(d) + side(c) for n, (d, c) in enumerate(zip_longest(debits, credits), 1))
-    meta = {"case": t.case, "note": t.note or "없음", "asset": ASSET_NAMES[t.asset],
+    meta = {"name": t.name, "case": t.case, "note": t.note or "없음", "asset": ASSET_NAMES[t.asset],
             "company": (f"{company_id} 매핑 표 기준" if company else f"{company_id or '법인'}은 매핑 표가 없어 MiniSTP 계정 그대로")}
     taxed = any(ln.account is Account.TAXES for ln in t.lines)
     meta["tax"] = sell_tax_text(fees) if taxed and fees is not None else ("세율표 기준" if taxed else "세금 줄 없음")
@@ -1677,9 +1677,15 @@ _MATCH_SQL = """case when n.symbol is null then 'MISSING'
             else 'MATCH' end"""
 
 
+# 종목정보 자산별 탭 (12/4 사용자: 자산분류가 늘 때를 대비해 자산별로): 탭 하나 = 증권그룹 구분 묶음.
+# 채권·펀드처럼 새 자산이 들어오면 여기와 STP-7100 탭에 한 줄씩 더해요.
+ASSET_CLASSES = {"STOCK": ("ST", "FS", "DR"), "ETF": ("EF", "FE"), "ETN": ("EN",),
+                 "OTHER": ("RT", "MF", "SC", "IF", "BC", "PF", "SW", "SR", "EW")}
+
+
 def market_instruments(conn: psycopg.Connection, day: dt.date | None = None, market: str | None = None,
                        sec_group: str | None = None, state: str | None = None, keyword: str | None = None,
-                       registered_only: bool = False) -> tuple[Dataset, dict]:
+                       registered_only: bool = False, asset_class: str | None = None) -> tuple[Dataset, dict]:
     """STP-7100: every code of the market as the history says it was on `day` (default: the latest load), and
     every registered code, with its 대조 결과 against that day (R-95). A registered code the master does not
     hold is listed from instruments (MISSING). Codes that had left the file are shown when registered, or when
@@ -1691,6 +1697,10 @@ def market_instruments(conn: psycopg.Connection, day: dt.date | None = None, mar
         filters.append("market = %(market)s"); params["market"] = market
     if sec_group:
         filters.append("sec_group = %(group)s"); params["group"] = sec_group
+    if asset_class:
+        if asset_class not in ASSET_CLASSES:
+            raise ValueError(f"없는 자산 구분: {asset_class}")
+        filters.append("sec_group = any(%(groups)s)"); params["groups"] = list(ASSET_CLASSES[asset_class])
     if state == "시장경고":
         filters.append("state in ('투자주의', '투자경고', '투자위험')")
     elif state:

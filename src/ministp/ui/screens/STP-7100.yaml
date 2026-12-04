@@ -2,12 +2,18 @@ id: STP-7100
 title: 종목정보
 layout: split
 left: 44
-purpose: 시장에 상장된 전 종목과 원장에 등록한 종목을 한 목록으로 보여줘요. 종목은 사람이 정하는 값이 아니라 시장(종목 마스터)에서 받아 오는 값이라 시장 데이터(7)에 있어요. 시장 종목은 KIS 마스터 파일을 master load로 적재한 이력에서 기준일 시점의 값을 꺼내요(가격은 담지 않아요. 종가는 시세 STP-2300). 등록 종목은 원장이 거래하는 종목이라 맨 위에 오고, 대조 결과는 등록한 이름·시장·자산 유형이 기준일의 마스터와 같은지예요. 왼쪽에서 종목을 고르면 그날의 속성이 오른쪽에 두 줄 양식으로 나와요. 주요 항목(종목명, 시장, 증권그룹, 거래 상태, 상장일)이 먼저 오고, 값 아래 작은 글씨는 그 값이 된 날이에요. 거래정지·정리매매·관리종목·시장경고·상장 여부는 '거래 상태' 한 줄로 모았어요. 언제 무엇이 바뀌었는지는 속성을 두 번 눌러 이 종목을 마지막으로 바꾼 적재 이력(STP-7101)에서 보고, 거래할 때 적용되는 기준(수수료, 매도 세금, 결제주기, 호가단위)은 거래 기준(STP-4300)에서 봐요. 등록 종목을 두 번 누르면 주문가능 조회로 가요. 목록은 한 번에 500행까지라 조회조건으로 좁혀요. 원장 종목은 손으로 등록하지 않고, 원장에 없는 종목을 주문하면 종목 마스터에서 읽어 넣어요(R-115). 발행회사의 공시와 기업개황은 공시·기업(STP-7200)에 있어요.
-summary: 시장 전 종목과 원장 종목을 한 목록으로 보고, 기준일의 종목 속성을 봐요.
+tabs:
+  - {id: all, title: 전체}
+  - {id: stock, title: 주식}
+  - {id: etf, title: ETF}
+  - {id: etn, title: ETN}
+  - {id: other, title: 기타 증권}
+purpose: 시장에 상장된 전 종목과 원장에 등록한 종목을 자산별 탭으로 보여줘요. 탭은 전체, 주식(주권·외국주권·주식예탁증서), ETF(국내·해외 ETF), ETN, 기타 증권(리츠·인프라·수익증권·상장 공모펀드·신주인수권·ELW 등)이고, 채권·펀드처럼 다른 자산이 들어오면 탭을 더해요. 조건은 모든 탭에 같이 걸리고, 증권그룹 구분은 전체 탭에만 있어요. 다른 화면에서 종목을 눌러 열면 전체 탭에서 그 종목을 찾아요. 종목은 사람이 정하는 값이 아니라 시장(종목 마스터)에서 받아 오는 값이라 시장 데이터(7)에 있어요. 시장 종목은 KIS 마스터 파일을 master load로 적재한 이력에서 기준일 시점의 값을 꺼내요(가격은 담지 않아요. 종가는 시세 STP-2300). 등록 종목은 원장이 거래하는 종목이라 맨 위에 오고, 대조 결과는 등록한 이름·시장·자산 유형이 기준일의 마스터와 같은지예요. 왼쪽에서 종목을 고르면 그날의 속성이 오른쪽에 두 줄 양식으로 나와요. 주요 항목(종목명, 시장, 증권그룹, 거래 상태, 상장일)이 먼저 오고, 값 아래 작은 글씨는 그 값이 된 날이에요. 거래정지·정리매매·관리종목·시장경고·상장 여부는 '거래 상태' 한 줄로 모았어요. 언제 무엇이 바뀌었는지는 속성을 두 번 눌러 이 종목을 마지막으로 바꾼 적재 이력(STP-7101)에서 보고, 거래할 때 적용되는 기준(수수료, 매도 세금, 결제주기, 호가단위)은 거래 기준(STP-4300)에서 봐요. 등록 종목을 두 번 누르면 주문가능 조회로 가요. 목록은 한 번에 500행까지라 조회조건으로 좁혀요. 원장 종목은 손으로 등록하지 않고, 원장에 없는 종목을 주문하면 종목 마스터에서 읽어 넣어요(R-115). 발행회사의 공시와 기업개황은 공시·기업(STP-7200)에 있어요.
+summary: 시장 전 종목과 원장 종목을 자산별 탭(전체·주식·ETF·ETN·기타)으로 보고, 기준일의 종목 속성을 봐요.
 guide:
   - target: conditions
     title: 기준일과 조건
-    text: 기준일 시점의 마스터 이력으로 보여 줘요. 시장·증권그룹·상태·코드로 좁히고, 원장 종목만 볼 수도 있어요. 한 번에 500행까지예요.
+    text: 기준일 시점의 마스터 이력으로 보여 줘요. 시장·상태·코드로 좁히고, 원장 종목만 볼 수도 있어요. 증권그룹 구분은 전체 탭에만 있어요. 한 번에 500행까지예요.
   - target: grid.instruments
     title: 종목
     text: 원장 종목이 맨 위에 오고, 대조 결과는 원장의 이름·시장·자산 유형이 기준일 마스터와 같은지예요. 원장 종목을 두 번 누르면 주문가능 조회로 가요.
@@ -22,7 +28,7 @@ guide:
 conditions:
   - {name: date, type: date, label: 기준일}
   - {name: market, type: select, source: instruments.market, options: [KOSPI, KOSDAQ]}
-  - {name: sec_group, type: select, source: instrument_master.sec_group,
+  - {name: sec_group, type: select, source: instrument_master.sec_group, tab: all,
      options: [ST, EF, EN, RT, MF, SC, IF, DR, BC, FS, FE, SW, SR, EW, PF]}
   - {name: state, type: select, label: 상태, options: [거래정지, 정리매매, 관리종목, 시장경고, 상장폐지]}
   - {name: keyword, type: text, label: 종목코드·종목명}
@@ -30,12 +36,13 @@ conditions:
 grids:
   - id: instruments
     title: 종목
+    tab: all
     tx: STP7100R03
     load: open
     key: symbol
     meta: {base_date: 기준일, shown: 표시}
     drill: {by: opens, screens: [STP-1300], params: {symbol: symbol}}
-    columns:
+    columns: &list_cols
       - {name: symbol, source: instrument_master.symbol, format: code, hidden: true}
       - {name: sec_group, source: instrument_master.sec_group, format: code, hidden: true}
       - {name: as_of, label: 기준일, format: date, hidden: true}
@@ -47,13 +54,14 @@ grids:
       - {name: master_match, source: instrument_master_match_v.status, format: code, color: status, display: pill}
   - id: attrs
     title: 종목 속성
+    tab: all
     tx: STP7100R06
     load: master
     master: instruments
     link: {symbol: symbol, date: as_of}
     key: item_l
     drill: {screen: STP-7101, params: {load_id: load_id}}
-    columns:
+    columns: &attr_cols
       - {name: item_l, label: 항목}
       - {name: value_l, label: 값, sub: since_l}
       - {name: since_l, label: 이 값이 된 날, format: date, hidden: true}
@@ -61,3 +69,83 @@ grids:
       - {name: value_r, label: 값, sub: since_r}
       - {name: since_r, label: 이 값이 된 날, format: date, hidden: true}
       - {name: load_id, source: instrument_master.load_id, format: number, hidden: true}
+  - id: stock
+    title: 주식
+    tab: stock
+    tx: STP7100R03
+    fixed: {asset_class: STOCK}
+    load: open
+    key: symbol
+    meta: {base_date: 기준일, shown: 표시}
+    drill: {by: opens, screens: [STP-1300], params: {symbol: symbol}}
+    columns: *list_cols
+  - id: stock_attrs
+    title: 종목 속성
+    tab: stock
+    tx: STP7100R06
+    load: master
+    master: stock
+    link: {symbol: symbol, date: as_of}
+    key: item_l
+    drill: {screen: STP-7101, params: {load_id: load_id}}
+    columns: *attr_cols
+  - id: etf
+    title: ETF
+    tab: etf
+    tx: STP7100R03
+    fixed: {asset_class: ETF}
+    load: open
+    key: symbol
+    meta: {base_date: 기준일, shown: 표시}
+    drill: {by: opens, screens: [STP-1300], params: {symbol: symbol}}
+    columns: *list_cols
+  - id: etf_attrs
+    title: 종목 속성
+    tab: etf
+    tx: STP7100R06
+    load: master
+    master: etf
+    link: {symbol: symbol, date: as_of}
+    key: item_l
+    drill: {screen: STP-7101, params: {load_id: load_id}}
+    columns: *attr_cols
+  - id: etn
+    title: ETN
+    tab: etn
+    tx: STP7100R03
+    fixed: {asset_class: ETN}
+    load: open
+    key: symbol
+    meta: {base_date: 기준일, shown: 표시}
+    drill: {by: opens, screens: [STP-1300], params: {symbol: symbol}}
+    columns: *list_cols
+  - id: etn_attrs
+    title: 종목 속성
+    tab: etn
+    tx: STP7100R06
+    load: master
+    master: etn
+    link: {symbol: symbol, date: as_of}
+    key: item_l
+    drill: {screen: STP-7101, params: {load_id: load_id}}
+    columns: *attr_cols
+  - id: other
+    title: 기타 증권
+    tab: other
+    tx: STP7100R03
+    fixed: {asset_class: OTHER}
+    load: open
+    key: symbol
+    meta: {base_date: 기준일, shown: 표시}
+    drill: {by: opens, screens: [STP-1300], params: {symbol: symbol}}
+    columns: *list_cols
+  - id: other_attrs
+    title: 종목 속성
+    tab: other
+    tx: STP7100R06
+    load: master
+    master: other
+    link: {symbol: symbol, date: as_of}
+    key: item_l
+    drill: {screen: STP-7101, params: {load_id: load_id}}
+    columns: *attr_cols

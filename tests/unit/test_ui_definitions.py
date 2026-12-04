@@ -192,10 +192,15 @@ def test_split_layout_is_one_list_on_the_left_and_a_few_details_on_the_right():
                                           ("STP-3200", ["events"], ["journal"], []),   # the journal has the right side to itself
                                           ("STP-7100", ["instruments"], ["attrs"], [])]:
         assert shipped[sid].layout == "split"
-        left, right, below = split_sides(shipped[sid])
+        on_tab = [g for g in shipped[sid].grids if g.tab in (None, "all")]   # 7100: 전체 탭 (자산별 탭도 같은 모양)
+        left, right, below = split_sides(shipped[sid], on_tab)
         assert ([g.id for g in left], [g.id for g in right], [g.id for g in below]) == (on_left, on_right, under)
     assert shipped["STP-1100"].layout == "stack" and shipped["STP-3300"].layout == "stack"
     # 원장 조회와 분개 조회는 같은 이벤트로 서로를 열어요 (두 번 누르기)
+    tabs = {g.tab: (g.id, g.fixed) for g in shipped["STP-7100"].grids if g.load == "open"}   # 12/4 자산별 탭
+    assert tabs == {"all": ("instruments", {}), "stock": ("stock", {"asset_class": "STOCK"}),
+                    "etf": ("etf", {"asset_class": "ETF"}), "etn": ("etn", {"asset_class": "ETN"}),
+                    "other": ("other", {"asset_class": "OTHER"})}
     events = {sid: next(g for g in shipped[sid].grids if g.id == "events") for sid in ("STP-3100", "STP-3200")}
     assert events["STP-3100"].drill == {"screen": "STP-3200", "params": {"seq": "seq"}}
     assert events["STP-3200"].drill == {"screen": "STP-3100", "params": {"seq": "seq"}}
@@ -762,3 +767,13 @@ def test_column_help_reaches_the_page_and_the_spec():
     assert cols["actual_weight"]["help"].startswith("주문금액 ÷ 총 주문금액") and cols["actual_weight"]["comment"] is None
     assert cols["symbol"]["comment"] == "종목코드"
     assert "설명: 주문금액 ÷ 총 주문금액" in screen_markdown(s, CATALOG)
+
+
+def test_a_fixed_condition_must_be_one_the_transaction_takes():
+    """12/4: 그리드의 고정 조회조건(종목정보 자산별 탭)은 그 트랜잭션의 조건이어야 해요."""
+    import copy
+    shipped = load_screens()
+    assert not [e for e in validate({"STP-7100": shipped["STP-7100"]}, CATALOG) if "고정 조건" in e]
+    bad = copy.deepcopy(shipped["STP-7100"])
+    next(g for g in bad.grids if g.id == "etf").fixed = {"asset": "ETF"}
+    assert any("고정 조건 asset은 STP7100R03에 없는 조회조건" in e for e in validate({"STP-7100": bad}, CATALOG))
