@@ -54,6 +54,101 @@ _FIELDS = {
     },
 }
 _NUMBERS = ("base_price", "lot", "margin", "prev_volume", "par_value", "listed_shares", "market_cap")
+
+# 나머지 항목 (12/4 사용자: 받을 수 있는 항목 전부). (열, 이름, 종류, 코스피 (시작, 폭), 코스닥 (시작, 폭), 묶음).
+# 폭과 이름은 KIS 읽기 프로그램(kis_kospi_code_mst.py, kis_kosdaq_code_mst.py)의 part2를 따랐고, 위 _FIELDS와 같은
+# 자리에서 시작해 227·221자를 빈틈없이 채운다(코스피의 'Non1' 한 칸은 KIS도 쓰지 않는 칸이라 뺐다). 이 항목은
+# 형식이 조금 달라도 줄을 버리지 않는다: 읽지 못한 값은 None으로 두고 적재는 계속한다(파일 거부는 위 기본 항목만).
+# 종류: flag (Y/N), code (글자 그대로), int (정수, 부호 허용), num (소수 허용), month (연월).
+DETAILS: tuple[tuple[str, str, str, tuple[int, int] | None, tuple[int, int] | None, str], ...] = (
+    ("cap_size", "시가총액 규모", "code", (2, 1), (2, 1), "업종·규모"),
+    ("sector_l", "지수업종 대분류", "code", (3, 4), (3, 4), "업종·규모"),
+    ("sector_m", "지수업종 중분류", "code", (7, 4), (7, 4), "업종·규모"),
+    ("sector_s", "지수업종 소분류", "code", (11, 4), (11, 4), "업종·규모"),
+    ("manufacturing", "제조업", "flag", (15, 1), None, "업종·규모"),
+    ("venture", "벤처기업", "flag", None, (15, 1), "업종·규모"),
+    ("k200_sector", "KOSPI200 섹터업종", "code", (18, 1), None, "업종·규모"),
+    ("etp", "ETP 상품 구분", "code", (22, 1), (18, 1), "업종·규모"),
+    ("group_company", "그룹사 코드", "code", (221, 3), (215, 3), "업종·규모"),
+    ("kospi_member", "KOSPI 편입", "flag", (162, 1), None, "지수 편입"),
+    ("kospi100", "KOSPI100 편입", "flag", (19, 1), None, "지수 편입"),
+    ("kospi50", "KOSPI50 편입", "flag", (20, 1), None, "지수 편입"),
+    ("kosdaq150", "KOSDAQ150 편입", "flag", None, (35, 1), "지수 편입"),
+    ("krx", "KRX 종목", "flag", (21, 1), (17, 1), "지수 편입"),
+    ("krx100", "KRX100 편입", "flag", (24, 1), (19, 1), "지수 편입"),
+    ("krx300", "KRX300 편입", "flag", (161, 1), (156, 1), "지수 편입"),
+    ("governance", "지배구조지수 편입", "flag", (17, 1), None, "지수 편입"),
+    ("sri", "SRI 지수 편입", "flag", (40, 1), None, "지수 편입"),
+    ("krx_auto", "KRX 자동차", "flag", (25, 1), (20, 1), "KRX 섹터지수"),
+    ("krx_semi", "KRX 반도체", "flag", (26, 1), (21, 1), "KRX 섹터지수"),
+    ("krx_bio", "KRX 바이오", "flag", (27, 1), (22, 1), "KRX 섹터지수"),
+    ("krx_bank", "KRX 은행", "flag", (28, 1), (23, 1), "KRX 섹터지수"),
+    ("krx_energy", "KRX 에너지화학", "flag", (30, 1), (25, 1), "KRX 섹터지수"),
+    ("krx_steel", "KRX 철강", "flag", (31, 1), (26, 1), "KRX 섹터지수"),
+    ("krx_media", "KRX 미디어통신", "flag", (33, 1), (28, 1), "KRX 섹터지수"),
+    ("krx_construction", "KRX 건설", "flag", (34, 1), (29, 1), "KRX 섹터지수"),
+    ("krx_securities", "KRX 증권", "flag", (36, 1), (31, 1), "KRX 섹터지수"),
+    ("krx_ship", "KRX 선박", "flag", (37, 1), (32, 1), "KRX 섹터지수"),
+    ("krx_insurance", "KRX 보험", "flag", (38, 1), (33, 1), "KRX 섹터지수"),
+    ("krx_transport", "KRX 운송", "flag", (39, 1), (34, 1), "KRX 섹터지수"),
+    ("low_liquidity", "저유동성", "flag", (16, 1), (16, 1), "시장 조치"),
+    ("short_overheat", "단기과열 구분", "code", (32, 1), (27, 1), "시장 조치"),
+    ("warning_notice", "시장경고 예고", "flag", (65, 1), (60, 1), "시장 조치"),
+    ("unfaithful", "불성실공시", "flag", (66, 1), (61, 1), "시장 조치"),
+    ("caution_alert", "투자주의환기", "flag", None, (30, 1), "시장 조치"),
+    ("short_sell_overheat", "공매도과열", "flag", (159, 1), (154, 1), "시장 조치"),
+    ("abnormal_surge", "이상급등", "flag", (160, 1), (155, 1), "시장 조치"),
+    ("backdoor", "우회상장", "flag", (67, 1), (62, 1), "시장 조치"),
+    ("elw_issuer", "ELW 발행", "flag", (23, 1), None, "거래 조건"),
+    ("odd_lot", "시간외 매매수량단위", "int", (55, 5), (50, 5), "거래 조건"),
+    ("credit_ok", "신용주문 가능", "flag", (77, 1), (72, 1), "거래 조건"),
+    ("credit_days", "신용기간", "int", (78, 3), (73, 3), "거래 조건"),
+    ("credit_limit_over", "회사신용한도 초과", "flag", (224, 1), (218, 1), "거래 조건"),
+    ("collateral_loan", "담보대출 가능", "flag", (225, 1), (219, 1), "거래 조건"),
+    ("stock_lending", "대주 가능", "flag", (226, 1), (220, 1), "거래 조건"),
+    ("par_change", "액면변경 구분", "code", (70, 2), (65, 2), "자본·재무"),
+    ("capital_change", "증자 구분", "code", (72, 2), (67, 2), "자본·재무"),
+    ("capital", "자본금", "int", (128, 21), (123, 21), "자본·재무"),
+    ("ipo_price", "공모가", "int", (151, 7), (146, 7), "자본·재무"),
+    ("fiscal_month", "결산월", "code", (149, 2), (144, 2), "자본·재무"),
+    ("fin_base", "재무 기준년월", "month", (204, 8), (198, 8), "자본·재무"),
+    ("sales", "매출액", "int", (163, 9), (157, 9), "자본·재무"),
+    ("op_profit", "영업이익", "int", (172, 9), (166, 9), "자본·재무"),
+    ("ord_profit", "경상이익", "int", (181, 9), (175, 9), "자본·재무"),
+    ("net_income", "당기순이익", "int", (190, 5), (184, 5), "자본·재무"),
+    ("roe", "ROE", "num", (195, 9), (189, 9), "자본·재무"),
+)
+DETAIL_COLUMNS = tuple(d[0] for d in DETAILS)
+
+
+def _detail(kind: str, v: str):
+    """One 나머지 항목 from its text; None when it cannot be read (the line is still kept)."""
+    v = v.strip()
+    if kind == "flag":
+        return {"Y": True, "1": True, "N": False, "0": False, "": False}.get(v)
+    if kind in ("code", "month"):
+        return v or None
+    if v in ("", "-"):
+        return None
+    try:
+        if kind == "int":
+            return _num(v, "")
+        from decimal import Decimal, InvalidOperation
+        try:
+            return Decimal(v.lstrip("+"))
+        except InvalidOperation:
+            return None
+    except ValueError:
+        return None
+
+
+def details_of(tail: str, market: Market) -> dict:
+    out = {}
+    for col, _, kind, kospi, kosdaq, _ in DETAILS:
+        at = kospi if market is Market.KOSPI else kosdaq
+        out[col] = None if at is None else _detail(kind, tail[at[0]:at[0] + at[1]])
+    return out
+
 _FLAGS = ("spac", "halted", "liquidation", "managed")
 
 # 증권그룹구분코드. Codes outside this list are kept and counted, not rejected.
@@ -87,6 +182,7 @@ class MasterRow:
     prev_volume: int
     listed_shares: int     # 천 주 (thousands of shares, as KIS gives it)
     market_cap: int        # 억 원 (100 million won, as KIS gives it)
+    details: dict = field(default_factory=dict, compare=True)   # 나머지 항목 (DETAILS), market-specific ones None
 
     @property
     def group_name(self) -> str:
@@ -151,7 +247,8 @@ def parse_line(line: str, market: Market) -> MasterRow:
     return MasterRow(symbol, isin, name, market, group, nums["base_price"], nums["lot"], flags["halted"],
                      flags["liquidation"], flags["managed"], f["warning"].strip() or "00",
                      f["lock"].strip() or "00", flags["spac"], f["preferred"].strip() or "0", nums["margin"],
-                     listed_on, nums["par_value"], nums["prev_volume"], nums["listed_shares"], nums["market_cap"])
+                     listed_on, nums["par_value"], nums["prev_volume"], nums["listed_shares"], nums["market_cap"],
+                     details_of(tail, market))
 
 
 def parse(data: bytes, market: Market) -> Parsed:
@@ -329,7 +426,7 @@ def write_csv(rows: dict[str, MasterRow], path: Path) -> None:
     import csv
     heads = ["단축코드", "표준코드", "종목명", "시장", "그룹", "그룹명", "기준가", "매매수량단위", "거래정지",
              "정리매매", "관리종목", "시장경고", "락구분", "SPAC", "우선주", "증거금비율", "상장일", "액면가",
-             "전일거래량", "상장주수(천 주)", "시가총액(억 원)"]
+             "전일거래량", "상장주수(천 주)", "시가총액(억 원)"] + [d[1] for d in DETAILS]
     with path.open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         w.writerow(heads)
@@ -338,7 +435,11 @@ def write_csv(rows: dict[str, MasterRow], path: Path) -> None:
                         "Y" if r.halted else "", "Y" if r.liquidation else "", "Y" if r.managed else "",
                         r.warning, r.lock, "Y" if r.spac else "", r.preferred, r.margin,
                         r.listed_on.isoformat() if r.listed_on else "", r.par_value, r.prev_volume,
-                        r.listed_shares, r.market_cap])
+                        r.listed_shares, r.market_cap] + [_csv_value(r.details.get(c)) for c in DETAIL_COLUMNS])
+
+
+def _csv_value(v):
+    return "" if v is None else ("Y" if v is True else "N" if v is False else v)
 
 
 def ljust_wide(text: str, width: int) -> str:

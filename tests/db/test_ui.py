@@ -728,7 +728,12 @@ def test_market_master_screens_show_the_history_the_sample_loaded(client, sample
     form, _ = _rows(client, "STP7100R06", {"symbol": "900010"})
     assert [(r["item_l"], r["item_r"]) for r in form[:2]] == [("종목명", "시장"), ("증권그룹 구분", "거래 상태")]
     assert form[1]["value_r"] == "관리종목, 투자주의" and form[1]["since_r"] == sample.last_day.isoformat()
-    assert form[-1]["item_r"] is None and len({r["load_id"] for r in form}) == 1
+    basic = [r for r in form if r["section"] == "기본"]
+    assert basic[-1]["item_r"] is None and len({r["load_id"] for r in basic}) == 1
+    # v2.27: 그 아래로 마스터 파일의 나머지 항목이 묶음별로 (코스닥 종목: 코스피 항목은 빠짐)
+    rest = {r[k]: r[k.replace("item", "value")] for r in form if r["section"] != "기본" for k in ("item_l", "item_r") if r[k]}
+    assert rest["단기과열 구분"] == "지정 (2)" and rest["공매도과열"] == "예" and rest["기준가"] == "13,100원"
+    assert "KOSDAQ150 편입" in rest and "KOSPI100 편입" not in rest
     calm, _ = _rows(client, "STP7100R06", {"symbol": "005930"})
     assert calm[1]["value_r"] == "정상"
     # a code the books do not hold still has the rules it would trade under, if it is a 주권 or an ETF

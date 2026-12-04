@@ -1744,24 +1744,101 @@ FORM_FIRST = ("종목명", "시장", "증권그룹 구분", "거래 상태", "�
 _STATE_ITEMS = ("상장 여부", "거래정지", "정리매매", "관리종목", "시장경고")
 
 
+# 상세 항목(v2.27, KIS 마스터 파일의 나머지 항목)의 코드 이름. 모르는 코드는 코드 그대로 보여요.
+DETAIL_CODES = {
+    "cap_size": {"0": "제외", "1": "대형주", "2": "중형주", "3": "소형주"},
+    "short_overheat": {"0": "해당 없음", "1": "지정 예고", "2": "지정", "3": "지정 연장"},
+    "par_change": {"00": "해당 없음", "01": "액면분할", "02": "액면병합", "99": "기타"},
+    "capital_change": {"00": "해당 없음", "01": "유상증자", "02": "무상증자", "03": "유무상증자", "99": "기타"},
+}
+LOCKS = {"00": "없음", "01": "권리락", "02": "배당락", "03": "분배락", "04": "권배락", "05": "중간배당락",
+         "06": "권리중간배당락", "99": "기타"}
+_DETAIL_UNITS = {"capital": "원", "ipo_price": "원", "odd_lot": "주", "credit_days": "일"}
+
+
+def _detail_text(col: str, kind: str, v) -> str:
+    if v is None:
+        return "-"
+    if kind == "flag":
+        return "예" if v else "아니오"
+    if kind == "code":
+        name = DETAIL_CODES.get(col, {}).get(v)
+        return f"{name} ({v})" if name else v
+    if kind == "month":
+        return f"{v[:4]}-{v[4:6]}" if len(v) >= 6 and v[:6].isdigit() else v
+    if kind == "num":
+        return f"{v:,}"
+    return f"{v:,}{_DETAIL_UNITS.get(col, '')}"
+
+
+def _form_pairs(section: str, items: list[tuple]) -> list[tuple]:
+    """(item, value, since, load) four at a time → form rows of two items, the section first."""
+    out = []
+    for k in range(0, len(items), 2):
+        a, b = items[k], (items[k + 1] if k + 1 < len(items) else (None, None, None, None))
+        out.append((section, a[0], a[1], a[2], b[0], b[1], b[2], a[3]))
+    return out
+
+
+def market_instrument_details(conn: psycopg.Connection, symbol: str, market: str,
+                              day: dt.date | None) -> list[tuple[str, list[tuple]]]:
+    """STP-7100 (v2.27): the rest of the master file's items of one code on `day`, by section:
+    (section, [(item, value text, since, load_id)]). Items the code's market does not have are left out.
+    Empty before the first load of v2.27 or on a database without the table."""
+    from .master import DETAILS
+    if not conn.execute("select to_regclass('instrument_master_details') is not null").fetchone()[0]:
+        return []
+    cols = ", ".join(d[0] for d in DETAILS)
+    cur = conn.execute(f"select valid_from, load_id, {cols} from instrument_master_details"
+                       " where symbol = %s and (%s::date is null or valid_from <= %s) order by valid_from",
+                       (symbol, day, day))
+    names_ = [c.name for c in cur.description]
+    rows = [dict(zip(names_, r)) for r in cur.fetchall()]
+    out: dict[str, list] = {}
+    if rows:
+        for col, label, kind, kospi, kosdaq, section in DETAILS:
+            if (kospi if market == "KOSPI" else kosdaq) is None:
+                continue
+            since, load = rows[0]["valid_from"], rows[0]["load_id"]
+            for prev, row in zip(rows, rows[1:]):
+                if row[col] != prev[col]:
+                    since, load = row["valid_from"], row["load_id"]
+            out.setdefault(section, []).append((label, _detail_text(col, kind, rows[-1][col]), since, load))
+    daily = conn.execute(
+        "select l.base_date, v.load_id, v.prev_volume, v.base_price, v.market_cap_e8, v.lock_code, v.margin_rate"
+        "  from master_volumes v join master_loads l using (load_id)"
+        " where v.symbol = %s and (%s::date is null or l.base_date <= %s) and v.base_price is not null"
+        " order by l.base_date desc limit 1", (symbol, day, day)).fetchone()
+    if daily:
+        on, load, volume, price, cap, lock, margin = daily
+        out["적재일 값"] = [(label, text, on, load) for label, text in (
+            ("기준가", f"{price:,}원"), ("시가총액", f"{cap:,}억 원"), ("전일 거래량", f"{volume:,}주"),
+            ("락구분", f"{LOCKS[lock]} ({lock})" if lock in LOCKS else lock or "-"),
+            ("증거금률", f"{margin}%" if margin is not None else "-"))]
+    order = ("적재일 값", "업종·규모", "지수 편입", "KRX 섹터지수", "시장 조치", "거래 조건", "자본·재무")
+    return [(sec, out[sec]) for sec in order if sec in out]
+
+
 def market_instrument_form(conn: psycopg.Connection, symbol: str, day: dt.date | None = None) -> Dataset:
     """STP-7100: the attributes of `market_instrument` as a two-column form, two attributes a row, the main ones
-    first. Each value has the day it took that value under it; `load_id` is the load that last changed the code
-    (the row opens that load in STP-7101). KeyError if unknown."""
+    first, then the rest of the master file's items by section (v2.27). Each value has the day it took that value
+    under it; `load_id` is the load that last changed the left item (the row opens that load in STP-7101).
+    KeyError if unknown."""
+    cols = ("section", "item_l", "value_l", "since_l", "item_r", "value_r", "since_r", "load_id")
     attrs = {r[0]: (r[1], r[2]) for r in market_instrument(conn, symbol, day).rows}
     rows = _master_rows(conn, symbol, _as_of(conn, day))
     if not attrs:
-        return Dataset(("item_l", "value_l", "since_l", "item_r", "value_r", "since_r", "load_id"), ())
+        return Dataset(cols, ())
     flags = [i for i in _STATE_ITEMS[1:] if attrs[i][0] not in ("아니오",) and not attrs[i][0].startswith("없음")]
     listed = attrs["상장 여부"][0] == "상장"
     state = ", ".join(([] if listed else ["상장폐지"]) + [attrs[i][0].split(" (")[0] if i == "시장경고" else i
                                                           for i in flags]) or "정상"
     attrs["거래 상태"] = (state, max(attrs[i][1] for i in _STATE_ITEMS))
-    items = [(i, *attrs[i]) for i in FORM_FIRST]
     last_load = rows[-1]["load_id"]
-    pairs = [items[k:k + 2] for k in range(0, len(items), 2)]
-    return Dataset(("item_l", "value_l", "since_l", "item_r", "value_r", "since_r", "load_id"),
-                   tuple((*a, *(b[0] if b else (None, None, None)), last_load) for a, *b in pairs))
+    out = _form_pairs("기본", [(i, *attrs[i], last_load) for i in FORM_FIRST])
+    for section, items in market_instrument_details(conn, symbol, rows[-1]["market"], _as_of(conn, day)):
+        out += _form_pairs(section, items)
+    return Dataset(cols, tuple(out))
 
 
 def market_instrument_history(conn: psycopg.Connection, symbol: str, day: dt.date | None = None) -> Dataset:
