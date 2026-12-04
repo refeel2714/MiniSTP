@@ -794,14 +794,64 @@
         f.options.map(o => h("option", { value: o, text: o, selected: String(start ?? "") === o })));
     }
     if (f.type === "bool") return h("input", { ...attrs, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
-    return h("input", { ...attrs, type: f.type === "date" ? "date" : f.type === "number" ? "number" : "text",
+    if (f.type === "date") return dateInput({ ...attrs, readonly: f.readonly }, start);
+    return h("input", { ...attrs, type: f.type === "number" ? "number" : "text",
       value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
   }
   function fieldValue(f, el) {
     if (f.auto) return undefined;   // 자동 채번 칸은 보이기만 해요. 서버가 저장할 때 정해요
     if (f.type === "bool") return el.checked;
-    const v = el.value.trim();
+    const v = f.type === "date" ? dateValue(el) : el.value.trim();
     return v === "" ? undefined : v;
+  }
+
+  // 날짜 칸 (12/4 사용자): 연·월·일을 칸마다 넣는 브라우저 날짜 칸 대신 글자 칸이에요. 20261204처럼 8자리를 그대로
+  // 치면 칸을 나가거나 Enter를 칠 때 2026-12-04로 바뀌어요(2026-12-04, 2026.12.04, 2026/12/04도 받아요).
+  // 칸에 들어가면 글자 전체가 골라져서 바로 덮어 쓸 수 있고, 옆 달력 단추로 골라도 돼요. 없는 날짜면 칸이 빨개져요.
+  function normDate(v) {
+    const s = String(v ?? "").trim();
+    if (s === "") return "";
+    const m = s.match(/^(\d{4})(\d{2})(\d{2})$/) || s.match(/^(\d{4})[-./ ](\d{1,2})[-./ ](\d{1,2})\.?$/);
+    if (!m) return null;
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const t = new Date(Date.UTC(y, mo - 1, d));
+    if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
+    return `${m[1]}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+  // 보낼 값: 맞는 날짜면 YYYY-MM-DD, 아니면 친 그대로(서버가 이유를 알려 줘요)
+  function dateValue(el) { const n = normDate(el.value); return n === null ? el.value.trim() : n; }
+  function dateInput(attrs, start) {
+    const el = h("input", { placeholder: "YYYYMMDD", ...attrs, type: "text", inputmode: "numeric",
+      value: normDate(start) || (start ?? ""), autocomplete: "off", spellcheck: "false" });
+    el.classList.add("dateinput");
+    const fix = () => {
+      const n = normDate(el.value);
+      el.classList.toggle("bad", n === null);
+      el.title = n === null ? "날짜는 20261204처럼 8자리로 넣어요" : "";
+      if (n !== null && n !== el.value) el.value = n;
+    };
+    el.addEventListener("change", fix);      // 다른 change 듣기보다 먼저 걸려서, 그쪽은 고친 값을 봐요
+    el.addEventListener("blur", fix);
+    el.addEventListener("keydown", e => { if (e.key === "Enter") fix(); });
+    let fresh = false;      // 마우스로 들어와도 전체가 골라진 채로 있게: 들어온 뒤 첫 mouseup은 커서를 옮기지 않아요
+    el.addEventListener("focus", () => { if (!el.readOnly) { el.select(); fresh = true; } });
+    el.addEventListener("mouseup", e => { if (fresh) { e.preventDefault(); fresh = false; } });
+    el.addEventListener("keydown", () => { fresh = false; });
+    if (attrs.readonly) return el;
+    const picker = h("input", { type: "date", tabindex: "-1", "aria-hidden": "true", class: "datepick" });
+    picker.addEventListener("change", () => {
+      if (!picker.value) return;
+      el.value = picker.value;
+      el.dispatchEvent(new Event("change"));
+      el.focus();
+    });
+    const btn = h("button", { type: "button", class: "datebtn", tabindex: "-1", title: "달력에서 고르기", "aria-label": "달력에서 고르기" });
+    btn.addEventListener("click", () => {
+      picker.value = normDate(el.value) || "";
+      try { picker.showPicker(); } catch { picker.click(); }
+    });
+    el.box = h("span", { class: "datebox" }, el, btn, picker);
+    return el;
   }
 
   // 자동 채번 칸 (12/4 사용자): 키는 사용자가 넣지 않아요. 순번 키는 지금 저장하면 받을 번호를, 영어 코드는
@@ -855,7 +905,7 @@
       const lk = f.lookup && !f.readonly ? def.lookups[f.lookup] : null;
       return h("div", { class: "frow" },
         h("label", { class: "fl", for: id }, f.label, f.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
-        f.auto ? autoBox(f, el, inputs) : lk ? withLookup(el, lk, f.lookup_params, () => values()) : el);
+        f.auto ? autoBox(f, el, inputs) : lk ? withLookup(el, lk, f.lookup_params, () => values()) : el.box || el);
     });
     function values() {
       const out = {};
@@ -1254,7 +1304,7 @@
         if (c.type === "account") continue;     // 계좌는 조건 값이 아니라 화면이 보는 계좌 (요청마다 따로 가요)
         const el = condEls[c.name];
         if (c.type === "bool") { if (el.checked) out[c.name] = true; }
-        else if (el.value !== "") out[c.name] = el.value;
+        else if (el.value !== "") out[c.name] = c.type === "date" ? dateValue(el) : el.value;
       }
       return out;
     }
@@ -1281,8 +1331,8 @@
         el = h("input", { id, type: "number", min: "0", step: "1", inputmode: "numeric", value: def0 || "",
           autocomplete: "off" });
       } else {
-        el = h("input", { id, type: c.type === "date" ? "date" : "text", value: def0 || "",
-          autocomplete: "off", spellcheck: "false", size: c.type === "date" ? null : 10 });
+        el = c.type === "date" ? dateInput({ id }, def0)
+          : h("input", { id, type: "text", value: def0 || "", autocomplete: "off", spellcheck: "false", size: 10 });
       }
       el.addEventListener(c.type === "bool" || c.type === "select" || c.type === "date" ? "change" : "input", recalc);
       el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); search(); } });
@@ -1290,7 +1340,7 @@
       const lk = c.lookup ? def.lookups[c.lookup] : null;
       return h("label", { class: "cond" + (c.type === "bool" ? " bool" : ""), for: id, "data-cond": c.name },
         h("span", {}, c.label, c.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
-        lk ? withLookup(el, lk, c.lookup_params, condValues, condEls) : el);
+        lk ? withLookup(el, lk, c.lookup_params, condValues, condEls) : el.box || el);
     }
 
     // Grids that share a transaction and parameters share one call.
@@ -2033,7 +2083,7 @@
         const el = fieldInput(f, fieldStart(f, ctx), { class: "nin", "aria-label": f.label, placeholder: f.readonly ? "" : f.label + (f.required ? " *" : "") });   // 자동 칸의 안내는 autoBox가 써요
         nr.inputs[f.name] = el;
         const lk = f.lookup && !f.readonly && lookups ? lookups[f.lookup] : null;
-        nr.boxes[f.name] = f.auto ? autoBox(f, el, nr.inputs) : lk ? withLookup(el, lk, f.lookup_params, values, nr.inputs, { quick: true }) : el;
+        nr.boxes[f.name] = f.auto ? autoBox(f, el, nr.inputs) : lk ? withLookup(el, lk, f.lookup_params, values, nr.inputs, { quick: true }) : el.box || el;
       }
       fresh.push(nr);
       if (loaded || !rows.length) apply();

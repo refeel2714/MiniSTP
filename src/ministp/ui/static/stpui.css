@@ -803,3 +803,15 @@ input.autokey { background: var(--head); color: var(--ink); font-family: ui-mono
 input.autokey.bad { border-color: var(--bad); }
 .autohint { font-size: 11px; line-height: 1.3; color: var(--muted); white-space: normal; word-break: keep-all; }
 .autohint.bad { color: var(--bad); }
+
+/* 날짜 칸 (12/4): 8자리를 그대로 치는 글자 칸 + 옆 달력 단추. 달력은 숨은 브라우저 날짜 칸을 띄워요 */
+.datebox { position: relative; display: inline-flex; align-items: stretch; }
+.fields .datebox, .grid tbody tr .datebox { display: flex; width: 100%; }
+.datebox input.dateinput { font-variant-numeric: tabular-nums; padding-right: 26px !important; }
+.cond .datebox input.dateinput { min-width: 120px; width: 120px; }
+.datebox input.dateinput.bad { border-color: var(--bad); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 18%, transparent); }
+.datebox .datebtn { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 3px; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+.datebox .datebtn:hover { background: var(--head); color: var(--ink); }
+.datebox .datebtn::before { content: ""; width: 12px; height: 11px; border: 1.5px solid currentColor; border-top-width: 3px; border-radius: 2px; box-sizing: border-box; }
+.datebox .datepick { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }

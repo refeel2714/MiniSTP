@@ -15,8 +15,8 @@ guide:
 layout: split
 left: 52
 conditions:
-  - {name: date_from, type: date, label: 시작일}
-  - {name: date_to, type: date, label: 종료일}
+  - {name: date_from, type: date, label: 시작일, default: today}
+  - {name: date_to, type: date, label: 종료일, default: today}
 grids:
   - id: days
     title: 기준일별 순자산

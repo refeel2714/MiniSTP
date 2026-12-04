@@ -19,8 +19,8 @@ guide:
     title: 차대 일치
     text: 차변 합계와 대변 합계가 맞는지 여기와 합계 줄에 보여 줘요.
 conditions:
-  - {name: date_from, type: date, label: 시작일}
-  - {name: date_to, type: date, label: 종료일}
+  - {name: date_from, type: date, label: 시작일, default: today}
+  - {name: date_to, type: date, label: 종료일, default: today}
   - {name: event_type, type: select, source: ledger_events.event_type,
      options: [DepositEvent, OpeningPositionEvent, ExecutionEvent, SettlementEvent, RevaluationEvent, LateExecutionEvent, DividendAccrualEvent, DividendPaymentEvent, DividendCancelEvent, WithdrawalEvent, TransferOutEvent, TransferInEvent, AdjustmentEvent, AdjustmentCancelEvent]}
   - {name: symbol, type: text, source: instruments.symbol, lookup: symbol}

@@ -13,8 +13,8 @@ guide:
     title: 바뀐 종목
     text: 고른 적재에서 바뀐 종목과 항목, 이전 값과 새 값이에요. 종목을 두 번 누르면 종목정보(STP-7100)로 가요. 가격 변동은 나오지 않아요.
 conditions:
-  - {name: date_from, type: date, label: 시작일}
-  - {name: date_to, type: date, label: 종료일}
+  - {name: date_from, type: date, label: 시작일, default: today}
+  - {name: date_to, type: date, label: 종료일, default: today}
   - {name: load_id, type: number, source: master_loads.load_id}
 grids:
   - id: loads

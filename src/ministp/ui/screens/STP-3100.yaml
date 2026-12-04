@@ -18,8 +18,8 @@ guide:
     title: 예수금 변동
     text: 고른 이벤트가 바꾼 예수금과 사유예요.
 conditions:
-  - {name: date_from, type: date, label: 시작일}
-  - {name: date_to, type: date, label: 종료일}
+  - {name: date_from, type: date, label: 시작일, default: today}
+  - {name: date_to, type: date, label: 종료일, default: today}
   - {name: event_type, type: select, source: ledger_events.event_type,
      options: [DepositEvent, OpeningPositionEvent, ExecutionEvent, SettlementEvent, RevaluationEvent, NavEvent, LateExecutionEvent, DayClosedEvent, DividendAccrualEvent, DividendPaymentEvent, DividendCancelEvent, WithdrawalEvent, TransferOutEvent, TransferInEvent, AdjustmentEvent, AdjustmentCancelEvent]}
   - {name: symbol, type: text, source: instruments.symbol, lookup: symbol}

@@ -14,8 +14,8 @@ guide:
     title: 설정 이후 수익률
     text: 입출금을 뺀 시간가중수익률이라 입금으로 순자산이 늘어도 움직이지 않아요. 기간별 수익률은 STP-6100에서 봐요.
 conditions:
-  - {name: date_from, type: date, label: 시작일}
-  - {name: date_to, type: date, label: 종료일}
+  - {name: date_from, type: date, label: 시작일, default: today}
+  - {name: date_to, type: date, label: 종료일, default: today}
 grids:
   - id: nav
     title: 순자산 추이
