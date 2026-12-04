@@ -243,6 +243,8 @@ class Grid:
     emphasis: str | None = None   # a column whose value is the row's level: class and total rows are drawn bold
     tab: str | None = None        # 탭: the id of the screen tab this grid is on (screens with `tabs`)
     feature: str | None = None    # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
+    # 고정 조회조건: 이 그리드가 늘 같은 값으로 보내는 트랜잭션 조건 (12/4: 종목정보 자산별 탭이 같은 조회를 자산군만 달리 불러요)
+    fixed: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -1016,6 +1018,9 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                 errs.append(f"{gw}: 트랜잭션 {g.tx}는 다른 화면 것")
             if g.load not in LOADS:
                 errs.append(f"{gw}: load는 {sorted(LOADS)} 중 하나")
+            for param in g.fixed:
+                if param not in tx.params:
+                    errs.append(f"{gw}: 고정 조건 {param}은 {g.tx}에 없는 조회조건")
             if g.load == "master":
                 if g.master not in ids:
                     errs.append(f"{gw}: 마스터 그리드 {g.master}가 앞에 없어요")

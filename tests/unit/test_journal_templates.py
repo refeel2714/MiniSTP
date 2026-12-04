@@ -25,6 +25,16 @@ def test_templates_are_numbered_once_and_have_both_sides():
         assert all(ln.account is None or isinstance(ln.account, Account) for ln in t.lines)
 
 
+def test_every_template_has_its_own_event_name():
+    """12/4 사용자: 분개 모형 코드와 이벤트명이 1:1이에요. 같은 이벤트 유형도 이름으로 갈려요."""
+    from ministp.journal_templates import EVENT_NAMES
+    assert set(EVENT_NAMES) == {t.code for t in TEMPLATES}
+    names = [t.name for t in TEMPLATES]
+    assert len(names) == len(set(names))
+    sells = {t.code: t.name for t in TEMPLATES if t.kind == "EXECUTION"}
+    assert sells["JT-03"] == "매수 체결" and sells["JT-04"] == "매도 체결 이익" and sells["JT-05"] == "매도 체결 손실"
+
+
 def test_a_sell_finds_the_template_of_its_gain_or_loss():
     gain = entry(DAY, "EXECUTION", "E1", Dr(Account.SELL_RECEIVABLE, 990), Dr(Account.COMMISSION, 10),
                  Cr(Account.FVPL_STOCK, 900), Cr(Account.TRADING_GAIN, 100))

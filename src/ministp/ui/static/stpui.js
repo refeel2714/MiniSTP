@@ -1360,7 +1360,7 @@
       list = ready;
       if (!list.length) return;
       for (const g of list) {
-        const params = paramsOf(g);
+        const params = { ...paramsOf(g), ...(g.fixed || {}) };   // 고정 조회조건은 늘 같은 값
         grids[g.id].params = params;
         const key = g.tx + JSON.stringify(params);
         if (!calls.has(key)) calls.set(key, { tx: g.tx, params, grids: [] });
@@ -1384,7 +1384,9 @@
 
     function searchParams(g) {
       const all = condValues();
-      const out = Object.fromEntries(Object.entries(all).filter(([k]) => g.tx_params.includes(k)));
+      // 다른 탭의 조건은 이 탭 그리드에 보내지 않아요 (같은 트랜잭션을 탭마다 쓰는 화면: 종목정보 자산별 탭)
+      const other = new Set(def.conditions.filter(c => c.tab && g.tab && c.tab !== g.tab).map(c => c.name));
+      const out = Object.fromEntries(Object.entries(all).filter(([k]) => g.tx_params.includes(k) && !other.has(k)));
       // 입력 그리드: what is typed there goes along as one condition (`행키:값,…`); before it has rows, nothing
       for (const e of def.grids.filter(x => x.edit && g.tx_params.includes(x.edit.param))) {
         const v = grids[e.id] && grids[e.id].editValue();

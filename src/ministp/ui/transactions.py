@@ -360,8 +360,10 @@ def _instruments(c: TxContext, p) -> TxResult:
 
 
 def _market(c: TxContext, p) -> TxResult:
+    if p.get("asset_class") and p["asset_class"] not in q.ASSET_CLASSES:
+        raise TxError(f"없는 자산 구분이에요: {p['asset_class']} ({', '.join(q.ASSET_CLASSES)})")
     ds, meta = q.market_instruments(c.conn, p.get("date"), p.get("market"), p.get("sec_group"), p.get("state"),
-                                    p.get("keyword"), p.get("registered_only", False))
+                                    p.get("keyword"), p.get("registered_only", False), p.get("asset_class"))
     return TxResult({"main": ds}, meta)
 
 
@@ -2949,7 +2951,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP3400R02", "예수금 D+n", {}, _ladder),
     Tx("STP3400R03", "결제 예정", {}, _settlements),
     Tx("STP7100R03", "종목 목록 (시장 전 종목과 등록 종목)", {"date": "date", "market": "text", "sec_group": "text",
-                                                   "state": "text", "keyword": "text", "registered_only": "bool"},
+                                                   "state": "text", "keyword": "text", "registered_only": "bool",
+                                                   "asset_class": "text"},
        _market),
     Tx("STP7100R04", "기준일의 종목 속성", {"symbol": "text", "date": "date"}, _market_one),
     Tx("STP7100R05", "종목 속성 변경 이력", {"symbol": "text", "date": "date"}, _market_history),
