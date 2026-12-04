@@ -223,7 +223,7 @@ def test_approval_buttons_do_not_wait_for_the_writer_lock(sample, conn, ctx):
         acquire_writer(held)
         r = client.post("/api/action/STP1210U01", json={"params": {"lines": f"N1:{sym}:BUY:1:{price}", "picked": "N1"}})
         assert r.status_code == 200, r.json()
-        r = client.post("/api/action/STP4600U01", json={"params": {"group_id": "MEMO_KIND", "name": "메모"}})
+        r = client.post("/api/action/STP4600U01", json={"params": {"name": "메모"}})
         assert r.status_code == 400 and "run" in r.json()["error"]       # 원장 쪽 처리는 여전히 기다려요
 
 

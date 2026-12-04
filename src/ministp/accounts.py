@@ -78,10 +78,18 @@ def get_account(conn: psycopg.Connection, account_id: str) -> AccountInfo:
     return AccountInfo(*row)
 
 
-def add_company(conn: psycopg.Connection, company_id: str, alias: str, *, erp_code: str | None = None,
-                effective_from: dt.date | None = None, legal_name: str | None = None) -> None:
+def add_company(conn: psycopg.Connection, company_id: str | None, alias: str, *, erp_code: str | None = None,
+                effective_from: dt.date | None = None, legal_name: str | None = None) -> str:
     """`alias` is a short name for the screens. With `erp_code` or `legal_name`, its ERP company code or its first
-    법인 정보 from `effective_from` (today when not given) is registered in the same transaction."""
+    법인 정보 from `effective_from` (today when not given) is registered in the same transaction.
+    `company_id` None: the next number (C + 순번, 화면의 추가, 12/4). Returns the company id."""
+    if company_id is None:
+        if not alias.strip():
+            raise OpsError("법인 별칭을 넣어 주세요.")
+        with conn.transaction():
+            from .terms import next_id
+            return add_company(conn, next_id(conn, "company"), alias, erp_code=erp_code,
+                               effective_from=effective_from, legal_name=legal_name)
     if not COMPANY_ID_RE.match(company_id):
         raise OpsError(f"법인 ID는 C와 숫자 4자리예요 (예: C0002). 받은 값: {company_id}")
     if not alias.strip():
@@ -97,6 +105,7 @@ def add_company(conn: psycopg.Connection, company_id: str, alias: str, *, erp_co
             set_erp_code(conn, company_id, erp_code, effective_from or dt.date.today(), "법인 등록")
         if legal_name:
             set_profile(conn, company_id, effective_from or dt.date.today(), "법인 등록", legal_name=legal_name)
+    return company_id
 
 
 def erp_code_on(conn: psycopg.Connection, company_id: str, day: dt.date) -> str | None:
@@ -210,9 +219,15 @@ def set_profile(conn: psycopg.Connection, company_id: str, effective_from: dt.da
     return new
 
 
-def add_account(conn: psycopg.Connection, account_id: str, company_id: str, alias: str, *,
+def add_account(conn: psycopg.Connection, account_id: str | None, company_id: str, alias: str, *,
                 credential_ref: str, opened_on: dt.date, env: str = "PAPER") -> AccountInfo:
-    """Register an account with its first status row (OPEN) and its first guide row (G00, 지침 없음) together."""
+    """Register an account with its first status row (OPEN) and its first guide row (G00, 지침 없음) together.
+    `account_id` None: the next number (A + 순번, 화면의 추가, 12/4)."""
+    if account_id is None:
+        with conn.transaction():
+            from .terms import next_id
+            return add_account(conn, next_id(conn, "account"), company_id, alias, credential_ref=credential_ref,
+                               opened_on=opened_on, env=env)
     if not ACCOUNT_ID_RE.match(account_id):
         raise OpsError(f"계좌 ID는 A와 숫자 4자리예요 (예: A0002). 받은 값: {account_id}")
     if not alias.strip():

@@ -1312,17 +1312,17 @@ CHART_GROUP = "accounts_chart"
 
 
 def code_group_list(conn: psycopg.Connection) -> Dataset:
-    """코드 그룹: 계정과목(전용 테이블)과 공통코드 그룹."""
-    return _q(conn, """
-        select %s as group_id, '계정과목' as name, '전용 테이블' as store, count(*) as codes,
-               'journal_lines.account_code' as used_by, 0 as rank
-          from accounts_chart
-        union all
-        select g.group_id, g.name, case when g.fixed then '공통코드' else '공통코드 (운영자 관리)' end,
-               count(c.code), g.used_by, 1
-          from code_groups g left join common_codes c using (group_id)
-         group by g.group_id
-         order by rank, group_id""", (CHART_GROUP,))
+    """코드 그룹: 계정과목(전용 테이블)과 공통코드 그룹, 그리고 그룹마다 코드를 더하면 무엇이 되나(쓰임, 12/4)."""
+    from .codes import usage
+    chart = conn.execute("select count(*) from accounts_chart").fetchone()[0]
+    rows = [(CHART_GROUP, "계정과목", "전용 테이블", chart, "journal_lines.account_code", "계정과목",
+             "원장 분개가 직접 참조해서 화면에서 늘리지 않아요. 계정을 늘리는 건 분개 모형과 함께 개발로 해요.")]
+    for gid, name, used_by, fixed, n in conn.execute(
+            "select g.group_id, g.name, g.used_by, g.fixed, count(c.code) from code_groups g"
+            " left join common_codes c using (group_id) group by g.group_id order by g.group_id").fetchall():
+        kind, effect = usage(gid, used_by, fixed)
+        rows.append((gid, name, "공통코드" if fixed else "공통코드 (운영자 관리)", n, used_by, kind, effect))
+    return Dataset(("group_id", "name", "store", "codes", "used_by", "usage", "effect"), tuple(rows))
 
 
 def code_list(conn: psycopg.Connection, group_id: str) -> Dataset:

@@ -207,6 +207,14 @@ def test_the_code_screen_lists_the_chart_of_accounts_beside_the_common_codes(con
         "accounts_chart", "계정과목", "전용 테이블", 24)
     assert [g["group_id"] for g in groups[1:]] == sorted(g.group_id for g in codes.SEED)
     assert {g["store"] for g in groups[1:]} == {"공통코드", "공통코드 (운영자 관리)"}   # FUND_SOURCE (R-120)
+    # 쓰임 (12/4 사용자): 코드를 더하면 무엇이 되고 무엇은 개발이 따로 있어야 하나
+    usage = {g["group_id"]: (g["usage"], g["effect"]) for g in groups}
+    assert usage["ACCOUNT_STATUS"][0] == "프로그램 코드" and "개발" in usage["ACCOUNT_STATUS"][1]
+    assert usage["FUND_SOURCE"][0] == "운영 코드" and "장부 관리(STP-4410)" in usage["FUND_SOURCE"][1]
+    assert usage["accounts_chart"][0] == "계정과목"
+    codes.add_group(conn, "MEMO_KIND", "메모 종류")
+    usage = {g["group_id"]: (g["usage"], g["effect"]) for g in rows("STP4600R01")[0]}
+    assert usage["MEMO_KIND"][0] == "연결 안 됨" and "개발 요청" in usage["MEMO_KIND"][1]
 
     chart, _ = rows("STP4600R02", {"group_id": "accounts_chart"})
     assert chart[0] == {"code": "1010", "name": "증권예치금", "description": "정상잔액 차변", "in_use": "사용"}

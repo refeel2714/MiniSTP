@@ -798,9 +798,46 @@
       value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
   }
   function fieldValue(f, el) {
+    if (f.auto) return undefined;   // 자동 채번 칸은 보이기만 해요. 서버가 저장할 때 정해요
     if (f.type === "bool") return el.checked;
     const v = el.value.trim();
     return v === "" ? undefined : v;
+  }
+
+  // 자동 채번 칸 (12/4 사용자): 키는 사용자가 넣지 않아요. 순번 키는 지금 저장하면 받을 번호를, 영어 코드는
+  // 한글 이름(auto_from)을 칠 때마다 용어 사전으로 만든 코드를 보여 줘요. 사전에 없는 단어면 그 이유가 칸 아래에 나와요.
+  const AUTO_TX = "STP4610R03";
+  function autoBox(f, el, inputs) {
+    el.classList.add("autokey");
+    el.tabIndex = -1;
+    el.placeholder = f.auto_from ? "이름을 쓰면 자동" : "자동";
+    const hint = h("small", { class: "autohint" });
+    let timer = null, seq = 0;
+    async function run() {
+      const my = ++seq;
+      const src = f.auto_from && inputs[f.auto_from];
+      const name = src ? src.value.trim() : "";
+      if (f.auto_from && !name) { el.value = ""; hint.textContent = ""; el.classList.remove("bad"); return; }
+      const group = inputs.group_id ? inputs.group_id.value.trim() : "";
+      try {
+        const r = await call(AUTO_TX, { kind: f.auto, name, group_id: group });
+        if (my !== seq) return;
+        const m = r.meta || {};
+        el.value = m.problem && !m.code ? "" : (m.code || "");
+        el.classList.toggle("bad", !!m.problem);
+        el.title = m.problem || m.parts || "";
+        hint.textContent = m.problem || (f.auto_from ? m.parts : "저장할 때 정해요");
+        hint.classList.toggle("bad", !!m.problem);
+      } catch (ex) { if (my === seq) { hint.textContent = ex.message; hint.classList.add("bad"); } }
+    }
+    const later = () => { clearTimeout(timer); timer = setTimeout(run, 200); };
+    setTimeout(() => {      // 입력 칸이 다 만들어진 뒤에 이어요
+      const src = f.auto_from && inputs[f.auto_from];
+      if (src) src.addEventListener("input", later);
+      if (inputs.group_id && f.auto === "code") inputs.group_id.addEventListener("input", later);
+      run();
+    }, 0);
+    return h("span", { class: "autobox" }, el, hint);
   }
 
   // ---------- 처리 입력 창 ----------
@@ -818,7 +855,7 @@
       const lk = f.lookup && !f.readonly ? def.lookups[f.lookup] : null;
       return h("div", { class: "frow" },
         h("label", { class: "fl", for: id }, f.label, f.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
-        lk ? withLookup(el, lk, f.lookup_params, () => values()) : el);
+        f.auto ? autoBox(f, el, inputs) : lk ? withLookup(el, lk, f.lookup_params, () => values()) : el);
     });
     function values() {
       const out = {};
@@ -1993,10 +2030,10 @@
       const values = () => freshValues(nr);
       for (const f of nr.fields) {
         if (f.feature && !hasFeature(ACCOUNTS.find(a => a.account_id === ACCOUNT), f.feature)) continue;
-        const el = fieldInput(f, fieldStart(f, ctx), { class: "nin", "aria-label": f.label, placeholder: f.readonly ? "" : f.label + (f.required ? " *" : "") });
+        const el = fieldInput(f, fieldStart(f, ctx), { class: "nin", "aria-label": f.label, placeholder: f.readonly ? "" : f.label + (f.required ? " *" : "") });   // 자동 칸의 안내는 autoBox가 써요
         nr.inputs[f.name] = el;
         const lk = f.lookup && !f.readonly && lookups ? lookups[f.lookup] : null;
-        nr.boxes[f.name] = lk ? withLookup(el, lk, f.lookup_params, values, nr.inputs, { quick: true }) : el;
+        nr.boxes[f.name] = f.auto ? autoBox(f, el, nr.inputs) : lk ? withLookup(el, lk, f.lookup_params, values, nr.inputs, { quick: true }) : el;
       }
       fresh.push(nr);
       if (loaded || !rows.length) apply();

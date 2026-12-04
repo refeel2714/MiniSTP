@@ -837,6 +837,35 @@ def _codes(c: TxContext, p) -> TxResult:
         raise TxError(f"없는 코드 그룹이에요: {p['group_id']}") from None
 
 
+# ---------- 용어 사전·키 채번 (STP-4610, 12/4) ----------
+
+def _terms(c: TxContext, p) -> TxResult:
+    from .. import terms
+    rows = tuple((w.word, w.abbr, w.english, w.source, "사용" if w.in_use else "사용 안 함")
+                 for w in terms.word_list(c.conn))
+    return TxResult({"main": Dataset(("word", "abbr", "english", "source", "in_use"), rows)})
+
+
+TRY_KINDS = (("group", "코드 그룹 ID (STP-4600)"), ("limit_kind", "한도 종류 코드 (STP-5300)"),
+             ("rule", "공시 기준선 코드 (STP-5400)"))
+
+
+def _terms_try(c: TxContext, p) -> TxResult:
+    """이름 하나로 쓰는 곳마다 만들 코드. 그룹의 코드는 그룹마다 겹치는지가 달라서 그룹 ID와 같은 규칙으로 보여요."""
+    from .. import terms
+    rows = []
+    for kind, target in TRY_KINDS:
+        made = terms.make_code(c.conn, p.get("name") or "", kind)
+        rows.append((target, made.code or "", made.text, made.problem or ""))
+    return TxResult({"main": Dataset(("target", "code", "parts", "problem"), tuple(rows))})
+
+
+def _terms_preview(c: TxContext, p) -> TxResult:
+    """추가 칸의 자동 채번 미리보기: {code, parts, problem}. 저장할 때 서버가 같은 규칙으로 다시 정해요."""
+    from .. import terms
+    return TxResult({}, terms.preview(c.conn, p.get("kind") or "", p.get("name"), p.get("group_id")))
+
+
 # ---------- 주문 결재 (STP-1210 주식 주문, STP-5100 주문 결재, STP-5200 결재 권한; R-98~101) ----------
 # 화면은 읽기만 해요. 줄마다 단건(이 줄만)과 묶음(체크한 줄을 보낼 순서대로 쌓아서) 두 결과를 보여 주고,
 # 처리 버튼이 잠기는 이유(권한, 묶음 검증)도 같은 계산에서 나와요. 서버는 버튼을 누를 때 같은 검사를 다시 해요.
@@ -2996,6 +3025,9 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5400R07", "법인 보유 목적", {}, _hold_purposes),
     Tx("STP5400R08", "특별관계자 보유", {}, _related_holdings),
     Tx("STP4600R01", "코드 그룹 목록", {}, _code_groups),
+    Tx("STP4610R01", "용어 사전", {}, _terms),
+    Tx("STP4610R02", "코드 만들어 보기", {"name": "text"}, _terms_try),
+    Tx("STP4610R03", "자동 채번 미리보기", {"kind": "text", "name": "text", "group_id": "text"}, _terms_preview),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
     Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines_simple),
     Tx("STP1210R02", "선택 묶음 검증", {"lines": "text", "picked": "text"}, _order_set),

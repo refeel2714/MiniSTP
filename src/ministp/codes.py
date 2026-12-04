@@ -712,11 +712,16 @@ def add_group(conn: psycopg.Connection, group_id: str, name: str, description: s
                      detail={"name": name.strip(), "description": description.strip() or None})
 
 
-def add_code(conn: psycopg.Connection, group_id: str, code: str, name: str, description: str = "") -> None:
+def require_open(conn: psycopg.Connection, group_id: str) -> None:
+    """코드를 더할 수 있는 그룹인지: 프로그램이 정한 그룹은 아니에요."""
     _, _, fixed = _group(conn, group_id)
     if fixed:
         raise OpsError(f"{group_id}는 프로그램이 정한 코드라서 여기서 코드를 늘릴 수 없어요. "
                        "프로그램과 스키마를 함께 바꾸는 변경이에요 (마이그레이션).")
+
+
+def add_code(conn: psycopg.Connection, group_id: str, code: str, name: str, description: str = "") -> None:
+    require_open(conn, group_id)
     if not code.strip() or not name.strip():
         raise OpsError("코드와 코드명을 넣어 주세요.")
     if conn.execute("select 1 from common_codes where group_id = %s and code = %s", (group_id, code)).fetchone():
@@ -728,6 +733,39 @@ def add_code(conn: psycopg.Connection, group_id: str, code: str, name: str, desc
                      (group_id, code.strip(), name.strip(), description.strip() or None, last + 1))
         audit.record(conn, "CODE_ADD", target=f"{group_id}.{code.strip()}",
                      detail={"name": name.strip(), "description": description.strip() or None})
+
+
+# ---------- 쓰임 (STP-4600, 12/4 사용자): 코드를 더하면 무엇이 달라지나 ----------
+# 공통코드는 이름표예요. 코드를 더해도 프로그램이 그 값을 다르게 계산하지는 않아요. 그래서 그룹마다 코드를 더한 뒤
+# 무엇이 되고 무엇은 개발이 따로 있어야 하는지를 화면에 적어요.
+
+# 운영자 그룹이 저장되는 컬럼 -> 그 코드를 고르는 화면
+USED_ON = {
+    "ledger_books.fund_source": "장부 관리(STP-4410)의 자금 출처",
+    "instrument_asset_classes.class_code": "자산군 지정(STP-4310)과 목표 자산배분(STP-5300)",
+    "instrument_asset_classes.subclass_code": "자산군 지정(STP-4310)의 상세분류",
+}
+TERM_GROUP = "TERM"   # 용어 사전 (terms.py, STP-4610)
+
+
+def usage(group_id: str, used_by: str | None, fixed: bool) -> tuple[str, str]:
+    """(쓰임, 코드를 더하면) 한 그룹의."""
+    if fixed:
+        return ("프로그램 코드", "화면에서 더할 수 없어요. 새 코드는 프로그램이 그 값을 알아야 해서 개발"
+                                  "(로직·스키마 제약·마이그레이션)로 더해요. 코드명은 바꿔도 돼요.")
+    if group_id == TERM_GROUP:
+        return ("용어 사전", "단어는 용어 사전(STP-4610)에서 더해요. 앞으로 만드는 영어 코드에 써요.")
+    if used_by:
+        return ("운영 코드", f"더하면 {USED_ON.get(used_by, used_by)}에서 바로 골라요. 값은 구분·묶음에만 쓰고,"
+                             " 코드마다 계산이 달라지게 하려면 개발이 따로 있어야 해요.")
+    return ("연결 안 됨", "더해도 이 목록에만 있어요. 화면에서 고르거나 계산에 쓰려면 개발 요청이 따로 있어야 해요"
+                          " (저장할 컬럼, 고를 화면, 값마다 다른 처리).")
+
+
+def effect(conn: psycopg.Connection, group_id: str) -> str:
+    """코드를 더한 뒤 화면에 보이는 한 문장."""
+    row = conn.execute("select used_by, fixed from code_groups where group_id = %s", (group_id,)).fetchone()
+    return usage(group_id, row[0], row[1])[1] if row else ""
 
 
 # ---------- the check ----------

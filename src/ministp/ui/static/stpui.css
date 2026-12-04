@@ -796,3 +796,10 @@ button.find.icon:hover { color: var(--sel-line); }
 .fields .lk button.find.icon, .conds .lk button.find.icon { height: 28px; width: 28px; }
 .lkname.miss { color: var(--bad); }
 button.act.save.ready:not(:disabled) { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+/* 자동 채번 칸 (12/4): 사용자가 넣지 않는 키. 회색 바탕, 아래에 나눈 단어나 확인할 것 */
+.autobox { display: inline-flex; flex-direction: column; gap: 2px; width: 100%; min-width: 0; }
+input.autokey { background: var(--head); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; cursor: default; }
+input.autokey.bad { border-color: var(--bad); }
+.autohint { font-size: 11px; line-height: 1.3; color: var(--muted); white-space: normal; word-break: keep-all; }
+.autohint.bad { color: var(--bad); }

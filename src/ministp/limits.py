@@ -420,8 +420,13 @@ def set_kind(conn, code: str, today: dt.date, *, name: str | None = None, breach
     return kind(conn, code)
 
 
-def add_guide(conn, guide_id: str, name: str, today: dt.date, description: str | None = None) -> None:
-    """지침을 만들어요. 한도는 `set_limit`으로 종류마다 넣어요."""
+def add_guide(conn, guide_id: str | None, name: str, today: dt.date, description: str | None = None) -> str:
+    """지침을 만들어요. 한도는 `set_limit`으로 종류마다 넣어요. `guide_id` None이면 다음 순번(G01부터, 12/4)."""
+    if guide_id is None:
+        with conn.transaction():
+            from .terms import next_id
+            _lock(conn)
+            return add_guide(conn, next_id(conn, "guide"), name, today, description)
     if not GUIDE_ID_RE.match(guide_id or ""):
         raise LimitError(f"지침 ID는 G와 숫자 2자리예요 (예: G02). 받은 값: {guide_id}")
     if guide_id == NONE_GUIDE:
@@ -437,6 +442,7 @@ def add_guide(conn, guide_id: str, name: str, today: dt.date, description: str |
         conn.execute("insert into investment_guides (guide_id, name, description, created_by) values (%s, %s, %s, %s)",
                      (guide_id, name, (description or "").strip() or None, by))
         audit.record(conn, "GUIDE_ADD", target=guide_id, detail={"name": name, "description": description})
+    return guide_id
 
 
 def set_limit(conn, guide_id: str, kind_code: str, value, effective_from: dt.date, reason: str,
