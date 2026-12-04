@@ -19,8 +19,8 @@ layout: split
 left: 46
 conditions:
   - {name: period, type: select, label: 기간, options: [30일, 60일, 90일, 1년, 전체], default: 30일}
-  - {name: date_from, type: date, label: 시작일}
-  - {name: date_to, type: date, label: 종료일}
+  - {name: date_from, type: date, label: 시작일, default: today}
+  - {name: date_to, type: date, label: 종료일, default: today}
 grids:
   - id: symbols
     title: 종목
