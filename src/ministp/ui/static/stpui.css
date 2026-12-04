@@ -558,7 +558,7 @@ button.primary:active, .tile:active { transform: scale(.97); }
 
 /* ---------- 처리 버튼, 입력 창, 찾기 팝업 ---------- */
 /* buttons live at the top right of the grid they act on */
-.acts { display: flex; gap: 6px; margin-left: 4px; }
+.acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .top .who { font-size: 12px; color: var(--top-muted); white-space: nowrap; }
 .top .who b { color: var(--top-ink); font-weight: 600; }
 button.act, button.ghost, button.find { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong);
@@ -766,7 +766,10 @@ dialog.dlg.lookup.wide { width: min(860px, calc(100vw - 32px)); }
 
 /* 새 행 (12/4): 추가는 그리드 맨 위에 빈 행을 넣고 칸에서 바로 써요 */
 .grid tbody tr.newrow td, .grid tbody tr.newextra td { background: var(--warn-bg); padding: 4px 6px; vertical-align: top; }
-.grid tbody tr.newrow td.rn { text-align: center; }
+.grid tbody tr.newrow td.rn { text-align: center; position: relative; }
+.grid tbody tr.newrow td.rn button.ndrop { display: none; position: absolute; inset: 3px auto auto 50%; transform: translateX(-50%); background: var(--bad-bg); color: var(--bad); }
+.grid tbody tr.newrow td.rn:hover button.ndrop { display: block; }
+.grid tbody tr.newrow td.rn:hover .nno { visibility: hidden; }
 .grid tbody tr.newrow.bad td { box-shadow: inset 0 -2px 0 var(--bad); }
 .grid tbody tr.newrow .ncell + .ncell { margin-top: 3px; }
 .grid tbody tr input.nin, .grid tbody tr select.nin { font: inherit; font-size: 12px; height: 26px; width: 100%; min-width: 64px;

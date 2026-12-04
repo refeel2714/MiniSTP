@@ -197,7 +197,7 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
                     f"- 처리 트랜잭션: `{b.tx}` {bd['title']}", f"- 대상: {target}"]
             new_row = not b.needs_row and re.search(r"(^| )추가$", b.label) and b.fields
             if new_row:
-                out.append("- 입력: 입력 창 없이 그리드 맨 위에 빈 행이 생기고 칸에서 바로 써요. 저장 버튼(또는 Enter)으로 처리하고, Esc나 ×로 빼요."
+                out.append("- 입력: 입력 창 없이 그리드 맨 아래에 번호가 붙은 빈 행이 생기고 칸에서 바로 써요. 저장 버튼(또는 Enter)으로 처리하고, Esc나 ×로 빼요."
                            " 열이 없는 항목은 그 행 바로 아래 줄에 나와요")
             if b.shows:
                 out.append(f"- 입력 창 위에 보여 주는 행의 값: {', '.join(f'`{c}`' for c in b.shows)}")
@@ -227,7 +227,7 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
     for g, gd in zip(screen.grids, r["grids"]):
         if not g.draft:
             continue
-        out += [f"### 줄 추가 `{g.id}` 추가", "", "- 위치: 그리드 오른쪽 위", "- 그리드 맨 위에 빈 줄이 생기고 칸에서 바로 써요. 코드 칸은 직접 치거나 돋보기(F2)로 찾아요."
+        out += [f"### 줄 추가 `{g.id}` 추가", "", "- 위치: 그리드 오른쪽 위", "- 그리드 맨 아래에 번호가 붙고 체크된 빈 줄이 생기고 칸에서 바로 써요. 코드 칸은 직접 치거나 돋보기(F2)로 찾아요."
                 " 서버에 가지 않고, Enter를 누르거나 다 채우고 줄을 벗어나면 그리드에 더해져요",
                 "", "| 입력 항목 | 한글명 | 형식 | DB 컬럼 | 필수 | 선택값 | 찾기 팝업 |", "|---|---|---|---|---|---|---|"]
         for f, fd in zip(g.draft["fields"], gd["draft"]["fields"]):

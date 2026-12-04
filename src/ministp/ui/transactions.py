@@ -1128,14 +1128,14 @@ def _order_lines(c: TxContext, p) -> TxResult:
     book_names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
     ratio = _order_ratio(c, p)
     by_key = {ln.item.key: ln for ln in together.lines}
-    rows = []
+    rows, mine = [], []   # 보낸 요청(오래된 것부터) 아래에 쓰는 줄: 추가한 줄은 표 맨 아래 번호로 들어가요(12/4)
     for d in drafts:
         a, inst = alone[d.key], state.instruments.get(d.line.symbol)
         t = by_key.get(d.key)
         by_ratio = ratio is not None and not d.alloc and d.line.side is Side.BUY
         cells = _alloc_cells(ratio_split(ratio, d.line.qty), book_names, ratio) if by_ratio \
             else _alloc_cells(d.alloc, book_names)
-        rows.append((d.key, True, d.line.symbol, inst.name if inst else "", inst.asset_type.value if inst else "",
+        mine.append((d.key, True, d.line.symbol, inst.name if inst else "", inst.asset_type.value if inst else "",
                      d.line.side.value, "지정가" if d.line.limit_price else "시장가", d.line.qty, d.line.limit_price,
                      a.item.amount if a.item.ref_price else None, check_short(a.alone),
                      check_line(t) if t else NOT_PICKED, DRAFT, None,
@@ -1147,8 +1147,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
         "select distinct a.trade_date, a.request_no, a.line_no, a.ratio_id from order_request_allocations a"
         " join order_requests q using (trade_date, request_no) where q.account_id = %s and a.trade_date >= %s"
         " and a.ratio_id is not null", (c.account_id, c.today))}
-    for r in sorted(approval.requests(c.conn, account_id=c.account_id, from_date=c.today),
-                    key=lambda r: r.key, reverse=True):
+    for r in sorted(approval.requests(c.conn, account_id=c.account_id, from_date=c.today), key=lambda r: r.key):
         split = line_books(c.conn, r.trade_date, r.request_no)
         for ln in r.lines:
             inst = state.instruments.get(ln.symbol)
@@ -1159,6 +1158,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
                          _line_status(r, ln), r.request_no, r.order_type, ln.line_no, str(r.key), None,
                          *_alloc_cells(split.get(ln.line_no), book_names,
                                        all_ratios.get(basis.get((r.trade_date, r.request_no, ln.line_no)))), None))
+    rows += mine
     user, rights = _who(c)
     lock = _write_lock(c, user, rights)
     if not lock and not chosen:

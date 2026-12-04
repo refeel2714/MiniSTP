@@ -376,8 +376,8 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
         assert {(r["trade_date"], r["source_id"]) for r in recs} == {(DAY, "E0001-01")}
     lines = run_tx("STP1230R01", ctx, {"lines": "N1:069500:BUY:4:80000:B0001=4"}).datasets["main"].records()
     # 주문 줄에는 장부 이름 하나나 '장부 N개'만, 나눔은 오른쪽 장부 배분 표에서
-    assert (lines[0]["alloc"], lines[0]["alloc_spec"]) == ("기본 장부", "B0001=4")
-    sent_line = next(r for r in lines[1:] if r["alloc"] == "장부 2개")
+    assert (lines[-1]["alloc"], lines[-1]["alloc_spec"]) == ("기본 장부", "B0001=4")    # 쓰는 줄은 보낸 요청 아래(12/4)
+    sent_line = next(r for r in lines[:-1] if r["alloc"] == "장부 2개")
     assert sent_line["alloc_spec"] == "B0001=6/B0002=4"
     split = run_tx("STP1230R04", ctx, {"alloc": sent_line["alloc_spec"], "qty": 10, "symbol": "069500", "side": "BUY"})
     assert [(r["book_name"], r["qty"], float(r["ratio"])) for r in split.datasets["main"].records()] == [
