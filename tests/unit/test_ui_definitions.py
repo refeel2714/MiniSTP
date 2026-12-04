@@ -242,6 +242,24 @@ def test_a_button_names_a_real_action_and_feeds_every_required_input():
     assert any("다른 화면 것" in e for e in validate(screen(cols, actions=[b]), CATALOG))
 
 
+def test_buttons_share_one_vocabulary_and_one_order():
+    """공통 버튼: 추가 → 수정 → 삭제 → 업무 버튼. '처음 구성으로' 같은 제각각 이름은 받지 않아요."""
+    from ministp.ui.definitions import Button, Field, button_rank
+    assert [button_rank(x) for x in ("추가", "식별자 추가", "수정", "상태 수정", "삭제", "원인 판단")] == [0, 0, 1, 1, 2, 3]
+    assert [button_rank(x) for x in ("처음 구성으로", "등록", "변경", " 추가", "추가하기")] == [None] * 5
+    cols = [Column("id", label="행 번호", format="number"), Column("status", label="상태")]
+    fields = [Field("result_id", label="행", column="id", readonly=True),
+              Field("cause", "select", label="원인", options=["TIMING"]), Field("note", label="메모")]
+
+    def problems(*labels):
+        bs = [Button(f"b{i}", x, "STP2100U01", fields, needs_row=True) for i, x in enumerate(labels)]
+        return validate(screen(cols, tx="STP2100R01", sid="STP-2100", actions=bs), CATALOG)
+
+    assert problems("수정", "원인 판단") == []
+    assert any("버튼 이름 '원인 바꾸기'" in e for e in problems("원인 바꾸기"))
+    assert any("버튼 순서" in e for e in problems("원인 판단", "수정"))
+
+
 def test_a_lookup_popup_is_checked_like_a_grid():
     from ministp.ui.definitions import Lookup, load_lookups, lookup_problems
     good = Lookup("symbol", "종목 찾기", "STP7100R01", "symbol", [Column("symbol", "instruments.symbol", format="code"),
@@ -620,7 +638,7 @@ def test_an_input_grid_types_one_column_and_feeds_a_grid_that_takes_its_values()
         s = {"STP-1310": Screen("STP-1310", "바스켓", "", list(conds), [g, plan])}
         return validate(s, CATALOG)
 
-    good = {"column": "target_weight", "base": "current_weight", "param": "basket", "reset": "되돌리기", "add": "symbol"}
+    good = {"column": "target_weight", "base": "current_weight", "param": "basket", "add": "symbol"}
     assert errs(good) == []
     assert any("column(고쳐 쓰는 열)" in e for e in errs({"column": "target_weight"}))
     assert any("base 열 nope" in e for e in errs({**good, "base": "nope"}))

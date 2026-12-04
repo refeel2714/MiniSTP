@@ -12,7 +12,7 @@ guide:
     text: 정하지 않은 주권은 **국내주식**(자동), 정하지 않은 ETF는 **미분류**예요. 미분류가 있으면 리밸런싱 주문안을 만들지 않아요.
   - target: grid.symbols.col.hint
     title: 추천
-    text: 종목명으로 추정한 값이에요. 맞으면 **추천대로 정하기**, 아니면 **자산군 정하기**로 골라요.
+    text: 종목명으로 추정한 값이에요. 맞으면 **추천 적용**, 아니면 **수정**으로 골라요.
 layout: split
 left: 62
 tabs:
@@ -41,7 +41,7 @@ grids:
       - {name: set_by, source: instrument_asset_classes.set_by}
     actions:
       - id: set
-        label: 자산군 정하기
+        label: 수정
         tx: STP4310U01
         lock: guide_lock
         needs_row: true
@@ -54,7 +54,7 @@ grids:
           - {name: effective_from, source: instrument_asset_classes.effective_from, type: date, default: today}
           - {name: reason, source: instrument_asset_classes.reason}
       - id: hint
-        label: 추천대로 정하기
+        label: 추천 적용
         tx: STP4310U02
         lock: guide_lock
         needs_row: true

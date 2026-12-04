@@ -47,10 +47,10 @@ grids:
       - {name: created_at, source: investment_guides.created_at, format: datetime}
     actions:
       - id: add
-        label: 지침 추가
+        label: 추가
         tx: STP5300U01
         lock: guide_lock
-        note: 지침 ID는 G와 숫자 2자리예요(예 G02, G00은 지침 없음 자리). 만든 뒤 오른쪽 '한도 변경'으로 종류마다 한도를 넣어요. 한도를 넣지 않은 종류는 한도 없음이에요.
+        note: 지침 ID는 G와 숫자 2자리예요(예 G02, G00은 지침 없음 자리). 만든 뒤 오른쪽 오늘 한도의 '수정'으로 종류마다 한도를 넣어요. 한도를 넣지 않은 종류는 한도 없음이에요.
         fields:
           - {name: guide_id, source: investment_guides.guide_id}
           - {name: name, source: investment_guides.name}
@@ -79,7 +79,7 @@ grids:
       - {name: limit_value, label: 한도 값, hidden: true}
     actions:
       - id: set
-        label: 한도 변경
+        label: 수정
         tx: STP5300U02
         lock: guide_lock
         needs_row: true
@@ -142,10 +142,10 @@ grids:
       - {name: breach_value, label: 위반 기준 값, hidden: true}
     actions:
       - id: add
-        label: 종류 추가
+        label: 추가
         tx: STP5300U04
         lock: guide_lock
-        note: 계산 방식은 프로그램이 아는 여덟 가지 가운데 하나를 골라요(나중에 바꾸지 않아요). 같은 계산 방식으로 이름과 위반 기준이 다른 종류를 여럿 둘 수 있어요(예 위원회 지분율). 위반 기준은 한도와 같은 단위(비율은 %, 금액은 원)이고, 비우면 없음이에요. 만든 뒤 지침마다 '한도 변경'으로 값을 넣어요.
+        note: 계산 방식은 프로그램이 아는 여덟 가지 가운데 하나를 골라요(나중에 바꾸지 않아요). 같은 계산 방식으로 이름과 위반 기준이 다른 종류를 여럿 둘 수 있어요(예 위원회 지분율). 위반 기준은 한도와 같은 단위(비율은 %, 금액은 원)이고, 비우면 없음이에요. 만든 뒤 지침마다 오늘 한도의 '수정'으로 값을 넣어요.
         fields:
           - {name: kind_code, source: limit_kinds.kind_code}
           - {name: name, source: limit_kinds.name}
@@ -155,7 +155,7 @@ grids:
           - {name: sort_order, source: limit_kinds.sort_order}
           - {name: description, source: limit_kinds.description}
       - id: edit
-        label: 종류 변경
+        label: 수정
         tx: STP5300U05
         lock: guide_lock
         needs_row: true
@@ -169,6 +169,17 @@ grids:
           - {name: in_use, source: limit_kinds.in_use, type: select, options: [사용, 사용 안 함], column: in_use}
           - {name: sort_order, source: limit_kinds.sort_order, column: sort_order}
           - {name: description, source: limit_kinds.description, column: description}
+      - id: delete
+        label: 삭제
+        tx: STP5300U05
+        lock: guide_lock
+        needs_row: true
+        when: {in_use: [사용]}
+        shows: [kind_code, name]
+        note: 종류는 지우지 않고 '사용 안 함'으로 바꿔요. 지침에 넣은 이 종류의 한도도 그날부터 검사하지 않아요. 다시 쓰려면 수정에서 사용으로 바꿔요.
+        fields:
+          - {name: kind_code, source: limit_kinds.kind_code, column: kind_code, readonly: true}
+          - {name: in_use, source: limit_kinds.in_use, readonly: true, default: 사용 안 함}
   - id: mapping
     tab: accounts
     title: 계좌별 지침
@@ -185,7 +196,7 @@ grids:
       - {name: effective_from, source: account_guides.effective_from, format: date}
     actions:
       - id: assign
-        label: 계좌 매핑
+        label: 수정
         tx: STP5300U03
         lock: assign_lock
         needs_row: true
@@ -194,6 +205,18 @@ grids:
         fields:
           - {name: account_id, source: account_guides.account_id, column: account_id, readonly: true}
           - {name: guide_id, source: account_guides.guide_id, column: guide_id, lookup: guide}
+          - {name: effective_from, source: account_guides.effective_from, type: date, default: today}
+          - {name: reason, source: account_guides.reason}
+      - id: unassign
+        label: 삭제
+        tx: STP5300U03
+        lock: assign_lock
+        needs_row: true
+        shows: [account_id, alias, guide_name]
+        note: 계좌 매핑을 풀어요(G00 지침 없음). 고치지 않고 이력에 새 행으로 덧붙이고, 그날부터 이 계좌에는 한도를 걸지 않아요.
+        fields:
+          - {name: account_id, source: account_guides.account_id, column: account_id, readonly: true}
+          - {name: guide_id, source: account_guides.guide_id, readonly: true, default: G00}
           - {name: effective_from, source: account_guides.effective_from, type: date, default: today}
           - {name: reason, source: account_guides.reason}
   - id: usage
@@ -243,7 +266,7 @@ grids:
       - {name: daily_left, label: 오늘 남은 한도, format: money, hidden: true}
     actions:
       - id: book_assign
-        label: 장부 매핑
+        label: 수정
         tx: STP5300U06
         needs_row: true
         shows: [book_id, name, guide_id]
@@ -251,6 +274,17 @@ grids:
         fields:
           - {name: book_id, source: book_guides.book_id, column: book_id, readonly: true}
           - {name: guide_id, source: book_guides.guide_id, column: guide_id, lookup: guide}
+          - {name: effective_from, source: book_guides.effective_from, type: date, default: today}
+          - {name: reason, source: book_guides.reason}
+      - id: book_unassign
+        label: 삭제
+        tx: STP5300U06
+        needs_row: true
+        shows: [book_id, name, guide_id]
+        note: 장부 매핑을 풀어요(G00 장부 한도 없음). 고치지 않고 이력에 새 행으로 덧붙여요. 계좌 지침은 그대로 걸려요.
+        fields:
+          - {name: book_id, source: book_guides.book_id, column: book_id, readonly: true}
+          - {name: guide_id, source: book_guides.guide_id, readonly: true, default: G00}
           - {name: effective_from, source: book_guides.effective_from, type: date, default: today}
           - {name: reason, source: book_guides.reason}
   - id: book_usage
@@ -326,7 +360,7 @@ grids:
       - {name: set_by, source: allocation_target_sets.set_by}
     actions:
       - id: set
-        label: 목표 바꾸기
+        label: 수정
         tx: STP5300U07
         lock: guide_lock
         note: "자산군마다 목표:하한:상한:상한 초과 매수(NONE·WARN·BLOCK):대표 종목을 쉼표로 이어 써요. 예 KR_EQ=40:35:45:WARN:069500,BOND=25:20:30::114260,CASH=35:30:40. 목표 합계는 100%예요. 한 벌로 새로 쌓고, 이 지침이 매핑된 모든 계좌에 걸려요. 대표 종목은 그날 그 자산군 종목이어야 해요(자산군 분류 STP-4310)."

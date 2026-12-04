@@ -5,7 +5,7 @@ summary: 이번 주문을 비율표로 나누거나 줄마다 장부를 정해 �
 guide:
   - target: grid.lines
     title: 주문 줄 쓰기
-    text: "주문은 조회 조건의 주문 계좌(표 머리에도 보여요)로 나가요. **＋ 줄 추가**로 종목·매매구분·수량·지정가를 한 줄씩 써요. 원장에 없는 종목도 종목 마스터에서 찾아 쓸 수 있어요(R-115). 바스켓(STP-1310)에서 넘긴 줄은 BK 묶음으로 들어와요. 쓴 줄은 저장하지 않아요."
+    text: "주문은 조회 조건의 주문 계좌(표 머리에도 보여요)로 나가요. **추가**로 종목·매매구분·수량·지정가를 한 줄씩 써요. 원장에 없는 종목도 종목 마스터에서 찾아 쓸 수 있어요(R-115). 바스켓(STP-1310)에서 넘긴 줄은 BK 묶음으로 들어와요. **삭제**는 체크한 쓴 줄을, **초기화**는 쓴 줄을 모두 비워요. 쓴 줄은 저장하지 않아요."
   - target: grid.lines.col.alloc
     title: 장부
     text: 대부분은 비워 두면 돼요. 비운 매수 줄은 위의 비율표로 나뉘고(장부 칸에 비율표 이름), 비율표가 없으면 계좌 기본 장부예요. 이 줄만 다르게 나누려면 장부 칸의 찾기로 장부를 체크해요. 하나만 체크하면 주문 수량 전부가 그 장부로, 둘 이상이면 장부마다 수량을 적어요. 비운 매도 줄은 그 종목을 가진 FVOCI 아닌 장부들의 팔 수 있는 수량 비율로 나뉘어요. FVOCI 장부에서 팔 때는 장부를 직접 체크해요. 요청한 뒤에는 바꾸지 못해요. 단순하게 주문하려면 주식 주문(STP-1210)을 써요.
@@ -52,8 +52,6 @@ grids:
     pick: {param: picked, when: pickable, group: group}
     draft:
       param: lines
-      label: ＋ 줄 추가
-      remove: 줄 빼기
       fields:
         - {name: symbol, source: order_request_lines.symbol, lookup: symbol}
         - {name: side, source: order_request_lines.side, type: select, options: [BUY, SELL]}

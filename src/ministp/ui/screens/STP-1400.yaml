@@ -37,7 +37,7 @@ grids:
       - {name: book_cost, label: 장부금액 합계, format: money}
     actions:
       - id: add
-        label: 법인 등록
+        label: 추가
         tx: STP1400U01
         note: ERP 회사코드는 비워 두고 나중에 정해도 돼요. 정하면 오늘부터 적용돼요.
         fields:
@@ -45,7 +45,7 @@ grids:
           - {name: alias, source: companies.alias}
           - {name: erp_code, source: company_erp_codes.erp_company_code}
       - id: profile
-        label: 법인 정보 변경
+        label: 수정
         tx: STP1400U03
         needs_row: true
         shows: [company_id, legal_name, alias, fiscal_end_month]
@@ -58,7 +58,7 @@ grids:
           - {name: effective_from, source: company_profiles.effective_from, type: date, default: today}
           - {name: reason, source: company_profiles.reason}
       - id: erp_code
-        label: ERP 회사코드 지정
+        label: ERP 코드 수정
         tx: STP1400U02
         needs_row: true
         shows: [company_id, alias, erp_company_code]
