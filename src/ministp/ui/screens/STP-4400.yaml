@@ -42,7 +42,7 @@ grids:
         note: 계좌번호와 인증키는 넣지 않아요. 인증정보 이름만 적고, 키는 이 PC의 환경변수(MINISTP_<이름>_APP_KEY 등)에 둬요. 지금은 모의투자 계좌만 등록해요.
         fields:
           - {name: account_id, source: trading_accounts.account_id}
-          - {name: company_id, source: trading_accounts.company_id, lookup: company}
+          - {name: company_id, source: trading_accounts.company_id, lookup: company, at: company_alias}
           - {name: alias, source: trading_accounts.alias}
           - {name: credential_ref, source: trading_accounts.credential_ref}
       - id: status

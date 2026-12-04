@@ -370,7 +370,7 @@
   // ---------- 찾기 팝업 ----------
   // An input that takes a code gets a 찾기 button (F2): a list to pick from, narrowed as you type.
   // Typing the code directly still works; the list is help, not a gate.
-  function withLookup(input, lk, fixed, form, els) {
+  function withLookup(input, lk, fixed, form, els, opts = {}) {
     const name = h("span", { class: "lkname" });
     if (lk.split_free) return freeSplit(input, lk, fixed, form, els);
     const put = (value, shown) => {
@@ -385,9 +385,40 @@
     input.addEventListener("keydown", e => {
       if (e.key === "F2" || (e.altKey && e.key === "ArrowDown")) { e.preventDefault(); open(); }
     });
-    input.addEventListener("input", e => { if (e.isTrusted) name.textContent = ""; });   // typed over: that name is gone
-    return h("span", { class: "lk" }, input,
-      h("button", { type: "button", class: "find", title: lk.title + " (F2)", onclick: open }, "찾기"), name);
+    input.addEventListener("input", e => { if (e.isTrusted) { name.textContent = ""; name.classList.remove("miss"); } });   // typed over: that name is gone
+    // 직접 친 코드도 찾기 목록에서 이름을 찾아 옆에 보여요. 목록에 없으면 그렇다고 말해요 (막지는 않아요: 서버가 다시 봐요).
+    if (lk.shows && !lk.split && !Object.keys(lk.from_form || {}).length) input.addEventListener("change", () => {
+      const v = input.value.trim();
+      if (!v || name.textContent) return;
+      findCode(lk, fixed || {}, v).then(row => {
+        if (input.value.trim() !== v) return;
+        name.textContent = row ? (row[lk.shows] ?? "") : "목록에 없어요";
+        name.classList.toggle("miss", !row);
+      }).catch(() => {});
+    });
+    const btn = findButton(lk.title + " (F2)", open);
+    if (opts.quick) btn.tabIndex = -1;   // 그리드 새 행: Tab은 다음 칸으로, 찾기는 돋보기나 F2
+    return h("span", { class: "lk" }, input, btn, name);
+  }
+  // 돋보기: 칸 안에서 찾기 팝업을 여는 단추 (칸에는 직접 쳐도 돼요)
+  function findButton(title, open) {
+    const b = h("button", { type: "button", class: "find icon", title, "aria-label": title, onclick: open });
+    b.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10.3 10.3 14 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    return b;
+  }
+  // 찾기 목록은 한 화면에서 한 번만 읽어요 (같은 목록·같은 조건)
+  const codeLists = new Map();
+  function lookupRows(lk, fixed) {
+    const k = lk.tx + JSON.stringify(fixed || {});
+    if (!codeLists.has(k)) codeLists.set(k, call(lk.tx, fixed || {}).then(res => {
+      const ds = res.datasets.main;
+      return ds.rows.map(r => Object.fromEntries(ds.columns.map((c, i) => [c, r[i]])));
+    }).catch(e => { codeLists.delete(k); throw e; }));
+    return codeLists.get(k);
+  }
+  async function findCode(lk, fixed, value) {
+    const v = String(value).trim().toUpperCase();
+    return (await lookupRows(lk, fixed)).find(r => String(r[lk.value] ?? "").toUpperCase() === v) || null;
   }
 
   // 합계가 정해지지 않은 나눠 담기 (장부 금액 R-120): 칸에는 'ID=금액/ID=금액' 대신 '장부 N개 · 합계' 요약만 보이고,
@@ -744,6 +775,27 @@
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); openJump(); }
   });
 
+  // ---------- 입력 칸 ----------
+  // 처리 입력 창과 그리드의 새 행이 같은 칸을 써요: 선택값은 콤보, 여부는 체크, 나머지는 글자·날짜·숫자.
+  function fieldStart(f, ctx) {
+    return f.column ? (ctx || {})[f.column] : f.default === "today" ? DATA.today : f.default;
+  }
+  function fieldInput(f, start, attrs = {}) {
+    if (f.type === "select") {
+      const none = attrs.class === "nin" ? (f.required ? "선택" : "-") : f.required ? "고르세요" : "선택 안 함";
+      return h("select", { ...attrs, disabled: f.readonly }, h("option", { value: "", text: none }),
+        f.options.map(o => h("option", { value: o, text: o, selected: String(start ?? "") === o })));
+    }
+    if (f.type === "bool") return h("input", { ...attrs, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
+    return h("input", { ...attrs, type: f.type === "date" ? "date" : f.type === "number" ? "number" : "text",
+      value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
+  }
+  function fieldValue(f, el) {
+    if (f.type === "bool") return el.checked;
+    const v = el.value.trim();
+    return v === "" ? undefined : v;
+  }
+
   // ---------- 처리 입력 창 ----------
   // A 처리 button opens this: the row it works on at the top, the inputs, and one button that
   // calls the 처리 transaction. A refusal from the server is shown here and the window stays open.
@@ -754,17 +806,7 @@
     const err = h("div", { class: "ferr", role: "alert" });
     const fields = b.fields.map(f => {
       const id = "f-" + f.name;
-      const start = f.column ? ctx[f.column] : f.default === "today" ? DATA.today : f.default;
-      let el;
-      if (f.type === "select") {
-        el = h("select", { id, disabled: f.readonly }, h("option", { value: "", text: f.required ? "고르세요" : "선택 안 함" }),
-          f.options.map(o => h("option", { value: o, text: o, selected: String(start ?? "") === o })));
-      } else if (f.type === "bool") {
-        el = h("input", { id, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
-      } else {
-        el = h("input", { id, type: f.type === "date" ? "date" : f.type === "number" ? "number" : "text",
-          value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
-      }
+      const el = fieldInput(f, fieldStart(f, ctx), { id });
       inputs[f.name] = el;
       const lk = f.lookup && !f.readonly ? def.lookups[f.lookup] : null;
       return h("div", { class: "frow" },
@@ -774,9 +816,8 @@
     function values() {
       const out = {};
       for (const f of b.fields) {
-        const el = inputs[f.name];
-        if (f.type === "bool") out[f.name] = el.checked;
-        else if (el.value.trim() !== "") out[f.name] = el.value.trim();
+        const v = fieldValue(f, inputs[f.name]);
+        if (v !== undefined) out[f.name] = v;
       }
       return out;
     }
@@ -1336,6 +1377,25 @@
       await load(def.grids.filter(g => g.load !== "master" && shown(g)), again, { live: true });
       await load(def.grids.filter(g => g.load === "master" && shown(g)), again, { live: true });
     }
+    // 새 행 저장: 입력 창의 확인과 같은 처리 트랜잭션에, 그리드가 주는 값(체크·쓴 줄·조건)을 더해 보내요.
+    function insertExtra(g, b) {
+      const given = grids[g.id].given();
+      const cv = condValues();
+      const ctx = grids[g.id].params || {};
+      const fromRow = Object.fromEntries(b.fields.filter(f => f.readonly && f.column && ctx[f.column] != null).map(f => [f.name, ctx[f.column]]));
+      return Object.assign(fromRow, Object.fromEntries((b.params || []).filter(p => p in given || p in cv).map(p => [p, p in given ? given[p] : cv[p]])));
+    }
+    async function inserted(g, done) {
+      const msg = done.length > 1 ? `${done.length}건 저장했어요` : done[0].res.message;
+      if (done.some(d => d.b.reload)) {
+        try { sessionStorage.setItem(TOAST_KEY, msg); } catch (e) { /* private mode */ }
+        return location.reload();
+      }
+      toast(msg);
+      await refresh();
+      const last = done[done.length - 1];
+      status.textContent = `${last.b.tx} ${last.res.elapsed_ms}ms · ${msg}`;
+    }
     // 화면에서 쓰는 줄의 줄 추가: 입력 창은 처리 버튼과 같고, 확인은 서버에 가지 않고 줄 하나를 더해요.
     function onDraft(g, add) {
       const b = { label: "추가", fields: g.draft.fields, shows: [], tx: null,
@@ -1369,6 +1429,8 @@
       const grid = Grid(g, { onSelect: row => onSelect(g, row), onDrill: row => drill(g, row),
         onAction: (b, row) => onAction(g, b, row), onEdit: () => recalc(), lookups: def.lookups,
         onDraft: add => onDraft(g, add),
+        onInsert: (b, values) => act(b.tx, Object.assign(insertExtra(g, b), values)),
+        onInserted: done => inserted(g, done),
         leads: def.grids.some(d => d.load === "master" && d.master === g.id) });
       grids[g.id] = grid;
       return grid.el;
@@ -1766,7 +1828,7 @@
     catch (e) { toast("복사하지 못했어요. 브라우저가 클립보드를 막았어요"); }
   }
 
-  function Grid(g, { onSelect, onDrill, leads, onAction, onEdit, onDraft, lookups }) {
+  function Grid(g, { onSelect, onDrill, leads, onAction, onEdit, onDraft, onInsert, onInserted, lookups }) {
     let rows = [], view = [], sel = -1, sortCol = null, sortDir = 1;
     // 그리드 도구(표 보기): 값으로 거르기(화면을 다시 열면 풀림), 내가 숨긴 열·틀 고정(화면·그리드마다 브라우저가 기억)
     const screenId = DATA.screen ? DATA.screen.id : "";
@@ -1806,7 +1868,7 @@
       } }, MODES[m])) : null;
     // 처리 버튼 live at the top right of their grid.
     const acts = (g.actions || []).map(b => ({ b, btn: h("button", { type: "button", class: "act" + (/(^| )삭제$/.test(b.label) ? " del" : ""),
-      onclick: () => onAction(b, b.needs_row ? view[sel] : null) }, b.label) }));
+      onclick: () => inline(b) ? addFresh({ kind: "action", b, fields: b.fields }) : onAction(b, b.needs_row ? view[sel] : null) }, b.label) }));
     let meta0 = {};            // the last meta of this grid's transaction: 잠금 이유(lock)가 여기 있어요
     // 체크박스: 여러 행을 골라 한 번에 처리해요. 체크한 행의 키가 같은 이름의 조건으로 다른 그리드와 버튼에 가요.
     const pk = g.pick || null;
@@ -1818,7 +1880,7 @@
       pickChanged();
     }
     function pickChanged() {
-      body.querySelectorAll("tbody tr").forEach(tr => {
+      body.querySelectorAll("tbody tr[data-k]").forEach(tr => {
         const box = tr.querySelector("input.pkbox");
         if (box) { box.checked = picked.has(tr.dataset.k); tr.classList.toggle("picked", box.checked); }
       });
@@ -1855,8 +1917,8 @@
     }
     // 공통 버튼(추가·삭제·초기화): 쓴 줄만 다뤄요. 보낸 요청은 결재 화면에서 취소해요.
     const draftBtns = dr ? [
-      h("button", { type: "button", class: "act", title: "입력 창에서 한 줄을 써서 더해요 (저장하지 않아요)",
-        onclick: () => onDraft(draftLine) }, "추가"),
+      h("button", { type: "button", class: "act", title: "그리드 맨 위에 빈 줄을 넣어요. 칸에 쓰고 Enter (저장하지 않아요)",
+        onclick: () => mode === "grid" ? addFresh({ kind: "draft", fields: dr.fields }) : onDraft(draftLine) }, "추가"),
       h("button", { type: "button", class: "act del", title: "체크한 쓴 줄을 빼요", onclick: () => {
         const n = dropPicked();
         onEdit();
@@ -1866,7 +1928,8 @@
         const n = drafts.length;
         drafts.forEach(d => picked.delete(d.key));
         drafts = [];
-        if (loaded) pickChanged(); else onEdit();
+        fresh = [];
+        if (loaded) { apply(); pickChanged(); } else onEdit();
         toast(n ? `쓴 줄 ${n}개를 모두 비웠어요` : "비울 쓴 줄이 없어요");
       } }, "초기화"),
     ] : [];
@@ -1891,11 +1954,176 @@
     // 공통 버튼(추가·삭제·초기화): 추가는 찾기 팝업에서 행을 더하고, 삭제는 고른 행을 빼요(더한 행은 없애고,
     // 처음부터 있던 행은 값을 0으로), 초기화는 고친 값과 더한 행을 모두 처음으로 되돌려요.
     const editBtns = ed ? [
-      ed.add && lookups && lookups[ed.add] ? h("button", { type: "button", class: "act", title: "찾기 팝업에서 골라 행을 더해요",
-        onclick: () => openLookup(lookups[ed.add], {}, "", addRow) }, "추가") : null,
+      ed.add && lookups && lookups[ed.add] ? h("button", { type: "button", class: "act", title: "그리드 맨 위에 빈 행을 넣어요. 코드를 치거나 돋보기로 찾고 Enter",
+        onclick: () => addFresh({ kind: "edit", fields: [
+          { name: keyCol, label: (g.columns.find(c => c.name === keyCol) || {}).label || keyCol, type: "text", required: true, lookup: ed.add, lookup_params: {} },
+          { name: ed.column, label: g.columns.find(c => c.name === ed.column).label, type: "text", required: true }] }) }, "추가") : null,
       h("button", { type: "button", class: "act del", title: "고른 행을 빼요 (처음부터 있던 행은 값을 0으로)", onclick: dropRow }, "삭제"),
       h("button", { type: "button", class: "act", title: "고친 값과 더한 행을 모두 처음으로 되돌려요", onclick: resetEdits }, "초기화"),
     ].filter(Boolean) : [];
+    // ---------- 새 행 (12/4) ----------
+    // 추가는 입력 창 대신 그리드 맨 위에 빈 행을 넣고 칸에서 바로 써요. 코드 칸은 직접 치거나 돋보기로 찾아요.
+    // 처리 버튼의 새 행은 저장(또는 Enter)으로 서버에 가고, 쓴 줄·바스켓의 새 행은 Enter나 행을 벗어나면 그리드에 들어가요.
+    // 열이 없는 항목(숨긴 열, 화면에 없는 값)은 새 행 바로 아래 줄에 이름과 함께 나와요.
+    let fresh = [], freshNo = 0, drawing = false;   // [{ no, kind, b, fields, inputs, boxes, err }]
+    const inline = b => !b.needs_row && /(^| )추가$/.test(b.label) && b.fields.length && mode === "grid" && !g.bands.length;
+    const hostOf = name => {        // the drawn column a field's value is shown in (a code drawn under a name: that name)
+      const c = g.columns.find(x => x.name === name);
+      return c ? (c.inside || c.name) : null;
+    };
+    function fieldCol(f) {
+      if (f.at) return hostOf(f.at);
+      const c = g.columns.find(x => x.name === f.name) || (f.source ? g.columns.find(x => x.source === f.source) : null);
+      return c ? hostOf(c.name) : null;
+    }
+    function addFresh(spec) {
+      if (!loaded && g.load === "master") return toast("목록에서 행을 먼저 고르세요");
+      const nr = { no: ++freshNo, ...spec, inputs: {}, boxes: {}, err: "" };
+      const ctx = Object.assign({}, api.params || {});
+      const values = () => freshValues(nr);
+      for (const f of nr.fields) {
+        if (f.feature && !hasFeature(ACCOUNTS.find(a => a.account_id === ACCOUNT), f.feature)) continue;
+        const el = fieldInput(f, fieldStart(f, ctx), { class: "nin", "aria-label": f.label, placeholder: f.readonly ? "" : f.label + (f.required ? " *" : "") });
+        nr.inputs[f.name] = el;
+        const lk = f.lookup && !f.readonly && lookups ? lookups[f.lookup] : null;
+        nr.boxes[f.name] = lk ? withLookup(el, lk, f.lookup_params, values, nr.inputs, { quick: true }) : el;
+      }
+      fresh.unshift(nr);
+      if (loaded || !rows.length) apply();
+      syncActions();
+      const first = nr.fields.find(f => !f.readonly && nr.inputs[f.name]);
+      if (first) setTimeout(() => nr.inputs[first.name].focus(), 0);
+    }
+    function freshValues(nr) {
+      const out = {};
+      for (const f of nr.fields) {
+        const el = nr.inputs[f.name];
+        if (!el) continue;
+        const v = fieldValue(f, el);
+        if (v !== undefined) out[f.name] = v;
+      }
+      return out;
+    }
+    function freshMissing(nr) {
+      return nr.fields.filter(f => nr.inputs[f.name] && f.required && !f.readonly && f.type !== "bool" && nr.inputs[f.name].value.trim() === "");
+    }
+    function dropFresh(nr) {
+      fresh = fresh.filter(x => x !== nr);
+      apply(); syncActions();
+    }
+    function freshFail(nr, msg, focus) {
+      nr.err = msg;
+      apply();
+      const el = focus && nr.inputs[focus.name];
+      if (el) el.focus();
+    }
+    // 쓴 줄·바스켓의 새 행: 저장하지 않고 그리드에 들여요
+    async function commitLocal(nr) {
+      if (nr.busy) return;
+      nr.busy = true;
+      try { await commitNow(nr); } finally { nr.busy = false; }
+    }
+    async function commitNow(nr) {
+      const miss = freshMissing(nr);
+      if (miss.length) return freshFail(nr, "넣어 주세요: " + miss.map(f => f.label).join(", "), miss[0]);
+      const v = freshValues(nr);
+      try {
+        if (nr.kind === "draft") {
+          fresh = fresh.filter(x => x !== nr);
+          toast(draftLine(v));
+        } else {
+          const lk = lookups[ed.add];
+          const row = await findCode(lk, {}, v[keyCol]);
+          if (!row) return freshFail(nr, `${v[keyCol]}: 목록에 없는 코드예요. 돋보기로 찾아 보세요`, nr.fields[0]);
+          fresh = fresh.filter(x => x !== nr);
+          const k = String(row[keyCol]);
+          if (rows.some(r => rowKey(r) === k)) {   // 이미 있는 행(삭제로 0이 된 행 포함): 그 행의 값을 바꿔요
+            edits.set(k, String(v[ed.column]));
+            apply(); onEdit();
+            toast(`${k}는 이미 있어서 그 행의 값을 ${v[ed.column]}로 바꿨어요`);
+          } else addRow(row, v[ed.column]);
+        }
+        syncActions();
+      } catch (ex) {
+        fresh.includes(nr) || fresh.unshift(nr);
+        freshFail(nr, ex.message);
+      }
+    }
+    // 처리 버튼의 새 행: 저장을 누르면 위에서부터 하나씩 처리하고, 막히면 그 행에 이유를 두고 멈춰요
+    let saving = false;
+    async function saveFresh() {
+      const todo = fresh.filter(nr => nr.kind === "action").reverse();   // 넣은 순서대로
+      if (!todo.length) return toast("저장할 새 행이 없어요");
+      if (saving) return;
+      saving = true; saveBtn.disabled = true;
+      const done = [];
+      try {
+        for (const nr of todo) {
+          const miss = freshMissing(nr);
+          if (miss.length) { freshFail(nr, "넣어 주세요: " + miss.map(f => f.label).join(", "), miss[0]); break; }
+          try {
+            const res = await onInsert(nr.b, freshValues(nr));
+            fresh = fresh.filter(x => x !== nr);
+            done.push({ b: nr.b, res });
+          } catch (ex) { freshFail(nr, ex.message); break; }
+        }
+      } finally {
+        saving = false;
+        if (loaded) apply();
+        syncActions();
+      }
+      if (done.length) onInserted(done);
+    }
+    function freshKey(nr, e) {
+      e.stopPropagation();   // 칸에서 치는 키는 표의 행 이동·드릴로 가지 않아요
+      if (e.key === "Escape") { e.preventDefault(); dropFresh(nr); }
+      else if (e.key === "Enter" && !e.isComposing && e.target.tagName !== "BUTTON") {
+        e.preventDefault();
+        if (nr.kind === "action") saveFresh(); else commitLocal(nr);
+      }
+    }
+    // 쓴 줄·바스켓: 다 채우고 행을 벗어나면 들여요 (Enter와 같아요)
+    function freshLeave(nr, e) {
+      if (nr.kind === "action" || !fresh.includes(nr) || nr.err || nr.busy || drawing) return;   // 다시 그리는 중에 빠진 포커스는 떠난 게 아니에요
+      const to = e.relatedTarget;
+      const into = to && to.closest("tr.newrow, tr.newextra");
+      if (into && into.dataset.n === String(nr.no)) return;
+      if (to && to.closest("dialog")) return;   // 찾기 팝업으로 가는 중
+      if (document.querySelector("dialog[open]")) return;
+      if (!freshMissing(nr).length) commitLocal(nr);
+    }
+    function freshRows(cols) {
+      const span = cols.length + 1 + (pk ? 1 : 0);
+      const drawn = new Set(cols.map(c => c.name));
+      return fresh.flatMap(nr => {
+        const inCell = new Map(), extra = [];
+        for (const f of nr.fields) {
+          if (!nr.boxes[f.name]) continue;
+          const at = fieldCol(f);
+          if (at && drawn.has(at)) (inCell.get(at) || inCell.set(at, []).get(at)).push(f);
+          else if (!(f.readonly && f.column)) extra.push(f);   // 고른 목록 행에서 오는 값(그룹 ID 등)은 따로 보이지 않아요
+        }
+        const handlers = { "data-n": nr.no, onkeydown: e => freshKey(nr, e), onfocusout: e => freshLeave(nr, e),
+          oninput: () => { if (nr.err) { nr.err = ""; const m = body.querySelector(`tr.newextra[data-n="${nr.no}"] .nerr`); if (m) m.textContent = ""; } } };
+        const tr = h("tr", { class: "newrow" + (nr.err ? " bad" : ""), ...handlers },
+          h("td", { class: "rn" }, h("button", { type: "button", class: "ndrop", title: "이 새 행을 빼요 (Esc)", "aria-label": "새 행 빼기",
+            onclick: () => dropFresh(nr) }, "×")),
+          pk ? h("td", { class: "pk" }) : null,
+          cols.map(c => h("td", { class: c.align === "right" ? "r" : null }, (inCell.get(c.name) || []).map(f =>
+            h("div", { class: "ncell" + (f.required && !f.readonly ? " req" : ""), title: f.label + (f.required && !f.readonly ? " (필수)" : "") }, nr.boxes[f.name])))));
+        const more = extra.length || nr.err ? h("tr", { class: "newextra", ...handlers }, h("td", { colspan: span },
+          h("div", { class: "nmore" }, extra.map(f => h("label", { class: "nx" }, h("span", { class: "nl" }, f.label, f.required && !f.readonly ? h("b", { class: "req", text: " *" }) : null), nr.boxes[f.name])),
+            h("span", { class: "nerr", role: "alert", text: nr.err })))) : null;
+        return [tr, more].filter(Boolean);
+      });
+    }
+    const hasInlineAdd = (g.actions || []).some(b => !b.needs_row && /(^| )추가$/.test(b.label) && b.fields.length);
+    const saveBtn = hasInlineAdd ? h("button", { type: "button", class: "act save", title: "새 행을 저장해요 (Enter)", onclick: () => saveFresh() }, "저장") : null;
+    if (saveBtn) {   // 저장은 추가·수정·삭제 다음, 업무 버튼 앞
+      const at = acts.findIndex(a => !/(^| )(추가|수정|삭제)$/.test(a.b.label));
+      acts.splice(at < 0 ? acts.length : at, 0, { b: null, btn: saveBtn });
+    }
+
     const chips = h("div", { class: "gchips", hidden: true });
     const el = h("section", { class: "panel" + (g.view === "cards" ? " cards-panel" : ""), "aria-label": g.title, "data-g": g.id },
       h("div", { class: "phead" }, h("h2", { text: g.title }), aboutBox,
@@ -1911,6 +2139,7 @@
     function syncActions() {
       const row = view[sel];
       for (const { b, btn } of acts) {
+        if (!b) continue;
         const unmet = Object.entries(b.when || {}).filter(([c, vals]) => !row || !vals.includes(row[c]));
         let why = "";
         if (!DATA.writable) why = "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
@@ -1921,7 +2150,13 @@
         const locked = !why && b.lock && meta0[b.lock] ? String(meta0[b.lock]) : "";   // 권한·묶음 검증: 서버가 준 이유
         btn.disabled = !!(why || locked);
         btn.classList.toggle("locked", !!locked);
-        btn.title = locked ? "잠김: " + locked : why || `${b.title} (${b.tx})`;
+        btn.title = locked ? "잠김: " + locked : why || (inline(b) ? `그리드 맨 위에 빈 행을 넣어요 · ${b.title} (${b.tx})` : `${b.title} (${b.tx})`);
+      }
+      if (saveBtn) {
+        const n = fresh.filter(nr => nr.kind === "action").length;
+        saveBtn.disabled = !DATA.writable || !n || saving;
+        saveBtn.classList.toggle("ready", n > 0);
+        saveBtn.title = !DATA.writable ? "조회 전용으로 열려 있어요" : n ? `새 행 ${n}개를 저장해요 (Enter)` : "추가로 넣은 새 행이 없어요";
       }
     }
     syncActions();
@@ -2058,6 +2293,7 @@
     }
     function resetEdits() {
       edits = new Map();
+      fresh = [];
       if (added.length) {
         const gone = new Set(added.map(r => rowKey(r)));
         rows = rows.filter(r => !gone.has(rowKey(r)));
@@ -2082,15 +2318,16 @@
       onEdit();
       toast(`${k}를 뺐어요`);
     }
-    function addRow(picked) {
+    function addRow(picked, value) {
       const k = String(picked[keyCol] ?? "");
       if (!k || rows.some(r => rowKey(r) === k)) { toast(`${k} 이미 바스켓에 있어요`); return; }
       const r = Object.fromEntries(g.columns.map(c => [c.name, picked[c.name] ?? null]));
       r[keyCol] = k; r[ed.base] = 0; r[ed.column] = 0;
+      if (value !== undefined && value !== "") edits.set(k, String(value));
       added.push(r); rows.push(r);
       if (loaded) apply();
-      const inputs = body.querySelectorAll("input.einput");
-      if (inputs.length) inputs[inputs.length - 1].focus();
+      showEditTotal();
+      toast(`${k}를 더했어요`);
       onEdit();
     }
 
@@ -2389,8 +2626,8 @@
     }
 
     function renderTable() {
-      if (!rows.length) return body.replaceChildren(h("div", { class: "empty",
-        text: dr ? `${dr.label} 버튼으로 주문을 한 줄씩 써요` : "조회된 내역이 없어요" }));
+      if (!rows.length && !fresh.length) return body.replaceChildren(h("div", { class: "empty",
+        text: dr ? "추가 버튼으로 주문을 한 줄씩 써요" : "조회된 내역이 없어요" }));
       const cols = g.columns.filter(c => !c.inside && !c.hidden && !gone.has(c.name));   // drawn inside another cell, only there to name the row, or put away
       // 셀 안 막대, 비중 막대: each bar is the value against the largest one in its column
       const scaled = c => c.display === "bar" || (c.display === "meter" && !c.of) || c.display === "target";
@@ -2426,7 +2663,8 @@
         return th;
       }));
       const rolls = [];
-      const tbody = h("tbody", {}, view.map((r, i) => h("tr", {
+      drawing = true;
+      const tbody = h("tbody", {}, freshRows(cols), view.map((r, i) => h("tr", {
         "data-k": rowKey(r),
         class: [i === sel ? "sel" : "", changed.get(rowKey(r))?.has("*") ? "new" : "",
           g.emphasis && LEVELS.has(r[g.emphasis]) ? "lv-" + r[g.emphasis] : ""].join(" ").trim() || null,
@@ -2478,7 +2716,8 @@
           pk ? h("th", { class: "pk", "aria-hidden": "true" }) : null,
           g.bands.map(b => h("th", { scope: "colgroup", colspan: b.span, text: b.label }))) : null, head), tbody, foot);
       body.replaceChildren(table, h("div", { class: "selbar", "aria-hidden": "true" }));
-      if (pk) { body.querySelectorAll("tbody tr").forEach(tr => tr.classList.toggle("picked", picked.has(tr.dataset.k))); syncAll(); }
+      drawing = false;
+      if (pk) { body.querySelectorAll("tbody tr[data-k]").forEach(tr => tr.classList.toggle("picked", picked.has(tr.dataset.k))); syncAll(); }
       showEditTotal();
       freeze(table, cols);
       rolls.forEach(a => roll(...a));
@@ -2514,7 +2753,7 @@
       let left = 0;
       const lefts = [...head.cells].slice(0, upto + 2).map(th => { const at = left; left += th.offsetWidth; return at; });
       for (const tr of table.rows) {
-        if (tr.classList.contains("band")) continue;
+        if (tr.classList.contains("band") || tr.classList.contains("newextra")) continue;
         [...tr.cells].slice(0, upto + 2).forEach((td, i) => {
           td.classList.add("frz"); td.style.left = lefts[i] + "px";
           if (i === upto + 1) td.classList.add("frz-end");
@@ -2697,10 +2936,10 @@
         if (on && body.contains(document.activeElement)) on.focus({ preventScroll: true });
         return syncActions();
       }
-      body.querySelectorAll("tbody tr").forEach((tr, i) => {
+      body.querySelectorAll("tbody tr[data-k]").forEach((tr, i) => {
         tr.classList.toggle("sel", i === sel); tr.setAttribute("aria-selected", i === sel ? "true" : "false");
       });
-      const tr = body.querySelectorAll("tbody tr")[sel];
+      const tr = body.querySelectorAll("tbody tr[data-k]")[sel];
       if (tr && scroll) tr.scrollIntoView({ block: "nearest" });
       placeBar(false);
       syncActions();
@@ -2709,7 +2948,7 @@
     function placeBar(instant) {
       const bar = body.querySelector(".selbar");
       if (!bar) return;
-      const tr = body.querySelectorAll("tbody tr")[sel];
+      const tr = body.querySelectorAll("tbody tr[data-k]")[sel];
       if (!tr) { bar.classList.remove("on"); return; }
       const table = tr.closest("table");
       bar.classList.toggle("instant", instant || still() || !bar.classList.contains("on"));
@@ -2775,10 +3014,11 @@
       if (dr) out[dr.param] = drafts.map(d => `${d.key}:${d.text}`).join(",");
       return out;
     }
-    return { el, fill, clear, busy, fail, skeleton, about, given, dropPicked, pickedKeys: () => [...picked],
+    const api = { el, fill, clear, busy, fail, skeleton, about, given, dropPicked, pickedKeys: () => [...picked],
       editValue: () => (ed ? editValue() : undefined), forget: () => { edits = new Map(); added = []; },
       // 화면 초기화: 쓴 줄·고친 값·더한 행·체크를 비워요 (그리드 내용은 화면이 다시 읽거나 비워요)
-      reset: () => { edits = new Map(); added = []; drafts = []; picked = new Set(); sel = -1; } };
+      reset: () => { edits = new Map(); added = []; drafts = []; picked = new Set(); fresh = []; sel = -1; syncActions(); } };
+    return api;
   }
 
   // The tree starts shut where the viewer shut it, and on a narrow window (it would push the screen down).

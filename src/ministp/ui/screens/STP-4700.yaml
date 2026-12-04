@@ -52,7 +52,7 @@ grids:
           - {name: inst_type, source: institutions.inst_type, lookup: code, lookup_params: {group_id: INST_TYPE}}
           - {name: inst_class, source: institutions.inst_class, lookup: code, lookup_params: {group_id: INST_CLASS}}
           - {name: name, source: institution_profiles.name}
-          - {name: role, source: institution_roles.role, lookup: code, lookup_params: {group_id: INST_ROLE}}
+          - {name: role, source: institution_roles.role, lookup: code, lookup_params: {group_id: INST_ROLE}, at: roles}
           - {name: effective_from, source: institution_profiles.effective_from, type: date, default: today}
       - id: ident
         label: 식별자 추가

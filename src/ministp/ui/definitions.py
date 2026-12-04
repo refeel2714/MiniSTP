@@ -153,6 +153,7 @@ class Field:
     lookup_params: dict[str, str] = field(default_factory=dict)   # fixed parameters of that list
     optional: bool = False      # 화면에서 쓰는 줄의 항목만: 비워도 돼요 (예: 지정가가 비면 시장가)
     feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
+    at: str | None = None       # 추가의 새 행: 이 항목을 쓰는 칸(그리드 열). 없으면 이름·DB 컬럼이 같은 열, 그것도 없으면 행 아래 줄
 
 
 @dataclass
@@ -843,6 +844,9 @@ def _button_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[s
                 errs.append(f"{bw}: 고른 행의 열 {col}이 그리드에 없어요")
         if (b.shows or b.when) and not b.needs_row:
             errs.append(f"{bw}: shows·when은 행을 고르는 버튼(needs_row)에만 써요")
+        for f in b.fields:
+            if f.at and f.at not in cols:
+                errs.append(f"{bw}: 입력 항목 {f.name}의 칸 at={f.at}이 그리드에 없어요")
         names = [f.name for f in b.fields]
         given = grid_params(g) & set(action.params)    # 체크한 행, 화면에서 쓴 줄: 그리드가 채워요
         for name in given & set(names):

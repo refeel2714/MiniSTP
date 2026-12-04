@@ -763,3 +763,33 @@ dialog.dlg.lookup.wide { width: min(860px, calc(100vw - 32px)); }
 .gtrack .gband { position: absolute; top: 0; bottom: 0; background: rgba(31, 157, 138, .18);
   border-left: 1px dashed #6cbfb2; border-right: 1px dashed #6cbfb2; }
 .gtrack .gmark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: currentColor; text-decoration: none; }
+
+/* 새 행 (12/4): 추가는 그리드 맨 위에 빈 행을 넣고 칸에서 바로 써요 */
+.grid tbody tr.newrow td, .grid tbody tr.newextra td { background: var(--warn-bg); padding: 4px 6px; vertical-align: top; }
+.grid tbody tr.newrow td.rn { text-align: center; }
+.grid tbody tr.newrow.bad td { box-shadow: inset 0 -2px 0 var(--bad); }
+.grid tbody tr.newrow .ncell + .ncell { margin-top: 3px; }
+.grid tbody tr input.nin, .grid tbody tr select.nin { font: inherit; font-size: 12px; height: 26px; width: 100%; min-width: 64px;
+  box-sizing: border-box; padding: 0 6px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 4px; }
+.grid tbody tr input.nin[type="checkbox"] { width: 16px; min-width: 0; height: 16px; }
+.grid tbody tr .r input.nin { text-align: right; }
+.grid tbody tr input.nin:focus, .grid tbody tr select.nin:focus { outline: 2px solid var(--sel-line); outline-offset: -1px; border-color: var(--sel-line); }
+.grid tbody tr .ncell.req input.nin:placeholder-shown { border-color: var(--warn); }
+.grid tbody tr input.nin[readonly] { background: var(--head); color: var(--muted); }
+.grid tbody tr .lk { flex-wrap: wrap; gap: 3px; }
+.grid tbody tr .lk input.nin { flex: 1 1 40px; min-width: 40px; }
+.grid tbody tr .lk .lkname { flex-basis: 100%; max-width: none; font-size: 11px; }
+button.ndrop { font: inherit; font-size: 14px; line-height: 1; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--muted); cursor: pointer; }
+button.ndrop:hover { background: var(--bad-bg); color: var(--bad); }
+.nmore { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.nmore label.nx { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.nmore label.nx .nl { color: var(--muted); white-space: nowrap; }
+.nmore label.nx input.nin, .nmore label.nx select.nin { width: 160px; }
+.nmore .nerr { color: var(--bad); font-size: 12px; font-weight: 600; }
+.nmore .nerr:empty { display: none; }
+button.find.icon { width: 26px; height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; color: var(--muted); }
+button.find.icon:hover { color: var(--sel-line); }
+.fields .lk button.find.icon, .conds .lk button.find.icon { height: 28px; width: 28px; }
+.lkname.miss { color: var(--bad); }
+button.act.save.ready:not(:disabled) { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
