@@ -49,6 +49,7 @@ class CodeGroup:
 # 0016 the investment limit measures and the guide actions (v2.16), 0017 one more measure (v2.17),
 # 0023 the institution groups and actions (v2.23).
 # 0026 the disclosure groups and actions (v2.26).
+# 0027 two mapping actions (v2.27).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -486,7 +487,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("RELATED_HOLDING_SET", "특별관계자 보유 입력", "법인의 특별관계자 보유 수량에 새 행을 더함"),
         ("DISCLOSE_SCAN", "공시 사건 찾기", "체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김"),
         ("DISCLOSE_FILE", "공시 보고 기록", "찾은 사건에 보고함(DART 접수번호)을 적음"),
-        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"))),
+        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"),
+        ("ACCOUNT_COMPANY", "계좌 법인 매핑", "거래 전 계좌를 법인에 매핑하거나 뺌 (장부 매핑도 함께 바뀜)"),
+        ("BOOK_MAP", "장부 계좌 매핑", "법인 장부를 같은 법인 계좌에 매핑하거나 뺌"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),

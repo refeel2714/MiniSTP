@@ -89,7 +89,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 | companies (v2.14, 예전 customers) | company_id(`C0001` 형식, C는 Company), alias | 법인 1 : 계좌 N. 장부를 가진 회사(계열사마다 하나) |
 | company_profiles (v2.15) | company_id, legal_name, biz_reg_no, fiscal_end_month, effective_from, reason | 법인 정보(법인명, 사업자등록번호 숫자 10자리, 결산월). 법인 행은 별칭만 두고 고치지 않으므로, 바뀌는 정보는 여기에 새 행으로 쌓는다. 행마다 그날의 전체 정보를 담고(넣지 않은 값은 앞 행 그대로), 화면과 명령은 그날 적용되는 법인명을, 없으면 별칭을 쓴다 |
 | company_erp_codes (v2.14) | company_id, erp_company_code, effective_from, reason | 법인의 ERP 회사코드. 바꿀 때는 새 행을 더하고, 날짜마다 그날 적용되는 코드를 쓴다. 두 법인이 같은 날 같은 코드를 쓰지 않는다 |
-| trading_accounts | account_id(`A0001` 형식), company_id, alias, broker(KIS), env(PAPER/LIVE), account_type(GENERAL), credential_ref, opened_on | 계좌번호와 인증키는 두지 않는다. `credential_ref`는 PC 환경변수 묶음의 이름표일 뿐이고, 같은 증권사·환경에서 한 계좌만 쓸 수 있다 |
+| trading_accounts | account_id(`A0001` 형식), company_id, alias, broker(KIS), env(PAPER/LIVE), account_type(GENERAL), credential_ref, opened_on | 계좌번호와 인증키는 두지 않는다. `credential_ref`는 PC 환경변수 묶음의 이름표일 뿐이고, 같은 증권사·환경에서 한 계좌만 쓸 수 있다. 행은 고치지 않지만 법인(company_id)은 거래 전에만 바꾸거나 비울 수 있다(v2.27, R-125, 이력 `account_company_history`) |
 | account_status_history | account_id, status(OPEN/SUSPENDED/CLOSED), effective_from, reason | 상태는 행을 고치지 않고 이력을 쌓는다. 현재 상태는 `account_status_v` |
 
 1. `ledger_events`, `journal_entries`, `position_ledger`, `cash_ledger`, `oms_orders`, `broker_snapshots`, `recon_results`에 `account_id`가 있다.
@@ -325,7 +325,9 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | 뷰 | 주요 컬럼 | 비고 |
 |---|---|---|
 | institution_loads_v | load_id, source, as_of, status, new_count, change_count, unmatched_count, … | 상태는 끝 행이 없으면 PREVIEW |
-| ledger_books | book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by, created_at | R-120. 배분 장부(법인 × 보유 목적 FVPL·FVOCI × 자금 출처). 장부 법인 = 계좌 법인(트리거), 계좌마다 기본 장부 하나(FVPL). 수정·삭제 금지 |
+| ledger_books | book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by, created_at | R-120, R-125. 배분 장부(법인 × 보유 목적 FVPL·FVOCI × 자금 출처). 법인 아래 만들고 같은 법인 계좌에 매핑(`account_book_maps`), account_id는 처음 매핑한 계좌(법인 아래 만든 장부는 비움). 기본 장부는 계좌·법인마다 하나(FVPL). 수정·삭제 금지. 뷰 `ledger_books_v`가 지금 매핑 계좌를 보여 줌 |
+| account_book_maps | id, account_id, book_id, mapped, reason, actor, at | R-125. 장부 계좌 매핑 이력(매핑·해제, 장부마다 마지막 행이 지금 상태, 한 번에 계좌 하나, 같은 법인 계좌만, 기록이 생기면 해제 거부, DB 트리거). 수정·삭제 금지 |
+| account_company_history | id, account_id, company_id, reason, actor, at | R-125. 계좌 법인 매핑 이력(마지막 행이 지금 법인, 비면 법인 미지정). 계좌의 법인 칸은 거래 전에만 바뀜(`trading_accounts_guard`). 수정·삭제 금지 |
 | account_allocation_history | id, account_id, uses_books, reason, actor, at | R-120. 계좌 배분 여부 이력(행이 없으면 N, 마지막 행이 지금 값). Y 계좌만 기본 장부가 아닌 장부와 비율표를 둠(DB 트리거). 수정·삭제 금지. 뷰 `account_allocation_v` |
 | allocation_ratios | ratio_id, account_id, name, created_by, created_at | R-120. 배분 비율표(계좌마다 여러 개). 수정·삭제 금지. 뷰 `allocation_ratios_v`가 구성·사용 여부·계좌 기본 여부를 보여 줌 |
 | allocation_ratio_books | ratio_id, book_id, pct | R-120. 비율표의 장부별 비율. 비율표 계좌의 장부만, 합계 100%(트랜잭션 끝에 확인). 수정·삭제 금지 |

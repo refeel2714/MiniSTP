@@ -151,7 +151,7 @@ CELL_LINKS = (
     CellLink("계좌", "STP-4400", "account",
              frozenset({"trading_accounts.account_id", "account_guides.account_id", "user_rights.account_id", "account_id"}),
              frozenset({"trading_accounts.alias", "account_alias"})),
-    CellLink("법인", "STP-1401", "company_id", frozenset({"companies.company_id", "company_id"}),
+    CellLink("법인", "STP-4421", "company_id", frozenset({"companies.company_id", "company_id"}),
              frozenset({"companies.alias", "company_alias", "company_profiles.legal_name"})),
     CellLink("장부", "STP-4410", "row", frozenset({"ledger_books.book_id", "book_id"}),
              frozenset({"ledger_books.name", "book_name"})),

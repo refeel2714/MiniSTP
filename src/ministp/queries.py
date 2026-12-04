@@ -1116,7 +1116,7 @@ def account_list(conn: psycopg.Connection) -> Dataset:
         select t.account_id, t.alias, t.company_id, c.alias as company_alias, t.broker, t.env,
                t.account_type, s.status, s.effective_from as status_from, t.opened_on, t.credential_ref
           from trading_accounts t
-          join companies c using (company_id)
+          left join companies c on c.company_id = t.company_id
           join account_status_v s using (account_id)
          order by t.company_id, t.account_id""")
 
@@ -1162,25 +1162,88 @@ def company_list(conn: psycopg.Connection) -> Dataset:
          order by c.company_id""")
 
 
-def company_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
-    """One company's accounts with their status, cash, holdings at book cost, 배분 여부 and how many books."""
-    return _q(conn, """
-        select t.account_id, t.alias, s.status,
-               (select balance from cash_balance_v b where b.account_id = t.account_id) as cash_d0,
-               (select coalesce(sum(p.book_cost), 0) from positions_v p where p.account_id = t.account_id) as book_cost,
-               case when ministp_account_uses_books(t.account_id) then 'Y' else 'N' end as uses_books,
-               (select count(*) from ledger_books b where b.account_id = t.account_id) as books
-          from trading_accounts t join account_status_v s using (account_id)
-         where t.company_id = %s
-         order by t.account_id""", (company_id,))
-
-
 def company_profiles(conn: psycopg.Connection, company_id: str) -> Dataset:
     """One company's 법인 정보, newest first (a change is a new row holding the whole profile)."""
     return _q(conn, "select id, legal_name, regexp_replace(biz_reg_no, '^(...)(..)(.....)$', '\\1-\\2-\\3') as biz_reg_no,"
                     " fiscal_end_month, effective_from, reason, created_at"
                     " from company_profiles where company_id = %s order by effective_from desc, id desc",
               (company_id,))
+
+
+# ---------- STP-4420 매핑 관리 (R-125, 12/5 사용자): 법인 | 전체 계좌 | 매핑 계좌, 계좌 | 전체 장부 | 매핑 장부 ----------
+
+def mapping_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
+    """전체 계좌: 모든 계좌와 지금 매핑된 법인, 거래 여부(거래가 있으면 법인을 바꾸지 못해요). 고른 법인에 이미 매핑된 계좌는
+    매핑 여부 Y예요."""
+    return _q(conn, """
+        select t.account_id, t.alias, s.status, t.company_id as now_company_id,
+               coalesce(c.alias, '없음') as now_company_alias,
+               case when t.company_id = %s then 'Y' else 'N' end as here,
+               case when ministp_account_traded(t.account_id) then 'Y' else 'N' end as traded
+          from trading_accounts t join account_status_v s using (account_id)
+          left join companies c on c.company_id = t.company_id
+         order by t.account_id""", (company_id,))
+
+
+def mapped_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
+    """매핑 계좌: 법인 하나에 매핑된 계좌와 배분 여부, 매핑된 장부 수, 거래 여부."""
+    return _q(conn, """
+        select t.account_id, t.alias, s.status,
+               case when ministp_account_uses_books(t.account_id) then 'Y' else 'N' end as uses_books,
+               (select count(*) from ledger_books_v b where b.account_id = t.account_id) as books,
+               case when ministp_account_traded(t.account_id) then 'Y' else 'N' end as traded
+          from trading_accounts t join account_status_v s using (account_id)
+         where t.company_id = %s
+         order by t.account_id""", (company_id,))
+
+
+def mapping_account_list(conn: psycopg.Connection) -> Dataset:
+    """계좌·장부 탭의 계좌: 모든 계좌와 법인, 배분 여부, 매핑된 장부 수 (법인 없는 계좌는 장부를 매핑하지 못해요)."""
+    return _q(conn, """
+        select t.account_id, t.alias, s.status, t.company_id, coalesce(c.alias, '없음') as company_alias,
+               case when ministp_account_uses_books(t.account_id) then 'Y' else 'N' end as uses_books,
+               (select count(*) from ledger_books_v b where b.account_id = t.account_id) as books
+          from trading_accounts t join account_status_v s using (account_id)
+          left join companies c on c.company_id = t.company_id
+         order by t.company_id nulls last, t.account_id""")
+
+
+def company_books(conn: psycopg.Connection, account_id: str) -> Dataset:
+    """전체 장부: 계좌의 법인에 속한 모든 장부와 지금 매핑된 계좌 (매핑 안 됐으면 비움), 그리고 이 계좌에 매핑할 수 있는지.
+    기본 장부는 처음 붙은 계좌의 것이라 다른 계좌에 매핑하지 못해요. 법인 없는 계좌는 비어요."""
+    return _q(conn, """
+        select b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on,
+               b.account_id as now_account_id, coalesce(a.alias, '없음') as now_account_alias,
+               case when b.account_id = %(a)s then '이 계좌'
+                    when b.account_id is not null then '다른 계좌'
+                    when b.is_default then '다른 계좌 기본 장부'
+                    else '매핑 가능' end as state
+          from ledger_books_v b
+          left join trading_accounts a on a.account_id = b.account_id
+         where b.company_id = (select company_id from trading_accounts where account_id = %(a)s)
+         order by b.is_default desc, b.book_id""", {"a": account_id})
+
+
+def account_books(conn: psycopg.Connection, account_id: str) -> Dataset:
+    """매핑 장부: 계좌에 지금 매핑된 장부, 매핑한 때, 빼지 못하게 하는 기록이 있는지 (주문 요청 배분·체결 배분·배분 정정·
+    사용 중인 비율표)."""
+    return _q(conn, """
+        select b.book_id, b.account_id, b.name, b.purpose, b.fund_source, b.is_default, b.map_at, b.map_by,
+               case when b.is_default
+                      or exists (select 1 from order_request_allocations x join order_requests q
+                                  using (trade_date, request_no) where x.book_id = b.book_id and q.account_id = b.account_id)
+                      or exists (select 1 from execution_allocations x where x.book_id = b.book_id
+                                    and x.account_id = b.account_id)
+                      or exists (select 1 from allocation_fixes f where f.account_id = b.account_id
+                                    and b.book_id in (f.from_book, f.to_book))
+                      or exists (select 1 from allocation_ratio_books x join allocation_ratios r using (ratio_id)
+                                  where x.book_id = b.book_id and r.account_id = b.account_id
+                                    and not exists (select 1 from allocation_ratio_events e
+                                                     where e.ratio_id = r.ratio_id and e.event = 'STOP'))
+                    then 'Y' else 'N' end as fixed
+          from ledger_books_v b
+         where b.account_id = %s
+         order by b.is_default desc, b.book_id""", (account_id,))
 
 
 # ---------- STP-4700 기관 정보, STP-4701 기관 외부 적재 (R-113, R-114) ----------

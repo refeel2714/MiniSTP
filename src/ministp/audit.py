@@ -107,6 +107,8 @@ ACTIONS = {
     "DISCLOSE_SCAN": "공시 사건 찾기",
     "DISCLOSE_FILE": "공시 보고 기록",
     "DISCLOSE_SKIP": "공시 보고 불필요 기록",
+    "ACCOUNT_COMPANY": "계좌 법인 매핑",
+    "BOOK_MAP": "장부 계좌 매핑",
 }
 MESSAGE_MAX = 500
 

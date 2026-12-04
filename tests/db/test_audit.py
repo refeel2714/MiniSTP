@@ -274,20 +274,20 @@ def test_applying_a_migration_is_the_first_row_of_a_migrated_database(capsys):
     assert cli.run(["db-migrate", "--apply"], environ=env) == 0
     capsys.readouterr()
     with psycopg.connect(URL, autocommit=True) as c:
-        assert list(mg.applied(c)) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
-        assert log(c) == [("DB_MIGRATE", "DONE", None, "ERD v2.26")]
-        assert len(last(c).detail["applied"]) == 26 and last(c).channel == "CLI"
+        assert list(mg.applied(c)) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+        assert log(c) == [("DB_MIGRATE", "DONE", None, "ERD v2.27")]
+        assert len(last(c).detail["applied"]) == 27 and last(c).channel == "CLI"
         assert codes.check(c) == [] and audit.chain_problems(c)[2] == []
 
 
 # ---------- the screens ----------
 
 def test_a_button_leaves_rows_that_name_the_screen_transaction(press, conn):
-    assert press("STP1400U01", alias="둘째")[0] == 200
+    assert press("STP4420U01", alias="둘째")[0] == 200
     row = last(conn)
     assert (row.channel, row.actor, row.action, row.outcome, row.target) == (
         "UI", getpass.getuser(), "COMPANY_ADD", "DONE", "C0002")
-    assert row.detail == {"alias": "둘째", "tx": "STP1400U01"}
+    assert row.detail == {"alias": "둘째", "tx": "STP4420U01"}
 
     status, said = press("STP4600U04", group_id="ACCOUNT_STATUS", code="CLOSED", in_use="사용 안 함")
     row = last(conn)

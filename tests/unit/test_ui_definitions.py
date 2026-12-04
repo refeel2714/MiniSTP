@@ -523,7 +523,8 @@ def test_the_jump_box_offers_a_code_for_every_screen_that_takes_it():
     assert jump_targets(screen([], [Condition("day", "date", label="기준일")]), CATALOG, {"symbol": lk}) == []
 
     real = {j["name"]: [t["id"] for t in j["into"]] for j in jump_targets(load_screens(), CATALOG, load_lookups())}
-    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"]}    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회 (a tab condition is not offered)
+    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회 (a tab condition is not offered); a 법인·계좌 code opens 보유 명세
+    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"], "company": ["STP-1400"], "account": ["STP-1400"]}
 
 
 # ---------- 화면 분류 (menu.yaml): 화면번호의 첫 자리 대분류, 둘째 자리까지 중분류 ----------
@@ -543,7 +544,7 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     placed = [s["id"] for a in tree for g in a["groups"] for s in g["screens"]]
     subs = [x["id"] for a in tree for g in a["groups"] for s in g["screens"] for x in s["subs"]]
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each
-    assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-1401", "STP-3301", "STP-4701", "STP-5101", "STP-7101"]   # 딸린 화면 under their parent
+    assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-3301", "STP-4421", "STP-4701", "STP-5101", "STP-7101"]   # 딸린 화면 under their parent
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
     assert placed[:7] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
     for a in tree:
@@ -795,7 +796,7 @@ def test_a_cell_opens_the_screen_of_what_it_holds():
                                                          "from": "account_id"}
     assert link("STP-1400", "units", "book_name") == {"kind": "장부", "screen": "STP-4410", "by": "row", "from": "book_id",
                                                      "account": "account_id"}
-    assert link("STP-1400", "units", "company_alias")["screen"] == "STP-1401"
+    assert link("STP-1400", "units", "company_alias")["screen"] == "STP-4421"
     assert link("STP-1400", "units", "cost") is None                       # 금액은 그리드의 drill
     assert link("STP-4400", "accounts", "account_id") is None              # 자기 화면: 그리드의 drill(계좌정보)
     assert link("STP-3100", "events", "seq")["screen"] == "STP-3200" and link("STP-3200", "events", "seq") is None
