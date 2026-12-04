@@ -10,7 +10,7 @@ from db.test_ops import CAL, FEES, URL, D, books, broker, conn  # noqa: F401
 from ministp import __main__ as cli
 from ministp import audit, erp, rights
 from ministp.ledger import Side
-from ministp.ops import daily_close, open_books, place_order
+from ministp.ops import daily_close, load_books, open_books, place_order
 from ministp.sample import build_sample
 
 DAY = D("2026-11-20")
@@ -111,12 +111,17 @@ def test_daily_totals_wait_for_the_day_close_not_the_valuation(conn, broker):
     assert erp.export(conn, None, DAY, DAY, by="day").documents == 1
 
 
+def ledgers(conn):  # noqa: F811
+    """`erp.export`'s ledger_of: a 장부 배분 계좌 (the sample's second account) is exported book by book (R-120)."""
+    return lambda account_id: load_books(conn, CAL, FEES, account_id).ledger
+
+
 def test_days_before_the_last_close_count_as_closed_for_every_account(conn):
     s = build_sample(conn, CAL, FEES, days=3, seed=5, accounts=2)
     first = conn.execute("select min(date) from journal_entries").fetchone()[0]
     through = dict(conn.execute("select account_id, max(date) from day_closes group by 1").fetchall())
     assert set(through.values()) == {s.last_day}
-    r = erp.export(conn, None, first, s.last_day, by="day", account_id=None)
+    r = erp.export(conn, None, first, s.last_day, by="day", account_id=None, ledger_of=ledgers(conn))
     assert {ln.account_id for ln in r.lines} == set(through)
     n = conn.execute("select count(distinct (account_id, date)) from journal_entries").fetchone()[0]
     assert r.documents == n                                           # every day up to the last close, 개시일 included
@@ -147,7 +152,7 @@ def test_dividend_entries_have_a_memo_and_a_kind_name(conn, broker):
 def test_every_entry_of_the_sample_gets_a_memo(conn):
     build_sample(conn, CAL, FEES, days=12, seed=5, accounts=3)
     first, last = conn.execute("select min(date), max(date) from journal_entries").fetchone()
-    r = erp.export(conn, None, first, last, account_id=None)
+    r = erp.export(conn, None, first, last, account_id=None, ledger_of=ledgers(conn))
     kinds = {k for (k,) in conn.execute("select distinct kind from journal_entries")}
     assert {"WITHDRAWAL", "ADJUSTMENT"} <= kinds
     assert all(ln.memo and not any(k in ln.memo for k in kinds) for ln in r.lines), {ln.memo for ln in r.lines}
@@ -195,8 +200,8 @@ def test_one_account_at_a_time_and_every_line_names_its_account_and_stock(conn):
     s = build_sample(conn, CAL, FEES, days=4, seed=5, accounts=3)
     ids = [a for (a,) in conn.execute("select account_id from trading_accounts order by account_id")]
     first = conn.execute("select min(date) from journal_entries").fetchone()[0]
-    each = {a: erp.export(conn, None, first, s.last_day, account_id=a) for a in ids}
-    everyone = erp.export(conn, None, first, s.last_day, account_id=None)
+    each = {a: erp.export(conn, None, first, s.last_day, account_id=a, ledger_of=ledgers(conn)) for a in ids}
+    everyone = erp.export(conn, None, first, s.last_day, account_id=None, ledger_of=ledgers(conn))
     for a, r in each.items():
         assert r.lines and {ln.account_id for ln in r.lines} == {a} and r.debit == r.credit
         n = conn.execute("select count(*) from journal_entries where account_id = %s and date between %s and %s",
@@ -210,10 +215,10 @@ def test_one_account_at_a_time_and_every_line_names_its_account_and_stock(conn):
     settles = [ln for ln in everyone.lines if "결제" in ln.memo]
     assert settles and all(ln.symbol for ln in settles)
     assert not any(ln.symbol for ln in everyone.lines if "평가" in ln.memo)    # 계좌 전체의 평가는 종목 없음
-    days = erp.export(conn, None, first, s.last_day, by="day", account_id=None)
+    days = erp.export(conn, None, first, s.last_day, by="day", account_id=None, ledger_of=ledgers(conn))
     assert {ln.doc_no for ln in days.lines} == {erp.day_doc_no(ln.date, ln.account_id) for ln in days.lines}
     # v2.14 회사코드: 계열사 B(C0002, A0003)는 법인의 ERP 회사코드, 코드가 없는 기본 법인은 매핑 파일의 값
-    mapped = erp.export(conn, erp.load_mapping(EXAMPLE), first, s.last_day, account_id=None)
+    mapped = erp.export(conn, erp.load_mapping(EXAMPLE), first, s.last_day, account_id=None, ledger_of=ledgers(conn))
     assert {(ln.account_id, ln.company) for ln in mapped.lines} == {("A0001", "1000"), ("A0002", "1000"), ("A0003", "2000")}
     assert mapped.company == "1000, 2000" and each["A0003"].company == "2000" and each["A0001"].company == ""
     rows = list(csv.reader(erp.render_csv(mapped).decode("utf-8-sig").splitlines()))

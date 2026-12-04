@@ -170,6 +170,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts) -> SampleSu
     _sample_master(conn, summary.first_day, calendar.add_business_days(summary.first_day, days // 2),
                    summary.last_day)
     _sample_approvals(conn, calendar, fees, summary.last_day)
+    _sample_allocation(conn, calendar, fees, summary.last_day)
     _sample_institutions(conn, summary.first_day, summary.last_day)
     _sample_disclosures(conn, calendar, summary.first_day, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
@@ -218,6 +219,36 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
     with audit.acting_as("SYSTEM", "choi.cfo"):
         approval.reject(conn, DEFAULT_ACCOUNT, day, rejected, "샘플: 한 번에 사지 말고 나눠서")
     _sample_limits(conn, calendar, fees, day)
+
+
+def _sample_allocation(conn, calendar, fees, day: dt.date) -> None:
+    """장부 배분 (R-120, 12/4 사용자: 샘플에서 장부 배분 메뉴가 열리지 않음): 두 번째 계좌를 배분 Y로 바꾸고 장부 둘
+    (단기 운용 FVPL, 전략 투자 FVOCI)과 기본 비율표(기본 장부 60 : 단기 운용 40)를 만들어요. 그날 결재 요청 둘:
+    비율표로 나누는 매수 한 줄, 단기 운용 장부에 다 넣는 매수 한 줄(전략 투자 장부는 비어 있어요). 그 전의 체결은 기본 장부 몫 그대로예요."""
+    from decimal import Decimal
+
+    from . import allocation, approval
+    from .ticks import tick_size
+    if not conn.execute("select 1 from trading_accounts where account_id = 'A0002'").fetchone():
+        return
+    books = _books(conn, calendar, fees, "A0002")
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        allocation.set_uses_books(conn, "A0002", True, "샘플: 보유 목적별 장부 운용", ledger=books.ledger)
+        default = allocation.default_book(conn, "A0002")
+        short = allocation.add_book(conn, "A0002", "FVPL", "단기 운용", opened_on=day)
+        allocation.add_book(conn, "A0002", "FVOCI", "전략 투자", opened_on=day)
+        allocation.add_ratio(conn, "A0002", "기본 6:4", {default.book_id: Decimal(60), short.book_id: Decimal(40)},
+                             make_default=True)
+    books = _books(conn, calendar, fees, "A0002")
+    prices = {i.symbol: p for i, p in SAMPLE_INSTRUMENTS} | approval.account_state(books, day).prices
+
+    def line(symbol, qty):
+        tick = tick_size(prices[symbol], books.instruments[symbol].asset_type)
+        return approval.Line(symbol, Side.BUY, qty, prices[symbol] // tick * tick)
+
+    with audit.acting_as("SYSTEM", "kim.trader"):
+        approval.submit(books, day, day, [line("069500", 10)])                               # 기본 비율표로 6:4
+        approval.submit(books, day, day, [line("360750", 6)], allocations=[{short.book_id: 6}])
 
 
 def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
