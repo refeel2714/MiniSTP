@@ -1833,12 +1833,25 @@ SAMPLE_DB = "ministp_sample"
 
 
 def _sample_db(url: str, environ, connect, calendar, days: int, accounts: int = 3) -> int:
+    from . import master
     from .sample import SampleError, build_sample
+    # 12/4 사용자: 샘플에서도 상장 종목 전체. 이 PC에서 master fetch로 받아 둔 마스터가 있으면 가장 최근 날 것을 넣어요
+    root, market, said = master.default_dir(environ), None, None
+    kept = master.kept_days(root)
+    if kept:
+        try:
+            market = master.load_day(root, kept[-1])
+            said = f"종목 마스터: {root / kept[-1].isoformat()}의 상장 종목 {len(market):,}개를 샘플 종목과 함께 넣었어요."
+        except (master.MasterError, OSError, KeyError, ValueError) as e:
+            said = f"종목 마스터: {root / kept[-1].isoformat()}를 읽지 못해 샘플 종목만 넣었어요 ({e})."
+    else:
+        said = (f"종목 마스터: {root}에 받아 둔 파일이 없어 샘플 종목만 넣었어요. "
+                "상장 종목 전체를 보려면 먼저 python -m ministp master fetch 뒤 sample-db를 다시 실행해요.")
     sample_url = environ.get("MINISTP_SAMPLE_DATABASE_URL") or psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB)
     _create_database(sample_url, connect)
     with connect(sample_url, autocommit=True) as conn:
         try:
-            s = build_sample(conn, calendar, FeeSchedule.kis_paper(), days=days, accounts=accounts)
+            s = build_sample(conn, calendar, FeeSchedule.kis_paper(), days=days, accounts=accounts, market=market)
         except SampleError as e:
             print(f"오류: {e}")
             return 1
@@ -1852,6 +1865,7 @@ def _sample_db(url: str, environ, connect, calendar, days: int, accounts: int = 
                   f"거부 {a.refused}건, 불일치 판단 {a.breaks_resolved}건, 무오류 연속 {a.streak}일, 상태 {a.status}")
         if s.others:
             print("화면(ui --sample)의 위쪽 막대에서 계좌를 골라 볼 수 있어요.")
+        print(said)
     print("운영 DB(ministp)는 건드리지 않았어요. pgAdmin에서 ministp_sample을 열어 보세요.")
     return 0
 

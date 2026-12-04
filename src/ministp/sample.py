@@ -12,7 +12,9 @@ the same with or without them.
 """
 import datetime as dt
 import random
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import psycopg
 
@@ -28,6 +30,9 @@ from .ops import (Books, add_instrument, clean_streak, close_books, daily_close,
 from .recon import Cause, Status
 from .store import DEFAULT_ACCOUNT, PostgresLedgerStore
 from .ticks import round_to_tick
+
+if TYPE_CHECKING:
+    from .master import MasterRow
 
 SAMPLE_INSTRUMENTS = [
     (Instrument("069500", "KODEX 200", Market.KOSPI, AssetType.ETF), 80_000),
@@ -107,16 +112,18 @@ def guard_sample_db(conn: psycopg.Connection) -> str:
 
 def build_sample(conn: psycopg.Connection, calendar: BusinessCalendar, fees: FeeSchedule,
                  start: dt.date = dt.date(2026, 9, 1), days: int = 40, seed: int = 7,
-                 accounts: int = 1) -> SampleSummary:
+                 accounts: int = 1, market: "Mapping[str, MasterRow] | None" = None) -> SampleSummary:
     """Wipe the sample database and fill it with `days` business days of trading.
 
     `accounts` is 1 (the default account only) up to 1 + len(SAMPLE_ACCOUNTS).
+    `market`: a real KIS master already fetched on this PC (12/4 사용자: 샘플에서도 상장 종목 전체). Its rows join
+    the made-up ones in the sample's market master, so the 종목 찾기 and 7100 list every listed symbol.
     The audit rows it leaves say who made them: the generator, not a person at the console."""
     with audit.acting_as("SYSTEM", "sample"):
-        return _build_sample(conn, calendar, fees, start, days, seed, accounts)
+        return _build_sample(conn, calendar, fees, start, days, seed, accounts, market)
 
 
-def _build_sample(conn, calendar, fees, start, days, seed, accounts) -> SampleSummary:
+def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None) -> SampleSummary:
     guard_sample_db(conn)
     if not 1 <= accounts <= 1 + len(SAMPLE_ACCOUNTS):
         raise SampleError(f"샘플 계좌 수는 1~{1 + len(SAMPLE_ACCOUNTS)}개예요.")
@@ -168,7 +175,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts) -> SampleSu
         summary.days += 1
         summary.last_day = day
     _sample_master(conn, summary.first_day, calendar.add_business_days(summary.first_day, days // 2),
-                   summary.last_day)
+                   summary.last_day, market)
     _sample_approvals(conn, calendar, fees, summary.last_day)
     _sample_allocation(conn, calendar, fees, summary.last_day)
     _sample_institutions(conn, summary.first_day, summary.last_day)
@@ -348,7 +355,9 @@ def _sample_disclosures(conn, calendar, first: dt.date, last: dt.date) -> None:
 
 
 # 시장 종목 마스터 (ERD v2.7): the three instruments the books use and a few made-up codes around them,
-# loaded on three days so the history screens have something that changed. Not real market data.
+# loaded on three days so the history screens have something that changed. Not real market data, unless a real
+# master fetched on this PC is given: then every listed symbol of it is there too, unchanged on the three days
+# (the sample's own rows win where the codes meet, so the books keep their names).
 def _master_row(symbol, name, market, group, **kw):
     from .master import MasterRow
     f = dict(isin=("KR7" + symbol + "000")[:12].ljust(12, "0"), base_price=0, lot=1, halted=False,
@@ -359,7 +368,8 @@ def _master_row(symbol, name, market, group, **kw):
     return MasterRow(symbol, f.pop("isin"), name, market, group, **f)
 
 
-def _sample_master(conn, first: dt.date, middle: dt.date, last: dt.date) -> None:
+def _sample_master(conn, first: dt.date, middle: dt.date, last: dt.date,
+                   market: "Mapping[str, MasterRow] | None" = None) -> None:
     import hashlib
 
     from . import master_db
@@ -371,7 +381,7 @@ def _sample_master(conn, first: dt.date, middle: dt.date, last: dt.date) -> None
              _master_row("900030", "샘플리츠", Market.KOSPI, "RT"),
              _master_row("900040", "샘플전자", Market.KOSDAQ, "ST"),
              _master_row("900050", "샘플 ETN", Market.KOSPI, "EN")]
-    by = {r.symbol: r for r in base}
+    by = {**(market or {}), **{r.symbol: r for r in base}}
     from dataclasses import replace
     days = [(first, by),
             (middle, {**by, "900010": replace(by["900010"], managed=True, listed_shares=19_500),
