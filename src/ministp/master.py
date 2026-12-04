@@ -109,6 +109,9 @@ class MasterError(Exception):
     pass
 
 
+INT32 = 2 ** 31
+
+
 def _flag(v: str, what: str) -> bool:
     if v not in ("Y", "N", " ", ""):
         raise ValueError(f"{what}={v!r}")
@@ -145,6 +148,14 @@ def parse_line(line: str, market: Market) -> MasterRow:
     if not (len(group) == 2 and group.isalpha()):
         raise ValueError(f"그룹코드={group!r}")
     nums = {k: _num(f[k], k) for k in _NUMBERS}
+    # 12/4 실파일: KIS가 전일 거래량을 32비트 정수로 적어서 21억 4,748만 주를 넘으면 음수로 넘어와요
+    # (252670 KODEX 200선물인버스2X = -448,169,472 → 3,846,797,824주). 숫자 칸은 모두 음수가 될 수 없는 값이라
+    # 음수면 한 번 넘어간 값으로 되돌려요. 그보다 작은 음수는 읽지 못한 줄로 남겨요.
+    for k, v in nums.items():
+        if v < 0:
+            if v < -INT32:
+                raise ValueError(f"{k}={v}")
+            nums[k] = v + 2 * INT32
     flags = {k: _flag(f[k], k) for k in _FLAGS}
     listed = f["listed_on"].strip()
     listed_on = dt.datetime.strptime(listed, "%Y%m%d").date() if listed and listed != "00000000" else None

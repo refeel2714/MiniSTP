@@ -84,6 +84,15 @@ def test_names_of_any_length_do_not_shift_the_fixed_block():
     assert master.parse_line(long, Market.KOSPI).base_price == 1_234
 
 
+def test_a_volume_past_the_32_bit_limit_is_read_back_whole():
+    """12/4 사용자 PC: KIS 파일의 252670 전일 거래량이 -448169472(32비트 넘침)로 와서 sample-db가 멈췄어요."""
+    row = master.parse_line(line(Market.KOSPI, "252670", "KODEX 200선물인버스2X", group="EF",
+                                 prev_volume="-00448169472"), Market.KOSPI)
+    assert row.prev_volume == 3_846_797_824
+    with pytest.raises(ValueError, match="prev_volume"):
+        master.parse_line(line(Market.KOSPI, "252670", "곱버스", prev_volume="-03000000000"), Market.KOSPI)
+
+
 def test_bad_lines_are_reported_with_their_reason_not_dropped():
     parsed = master.parse(mst(Market.KOSPI, *KOSPI, line(Market.KOSPI, "00$930", "깨진줄")), Market.KOSPI)
     assert len(parsed.rows) == 3 and parsed.bad == [(4, "단축코드='00$930'")]
