@@ -27,6 +27,20 @@ class JournalTemplate:
     case: str               # 같은 이벤트에서 모형이 갈리는 조건
     lines: tuple[TemplateLine, ...]
     note: str = ""
+    # 자산 유형 조건 (instruments.asset_type: STOCK·ETF). 비면 모든 자산 유형. 계정이 자산 유형으로 갈리는 모형만 정해요
+    # (예: 배당은 주식이면 배당금수익 4030, ETF면 분배금수익 4050). 시장(코스피·코스닥)은 줄 구성을 바꾸지 않고
+    # 세금 금액만 바꿔요(세율표, 금액이 0인 줄은 전표에 들어가지 않아요).
+    asset: str = ""
+
+    @property
+    def purpose(self) -> str:
+        """보유 목적 조건: 줄에 FVOCI 계정이 있으면 FVOCI, FVPL 계정이 있으면 FVPL, 둘 다 없으면 빈 값(보유 목적과 무관)."""
+        accounts = {ln.account for ln in self.lines}
+        if accounts & {Account.FVOCI_STOCK, Account.FVOCI_VALUATION, Account.FVOCI_OCI, Account.FVOCI_RETAINED}:
+            return "FVOCI"
+        if accounts & {Account.FVPL_STOCK, Account.FVPL_VALUATION, Account.VALUATION_GAIN, Account.VALUATION_LOSS}:
+            return "FVPL"
+        return ""
 
     def fits(self, e: JournalEntry) -> bool:
         """Whether a journal entry is one this template makes: same kind, and every line on a side and account
@@ -130,18 +144,18 @@ TEMPLATES += (
     JournalTemplate("JT-16", "DividendAccrualEvent", "DIVIDEND_ACCRUAL", "배당 기준일 (권리 확정)", (
         D(A.DIVIDEND_RECEIVABLE, "기준일까지 결제된 보유수량 × 주당 배당금", "R-57"),
         C(A.DIVIDEND_INCOME, "기준일까지 결제된 보유수량 × 주당 배당금", "R-57")),
-        "돈이 들어오기 전에 수익으로 잡아요"),
+        "돈이 들어오기 전에 수익으로 잡아요", asset="STOCK"),
     JournalTemplate("JT-17", "DividendPaymentEvent", "DIVIDEND", "배당 입금", (
         D(A.CASH, "세전 배당금 − 원천징수"),
         D(A.PREPAID_TAX, "원천징수 세액 (선납세금, 계정과목표 v2)", "R-23"),
         C(A.DIVIDEND_RECEIVABLE, "기준일에 잡은 미수배당금", "R-57"),
         C(A.DIVIDEND_INCOME, "더 받은 만큼 (세전 배당금 − 미수배당금)"),
         D(A.DIVIDEND_INCOME, "덜 받은 만큼 (미수배당금 − 세전 배당금)")),
-        "기준일에 잡은 금액과 다르면 배당수익이 차이만큼 움직여요"),
+        "기준일에 잡은 금액과 다르면 배당수익이 차이만큼 움직여요", asset="STOCK"),
     JournalTemplate("JT-18", "DividendCancelEvent", "DIVIDEND_CANCEL", "지급 전 권리 취소", (
         D(A.DIVIDEND_INCOME, "기준일에 잡은 미수배당금"),
         C(A.DIVIDEND_RECEIVABLE, "기준일에 잡은 미수배당금")),
-        "JT-16을 그대로 되돌려요"),
+        "JT-16을 그대로 되돌려요", asset="STOCK"),
 )
 
 
@@ -232,6 +246,18 @@ TEMPLATES += (
 )
 
 
+# ETF 분배금(계정과목표 v2, `Ledger.income_account`): 배당과 같은 흐름이고 수익 계정만 분배금수익 4050이에요.
+_DIVIDENDS = [t for t in TEMPLATES if t.code in ("JT-16", "JT-17", "JT-18")]
+TEMPLATES += tuple(
+    JournalTemplate(code, t.event_type, t.kind, case, tuple(
+        TemplateLine(ln.side, A.DISTRIBUTION_INCOME if ln.account is A.DIVIDEND_INCOME else ln.account,
+                     ln.amount.replace("주당 배당금", "주당 분배금").replace("세전 배당금", "세전 분배금"), ln.rule)
+        for ln in t.lines),
+        f"{t.code}와 같고 수익 계정만 분배금수익 4050이에요", asset="ETF")
+    for code, case, t in zip(("JT-36", "JT-37", "JT-38"), ("분배금 기준일 (권리 확정)", "분배금 입금", "분배금 지급 전 권리 취소"),
+                             _DIVIDENDS))
+
+
 def template_of(e: JournalEntry) -> JournalTemplate | None:
     """The template a journal entry fits, or None (the ledger made an entry this table does not describe)."""
     return next((t for t in TEMPLATES if t.fits(e)), None)
@@ -253,10 +279,11 @@ def line_keys(t: JournalTemplate) -> list[tuple[str, str]]:
     return list(dict.fromkeys((ln.side, ln.account.code) for ln in t.lines if ln.account is not None))
 
 
-def fitting(kind: str, lines) -> list[JournalTemplate]:
-    """Templates (not reversals) an entry of `kind` with these (account code, is_debit) lines fits, in table order."""
+def fitting(kind: str, lines, asset: str | None = None) -> list[JournalTemplate]:
+    """Templates (not reversals) an entry of `kind` with these (account code, is_debit) lines fits, in table order.
+    With the entry's asset type, a template for another asset type is left out (주식 배당 vs ETF 분배금)."""
     have = {(code, bool(debit)) for code, debit in lines}
-    return [t for t in TEMPLATES if t.kind == kind and t.code not in REVERSALS
+    return [t for t in TEMPLATES if t.kind == kind and t.code not in REVERSALS and not (asset and t.asset and t.asset != asset)
             and have <= {(ln.account.code, ln.side == "D") for ln in t.lines}]
 
 

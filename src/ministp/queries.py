@@ -1517,24 +1517,48 @@ def risk_rules() -> Dataset:
 
 # ---------- STP-4500 분개 모형 ----------
 
+ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "": "전체"}
+MARKET_NAMES = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
+
+
 def journal_templates() -> Dataset:
-    """분개 모형 목록: 원장이 이벤트 유형마다 만드는 전표의 모양 (코드에 있는 규칙, DB를 읽지 않아요)."""
+    """분개 모형 목록: 원장이 이벤트 유형마다 만드는 전표의 모양 (코드에 있는 규칙, DB를 읽지 않아요).
+    조건은 열로 나눠요: 자산 유형(계정이 갈릴 때만, 예 ETF 분배금), 시장(줄 구성은 같고 세금 금액만 달라 늘 전체),
+    보유 목적(FVPL·FVOCI 장부), 그 밖의 조건(매수·매도, 이익·손실 등)."""
     from .journal_templates import KIND_NAMES, SIDE_NAMES, TEMPLATES
 
     def shape(t):
         return " / ".join(f"{SIDE_NAMES[ln.side]} {ln.account.value[1] if ln.account else '직전 평가 전표'}"
                           for ln in t.lines)
-    return Dataset(("code", "event_type", "kind", "kind_name", "case", "shape", "line_count", "note"),
-                   tuple((t.code, t.event_type, t.kind, KIND_NAMES.get(t.kind, t.kind), t.case, shape(t), len(t.lines),
-                          t.note) for t in TEMPLATES))
+    return Dataset(("code", "event_type", "kind", "kind_name", "asset", "asset_name", "market_name", "purpose", "case",
+                    "shape", "line_count", "note"),
+                   tuple((t.code, t.event_type, t.kind, KIND_NAMES.get(t.kind, t.kind), t.asset or None,
+                          ASSET_NAMES[t.asset], "전체", t.purpose or "-", t.case, shape(t), len(t.lines), t.note)
+                         for t in TEMPLATES))
+
+
+def sell_tax_text(fees) -> str:
+    """세금 줄 금액이 시장·자산 유형마다 어떻게 갈리는지 (fees.FeeSchedule.sell_tax_rates). 0이면 줄이 빠져요."""
+    def pct(x):
+        return f"{float(x) * 100:.2f}".rstrip("0").rstrip(".") + "%"
+    parts = []
+    for (market, asset), (tx, rural) in fees.sell_tax_rates.items():
+        what = f"{MARKET_NAMES.get(market.value, market.value)} {ASSET_NAMES.get(asset.value, asset.value)}"
+        parts.append(f"{what} 없음(줄 빠짐)" if not tx and not rural
+                     else f"{what} 거래세 {pct(tx)}" + (f" + 농특세 {pct(rural)}" if rural else ""))
+    return " · ".join(parts)
 
 
 def journal_template_lines(code: str, conn: psycopg.Connection | None = None, company_id: str | None = None,
-                           day: dt.date | None = None) -> tuple[Dataset, dict]:
-    """모형 하나의 줄(차변·대변, 계정, 금액 산식, 업무 규칙 번호)과 그 모형의 참고 한 줄. 법인을 주면 줄마다 그날의
-    법인 계정과 매핑 출처(모형 줄 / 계정 매핑)도 (R-109). KeyError when there is no such template."""
+                           day: dt.date | None = None, fees=None) -> tuple[Dataset, dict]:
+    """모형 하나의 줄을 전표처럼 차변·대변 좌우 짝으로(순번마다 n번째 차변 줄과 n번째 대변 줄, 12/4 사용자): 계정,
+    금액 산식, 업무 규칙 번호. 법인을 주면 줄마다 그날의 법인 계정과 매핑 출처(모형 줄 / 계정 매핑)도 (R-109).
+    세율표를 주면 세금 줄이 있는 모형에 시장·자산 유형별 세율을 meta로. KeyError when there is no such template."""
+    from itertools import zip_longest
+
+    from .accounting import Account
     from .company_chart import SOURCES, Resolver
-    from .journal_templates import REVERSALS, SIDE_NAMES, TEMPLATES
+    from .journal_templates import REVERSALS, TEMPLATES
     t = next((t for t in TEMPLATES if t.code == code), None)
     if t is None:
         raise KeyError(f"없는 분개 모형: {code}")
@@ -1543,18 +1567,26 @@ def journal_template_lines(code: str, conn: psycopg.Connection | None = None, co
 
     def mapped(ln):
         if not company:
-            return (None, None, None)
+            return None
         if t.code in REVERSALS:
-            return (None, None, "원 전표를 따름")
-        res = r.resolve(t.code, ln.side, ln.account.code, None, day or dt.date.today())
-        return (res.code, res.name, SOURCES[res.source]) if res else (None, None, "매핑 없음")
-    return (Dataset(("side_name", "account_code", "account_name", "amount", "rule", "company_account",
-                     "company_account_name", "map_source"),
-                    tuple((SIDE_NAMES[ln.side], ln.account.code if ln.account else None,
-                           ln.account.value[1] if ln.account else "직전 평가 전표의 계정", ln.amount, ln.rule or None)
-                          + mapped(ln) for ln in t.lines)),
-            {"case": t.case, "note": t.note or "없음",
-             "company": (f"{company_id} 매핑 표 기준" if company else f"{company_id or '법인'}은 매핑 표가 없어 MiniSTP 계정 그대로")})
+            return "원 전표를 따름"
+        res = r.resolve(t.code, ln.side, ln.account.code, t.asset or None, day or dt.date.today())
+        return f"법인 {res.code} {res.name} · {SOURCES[res.source]}" if res else "법인 계정 매핑 없음"
+
+    def side(ln):
+        if ln is None:
+            return (None,) * 5
+        return (ln.account.code if ln.account else None,
+                ln.account.value[1] if ln.account else "직전 평가 전표의 계정", mapped(ln), ln.amount, ln.rule or None)
+    debits = [ln for ln in t.lines if ln.side == "D"]
+    credits = [ln for ln in t.lines if ln.side == "C"]
+    rows = tuple((n,) + side(d) + side(c) for n, (d, c) in enumerate(zip_longest(debits, credits), 1))
+    meta = {"case": t.case, "note": t.note or "없음", "asset": ASSET_NAMES[t.asset],
+            "company": (f"{company_id} 매핑 표 기준" if company else f"{company_id or '법인'}은 매핑 표가 없어 MiniSTP 계정 그대로")}
+    taxed = any(ln.account is Account.TAXES for ln in t.lines)
+    meta["tax"] = sell_tax_text(fees) if taxed and fees is not None else ("세율표 기준" if taxed else "세금 줄 없음")
+    return (Dataset(("seq", "d_code", "d_name", "d_company", "d_amount", "d_rule",
+                     "c_code", "c_name", "c_company", "c_amount", "c_rule"), rows), meta)
 
 
 # Transaction id -> service. Ids follow the screen numbers (화면번호 + R + 일련번호).

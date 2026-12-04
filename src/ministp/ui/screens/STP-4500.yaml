@@ -1,16 +1,16 @@
 id: STP-4500
 title: 분개 모형
-purpose: 원장이 이벤트 유형마다 어떤 전표를 만드는지 보여줘요. 왼쪽에서 모형을 고르면 오른쪽에 그 전표의 줄(차변·대변, 계정, 금액 산식, 업무 규칙)과 참고 한 줄이 나와요. 화면에 따로 저장한 표가 아니라 원장 코드의 규칙을 옮긴 표이고, 무작위로 만든 장부의 전표가 모두 이 표의 모형 하나에 들어맞는지 시험이 매번 확인해요. 모형을 두 번 누르면 그 이벤트 유형의 실제 분개를 분개 조회(STP-3200)에서 열어요. 선택한 계좌의 법인이 매핑 표를 올렸으면(R-109) 줄마다 그날 ERP 전표에 쓰는 법인 계정과 출처(모형 줄 매핑, 계정 매핑)도 보여요. 매핑은 upload로 바꿔요.
+purpose: 원장이 이벤트 유형마다 어떤 전표를 만드는지 보여줘요. 모형은 이벤트 유형과 조건(자산 유형, 시장, 보유 목적, 그 밖의 경우)으로 갈려요. 지금 계정이 갈리는 조건은 자산 유형(ETF 분배금은 분배금수익 4050)과 보유 목적(FVPL·FVOCI)이고, 시장(코스피·코스닥)은 줄 구성은 같고 세금 금액만 세율표로 달라져요. 왼쪽에서 모형을 고르면 오른쪽에 그 전표의 줄이 순번마다 차변 한 줄과 대변 한 줄씩 좌우로 나와요(계정, 금액 산식, 업무 규칙). 화면에 따로 저장한 표가 아니라 원장 코드의 규칙을 옮긴 표이고, 무작위로 만든 장부의 전표가 모두 이 표의 모형 하나에 들어맞는지 시험이 매번 확인해요. 모형을 두 번 누르면 그 이벤트 유형의 실제 분개를 분개 조회(STP-3200)에서 열어요. 선택한 계좌의 법인이 매핑 표를 올렸으면(R-109) 줄마다 그날 ERP 전표에 쓰는 법인 계정과 출처(모형 줄 매핑, 계정 매핑)도 보여요. 매핑은 upload로 바꿔요.
 summary: 원장이 이벤트 유형마다 어떤 전표를 만드는지 모형으로 봐요.
 guide:
   - target: grid.templates
     title: 분개 모형
-    text: 원장 코드의 규칙을 옮긴 표예요. 무작위로 만든 장부의 전표가 모두 이 표의 모형 하나에 맞는지 시험이 매번 확인해요.
+    text: 원장 코드의 규칙을 옮긴 표예요. 자산 유형·시장·보유 목적 열이 이 모형을 쓰는 조건이고, '전체'는 그 조건으로 갈리지 않는다는 뜻이에요. 무작위로 만든 장부의 전표가 모두 이 표의 모형 하나에 맞는지 시험이 매번 확인해요.
   - target: grid.lines
     title: 모형 줄
-    text: 차변·대변, 계정, 금액 산식, 업무 규칙이에요. 모형을 두 번 누르면 실제 분개를 STP-3200에서 열어요. 선택한 계좌의 법인이 매핑 표를 올렸으면 줄마다 그날 쓰는 법인 계정과 출처도 보여요(R-109).
+    text: 순번마다 왼쪽에 차변 한 줄, 오른쪽에 대변 한 줄이에요. 계정명 아래 작은 글씨는 법인 계정, 금액 산식 아래는 업무 규칙이에요. 모형을 두 번 누르면 실제 분개를 STP-3200에서 열어요. 선택한 계좌의 법인이 매핑 표를 올렸으면 줄마다 그날 쓰는 법인 계정과 출처도 보여요(R-109).
 layout: split
-left: 50
+left: 40
 grids:
   - id: templates
     title: 분개 모형
@@ -22,7 +22,11 @@ grids:
       - {name: code, label: 모형, format: code}
       - {name: event_type, source: ledger_events.event_type, format: code}
       - {name: kind, source: journal_entries.kind, hidden: true}
-      - {name: kind_name, label: 전표 유형}
+      - {name: kind_name, label: 전표 유형, hidden: true}
+      - {name: asset, label: 자산 유형 코드, format: code, hidden: true}
+      - {name: asset_name, label: 자산 유형, help: "계정이 자산 유형에 따라 갈릴 때만 주식·ETF로 나눠요(지금은 배당: ETF는 분배금수익 4050). 전체는 어느 자산이든 같은 줄이에요."}
+      - {name: market_name, label: 시장, help: "코스피·코스닥은 줄 구성이 같고 매도 세금 금액만 세율표로 달라서 늘 전체예요. 세율은 세금 줄이 있는 모형을 고르면 오른쪽 위에 나와요."}
+      - {name: purpose, label: 보유 목적, help: "그 장부의 보유 목적(FVPL 당기손익, FVOCI 기타포괄손익)에서만 쓰는 모형이에요. -는 보유 목적과 상관없어요."}
       - {name: case, label: 조건}
       - {name: shape, label: 전표 모양, hidden: true}
       - {name: line_count, label: 줄 수, format: number}
@@ -33,13 +37,19 @@ grids:
     load: master
     master: templates
     link: {code: code}
-    meta: {case: 조건, note: 참고, company: 법인 계정}
+    meta: {case: 조건, asset: 자산 유형, tax: 세율, note: 참고, company: 법인 계정}
+    bands:
+      - {label: 차변, span: 3}
+      - {label: 대변, span: 3}
     columns:
-      - {name: side_name, label: 차대}
-      - {name: account_code, source: accounts_chart.code, format: code}
-      - {name: account_name, source: accounts_chart.name}
-      - {name: amount, label: 금액 산식}
-      - {name: rule, label: 업무 규칙, format: code}
-      - {name: company_account, source: company_accounts.code, format: code}
-      - {name: company_account_name, source: company_accounts.name}
-      - {name: map_source, label: 매핑 출처}
+      - {name: seq, label: 순번, format: number, hidden: true}
+      - {name: d_code, label: 계정, format: code}
+      - {name: d_name, label: 계정명, sub: d_company}
+      - {name: d_amount, label: 금액 산식, sub: d_rule}
+      - {name: d_company, label: 법인 계정, format: text}
+      - {name: d_rule, label: 업무 규칙, format: text}
+      - {name: c_code, label: 계정, format: code}
+      - {name: c_name, label: 계정명, sub: c_company}
+      - {name: c_amount, label: 금액 산식, sub: c_rule}
+      - {name: c_company, label: 법인 계정, format: text}
+      - {name: c_rule, label: 업무 규칙, format: text}

@@ -462,11 +462,11 @@ def _resolve_entries(conn, ids: set[int], tables: dict[str, company_chart.Resolv
                     gaps.append(f"반대전표 {doc_no(e.seq, 1)}의 {company_chart.SIDES['D' if debit else 'C']} {code} "
                                 "줄을 원 전표에서 정하지 못했어요")
             return out
-        fits = fitting(e.kind, e.lines)
+        asset = assets.get(symbols.get(e.seq, ""))
+        fits = fitting(e.kind, e.lines, asset)
         if not fits:
             gaps.append(f"전표 {doc_no(e.seq, 1)}({e.kind})에 맞는 분개 모형이 없어요")
             return out
-        asset = assets.get(symbols.get(e.seq, ""))
         for code, debit in e.lines:
             side = "D" if debit else "C"
             found = [r.resolve(t.code, side, code, asset, e.date) for t in fits]

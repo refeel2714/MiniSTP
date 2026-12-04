@@ -539,8 +539,17 @@ def test_journal_templates_show_each_event_types_entry_and_its_lines(client):
     assert buy["event_type"] == "ExecutionEvent" and buy["kind_name"] == "체결" and buy["line_count"] == 3
     lines, meta = _rows(client, "STP4500R02", {"code": buy["code"]})
     assert meta["case"] == "매수 체결" and "JT-06" in meta["note"]
-    assert [(r["side_name"], r["account_code"]) for r in lines] == [("차변", "1100"), ("차변", "5030"), ("대변", "2010")]
-    assert lines[2]["rule"] == "R-51"
+    # 순번마다 차변 한 줄 | 대변 한 줄 (12/4 사용자): 대변이 모자란 순번은 오른쪽이 비어요
+    assert [(r["seq"], r["d_code"], r["c_code"]) for r in lines] == [(1, "1100", "2010"), (2, "5030", None)]
+    assert lines[0]["c_rule"] == "R-51" and lines[1]["c_amount"] is None
+    sell = next(t for t in templates if t["case"] == "매도 체결, 이익")
+    assert (sell["asset_name"], sell["market_name"], sell["purpose"]) == ("전체", "전체", "FVPL")
+    _, meta = _rows(client, "STP4500R02", {"code": sell["code"]})
+    assert "코스닥 주식 거래세 0.2%" in meta["tax"] and "ETF" in meta["tax"]
+    etf = next(t for t in templates if t["code"] == "JT-37")
+    assert etf["asset_name"] == "ETF"
+    lines, _ = _rows(client, "STP4500R02", {"code": "JT-37"})
+    assert "4050" in {r["c_code"] for r in lines}
     body = client.post("/api/tx/STP4500R02", json={"params": {"code": "JT-99"}})
     assert "없는 분개 모형" in body.text
 

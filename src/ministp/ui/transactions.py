@@ -349,7 +349,7 @@ def _journal_template_lines(c: TxContext, p) -> TxResult:
     try:
         company = c.conn.execute("select company_id from trading_accounts where account_id = %s",
                                  (c.account_id,)).fetchone()
-        lines, meta = q.journal_template_lines(p["code"], c.conn, company[0] if company else None, c.today)
+        lines, meta = q.journal_template_lines(p["code"], c.conn, company[0] if company else None, c.today, c.fees)
     except KeyError as e:
         raise TxError(e.args[0]) from e
     return TxResult({"main": lines}, meta)

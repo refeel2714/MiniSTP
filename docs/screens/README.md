@@ -109,8 +109,8 @@
 | `account_status_history.reason` | 사유 | STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 close, STP-4400 status_history |
 | `account_status_history.status` | 상태 | STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 close, STP-4400 status_history |
 | `account_status_v.status` | 현재 상태 | STP-1400 accounts, STP-3400 account, STP-4400 accounts |
-| `accounts_chart.code` | 계정코드 | STP-2210 bridge, STP-3300 trial, STP-4500 lines |
-| `accounts_chart.name` | 계정명 | STP-2210 bridge, STP-3200 journal, STP-3300 trial, STP-4500 lines |
+| `accounts_chart.code` | 계정코드 | STP-2210 bridge, STP-3300 trial |
+| `accounts_chart.name` | 계정명 | STP-2210 bridge, STP-3200 journal, STP-3300 trial |
 | `allocation_fixes.exec_id` | 체결 ID | STP-1220 fills 버튼 fix, STP-1220 fixes |
 | `allocation_fixes.fix_date` | 요청일 | STP-1220 fixes, STP-1220 fixes 버튼 approve, STP-1220 fixes 버튼 reject |
 | `allocation_fixes.fix_no` | 정정 번호 | STP-1220 fixes, STP-1220 fixes 버튼 approve, STP-1220 fixes 버튼 reject |
@@ -168,8 +168,8 @@
 | `common_codes.name` | 코드명 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename |
 | `companies.alias` | 법인 별칭 | STP-1400 companies, STP-1400 companies 버튼 add, STP-1410 books, STP-4400 accounts, STP-4410 books |
 | `companies.company_id` | 법인 ID | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 profile, STP-1400 companies 버튼 erp_code, STP-1401 조회조건, STP-1410 books, STP-4410 books |
-| `company_accounts.code` | 법인 계정코드 | STP-3200 journal, STP-4500 lines |
-| `company_accounts.name` | 법인 계정명 | STP-3200 journal, STP-4500 lines |
+| `company_accounts.code` | 법인 계정코드 | STP-3200 journal |
+| `company_accounts.name` | 법인 계정명 | STP-3200 journal |
 | `company_erp_codes.effective_from` | 적용 시작일 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.erp_company_code` | ERP 회사코드 | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
 | `company_erp_codes.reason` | 사유 | STP-1400 companies 버튼 erp_code, STP-1400 erp_codes |
