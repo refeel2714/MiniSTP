@@ -56,6 +56,28 @@ def test_dividend_entries_find_their_templates():
     assert [template_of(e).code for e in (accrual, paid_less, cancel)] == ["JT-16", "JT-17", "JT-18"]
 
 
+def test_an_etf_distribution_has_its_own_templates_and_the_asset_type_picks_them():
+    """ETF는 배당금수익 4030 대신 분배금수익 4050 (Ledger.income_account). 12/4까지 표에 없어서 ERP 내보내기가 막혔어요."""
+    accrual = entry(DAY, "DIVIDEND_ACCRUAL", "CA-3", Dr(Account.DIVIDEND_RECEIVABLE, 500), Cr(Account.DISTRIBUTION_INCOME, 500))
+    paid_more = entry(DAY, "DIVIDEND", "CA-3", Dr(Account.CASH, 520), Dr(Account.PREPAID_TAX, 80),
+                      Cr(Account.DIVIDEND_RECEIVABLE, 500), Cr(Account.DISTRIBUTION_INCOME, 100))
+    cancel = entry(DAY, "DIVIDEND_CANCEL", "CA-4", Dr(Account.DISTRIBUTION_INCOME, 500), Cr(Account.DIVIDEND_RECEIVABLE, 500))
+    assert [template_of(e).code for e in (accrual, paid_more, cancel)] == ["JT-36", "JT-37", "JT-38"]
+    assert {t.code: t.asset for t in TEMPLATES if t.kind.startswith("DIVIDEND")} == {
+        "JT-16": "STOCK", "JT-17": "STOCK", "JT-18": "STOCK", "JT-36": "ETF", "JT-37": "ETF", "JT-38": "ETF"}
+    # 차액 없는 입금은 줄만으로는 둘 다 맞아요. 전표의 자산 유형이 하나를 골라요(ERP 매핑, R-109).
+    exact = [(c, d) for c, d in ((Account.CASH.code, True), (Account.PREPAID_TAX.code, True),
+                                  (Account.DIVIDEND_RECEIVABLE.code, False))]
+    assert [t.code for t in fitting("DIVIDEND", exact)] == ["JT-17", "JT-37"]
+    assert [t.code for t in fitting("DIVIDEND", exact, "ETF")] == ["JT-37"]
+    assert [t.code for t in fitting("DIVIDEND", exact, "STOCK")] == ["JT-17"]
+
+
+def test_hold_purpose_comes_from_the_accounts_a_template_uses():
+    purposes = {t.code: t.purpose for t in TEMPLATES}
+    assert (purposes["JT-03"], purposes["JT-29"], purposes["JT-01"], purposes["JT-16"]) == ("FVPL", "FVOCI", "", "")
+
+
 def test_adjustment_entries_find_the_template_of_their_reason():
     from ministp.ledger import ADJUSTMENT_ACCOUNTS
     codes = {t.case: t.code for t in TEMPLATES if t.kind == "ADJUSTMENT"}
