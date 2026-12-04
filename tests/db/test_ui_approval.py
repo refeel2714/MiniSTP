@@ -251,3 +251,19 @@ def test_the_top_bar_names_the_acting_user(sample):
     data = json.loads(re.search(r'<script id="stpui-data" type="application/json">(.*?)</script>',
                                 client.get("/screen/STP-5200").text, re.S).group(1))
     assert data["user"] == {"id": ME, "name": "이 PC 사용자"}
+
+
+def test_a_symbol_picked_from_the_master_is_registered_when_requested(sample, conn, ctx):
+    """R-115 (12/4): 샘플 DB처럼 마스터 파일 폴더가 없어도 적재해 둔 마스터 이력에서 종목을 찾고, 결재 요청하면 그때 등록해요."""
+    found = {r["symbol"]: r for r in rows(run_tx("STP1300R03", ctx, {}))}
+    assert found["005930"]["found_in"] == "원장"
+    assert found["900060"]["found_in"].startswith("종목 마스터 ") and found["900060"]["asset_type"] == "STOCK"
+    assert "900050" not in found and "900040" not in found          # ETN은 다루지 않고, 상장폐지는 빠져요
+    assert conn.execute("select 1 from instruments where symbol = '900060'").fetchone() is None
+    client = writer(sample)
+    r = client.post("/api/action/STP1210U01", json={"params": {"lines": "N1:900060:BUY:1:10000", "picked": "N1"}})
+    assert r.status_code == 200, r.json()
+    assert conn.execute("select name, market, asset_type from instruments where symbol = '900060'").fetchone() == (
+        "샘플에너지", "KOSDAQ", "STOCK")
+    r = client.post("/api/action/STP1210U01", json={"params": {"lines": "N1:900050:BUY:1:10000", "picked": "N1"}})
+    assert r.status_code == 400 and "주권·ETF만" in r.json()["error"]

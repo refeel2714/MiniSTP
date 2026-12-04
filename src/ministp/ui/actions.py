@@ -35,6 +35,7 @@ class ActionContext:
     fees: FeeSchedule
     today: dt.date
     account_id: str = DEFAULT_ACCOUNT   # the account the screen is looking at (계좌 선택)
+    master_dir: object = None           # R-115: 종목 마스터 폴더. 원장에 없는 종목을 주문하면 여기서 읽어 등록해요
 
 
 @dataclass(frozen=True)
@@ -331,7 +332,13 @@ def _word_use(c: ActionContext, p) -> str:
 # 누가 하는지는 감사 로그와 같은 값(화면 서버를 띄운 PC 로그인 이름)이에요. 권한은 버튼이 잠겨 있어도 여기서 다시 봐요.
 
 def _books(c: ActionContext):
-    return load_books(c.conn, c.calendar, c.fees, c.account_id)
+    """주문 쪽 처리는 종목 마스터를 함께 읽어요(R-115): 종목 찾기에서 고른 원장 밖 종목을 결재 요청하면 그때 등록해요."""
+    from ..master import MasterError, listing_for
+    try:
+        listing = listing_for(c.conn, c.master_dir, c.today)
+    except (MasterError, OSError, ValueError):
+        listing = None
+    return load_books(c.conn, c.calendar, c.fees, c.account_id, listing=listing)
 
 
 def _fill_assign(c: ActionContext, p) -> str:

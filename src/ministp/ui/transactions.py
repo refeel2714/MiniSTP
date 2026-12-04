@@ -35,9 +35,9 @@ class TxContext:
 
     @cached_property
     def books(self) -> Books:
-        from ..master import Listing, MasterError, latest_listing
+        from ..master import Listing, MasterError, listing_for
         try:
-            listing = latest_listing(self.master_dir, self.today) if self.master_dir else Listing()
+            listing = listing_for(self.conn, self.master_dir, self.today)
         except (MasterError, OSError, ValueError):   # 화면은 계속 열리고, 원장에 없는 종목만 찾지 못해요
             listing = Listing()
         return load_books(self.conn, self.calendar, self.fees, self.account_id, listing=listing)
