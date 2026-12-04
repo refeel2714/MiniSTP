@@ -199,9 +199,21 @@ button.act.del:not(:disabled) { color: var(--bad); }
 .tab:focus-visible { outline: 2px solid var(--sel-line); outline-offset: -2px; border-radius: 4px 4px 0 0; }
 .tabpane { display: flex; flex-direction: column; gap: 12px; }
 .tabpane[hidden] { display: none; }
-.split { display: grid; grid-template-columns: minmax(0, var(--left, 45fr)) minmax(0, var(--right, 55fr)); gap: 12px; height: var(--fit, 520px); }
+.split { display: grid; grid-template-columns: minmax(0, var(--left, 45fr)) 12px minmax(0, var(--right, 55fr)); column-gap: 0; row-gap: 12px; height: var(--fit, 520px); }
 .split .side { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
-.split.row { grid-template-columns: var(--cols); }   /* 가로 칸 탭: 그리드마다 한 칸 (weight만큼 넓게) */
+.split.row { grid-template-columns: var(--cols); }   /* 가로 칸 탭: 그리드마다 한 칸 (weight만큼 넓게), 사이는 12px 막대 */
+/* 그리드 크기 막대 (12/5 사용자): 칸 사이(좌우), 쌓인 패널 사이(위아래), 위아래 구성 패널의 아래 모서리. 끌면 크기, 두 번 누르면 처음 크기 */
+.gutter { position: relative; touch-action: none; }
+.gutter::after { content: ""; position: absolute; border-radius: 2px; background: transparent; transition: background-color 120ms var(--ease, ease); }
+.gutter:hover::after, .gutter.on::after { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.gutter.col { cursor: col-resize; }
+.gutter.col::after { top: 0; bottom: 0; left: 5px; width: 2px; }
+.gutter.row { cursor: row-resize; height: 12px; margin: -12px 0; flex: none; }
+.gutter.row::after, .gutter.grip::after { left: 0; right: 0; top: 5px; height: 2px; }
+.gutter.grip { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; cursor: row-resize; z-index: 3; }
+.gutter.grip::after { top: 6px; }
+body.sizing-x, body.sizing-x * { cursor: col-resize !important; user-select: none; }
+body.sizing-y, body.sizing-y * { cursor: row-resize !important; user-select: none; }
 .split .panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .split .gbody { max-height: none; flex: 1 1 0; min-height: 0; }
 /* a summary next to a list is as tall as its cards, and a long text takes a line of its own */
@@ -213,6 +225,7 @@ button.act.del:not(:disabled) { color: var(--bad); }
 @media (max-width: 900px) {
   .split { grid-template-columns: minmax(0, 1fr); height: auto; }
   .split.row { grid-template-columns: minmax(0, 1fr); }
+  .gutter.col, .gutter.row { display: none; }
   .split .panel { flex: none; }
   .split .gbody { max-height: 360px; flex: none; }
 }
@@ -297,6 +310,8 @@ button.act.del:not(:disabled) { color: var(--bad); }
 .grid tbody tr.lv-total td { font-weight: 700; border-top: 3px double var(--line-strong); background: var(--head); }
 /* 중간 소계(보유 명세의 계좌 소계): 분류 합계보다 옅게 */
 .grid tbody tr.lv-sub td { background: color-mix(in srgb, var(--head) 50%, transparent); font-weight: 600; }
+/* 셀 연결: 두 번 누르면 성격에 맞는 화면으로 가는 셀 (종목 → 종목정보 …), 마우스를 올리면 점선 밑줄 */
+.grid td.lk:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 .grid td.js { max-width: 360px; overflow: hidden; text-overflow: ellipsis; font: 11.5px ui-monospace, Consolas, monospace; color: var(--muted); }
 .up { color: var(--up); } .down { color: var(--down); }
 .st-ok { color: var(--ok); font-weight: 600; } .st-bad { color: var(--bad); font-weight: 600; } .st-warn { color: var(--warn); font-weight: 600; }

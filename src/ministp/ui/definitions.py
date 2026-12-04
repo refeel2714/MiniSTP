@@ -131,6 +131,71 @@ class Column:
         return "right" if self.format in RIGHT and self.display != "meter" else "left"
 
 
+@dataclass(frozen=True)
+class CellLink:
+    """셀 두 번 누르기의 갈 곳 (12/5 사용자: 열의 성격마다 그 화면으로. 종목 → 종목정보, 계좌 ID → 계좌 관리 …).
+
+    열의 source나 이름으로 성격을 알아봐요. 이름 열(종목명·계좌 별칭 …)은 같은 그리드의 ID 열 값을 넘겨요.
+    by: 넘기는 방식. 갈 화면의 조회조건 이름이면 그 조건으로 조회해서 열고, account면 위쪽 계좌를 그 계좌로 바꿔 열고,
+    row면 그 화면 목록에서 그 키의 행을 골라 열어요(장부 관리는 그 행의 계좌로)."""
+    kind: str
+    screen: str
+    by: str
+    ids: frozenset[str]                       # ID가 든 열 (source 또는 열 이름)
+    names: frozenset[str] = frozenset()       # 이름이 든 열: 같은 그리드의 ID 열 값을 써요
+
+
+CELL_LINKS = (
+    CellLink("종목", "STP-7100", "keyword", frozenset({"instruments.symbol", "order_request_lines.symbol", "symbol"}),
+             frozenset({"instruments.name", "instrument_name"})),
+    CellLink("계좌", "STP-4400", "account",
+             frozenset({"trading_accounts.account_id", "account_guides.account_id", "user_rights.account_id", "account_id"}),
+             frozenset({"trading_accounts.alias", "account_alias"})),
+    CellLink("법인", "STP-1401", "company_id", frozenset({"companies.company_id", "company_id"}),
+             frozenset({"companies.alias", "company_alias", "company_profiles.legal_name"})),
+    CellLink("장부", "STP-4410", "row", frozenset({"ledger_books.book_id", "book_id"}),
+             frozenset({"ledger_books.name", "book_name"})),
+    CellLink("기관", "STP-4700", "row", frozenset({"institutions.inst_id", "inst_id"})),
+    CellLink("원장 이벤트", "STP-3200", "seq", frozenset({"ledger_events.seq"})),
+    CellLink("주문지", "STP-5101", "request_key", frozenset({"request_key"}), frozenset({"request_label"})),
+)
+LINK_BY = {"account", "row"}   # 조회조건이 아닌 넘기는 방식
+
+
+def cell_link(c: "Column", g: "Grid", screen_id: str) -> dict | None:
+    """이 열의 셀을 두 번 누르면 갈 곳: {kind, screen, by, from[, account]}. 이 화면 자신이면 없어요(그리드의 drill로 가요)."""
+    keys = {c.source, c.name} - {None}
+    for k in CELL_LINKS:
+        if keys & k.ids:
+            src = c.name
+        elif keys & k.names:
+            src = c.code if c.code and next((x for x in g.columns if x.name == c.code and {x.source, x.name} & k.ids),
+                                            None) else next((x.name for x in g.columns if {x.source, x.name} & k.ids), None)
+        else:
+            continue
+        if src is None or k.screen == screen_id:
+            return None
+        out = {"kind": k.kind, "screen": k.screen, "by": k.by, "from": src}
+        if k.by == "row":   # 장부는 계좌마다라 그 행의 계좌로 열어요
+            acct = next((x.name for x in g.columns if {x.source, x.name} & {"trading_accounts.account_id", "account_id"}), None)
+            if acct and acct != src:
+                out["account"] = acct
+        return out
+    return None
+
+
+def cell_link_problems(screens: dict[str, "Screen"]) -> list[str]:
+    """셀 연결이 가는 화면이 있고, 조회조건으로 넘기면 그 화면에 그 조건이 있어야 해요."""
+    errs = []
+    for k in CELL_LINKS:
+        target = screens.get(k.screen)
+        if target is None:
+            errs.append(f"셀 연결 {k.kind}: 갈 화면 {k.screen}이 없어요")
+        elif k.by not in LINK_BY and k.by not in {c.name for c in target.conditions}:
+            errs.append(f"셀 연결 {k.kind}: {k.screen}에 조회조건 {k.by}가 없어요")
+    return errs
+
+
 def code_group(x) -> str | None:
     """The 공통코드 group a column or a 조회조건 is named from: the one it says, or the one stored in its source."""
     from ..codes import SAME_CODES, SEED
@@ -1160,6 +1225,7 @@ def resolve(screen: Screen, catalog: dict, lookups: dict[str, Lookup] | None = N
             cd["codes"] = code_group(c)
             cd["comment"] = column_comment(catalog, c.source) if c.source else None
             cd["inside"] = next((x.name for x in g.columns if c.name in (x.code, x.shape, x.of, x.sub)), None)
+            cd["link"] = cell_link(c, g, screen.id)
         for b, bd in zip(g.actions, gd["actions"]):
             bd["title"] = ACTIONS[b.tx].title
             bd["params"] = list(ACTIONS[b.tx].params)

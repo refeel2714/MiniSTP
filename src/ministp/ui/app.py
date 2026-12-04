@@ -37,7 +37,8 @@ from .. import audit, institutions
 from . import notices
 from .actions import ACTIONS, ActionContext, ActionError, run_action
 from .definitions import (DefinitionError, jump_targets, load_lookups, load_menu, load_screens,
-                          lookup_problems, menu_path, menu_problems, menu_tree, parent_id, resolve, validate)
+                          cell_link_problems, lookup_problems, menu_path, menu_problems, menu_tree, parent_id, resolve,
+                          validate)
 from .spec import screen_markdown
 from .transactions import TxContext, TxError, run_tx
 
@@ -146,7 +147,8 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         catalog = erd.read_catalog(conn, "public")
         db_name = conn.info.dbname
     classes = load_menu()               # 화면 분류: 화면번호의 첫 자리 대분류, 둘째 자리까지 중분류
-    problems = validate(screens, catalog, lookups) + lookup_problems(lookups, catalog) + menu_problems(classes, screens)
+    problems = (validate(screens, catalog, lookups) + lookup_problems(lookups, catalog) + menu_problems(classes, screens)
+                + cell_link_problems(screens))
     if problems:
         raise DefinitionError("화면 정의가 DB 스키마와 맞지 않아요:\n  " + "\n  ".join(problems))
     resolved = {sid: resolve(s, catalog, lookups) for sid, s in screens.items()}
