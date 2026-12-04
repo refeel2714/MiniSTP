@@ -201,6 +201,7 @@ button.act.del:not(:disabled) { color: var(--bad); }
 .tabpane[hidden] { display: none; }
 .split { display: grid; grid-template-columns: minmax(0, var(--left, 45fr)) minmax(0, var(--right, 55fr)); gap: 12px; height: var(--fit, 520px); }
 .split .side { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
+.split.row { grid-template-columns: var(--cols); }   /* 가로 칸 탭: 그리드마다 한 칸 (weight만큼 넓게) */
 .split .panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .split .gbody { max-height: none; flex: 1 1 0; min-height: 0; }
 /* a summary next to a list is as tall as its cards, and a long text takes a line of its own */
@@ -211,6 +212,7 @@ button.act.del:not(:disabled) { color: var(--bad); }
 .split .card.long .cv { font-size: 13px; font-weight: 500; }
 @media (max-width: 900px) {
   .split { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .split.row { grid-template-columns: minmax(0, 1fr); }
   .split .panel { flex: none; }
   .split .gbody { max-height: 360px; flex: none; }
 }
@@ -293,6 +295,8 @@ button.act.del:not(:disabled) { color: var(--bad); }
 /* 강조 기준(emphasis): 분류 합계는 굵게 한 번 더 깔고, 총합계는 위에 두 줄 */
 .grid tbody tr.lv-class td { background: var(--head); font-weight: 650; }
 .grid tbody tr.lv-total td { font-weight: 700; border-top: 3px double var(--line-strong); background: var(--head); }
+/* 중간 소계(보유 명세의 계좌 소계): 분류 합계보다 옅게 */
+.grid tbody tr.lv-sub td { background: color-mix(in srgb, var(--head) 50%, transparent); font-weight: 600; }
 .grid td.js { max-width: 360px; overflow: hidden; text-overflow: ellipsis; font: 11.5px ui-monospace, Consolas, monospace; color: var(--muted); }
 .up { color: var(--up); } .down { color: var(--down); }
 .st-ok { color: var(--ok); font-weight: 600; } .st-bad { color: var(--bad); font-weight: 600; } .st-warn { color: var(--warn); font-weight: 600; }
