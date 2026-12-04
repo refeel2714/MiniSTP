@@ -33,7 +33,7 @@ grids:
       - {name: me, label: 나, hidden: true}
     actions:
       - id: add
-        label: 사용자 등록
+        label: 추가
         tx: STP5200U01
         lock: admin_lock
         note: 사용자 ID는 그 사람이 쓰는 PC 로그인 이름이에요. 등록한 뒤 오른쪽에서 권한을 줘요.
@@ -60,7 +60,7 @@ grids:
       - {name: created_at, source: user_rights.created_at, format: datetime}
     actions:
       - id: grant
-        label: 권한 부여
+        label: 추가
         tx: STP5200U02
         lock: admin_lock
         note: 새 줄로 쌓여요. 한도나 셀프 승인을 바꿀 때도 새로 줘요. 계좌를 비우면 모든 계좌예요. 처음에는 권한 관리(RIGHTS_ADMIN)부터 줘요.
@@ -73,7 +73,7 @@ grids:
           - {name: effective_from, source: user_rights.effective_from, type: date, default: today}
           - {name: reason, source: user_rights.reason}
       - id: revoke
-        label: 권한 회수
+        label: 삭제
         tx: STP5200U03
         lock: admin_lock
         note: 회수도 새 줄로 쌓여요. 그 날부터 권한이 없어져요. 지난 이력은 그대로 남아요.

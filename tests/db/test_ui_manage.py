@@ -141,12 +141,13 @@ def test_management_screens_put_their_buttons_on_the_grid_they_act_on(conn):
                 for g in resolve(screens[sid], catalog, lookups)["grids"] if g["actions"]}
 
     assert buttons("STP-4600") == {
-        "groups": [("그룹 추가", "STP4600U01", False)],
-        "codes": [("코드 추가", "STP4600U02", False), ("코드명 변경", "STP4600U03", True), ("사용 여부", "STP4600U04", True)]}
-    assert buttons("STP-4400") == {"accounts": [("계좌 등록", "STP4400U01", False), ("상태 변경", "STP4400U02", True),
-                                                ("배분 여부 변경", "STP4400U03", True)]}
-    assert buttons("STP-1400") == {"companies": [("법인 등록", "STP1400U01", False), ("법인 정보 변경", "STP1400U03", True),
-                                                ("ERP 회사코드 지정", "STP1400U02", True)]}
+        "groups": [("추가", "STP4600U01", False)],
+        "codes": [("추가", "STP4600U02", False), ("수정", "STP4600U03", True), ("삭제", "STP4600U04", True),
+                  ("복원", "STP4600U04", True)]}
+    assert buttons("STP-4400") == {"accounts": [("추가", "STP4400U01", False), ("상태 수정", "STP4400U02", True),
+                                                ("배분 여부 수정", "STP4400U03", True), ("삭제", "STP4400U02", True)]}
+    assert buttons("STP-1400") == {"companies": [("추가", "STP1400U01", False), ("수정", "STP1400U03", True),
+                                                ("ERP 코드 수정", "STP1400U02", True)]}
 
     r = resolve(screens["STP-4400"], catalog, lookups)
     status = next(f for b in r["grids"][0]["actions"] if b["id"] == "status" for f in b["fields"] if f["name"] == "status")

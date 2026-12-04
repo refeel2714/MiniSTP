@@ -64,10 +64,10 @@
 | [STP-4300](STP-4300.md) | 거래 기준 | 6 | `STP4300R01`, `STP4300R06`, `STP4300R02`, `STP4300R03`, `STP4300R04`, `STP4300R05` |
 | [STP-4310](STP-4310.md) | 자산군 분류 | 4 | `STP4310R02`, `STP4310R03`, `STP4310R01`, `STP4310R04`, `STP4310U01`, `STP4310U02` |
 | [STP-4400](STP-4400.md) | 계좌 관리 | 3 | `STP4400R01`, `STP4400R02`, `STP4400R03`, `STP4400U01`, `STP4400U02`, `STP4400U03` |
-| [STP-4410](STP-4410.md) | 장부 관리 | 2 | `STP4410R01`, `STP4410R02`, `STP4410U01`, `STP4410U02`, `STP4410U03`, `STP4410U04`, `STP4410U05` |
+| [STP-4410](STP-4410.md) | 장부 관리 | 2 | `STP4410R01`, `STP4410R02`, `STP4410U01`, `STP4410U02`, `STP4410U05`, `STP4410U03`, `STP4410U04` |
 | [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
 | [STP-4600](STP-4600.md) | 코드 관리 | 2 | `STP4600R01`, `STP4600R02`, `STP4600U01`, `STP4600U02`, `STP4600U03`, `STP4600U04` |
-| [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U02`, `STP4700U03`, `STP4700U04`, `STP4700U06`, `STP4700U07`, `STP4700U05` |
+| [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U04`, `STP4700U02`, `STP4700U03`, `STP4700U06`, `STP4700U07`, `STP4700U05` |
 | [STP-4701](STP-4701.md) | 기관 외부 적재 | 2 | `STP4701R01`, `STP4701R02`, `STP4701U01`, `STP4701U02` |
 | [STP-5100](STP-5100.md) | 주문 결재 | 4 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100R05`, `STP5100U01`, `STP5100U02`, `STP5100U03` |
 | [STP-5101](STP-5101.md) | 주문지의 줄 | 3 | `STP5101R01`, `STP5101R02` |
@@ -100,14 +100,14 @@
 | `account_allocation_history.reason` | 사유 | STP-4400 accounts 버튼 allocation, STP-4400 allocation_history |
 | `account_allocation_history.uses_books` | 장부 배분 여부 | STP-4400 allocation_history |
 | `account_allocation_v.uses_books` | 장부 배분 여부 | STP-4400 accounts |
-| `account_guides.account_id` | 계좌 ID | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign |
-| `account_guides.effective_from` | 적용 시작일 | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign |
-| `account_guides.guide_id` | 지침 ID | STP-5300 mapping, STP-5300 mapping 버튼 assign |
-| `account_guides.reason` | 사유 | STP-5300 accounts, STP-5300 mapping 버튼 assign |
+| `account_guides.account_id` | 계좌 ID | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign, STP-5300 mapping 버튼 unassign |
+| `account_guides.effective_from` | 적용 시작일 | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign, STP-5300 mapping 버튼 unassign |
+| `account_guides.guide_id` | 지침 ID | STP-5300 mapping, STP-5300 mapping 버튼 assign, STP-5300 mapping 버튼 unassign |
+| `account_guides.reason` | 사유 | STP-5300 accounts, STP-5300 mapping 버튼 assign, STP-5300 mapping 버튼 unassign |
 | `account_guides.set_by` | 정한 사람 | STP-5300 accounts |
-| `account_status_history.effective_from` | 적용 시작일 | STP-4400 accounts 버튼 status, STP-4400 status_history |
-| `account_status_history.reason` | 사유 | STP-4400 accounts 버튼 status, STP-4400 status_history |
-| `account_status_history.status` | 상태 | STP-4400 accounts 버튼 status, STP-4400 status_history |
+| `account_status_history.effective_from` | 적용 시작일 | STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 close, STP-4400 status_history |
+| `account_status_history.reason` | 사유 | STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 close, STP-4400 status_history |
+| `account_status_history.status` | 상태 | STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 close, STP-4400 status_history |
 | `account_status_v.status` | 현재 상태 | STP-1400 accounts, STP-3400 account, STP-4400 accounts |
 | `accounts_chart.code` | 계정코드 | STP-2210 bridge, STP-3300 trial, STP-4500 lines |
 | `accounts_chart.name` | 계정명 | STP-2210 bridge, STP-3200 journal, STP-3300 trial, STP-4500 lines |
@@ -126,7 +126,7 @@
 | `allocation_ratios.created_at` | 기록 시각 | STP-4410 ratios |
 | `allocation_ratios.created_by` | 만든 사람 | STP-4410 ratios |
 | `allocation_ratios.name` | 비율표명 | STP-4410 ratios, STP-4410 ratios 버튼 add |
-| `allocation_ratios.ratio_id` | 비율표 ID | STP-4410 ratios, STP-4410 ratios 버튼 default, STP-4410 ratios 버튼 stop |
+| `allocation_ratios.ratio_id` | 비율표 ID | STP-4410 ratios, STP-4410 ratios 버튼 stop, STP-4410 ratios 버튼 default |
 | `allocation_ratios_v.books` | 구성 | STP-4410 ratios |
 | `allocation_ratios_v.in_use` | 사용 여부 | STP-4410 ratios |
 | `allocation_ratios_v.is_default` | 기본 비율표 여부 | STP-4410 ratios |
@@ -146,11 +146,11 @@
 | `app_users.created_by` | 등록한 사람 | STP-5200 users |
 | `app_users.name` | 이름 | STP-5200 users, STP-5200 users 버튼 add |
 | `app_users.user_id` | 사용자 ID | STP-5200 users, STP-5200 users 버튼 add |
-| `book_guides.book_id` | 장부 ID | STP-5300 budgets 버튼 book_assign |
+| `book_guides.book_id` | 장부 ID | STP-5300 budgets 버튼 book_assign, STP-5300 budgets 버튼 book_unassign |
 | `book_guides.created_at` | 기록 시각 | STP-5300 book_history |
-| `book_guides.effective_from` | 적용 시작일 | STP-5300 budgets 버튼 book_assign, STP-5300 book_history |
-| `book_guides.guide_id` | 지침 ID | STP-5300 budgets, STP-5300 budgets 버튼 book_assign, STP-5300 book_history |
-| `book_guides.reason` | 사유 | STP-5300 budgets 버튼 book_assign, STP-5300 book_history |
+| `book_guides.effective_from` | 적용 시작일 | STP-5300 budgets 버튼 book_assign, STP-5300 budgets 버튼 book_unassign, STP-5300 book_history |
+| `book_guides.guide_id` | 지침 ID | STP-5300 budgets, STP-5300 budgets 버튼 book_assign, STP-5300 budgets 버튼 book_unassign, STP-5300 book_history |
+| `book_guides.reason` | 사유 | STP-5300 budgets 버튼 book_assign, STP-5300 budgets 버튼 book_unassign, STP-5300 book_history |
 | `book_guides.set_by` | 정한 사람 | STP-5300 book_history |
 | `broker_snapshots.kind` | 유형 | STP-2100 days, STP-2100 조회조건 |
 | `broker_snapshots.taken_at` | 수신 시각 | STP-2100 results |
@@ -161,10 +161,10 @@
 | `code_groups.group_id` | 코드 그룹 ID | STP-4600 groups, STP-4600 groups 버튼 group_add |
 | `code_groups.name` | 코드 그룹명 | STP-4600 groups, STP-4600 groups 버튼 group_add |
 | `code_groups.used_by` | 쓰는 곳 | STP-4600 groups |
-| `common_codes.code` | 코드 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename, STP-4600 codes 버튼 use |
+| `common_codes.code` | 코드 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename, STP-4600 codes 버튼 delete, STP-4600 codes 버튼 restore |
 | `common_codes.description` | 코드 설명 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename |
-| `common_codes.group_id` | 코드 그룹 ID | STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename, STP-4600 codes 버튼 use |
-| `common_codes.in_use` | 사용 여부 | STP-4600 codes, STP-4600 codes 버튼 use |
+| `common_codes.group_id` | 코드 그룹 ID | STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename, STP-4600 codes 버튼 delete, STP-4600 codes 버튼 restore |
+| `common_codes.in_use` | 사용 여부 | STP-4600 codes, STP-4600 codes 버튼 delete, STP-4600 codes 버튼 restore |
 | `common_codes.name` | 코드명 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename |
 | `companies.alias` | 법인 별칭 | STP-1400 companies, STP-1400 companies 버튼 add, STP-1410 books, STP-4400 accounts, STP-4410 books |
 | `companies.company_id` | 법인 ID | STP-1400 companies, STP-1400 companies 버튼 add, STP-1400 companies 버튼 profile, STP-1400 companies 버튼 erp_code, STP-1401 조회조건, STP-1410 books, STP-4410 books |
@@ -205,16 +205,16 @@
 | `disclosure_filings.note` | 메모 | STP-5400 events 버튼 file |
 | `disclosure_rule_versions.basis` | 근거 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rule_history |
 | `disclosure_rule_versions.created_at` | 기록 시각 | STP-5400 rule_history |
-| `disclosure_rule_versions.effective_from` | 적용시작일 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rule_history |
+| `disclosure_rule_versions.effective_from` | 적용시작일 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rules 버튼 delete, STP-5400 rule_history |
 | `disclosure_rule_versions.id` | 행 번호 | STP-5400 rule_history |
-| `disclosure_rule_versions.in_use` | 사용 여부 | STP-5400 rules, STP-5400 rules 버튼 edit, STP-5400 rule_history |
+| `disclosure_rule_versions.in_use` | 사용 여부 | STP-5400 rules, STP-5400 rules 버튼 edit, STP-5400 rules 버튼 delete, STP-5400 rule_history |
 | `disclosure_rule_versions.name` | 보고 이름 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rule_history |
-| `disclosure_rule_versions.reason` | 사유 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rule_history |
+| `disclosure_rule_versions.reason` | 사유 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rules 버튼 delete, STP-5400 rule_history |
 | `disclosure_rule_versions.set_by` | 바꾼 사람 | STP-5400 rules, STP-5400 rule_history |
 | `disclosure_rule_versions.step_pct` | 다시 보고하는 변동폭 | STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit |
 | `disclosure_rule_versions.threshold_pct` | 기준선 | STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit |
 | `disclosure_rules.method` | 계산 방식 | STP-5400 rules, STP-5400 rules 버튼 add |
-| `disclosure_rules.rule_code` | 기준선 코드 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit |
+| `disclosure_rules.rule_code` | 기준선 코드 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rules 버튼 delete |
 | `execution_allocations.assigned_by` | 장부를 지정한 사람 | STP-1220 req_fills |
 | `execution_allocations.commission` | 배분 수수료 | STP-1220 fills |
 | `execution_allocations.exec_id` | 체결 ID | STP-1220 fills |
@@ -268,7 +268,7 @@
 | `institution_roles.reason` | 사유 | STP-4700 institutions 버튼 role |
 | `institution_roles.role` | 역할 | STP-4700 institutions 버튼 add, STP-4700 institutions 버튼 role |
 | `institutions.inst_class` | 기관 상세 분류 | STP-4700 institutions, STP-4700 institutions 버튼 add |
-| `institutions.inst_id` | 기관 ID | STP-4700 institutions, STP-4700 institutions 버튼 rename, STP-4700 institutions 버튼 role, STP-4700 institutions 버튼 ident, STP-4700 institutions 버튼 listing, STP-4700 institutions 버튼 industry, STP-4700 institutions 버튼 issuer |
+| `institutions.inst_id` | 기관 ID | STP-4700 institutions, STP-4700 institutions 버튼 ident, STP-4700 institutions 버튼 rename, STP-4700 institutions 버튼 role, STP-4700 institutions 버튼 listing, STP-4700 institutions 버튼 industry, STP-4700 institutions 버튼 issuer |
 | `institutions.inst_type` | 기관 구분 | STP-4700 institutions, STP-4700 institutions 버튼 add |
 | `instrument_asset_classes.class_code` | 자산군 | STP-1120 classes, STP-1120 plan, STP-4310 symbols, STP-4310 symbols 버튼 set, STP-4310 history, STP-4310 classes |
 | `instrument_asset_classes.created_at` | 기록 시각 | STP-4310 history |
@@ -315,8 +315,8 @@
 | `limit_kinds.breach_basis` | 위반 기준 근거 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
 | `limit_kinds.breach_value` | 위반 기준 | STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
 | `limit_kinds.description` | 설명 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
-| `limit_kinds.in_use` | 사용 여부 | STP-5300 kinds, STP-5300 kinds 버튼 edit |
-| `limit_kinds.kind_code` | 한도 종류 코드 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
+| `limit_kinds.in_use` | 사용 여부 | STP-5300 kinds, STP-5300 kinds 버튼 edit, STP-5300 kinds 버튼 delete |
+| `limit_kinds.kind_code` | 한도 종류 코드 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit, STP-5300 kinds 버튼 delete |
 | `limit_kinds.measure` | 계산 방식 | STP-5300 kinds, STP-5300 kinds 버튼 add |
 | `limit_kinds.name` | 한도 종류 이름 | STP-5300 limits, STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit, STP-5300 usage |
 | `limit_kinds.sort_order` | 순서 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
@@ -381,7 +381,7 @@
 | `related_holdings.reason` | 사유 | STP-5400 related, STP-5400 related 버튼 related |
 | `related_holdings.set_by` | 입력한 사람 | STP-5400 related |
 | `related_holdings.symbol` | 종목코드 | STP-5400 related, STP-5400 related 버튼 related |
-| `trading_accounts.account_id` | 계좌 ID | STP-1400 accounts, STP-1410 books, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 allocation, STP-4410 books |
+| `trading_accounts.account_id` | 계좌 ID | STP-1400 accounts, STP-1410 books, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 allocation, STP-4400 accounts 버튼 close, STP-4410 books |
 | `trading_accounts.account_type` | 계좌 유형 | STP-4400 accounts |
 | `trading_accounts.alias` | 계좌 별칭 | STP-1400 accounts, STP-1410 books, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4410 books, STP-5300 accounts, STP-5300 mapping |
 | `trading_accounts.broker` | 증권사 | STP-4400 accounts |

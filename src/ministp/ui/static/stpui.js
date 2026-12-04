@@ -1338,14 +1338,32 @@
     }
     // 화면에서 쓰는 줄의 줄 추가: 입력 창은 처리 버튼과 같고, 확인은 서버에 가지 않고 줄 하나를 더해요.
     function onDraft(g, add) {
-      const b = { label: g.draft.label.replace(/^[＋+]\s*/, "") || "줄 추가", fields: g.draft.fields, shows: [], tx: null,
+      const b = { label: "추가", fields: g.draft.fields, shows: [], tx: null,
         note: "저장하지 않아요. 줄을 체크하면 오른쪽에서 묶음으로 다시 계산돼요." };
       openForm(def, g, b, {}, res => toast(res.message), { run: async values => ({ message: add(values) }) });
     }
 
+    // 공통 버튼 초기화(12/4): 조회조건을 기본값으로, 화면에서 쓴 줄·고친 값·체크를 비우고 화면을 처음 연 상태로 되돌려요.
+    // 계좌는 맨 위 계좌 선택이 정하므로 그대로예요.
+    function resetScreen() {
+      for (const c of def.conditions) {
+        const el = condEls[c.name];
+        if (!el || c.type === "account") continue;
+        const v = c.default === "today" ? DATA.today : c.default;
+        if (c.type === "bool") el.checked = v === "true" || v === true;
+        else if (c.type === "select") el.value = v ?? (c.required && c.options.length ? c.options[0] : "");
+        else el.value = v ?? "";
+      }
+      def.grids.forEach(g => grids[g.id].reset());
+      if (urlParams.toString()) history.replaceState(null, "", location.pathname);
+      opening();
+      toast("화면을 처음 상태로 되돌렸어요");
+    }
     const conds = def.conditions.length ? h("form", { class: "conds", onsubmit: e => { e.preventDefault(); search(); } },
       def.conditions.flatMap(condField),
-      h("button", { type: "submit", class: "primary", title: "Ctrl+Enter" }, "조회")) : null;
+      h("div", { class: "condbtns" },
+        h("button", { type: "button", class: "reset", title: "조회조건과 화면에서 쓴 값을 처음으로 되돌려요", onclick: resetScreen }, "초기화"),
+        h("button", { type: "submit", class: "primary", title: "Ctrl+Enter" }, "조회"))) : null;
 
     const panels = def.grids.map(g => {
       const grid = Grid(g, { onSelect: row => onSelect(g, row), onDrill: row => drill(g, row),
@@ -1592,12 +1610,15 @@
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); search(); }
     });
 
-    const opening = def.grids.filter(g => g.load === "open" || g.load === "input");
-    opening.forEach(g => grids[g.id].skeleton());
+    function opening() {
+      const first = def.grids.filter(g => g.load === "open" || g.load === "input");
+      first.forEach(g => grids[g.id].skeleton());
+      def.grids.filter(g => g.load === "search").forEach(g => grids[g.id].clear("조회조건을 정하고 조회를 누르세요"));
+      def.grids.filter(g => g.load === "master").forEach(g => grids[g.id].clear("목록에서 행을 고르세요"));
+      if (first.length) load(first, searchParams);
+    }
     const hasDrill = def.conditions.some(c => urlParams.has(c.name));
-    def.grids.filter(g => g.load === "search").forEach(g => grids[g.id].clear("조회조건을 정하고 조회를 누르세요"));
-    def.grids.filter(g => g.load === "master").forEach(g => grids[g.id].clear("목록에서 행을 고르세요"));
-    if (hasDrill) search(); else if (opening.length) load(opening, searchParams);
+    if (hasDrill) search(); else opening();
 
     // 실시간: the server says when the DB head moves; live grids reload with their last conditions.
     const liveGrids = def.grids.filter(g => g.live);
@@ -1784,7 +1805,7 @@
         if (loaded) { morph(body, apply); mark(false); }
       } }, MODES[m])) : null;
     // 처리 버튼 live at the top right of their grid.
-    const acts = (g.actions || []).map(b => ({ b, btn: h("button", { type: "button", class: "act",
+    const acts = (g.actions || []).map(b => ({ b, btn: h("button", { type: "button", class: "act" + (/(^| )삭제$/.test(b.label) ? " del" : ""),
       onclick: () => onAction(b, b.needs_row ? view[sel] : null) }, b.label) }));
     let meta0 = {};            // the last meta of this grid's transaction: 잠금 이유(lock)가 여기 있어요
     // 체크박스: 여러 행을 골라 한 번에 처리해요. 체크한 행의 키가 같은 이름의 조건으로 다른 그리드와 버튼에 가요.
@@ -1832,15 +1853,23 @@
       onEdit();
       return `줄 ${key}를 더하고 체크했어요`;
     }
+    // 공통 버튼(추가·삭제·초기화): 쓴 줄만 다뤄요. 보낸 요청은 결재 화면에서 취소해요.
     const draftBtns = dr ? [
       h("button", { type: "button", class: "act", title: "입력 창에서 한 줄을 써서 더해요 (저장하지 않아요)",
-        onclick: () => onDraft(draftLine) }, dr.label),
-      dr.remove ? h("button", { type: "button", class: "act", title: "체크한 쓴 줄을 빼요", onclick: () => {
+        onclick: () => onDraft(draftLine) }, "추가"),
+      h("button", { type: "button", class: "act del", title: "체크한 쓴 줄을 빼요", onclick: () => {
         const n = dropPicked();
         onEdit();
         if (n) toast(`쓴 줄 ${n}개를 뺐어요`); else toast("뺄 줄을 체크하세요 (보낸 요청은 빼지 않아요)");
-      } }, dr.remove) : null,
-    ].filter(Boolean) : [];
+      } }, "삭제"),
+      h("button", { type: "button", class: "act", title: "쓴 줄을 모두 비워요 (보낸 요청은 그대로예요)", onclick: () => {
+        const n = drafts.length;
+        drafts.forEach(d => picked.delete(d.key));
+        drafts = [];
+        if (loaded) pickChanged(); else onEdit();
+        toast(n ? `쓴 줄 ${n}개를 모두 비웠어요` : "비울 쓴 줄이 없어요");
+      } }, "초기화"),
+    ] : [];
     function dropPicked() {
       const before = drafts.length;
       drafts = drafts.filter(d => !picked.has(d.key));
@@ -1859,10 +1888,13 @@
     let edits = new Map();     // row key -> typed text
     let added = [];            // rows put in with 행 추가 (kept when the grid is read again)
     let editTotal = null;      // the footer cell of the typed column
+    // 공통 버튼(추가·삭제·초기화): 추가는 찾기 팝업에서 행을 더하고, 삭제는 고른 행을 빼요(더한 행은 없애고,
+    // 처음부터 있던 행은 값을 0으로), 초기화는 고친 값과 더한 행을 모두 처음으로 되돌려요.
     const editBtns = ed ? [
       ed.add && lookups && lookups[ed.add] ? h("button", { type: "button", class: "act", title: "찾기 팝업에서 골라 행을 더해요",
-        onclick: () => openLookup(lookups[ed.add], {}, "", addRow) }, "＋ 추가") : null,
-      ed.reset ? h("button", { type: "button", class: "act", title: "고친 값을 모두 처음 값으로 되돌려요", onclick: resetEdits }, ed.reset) : null,
+        onclick: () => openLookup(lookups[ed.add], {}, "", addRow) }, "추가") : null,
+      h("button", { type: "button", class: "act del", title: "고른 행을 빼요 (처음부터 있던 행은 값을 0으로)", onclick: dropRow }, "삭제"),
+      h("button", { type: "button", class: "act", title: "고친 값과 더한 행을 모두 처음으로 되돌려요", onclick: resetEdits }, "초기화"),
     ].filter(Boolean) : [];
     const chips = h("div", { class: "gchips", hidden: true });
     const el = h("section", { class: "panel" + (g.view === "cards" ? " cards-panel" : ""), "aria-label": g.title, "data-g": g.id },
@@ -2033,6 +2065,22 @@
       }
       if (loaded) apply();
       onEdit();
+    }
+    function dropRow() {
+      const r = view[sel];
+      if (!r) return toast("뺄 행을 먼저 고르세요");
+      const k = rowKey(r);
+      if (added.some(x => rowKey(x) === k)) {
+        added = added.filter(x => rowKey(x) !== k);
+        rows = rows.filter(x => rowKey(x) !== k);
+        edits.delete(k);
+        sel = -1;
+      } else {
+        edits.set(k, "0");
+      }
+      if (loaded) apply();
+      onEdit();
+      toast(`${k}를 뺐어요`);
     }
     function addRow(picked) {
       const k = String(picked[keyCol] ?? "");
@@ -2728,7 +2776,9 @@
       return out;
     }
     return { el, fill, clear, busy, fail, skeleton, about, given, dropPicked, pickedKeys: () => [...picked],
-      editValue: () => (ed ? editValue() : undefined), forget: () => { edits = new Map(); added = []; } };
+      editValue: () => (ed ? editValue() : undefined), forget: () => { edits = new Map(); added = []; },
+      // 화면 초기화: 쓴 줄·고친 값·더한 행·체크를 비워요 (그리드 내용은 화면이 다시 읽거나 비워요)
+      reset: () => { edits = new Map(); added = []; drafts = []; picked = new Set(); sel = -1; } };
   }
 
   // The tree starts shut where the viewer shut it, and on a narrow window (it would push the screen down).

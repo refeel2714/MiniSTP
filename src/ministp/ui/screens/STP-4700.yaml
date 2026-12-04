@@ -11,7 +11,7 @@ guide:
     rule: R-113
   - target: grid.institutions.tools
     title: 기관 등록·이력 추가
-    text: 평가사처럼 몇 곳뿐인 기관은 **기관 등록**으로 넣고, 이름·역할·식별자·상장·업종은 고치지 않고 이력으로 더해요. 우리 법인은 법인 등록(STP-1400) 때 함께 만들어져요.
+    text: 평가사처럼 몇 곳뿐인 기관은 **추가**로 넣고, 이름·역할·식별자·상장·업종은 고치지 않고 이력으로 더해요. 우리 법인은 법인 등록(STP-1400) 때 함께 만들어져요.
   - target: grid.ids
     title: 식별자
     text: 법인등록번호·DART 고유번호·금융공동망 코드처럼 '종류 + 값' 이력이에요. DART·금융위에서 받은 값을 두 번 누르면 그 외부 적재(STP-4701)가 열려요.
@@ -45,7 +45,7 @@ grids:
       - {name: symbols, label: 연결 종목 수, format: number}
     actions:
       - id: add
-        label: 기관 등록
+        label: 추가
         tx: STP4700U01
         note: ID는 기관 구분 글자 + 상세 분류 글자 + 그 분류의 다음 순번이에요(예 FS00002). 구분과 상세 분류는 둘 다 넣어야 하고, 상세 분류의 첫 글자가 구분과 맞지 않으면 등록하지 않아요. 등록한 뒤에는 둘 다 바꾸지 않아요. 일반기업은 업종 대분류 글자(B + KSIC 대분류)를 고르고, 업종을 모르면 BZ예요. 식별자·업종·상장 정보는 등록한 뒤 각 버튼으로 넣어요.
         fields:
@@ -54,29 +54,6 @@ grids:
           - {name: name, source: institution_profiles.name}
           - {name: role, source: institution_roles.role, lookup: code, lookup_params: {group_id: INST_ROLE}}
           - {name: effective_from, source: institution_profiles.effective_from, type: date, default: today}
-      - id: rename
-        label: 기관 정보 변경
-        tx: STP4700U02
-        needs_row: true
-        shows: [inst_id, name]
-        note: 고치지 않고 이력에 새 행으로 덧붙여요. 우리 법인의 이름은 법인 정보 변경(STP-1400)이 함께 바꿔요.
-        fields:
-          - {name: inst_id, source: institutions.inst_id, column: inst_id, readonly: true}
-          - {name: name, source: institution_profiles.name, column: name}
-          - {name: effective_from, source: institution_profiles.effective_from, type: date, default: today}
-          - {name: reason, source: institution_profiles.reason}
-      - id: role
-        label: 역할 지정
-        tx: STP4700U03
-        needs_row: true
-        shows: [inst_id, name, roles]
-        note: 역할마다 켬·끔을 이력에 새 행으로 덧붙여요. 우리 법인 역할은 바꿀 수 없어요.
-        fields:
-          - {name: inst_id, source: institutions.inst_id, column: inst_id, readonly: true}
-          - {name: role, source: institution_roles.role, lookup: code, lookup_params: {group_id: INST_ROLE}}
-          - {name: state, label: 켬·끔, type: select, options: ["on", "off"], default: "on"}
-          - {name: effective_from, source: institution_roles.effective_from, type: date, default: today}
-          - {name: reason, source: institution_roles.reason}
       - id: ident
         label: 식별자 추가
         tx: STP4700U04
@@ -89,8 +66,31 @@ grids:
           - {name: value, source: institution_ids.value}
           - {name: effective_from, source: institution_ids.effective_from, type: date, default: today}
           - {name: reason, source: institution_ids.reason}
+      - id: rename
+        label: 수정
+        tx: STP4700U02
+        needs_row: true
+        shows: [inst_id, name]
+        note: 고치지 않고 이력에 새 행으로 덧붙여요. 우리 법인의 이름은 법인 정보 변경(STP-1400)이 함께 바꿔요.
+        fields:
+          - {name: inst_id, source: institutions.inst_id, column: inst_id, readonly: true}
+          - {name: name, source: institution_profiles.name, column: name}
+          - {name: effective_from, source: institution_profiles.effective_from, type: date, default: today}
+          - {name: reason, source: institution_profiles.reason}
+      - id: role
+        label: 역할 수정
+        tx: STP4700U03
+        needs_row: true
+        shows: [inst_id, name, roles]
+        note: 역할마다 켬·끔을 이력에 새 행으로 덧붙여요. 우리 법인 역할은 바꿀 수 없어요.
+        fields:
+          - {name: inst_id, source: institutions.inst_id, column: inst_id, readonly: true}
+          - {name: role, source: institution_roles.role, lookup: code, lookup_params: {group_id: INST_ROLE}}
+          - {name: state, label: 켬·끔, type: select, options: ["on", "off"], default: "on"}
+          - {name: effective_from, source: institution_roles.effective_from, type: date, default: today}
+          - {name: reason, source: institution_roles.reason}
       - id: listing
-        label: 상장 정보
+        label: 상장 수정
         tx: STP4700U06
         needs_row: true
         shows: [inst_id, name, listing_state, market, stock_code]
@@ -103,7 +103,7 @@ grids:
           - {name: effective_from, source: institution_listings.effective_from, type: date, default: today}
           - {name: reason, source: institution_listings.reason}
       - id: industry
-        label: 업종
+        label: 업종 수정
         tx: STP4700U07
         needs_row: true
         shows: [inst_id, name, industry_name]

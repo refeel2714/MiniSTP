@@ -130,8 +130,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             e = g.edit
             facts.append(f"- 입력: `{e['column']}` 칸에 값을 넣어요 (저장하지 않음). 처음 값과 되돌아갈 값은 `{e['base']}`."
                          " 고친 칸은 주황 테두리와 원래 값이 보이고, 그 칸의 ↺를 누르면 그 행만 되돌아가요."
-                         + (f" 그리드 오른쪽 위 `{e['reset']}` 버튼은 모든 행을 되돌려요." if e.get("reset") else "")
-                         + (f" 행 추가는 찾기 팝업 `{e['add']}`로 골라요." if e.get("add") else "")
+                         + (f" 그리드 오른쪽 위 `추가` 버튼은 찾기 팝업 `{e['add']}`로 행을 더하고, `삭제`는 고른 행을 빼요(더한 행은 없애고, 원래 행은 0으로)." if e.get("add") else "")
+                         + " `초기화` 버튼은 모든 행을 처음 값으로 되돌려요."
                          + f" 넣은 값은 `{e['param']}` 조건(`행키:값,…`)으로 오른쪽 그리드에 가요")
         if g.pick:
             k = g.pick
@@ -142,9 +142,9 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
                          + " 머리의 체크박스는 모두 체크·해제, 행에서 스페이스로도 체크해요")
         if g.draft:
             d = g.draft
-            facts.append(f"- 화면에서 쓰는 줄: `{d['label']}` 버튼의 입력 창으로 한 줄씩 더해요(저장하지 않음, 더한 줄은 체크된 채로 들어와요)."
+            facts.append("- 화면에서 쓰는 줄: 그리드 오른쪽 위 `추가` 버튼의 입력 창으로 한 줄씩 더해요(저장하지 않음, 더한 줄은 체크된 채로 들어와요)."
                          f" 줄은 `줄번호:{':'.join(f.name for f in d['fields'])}`을 쉼표로 이어 `{d['param']}`로 보내요."
-                         + (f" `{d['remove']}` 버튼은 체크한 쓴 줄을 빼요." if d.get("remove") else "")
+                         " `삭제`는 체크한 쓴 줄을 빼고, `초기화`는 쓴 줄을 모두 지워요."
                          + f" 다른 화면이 주소의 `{d['param']}`로 줄을 넘기면 그 줄들이 체크된 채로 들어와요")
         if g.handoff:
             o = g.handoff
@@ -221,7 +221,7 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
     for g, gd in zip(screen.grids, r["grids"]):
         if not g.draft:
             continue
-        out += [f"### 줄 추가 `{g.id}` {g.draft['label']}", "", "- 위치: 그리드 오른쪽 위", "- 서버에 가지 않아요. 확인을 누르면 줄 하나가 그리드에 더해져요",
+        out += [f"### 줄 추가 `{g.id}` 추가", "", "- 위치: 그리드 오른쪽 위", "- 서버에 가지 않아요. 확인을 누르면 줄 하나가 그리드에 더해져요",
                 "", "| 입력 항목 | 한글명 | 형식 | DB 컬럼 | 필수 | 선택값 | 찾기 팝업 |", "|---|---|---|---|---|---|---|"]
         for f, fd in zip(g.draft["fields"], gd["draft"]["fields"]):
             out.append(f"| `{f.name}` | {_cell(fd['label'])} | {f.type} | {_cell(f.source or '-')} | {'예' if fd['required'] else ''} "

@@ -50,14 +50,37 @@ LOADS = {"search", "open", "master", "input"}
 #   · group 같은 값의 행을 함께 체크·해제하는 열(묶음은 전부 아니면 전무)
 PICK_KEYS = {"param", "when", "group"}
 # 화면에서 쓰는 줄(draft): 입력 창으로 한 줄씩 더하는 행. 저장하지 않고, 줄들이 `줄번호:값:값,…`로 param 조건이 돼요.
-#   {param, label, fields[, remove]}  label 줄 추가 버튼 이름 · fields 입력 창 항목(순서대로 값이 이어져요)
-#   · remove 체크한 줄을 빼는 버튼 이름
-DRAFT_NEEDS = {"param", "label", "fields"}
-DRAFT_KEYS = DRAFT_NEEDS | {"remove"}
+#   {param, fields}  fields 입력 창 항목(순서대로 값이 이어져요). 버튼은 공통 버튼 셋(추가·삭제·초기화)이라 적지 않아요.
+DRAFT_NEEDS = {"param", "fields"}
+DRAFT_KEYS = DRAFT_NEEDS
 # 다른 화면으로 넘기기(handoff): 모든 행의 한 열 값을 이어 다른 화면의 화면에서 쓰는 줄로 보내요. {label, screen, column, param}
 HANDOFF_KEYS = {"label", "screen", "column", "param"}
 EDIT_NEEDS = {"column", "base", "param"}
-EDIT_KEYS = EDIT_NEEDS | {"reset", "add"}
+EDIT_KEYS = EDIT_NEEDS | {"add"}   # 버튼은 공통 버튼(추가는 add가 있을 때, 삭제·초기화는 늘)
+
+# 공통 버튼 (12/4 사용자): 입력·관리 화면의 버튼 이름은 이 넷으로 통일해요. 조회조건 줄에는 [초기화][조회]가 늘 있고,
+# 화면에서 쓰는 줄(draft)·입력 그리드(edit)는 추가·삭제·초기화를 플랫폼이 그려요. 처리 버튼(actions)은
+#   추가·수정·삭제 그대로, 한 그리드에 같은 종류가 여럿이면 '항목 + 추가|수정|삭제'(예 식별자 추가, 상태 수정),
+#   그 밖의 업무 동작은 BUSINESS_BUTTONS의 이름만 써요(등록·변경·지정·바꾸기·입력·회수 같은 말은 쓰지 않아요).
+# 원장과 기준정보는 지우지 않아서 삭제는 '사용 안 함·해지·회수·지침 없음' 같은 새 이력 행이에요. 순서는 추가 → 수정 → 삭제 → 업무.
+COMMON_BUTTONS = ("추가", "수정", "삭제", "초기화")
+BUSINESS_BUTTONS = {
+    "결재 요청", "승인하고 전송", "승인", "반려", "요청 취소",          # 주문 결재
+    "원인 판단", "배분 정정 요청", "규칙대로 확정",                     # 대사·배분
+    "기본 지정", "기본 해제", "복원", "추천 적용", "종목 연결",          # 기준정보
+    "적용", "폐기",                                                  # 외부 적재
+    "보고 완료", "보고 불필요", "다시 찾기",                           # 공시 보고
+}
+
+
+def button_rank(label: str) -> int | None:
+    """공통 버튼 순서(추가 0, 수정 1, 삭제 2, 업무 3). 규칙에 맞지 않는 이름이면 None."""
+    if label in BUSINESS_BUTTONS:
+        return 3
+    head, _, verb = label.rpartition(" ")
+    if verb in COMMON_BUTTONS[:3] and label == label.strip() and "  " not in label:
+        return COMMON_BUTTONS.index(verb)
+    return None
 LAYOUTS = {"stack", "split"}   # stack: grids one under another · split: 목록 왼쪽, 상세 오른쪽
 MAX_DETAILS = 3                # a split screen shows at most this many detail grids next to its list
 CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
@@ -201,9 +224,9 @@ class Grid:
     key: str | None = None      # column that identifies a row across reloads (default: first column)
     weight: int = 1             # split layout: this grid's share of its side's height
     actions: list[Button] = field(default_factory=list)   # 처리 버튼, top right of the grid
-    # 입력 그리드: one column is typed in on the screen (nothing is saved). {column, base, param[, reset][, add]}
+    # 입력 그리드: one column is typed in on the screen (nothing is saved). {column, base, param[, add]}
     #   column 고쳐 쓰는 열 · base 되돌아갈 값이 있는 열 · param 이 열의 값들을 받는 같은 화면 트랜잭션의 조건
-    #   (`행키:값,행키:값`) · reset 모두 되돌리는 버튼 이름 · add 행을 더할 때 여는 찾기 팝업
+    #   (`행키:값,행키:값`) · add 행을 더할 때 여는 찾기 팝업
     edit: dict | None = None
     pick: dict | None = None      # 체크박스 (PICK_KEYS)
     draft: dict | None = None     # 화면에서 쓰는 줄 (DRAFT_KEYS); fields는 Field 목록
@@ -570,7 +593,7 @@ def _guide_problems(s: Screen, where: str) -> list[str]:
                 elif g.view and g.view != "grid":
                     errs.append(f"{sw}: 그리드 {g.id}는 표가 아니라 {g.view} 보기라 열을 가리킬 수 없어요")
             elif rest == ["tools"]:
-                if not (g.actions or (g.edit and (g.edit.get("add") or g.edit.get("reset")))):
+                if not (g.actions or g.edit or g.draft):
                     errs.append(f"{sw}: 그리드 {g.id}에 버튼이 없어요")
             elif rest[0] == "meta" and len(rest) == 2:
                 if rest[1] not in (g.meta or {}):
@@ -767,7 +790,7 @@ def _edit_problems(g: Grid, s: Screen, gw: str, lookups: dict[str, Lookup]) -> l
     e = g.edit
     if not EDIT_NEEDS <= set(e) <= EDIT_KEYS:
         return [f"{gw}: 입력 그리드는 edit에 column(고쳐 쓰는 열), base(되돌아갈 값 열), param(값을 받는 조건)을 적어요"
-                " (reset 되돌리기 버튼 이름, add 행 추가 찾기는 있으면)"]
+                " (add 행 추가 찾기는 있으면. 버튼은 공통 버튼 추가·삭제·초기화)"]
     errs = []
     cols = {c.name: c for c in g.columns}
     for role in ("column", "base"):
@@ -795,8 +818,17 @@ def _button_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[s
     errs, seen = [], set()
     cols = {c.name for c in g.columns}
     reach = cols | set(g.link)   # what a field can start from: the selected row, or what the grid was opened with
+    ranks = []
     for b in g.actions:
         bw = f"{gw} 버튼 {b.id}"
+        rank = button_rank(b.label)
+        if rank is None:
+            errs.append(f"{bw}: 버튼 이름 '{b.label}'은 공통 버튼(추가·수정·삭제, 여럿이면 '항목 추가|수정|삭제')이나"
+                        f" 업무 버튼({', '.join(sorted(BUSINESS_BUTTONS))}) 가운데 하나여야 해요")
+        elif ranks and rank < ranks[-1]:
+            errs.append(f"{bw}: 버튼 순서는 추가 → 수정 → 삭제 → 업무 버튼이에요 ('{b.label}'이 앞으로)")
+        if rank is not None:
+            ranks.append(rank)
         if b.id in seen:
             errs.append(f"{bw}: 버튼 ID 중복")
         seen.add(b.id)
@@ -876,14 +908,14 @@ def _draft_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[st
         return []
     d = g.draft
     if not DRAFT_NEEDS <= set(d) <= DRAFT_KEYS:
-        return [f"{gw}: 화면에서 쓰는 줄은 draft에 param, label(줄 추가 버튼), fields(입력 항목)를 적어요 (remove 줄 빼기 버튼은 있으면)"]
+        return [f"{gw}: 화면에서 쓰는 줄은 draft에 param, fields(입력 항목)만 적어요 (버튼은 공통 버튼 추가·삭제·초기화)"]
     errs = []
     if g.tx in TRANSACTIONS and d["param"] not in TRANSACTIONS[g.tx].params:
         errs.append(f"{gw}: 이 그리드의 트랜잭션 {g.tx}가 줄({d['param']})을 받지 않아요")
     if g.load != "input":
         errs.append(f"{gw}: 화면에서 쓰는 줄 그리드는 load: input이어야 해요 (줄이 바뀌면 다시 계산)")
-    if d.get("remove") and not g.pick:
-        errs.append(f"{gw}: 줄 빼기는 체크한 줄을 빼요. 체크박스(pick)가 필요해요")
+    if not g.pick:
+        errs.append(f"{gw}: 화면에서 쓰는 줄의 삭제는 체크한 줄을 빼요. 체크박스(pick)가 필요해요")
     if not d["fields"]:
         errs.append(f"{gw}: 화면에서 쓰는 줄의 입력 항목이 없어요")
     for f in d["fields"]:

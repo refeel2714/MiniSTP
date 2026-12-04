@@ -235,8 +235,8 @@ def _inst_discard(c: ActionContext, p) -> str:
 
 def _guide_add(c: ActionContext, p) -> str:
     limits.add_guide(c.conn, p["guide_id"], p["name"], c.today, p.get("description"))
-    return (f"지침 {p['guide_id']} {p['name']}을 만들었어요. 한도는 '한도 변경'으로 종류마다 넣고,"
-            " 계좌는 아래 '계좌 매핑'으로 이 지침에 붙여요.")
+    return (f"지침 {p['guide_id']} {p['name']}을 만들었어요. 한도는 오늘 한도의 '수정'으로 종류마다 넣고,"
+            " 계좌는 계좌별 지침의 '수정'으로 이 지침에 붙여요.")
 
 
 def _guide_limit(c: ActionContext, p) -> str:
@@ -253,7 +253,7 @@ def _kind_add(c: ActionContext, p) -> str:
                         p.get("breach_basis"), p.get("description"), p.get("sort_order"))
     breach = f", 위반 기준 {limits.fmt(k.measure, k.breach)}" if k.breach is not None else ""
     return (f"한도 종류 {k.code} {k.name}을 만들었어요 (계산 방식 {k.measure}{breach})."
-            " 지침마다 '한도 변경'으로 값을 넣어요.")
+            " 지침마다 오늘 한도의 '수정'으로 값을 넣어요.")
 
 
 def _kind_set(c: ActionContext, p) -> str:
@@ -454,7 +454,7 @@ def _class_hint(c: ActionContext, p) -> str:
         raise ActionError(f"원장에도 종목 마스터에도 없는 종목이에요: {p['symbol']}")
     hint = aa.suggest(*info)
     if hint is None:
-        raise ActionError("이름으로 추정할 수 없어요. '자산군 정하기'로 직접 골라 주세요.")
+        raise ActionError("이름으로 추정할 수 없어요. '수정'으로 직접 골라 주세요.")
     return _class_set(c, {**p, "class_code": hint[0], "subclass_code": hint[1],
                           "reason": p.get("reason") or "이름으로 추정한 추천을 확인"})
 
@@ -518,7 +518,7 @@ def _disclose_rule_add(c: ActionContext, p) -> str:
                     step=p.get("step_pct"), basis=p["basis"], due_kind=p["due_kind"], due_n=p["due_n"],
                     effective_from=p.get("effective_from"), reason=p.get("reason"))
     return (f"공시 기준선 {r.code} {r.name} {ds.fmt_pct(r.threshold)}%를 만들었어요 ({r.effective_from}부터)."
-            " 보유 목적별 기한은 오른쪽 '기한 변경'으로 더해요.")
+            " 보유 목적별 기한은 보유 목적별 보고 기한의 '수정'으로 더해요.")
 
 
 def _disclose_rule_set(c: ActionContext, p) -> str:
@@ -553,7 +553,7 @@ def _related_holding(c: ActionContext, p) -> str:
     ds.set_related(c.conn, p["company_id"], p["symbol"], p["holder"], p["qty"], c.today, reason=p["reason"],
                    effective_from=p.get("effective_from"))
     return (f"{p['company_id']} {p['symbol']} 특별관계자 {p['holder']} {int(p['qty']):,}주를 넣었어요"
-            f" ({p.get('effective_from') or c.today}부터). 지난 날이면 '지금 다시 찾기'로 그날을 다시 찾아요.")
+            f" ({p.get('effective_from') or c.today}부터). 지난 날이면 보고 사건의 '다시 찾기'로 그날을 다시 찾아요.")
 
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP2100U01", "불일치 원인 판단", {"result_id": "int", "cause": "text", "note": "text"}, _resolve,

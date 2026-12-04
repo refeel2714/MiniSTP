@@ -48,7 +48,7 @@ grids:
         fields:
           - {name: load_id, source: institution_loads_v.load_id, column: load_id, readonly: true}
       - id: discard
-        label: 버리기
+        label: 폐기
         tx: STP4701U02
         needs_row: true
         when: {status: [PREVIEW]}

@@ -3,18 +3,18 @@ title: 계좌 관리
 layout: split
 left: 66
 purpose: 등록된 위탁계좌의 기본정보예요. 기준정보라서 어느 계좌에 무엇이 얼마나 들어 있는지는 여기에 없어요. 예수금과 결제 예정은 계좌정보(STP-3400), 보유는 잔고(STP-1100)와 법인별 보유(STP-1400)에 있어요. 왼쪽에서 계좌를 고르면 오른쪽에 그 계좌의 상태 이력과 배분 여부 이력이 나와요. 배분 여부가 Y인 계좌만 장부를 더하고 배분 비율표를 두고(장부 관리 STP-4410), 장부 배분 주문(STP-1230)으로 주문해요. 화면을 열면 위쪽 막대에서 고른 계좌가 먼저 골라져 있고, 더블클릭하면 그 계좌의 계좌정보(STP-3400)로 가요. 계좌번호와 인증키는 DB에 없어요. 계좌번호는 이 PC의 환경변수(MINISTP_<인증정보 이름>_ACCOUNT)에서 그때그때 읽어 앞 두 자리와 끝 두 자리만 보여 주고(12****78-01), 저장하지 않아요. 이 PC에 없는 계좌는 '이 PC에 없음'으로 나와요. 인증키는 나오지 않아요. 계좌 등록과 상태 변경은 위탁계좌 그리드 오른쪽 위 버튼으로 해요 (CLI의 account 명령과 같은 처리). 법인 등록과 ERP 회사코드는 법인별 보유(STP-1400)에서 해요.
-summary: 위탁계좌의 기본정보와 상태 이력을 보고, 계좌 등록과 상태 변경을 해요.
+summary: 위탁계좌의 기본정보와 상태 이력을 보고, 계좌를 추가·수정·삭제(해지)해요.
 guide:
   - target: grid.accounts
     title: 위탁계좌
     text: 위쪽 막대에서 고른 계좌가 먼저 골라져 있어요. 두 번 누르면 계좌정보(STP-3400)로 가요. 계좌번호와 인증키는 DB에 없어요. 계좌번호는 이 PC 환경변수에서 읽어 가린 채(12****78-01) 보여 줘요.
   - target: grid.accounts.col.uses_books
     title: 배분 여부
-    text: Y인 계좌만 장부(보유 목적·자금 출처)를 더하고 배분 비율표를 둬요(장부 관리 STP-4410). Y 계좌는 장부 배분 주문(STP-1230), N 계좌는 주식 주문(STP-1210)에서 주문해요. 오른쪽 위 **배분 여부 변경**으로 바꾸고, 이력은 오른쪽 아래에 남아요.
+    text: Y인 계좌만 장부(보유 목적·자금 출처)를 더하고 배분 비율표를 둬요(장부 관리 STP-4410). Y 계좌는 장부 배분 주문(STP-1230), N 계좌는 주식 주문(STP-1210)에서 주문해요. 오른쪽 위 **배분 여부 수정**으로 바꾸고, 이력은 오른쪽 아래에 남아요.
     rule: R-120
   - target: grid.status_history
     title: 상태 이력
-    text: 고른 계좌의 상태가 언제 왜 바뀌었는지예요. 계좌 등록과 상태 변경은 위탁계좌 그리드 오른쪽 위 버튼으로 해요.
+    text: 고른 계좌의 상태가 언제 왜 바뀌었는지예요. 추가·상태 수정·삭제(해지)는 위탁계좌 그리드 오른쪽 위 버튼으로 해요.
 grids:
   - id: accounts
     title: 위탁계좌
@@ -36,7 +36,7 @@ grids:
       - {name: uses_books, source: account_allocation_v.uses_books}
     actions:
       - id: add
-        label: 계좌 등록
+        label: 추가
         tx: STP4400U01
         reload: true
         note: 계좌번호와 인증키는 넣지 않아요. 인증정보 이름만 적고, 키는 이 PC의 환경변수(MINISTP_<이름>_APP_KEY 등)에 둬요. 지금은 모의투자 계좌만 등록해요.
@@ -46,7 +46,7 @@ grids:
           - {name: alias, source: trading_accounts.alias}
           - {name: credential_ref, source: trading_accounts.credential_ref}
       - id: status
-        label: 상태 변경
+        label: 상태 수정
         tx: STP4400U02
         needs_row: true
         reload: true
@@ -58,7 +58,7 @@ grids:
           - {name: effective_from, source: account_status_history.effective_from, type: date, default: today}
           - {name: reason, source: account_status_history.reason}
       - id: allocation
-        label: 배분 여부 변경
+        label: 배분 여부 수정
         tx: STP4400U03
         needs_row: true
         reload: true
@@ -68,6 +68,18 @@ grids:
           - {name: account_id, source: trading_accounts.account_id, column: account_id, readonly: true}
           - {name: uses_books, label: 배분 여부, type: select, options: [Y, N]}
           - {name: reason, source: account_allocation_history.reason}
+      - id: close
+        label: 삭제
+        tx: STP4400U02
+        needs_row: true
+        reload: true
+        shows: [account_id, alias, status]
+        note: 계좌를 해지해요(상태 CLOSED). 기록은 지우지 않고 상태 이력에 새 행으로 남아요. 예수금·보유·미결제가 모두 0일 때만 되고, 해지한 계좌는 다시 열지 않아요.
+        fields:
+          - {name: account_id, source: trading_accounts.account_id, column: account_id, readonly: true}
+          - {name: status, source: account_status_history.status, readonly: true, default: CLOSED}
+          - {name: effective_from, source: account_status_history.effective_from, type: date, default: today}
+          - {name: reason, source: account_status_history.reason}
   - id: status_history
     title: 상태 이력
     tx: STP4400R02

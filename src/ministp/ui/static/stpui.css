@@ -165,6 +165,12 @@ h1 .sid { font-size: 13px; color: var(--muted); }
 .cond input:focus, .cond select:focus, button:focus-visible, .grid:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
 button.primary { font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 4px; height: 28px; padding: 0 18px; cursor: pointer; }
 button.primary:hover { filter: brightness(1.08); }
+/* 공통 버튼(12/4): 조회조건 줄 오른쪽 끝에 [초기화][조회], 그리드 삭제 버튼은 글자만 빨강 */
+.conds .condbtns { display: flex; gap: 6px; margin-left: auto; }
+.conds button.reset { font: inherit; font-weight: 600; height: 28px; padding: 0 14px; border-radius: 4px; cursor: pointer;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); }
+.conds button.reset:hover { border-color: var(--sel-line); background: var(--hover); }
+button.act.del:not(:disabled) { color: var(--bad); }
 
 .grids { display: flex; flex-direction: column; gap: 12px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; position: relative; }
