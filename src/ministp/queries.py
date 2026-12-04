@@ -1803,13 +1803,18 @@ def _detail_text(col: str, kind: str, v) -> str:
     return f"{v:,}{_DETAIL_UNITS.get(col, '')}"
 
 
-def _form_pairs(section: str, items: list[tuple]) -> list[tuple]:
-    """(item, value, since, load) four at a time → form rows of two items, the section first."""
-    out = []
-    for k in range(0, len(items), 2):
-        a, b = items[k], (items[k + 1] if k + 1 < len(items) else (None, None, None, None))
-        out.append((section, a[0], a[1], a[2], b[0], b[1], b[2], a[3]))
-    return out
+# 예/아니오 항목은 하나씩 줄을 세우지 않고 구분마다 한 줄로, 해당하는 것만 이름을 늘어놓아요 (12/4 사용자:
+# 삼성전자의 지수 편입은 'KOSPI, KOSPI100, KRX300'). 하나도 없으면 '없음'이에요.
+FLAG_ROWS = {"업종·규모": "업종 특성", "지수 편입": "편입 지수", "KRX 섹터지수": "편입 섹터지수",
+             "시장 조치": "지정된 조치", "거래 조건": "해당 조건"}
+
+
+def _flag_name(section: str, label: str) -> str:
+    if section == "지수 편입":
+        return label.removesuffix(" 편입").removesuffix(" 종목")
+    if section == "KRX 섹터지수":
+        return label.removeprefix("KRX ")
+    return label
 
 
 def market_instrument_details(conn: psycopg.Connection, symbol: str, market: str,
@@ -1827,6 +1832,7 @@ def market_instrument_details(conn: psycopg.Connection, symbol: str, market: str
     names_ = [c.name for c in cur.description]
     rows = [dict(zip(names_, r)) for r in cur.fetchall()]
     out: dict[str, list] = {}
+    flags: dict[str, list] = {}
     if rows:
         for col, label, kind, kospi, kosdaq, section in DETAILS:
             if (kospi if market == "KOSPI" else kosdaq) is None:
@@ -1835,7 +1841,14 @@ def market_instrument_details(conn: psycopg.Connection, symbol: str, market: str
             for prev, row in zip(rows, rows[1:]):
                 if row[col] != prev[col]:
                     since, load = row["valid_from"], row["load_id"]
+            if kind == "flag" and section in FLAG_ROWS:
+                flags.setdefault(section, []).append((_flag_name(section, label), rows[-1][col], since, load))
+                continue
             out.setdefault(section, []).append((label, _detail_text(col, kind, rows[-1][col]), since, load))
+        for section, items in flags.items():
+            on = [name for name, v, _, _ in items if v]
+            since, load = max((s_, l_) for _, _, s_, l_ in items)
+            out.setdefault(section, []).insert(0, (FLAG_ROWS[section], ", ".join(on) or "없음", since, load))
     daily = conn.execute(
         "select l.base_date, v.load_id, v.prev_volume, v.base_price, v.market_cap_e8, v.lock_code, v.margin_rate"
         "  from master_volumes v join master_loads l using (load_id)"
@@ -1852,11 +1865,11 @@ def market_instrument_details(conn: psycopg.Connection, symbol: str, market: str
 
 
 def market_instrument_form(conn: psycopg.Connection, symbol: str, day: dt.date | None = None) -> Dataset:
-    """STP-7100: the attributes of `market_instrument` as a two-column form, two attributes a row, the main ones
-    first, then the rest of the master file's items by section (v2.27). Each value has the day it took that value
-    under it; `load_id` is the load that last changed the left item (the row opens that load in STP-7101).
-    KeyError if unknown."""
-    cols = ("section", "item_l", "value_l", "since_l", "item_r", "value_r", "since_r", "load_id")
+    """STP-7100: the attributes of `market_instrument`, one item a row (구분 · 항목 · 값 · 이 값이 된 날), the main ones
+    first, then the rest of the master file's items by section (v2.27). Yes/no items are one row per section that
+    names the ones that apply (12/4). `load_id` is the load that last changed the row (it opens that load in
+    STP-7101). KeyError if unknown."""
+    cols = ("section", "item", "value", "since", "load_id")
     attrs = {r[0]: (r[1], r[2]) for r in market_instrument(conn, symbol, day).rows}
     rows = _master_rows(conn, symbol, _as_of(conn, day))
     if not attrs:
@@ -1867,9 +1880,9 @@ def market_instrument_form(conn: psycopg.Connection, symbol: str, day: dt.date |
                                                           for i in flags]) or "정상"
     attrs["거래 상태"] = (state, max(attrs[i][1] for i in _STATE_ITEMS))
     last_load = rows[-1]["load_id"]
-    out = _form_pairs("기본", [(i, *attrs[i], last_load) for i in FORM_FIRST])
+    out = [("기본", i, *attrs[i], last_load) for i in FORM_FIRST]
     for section, items in market_instrument_details(conn, symbol, rows[-1]["market"], _as_of(conn, day)):
-        out += _form_pairs(section, items)
+        out += [(section, *item) for item in items]
     return Dataset(cols, tuple(out))
 
 

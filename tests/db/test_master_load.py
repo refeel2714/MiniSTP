@@ -105,12 +105,13 @@ def test_the_rest_of_the_file_is_kept_as_its_own_history_and_the_daily_values_by
     form = queries.market_instrument_form(conn, "005930", D2).records()
     sections = [r["section"] for r in form]
     assert sections[0] == "기본" and "적재일 값" in sections and "지수 편입" in sections and "자본·재무" in sections
-    items = {r[k]: (r[k.replace("item", "value")], r[k.replace("item", "since")])
-             for r in form for k in ("item_l", "item_r") if r[k]}
+    items = {r["item"]: (r["value"], r["since"]) for r in form}
     assert items["기준가"] == ("56,000원", D2) and items["락구분"] == ("배당락 (02)", D2)
-    assert items["KOSPI100 편입"] == ("예", D1) and items["공매도과열"] == ("예", D2)
+    # 예/아니오 항목은 구분마다 한 줄, 해당하는 것만 (12/4 사용자)
+    assert "KOSPI100" in items["편입 지수"][0].split(", ") and "KOSPI100 편입" not in items
+    assert "공매도과열" in items["지정된 조치"][0] and items["지정된 조치"][1] == D2
     assert items["매출액"] == ("3,008,709", D1) and items["재무 기준년월"][0] == "2026-06"
-    assert "KOSDAQ150 편입" not in items and "벤처기업" not in items     # KOSDAQ items: not for a KOSPI code
+    assert "KOSDAQ150" not in items["편입 지수"][0] and "벤처기업" not in items["업종 특성"][0]   # KOSDAQ 항목은 빠짐
     with pytest.raises(psycopg.Error):
         conn.execute("update instrument_master_details set kospi100 = false")
     with conn.transaction(force_rollback=True):   # a row that repeats the one before it
