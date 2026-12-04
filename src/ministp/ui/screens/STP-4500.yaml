@@ -38,7 +38,8 @@ grids:
     load: master
     master: templates
     link: {code: code}
-    meta: {name: 이벤트명, case: 조건, asset: 자산 유형, tax: 세율, note: 참고, company: 법인 계정}
+    about: [code, event_name]
+    meta: {case: 조건, asset: 자산 유형, tax: 세율, note: 참고, company: 법인 계정}
     bands:
       - {label: 차변, span: 3}
       - {label: 대변, span: 3}

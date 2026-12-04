@@ -377,6 +377,12 @@
   // ---------- 찾기 팝업 ----------
   // An input that takes a code gets a 찾기 button (F2): a list to pick from, narrowed as you type.
   // Typing the code directly still works; the list is help, not a gate.
+  // 찾기 목록의 조건: 고정값에 같은 입력 창(또는 조회조건)의 다른 칸 값을 더해요 (from_form, 보유 명세의 법인 → 계좌 → 장부)
+  function withForm(lk, fixed, form) {
+    const params = Object.assign({}, fixed || {});
+    Object.entries(lk.from_form || {}).forEach(([p, f]) => { if (form[f]) params[p] = form[f]; });
+    return params;
+  }
   function withLookup(input, lk, fixed, form, els, opts = {}) {
     const name = h("span", { class: "lkname" });
     if (lk.split_free) return freeSplit(input, lk, fixed, form, els);
@@ -388,7 +394,8 @@
     };
     const open = () => lk.split
       ? openSplit(lk, fixed || {}, form ? form() : {}, input.value.trim(), put)
-      : openLookup(lk, fixed || {}, input.value.trim(), row => put(row[lk.value] ?? "", lk.shows ? (row[lk.shows] ?? "") : ""));
+      : openLookup(lk, withForm(lk, fixed, form ? form() : {}), input.value.trim(),
+          row => put(row[lk.value] ?? "", lk.shows ? (row[lk.shows] ?? "") : ""));
     input.addEventListener("keydown", e => {
       if (e.key === "F2" || (e.altKey && e.key === "ArrowDown")) { e.preventDefault(); open(); }
     });
