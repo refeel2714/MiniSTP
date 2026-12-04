@@ -1583,8 +1583,8 @@ def journal_template_lines(code: str, conn: psycopg.Connection | None = None, co
     rows = tuple((n,) + side(d) + side(c) for n, (d, c) in enumerate(zip_longest(debits, credits), 1))
     meta = {"case": t.case, "note": t.note or "없음", "asset": ASSET_NAMES[t.asset],
             "company": (f"{company_id} 매핑 표 기준" if company else f"{company_id or '법인'}은 매핑 표가 없어 MiniSTP 계정 그대로")}
-    if fees is not None and any(ln.account is Account.TAXES for ln in t.lines):
-        meta["tax"] = sell_tax_text(fees)
+    taxed = any(ln.account is Account.TAXES for ln in t.lines)
+    meta["tax"] = sell_tax_text(fees) if taxed and fees is not None else ("세율표 기준" if taxed else "세금 줄 없음")
     return (Dataset(("seq", "d_code", "d_name", "d_company", "d_amount", "d_rule",
                      "c_code", "c_name", "c_company", "c_amount", "c_rule"), rows), meta)
 
