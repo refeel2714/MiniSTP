@@ -2923,7 +2923,7 @@
         const drawn = c.display && c.display !== "bar";   // the cell holds an element, not just text
         const td = h("td", { class: [c.align === "right" ? "r" : "", drawn ? "" : tone(v, c.color, r), c.format === "json" ? "js" : "",
           c.display ? "d-" + c.display : "", flashed(r, c.name) ? "flash" : "", edges.has(ci) ? "edge" : "",
-          linkUrl(c.link, r) ? "lk" : ""].filter(Boolean).join(" ") || null,
+          linkUrl(c.link, r) ? "clink" : ""].filter(Boolean).join(" ") || null,
           title: c.format === "json" ? text : named !== null ? String(v) : null, text: drawn ? null : text });
         if (c.sub) {   // a second, smaller line under the value: its time, its rate
           const sc = g.columns.find(x => x.name === c.sub), sv = fmt(r[c.sub], sc ? sc.format : "text");

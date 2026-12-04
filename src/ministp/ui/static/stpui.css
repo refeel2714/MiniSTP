@@ -311,7 +311,7 @@ body.sizing-y, body.sizing-y * { cursor: row-resize !important; user-select: non
 /* 중간 소계(보유 명세의 계좌 소계): 분류 합계보다 옅게 */
 .grid tbody tr.lv-sub td { background: color-mix(in srgb, var(--head) 50%, transparent); font-weight: 600; }
 /* 셀 연결: 두 번 누르면 성격에 맞는 화면으로 가는 셀 (종목 → 종목정보 …), 마우스를 올리면 점선 밑줄 */
-.grid td.lk:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
+.grid td.clink:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 .grid td.js { max-width: 360px; overflow: hidden; text-overflow: ellipsis; font: 11.5px ui-monospace, Consolas, monospace; color: var(--muted); }
 .up { color: var(--up); } .down { color: var(--down); }
 .st-ok { color: var(--ok); font-weight: 600; } .st-bad { color: var(--bad); font-weight: 600; } .st-warn { color: var(--warn); font-weight: 600; }
