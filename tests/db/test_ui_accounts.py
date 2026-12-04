@@ -172,19 +172,30 @@ def test_the_account_list_shows_little_and_its_detail_is_on_the_right(client, co
 
 def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):
     """STP-1400 보유 명세 (12/4 사용자: 1400 법인별 보유와 1410 장부별 보유를 합쳐 법인 > 계좌 > 장부).
-    명세 탭은 집계 단위(법인·계좌·장부) 조건, 구조 탭은 법인 → 계좌·장부 매핑과 ERP 회사코드."""
+    명세 탭은 집계 단위(법인·계좌·장부) 조건과 위 단위 소계, 구조 탭은 법인 | 계좌 | 장부 가로 세 칸(12/4 사용자)."""
     screen = load_screens()["STP-1400"]
-    assert screen.layout == "split" and [t["id"] for t in screen.tabs] == ["detail", "structure"]
+    assert screen.layout == "split" and [(t["id"], t.get("layout")) for t in screen.tabs] == [
+        ("detail", None), ("structure", "row")]
     assert [(g.id, g.tab, g.load, g.master) for g in screen.grids] == [
         ("units", "detail", "open", None), ("positions", "detail", "master", "units"),
-        ("companies", "structure", "open", None), ("structure", "structure", "master", "companies"),
-        ("erp_codes", "structure", "master", "companies")]
+        ("companies", "structure", "open", None), ("accounts", "structure", "master", "companies"),
+        ("books", "structure", "master", "accounts")]
     assert [(c.name, c.tab) for c in screen.conditions] == [
         ("level", "detail"), ("company_id", "detail"), ("account_id", "detail"), ("book_id", "detail")]
     # 집계 단위마다: 법인 = 법인의 계좌를 더한 보유, 계좌 = 계좌 보유, 장부 = 장부별 원장
     by_company, meta = rows(client, "STP1400R06", params={"level": "법인"})
     assert meta["meta"]["level"] == "법인별" and [r["company_id"] for r in by_company] == ["C0001", "C0002"]
-    by_account, _ = rows(client, "STP1400R06", params={"level": "계좌"})
+    assert {r["row_kind"] for r in by_company} == {""}               # 법인 단위면 소계 줄이 없어요
+    tree, meta = rows(client, "STP1400R06", params={"level": "계좌"})
+    assert meta["meta"]["level"] == "계좌별 (위 단위 소계)"
+    # 소계로 내려가요(12/4 사용자): 법인 소계 줄 다음에 그 법인의 계좌
+    assert [(r["row_kind"], r["level"], r["company_id"], r["account_id"], r["account_alias"]) for r in tree][:2] == [
+        ("class", "법인", "C0001", None, "소계"), ("", "계좌", "C0001", "A0001", tree[1]["account_alias"])]
+    by_account = [r for r in tree if not r["row_kind"]]
+    for sub in (r for r in tree if r["row_kind"]):
+        assert sub["cost"] == sum(a["cost"] for a in by_account if a["company_id"] == sub["company_id"])
+        assert sub == next(c for c in by_company if c["company_id"] == sub["company_id"]) | {
+            "row_kind": "class", "account_alias": "소계"}                # 법인 소계 = 법인 단위의 그 법인 줄
     want = dict(conn.execute("select account_id, coalesce(sum(book_cost), 0) from trading_accounts"
                              " left join positions_v using (account_id) group by account_id").fetchall())
     assert {r["account_id"]: r["cost"] for r in by_account} == want
@@ -192,25 +203,38 @@ def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):
         assert c["cost"] == sum(a["cost"] for a in by_account if a["company_id"] == c["company_id"])
         held, _ = rows(client, "STP1400R07", params={"company_id": c["company_id"], "level": "법인"})
         assert sum(h["cost"] for h in held) == c["cost"] and len(held) == c["symbols"]
-    by_book, _ = rows(client, "STP1400R06")                         # 기본은 장부별
+    books, _ = rows(client, "STP1400R06")                           # 기본은 장부별: 법인 소계 > 계좌 소계 > 장부
+    by_book = [r for r in books if not r["row_kind"]]
     assert {r["account_id"] for r in by_book} == set(want) and all(r["book_id"] for r in by_book)
+    for sub in (r for r in books if r["row_kind"] == "sub"):
+        assert (sub["level"], sub["book_name"]) == ("계좌", "소계")
+        assert sub["cost"] == want[sub["account_id"]]
+        under = books[books.index(sub) + 1:]
+        assert under and under[0]["account_id"] == sub["account_id"] and not under[0]["row_kind"]
+        held, _ = rows(client, "STP1400R07", params={"company_id": sub["company_id"], "account_id": sub["k_account"],
+                                                       "level": sub["level"]})      # 소계 줄을 고르면 그 계좌를 더한 보유
+        assert sum(h["cost"] for h in held) == sub["cost"]
+    assert [r["row_kind"] for r in books][:2] == ["class", "sub"]
     only, _ = rows(client, "STP1400R06", params={"company_id": "C0002", "level": "계좌"})
     assert {r["company_id"] for r in only} == {"C0002"}
     assert "집계 단위는" in client.post("/api/tx/STP1400R06", json={"params": {"level": "종목"}}).text
     assert "하나 골라" in client.post("/api/tx/STP1400R07", json={"params": {"level": "법인"}}).text
     mapped, meta = rows(client, "STP1400R05", params={"company_id": "C0001"})
     assert {r["company_id"] for r in mapped} == {"C0001"} and meta["meta"]["count"].startswith("계좌 2개")
+    one, _ = rows(client, "STP1400R05", params={"account_id": "A0002"})            # 구조 탭 장부 칸: 고른 계좌의 장부
+    assert {r["account_id"] for r in one} == {"A0002"} and all(r["book_id"] for r in one)
 
     companies, _ = rows(client, "STP1400R01", "A0003")            # the same from any account
     assert [(c["company_id"], c["accounts"], c["erp_company_code"]) for c in companies] == [
         ("C0001", 2, None), ("C0002", 1, "2000")]                 # 샘플: 계열사 B만 ERP 회사코드가 있음
-    codes, _ = rows(client, "STP1400R04", params={"company_id": "C0002"})
-    assert [(r["erp_company_code"], r["reason"]) for r in codes] == [("2000", "법인 등록")]
+    from ministp.ui.transactions import TRANSACTIONS
+    assert "STP1400R04" not in TRANSACTIONS                         # ERP 회사코드 이력 표는 뺐어요(12/4, 법인 칸에 지금 코드)
     for c in companies:
         mine, _ = rows(client, "STP1400R03", params={"company_id": c["company_id"]})
         want = [r[0] for r in conn.execute("select account_id from trading_accounts where company_id = %s"
                                            " order by account_id", (c["company_id"],))]
         assert [a["account_id"] for a in mine] == want
+        assert all(a["uses_books"] in ("Y", "N") and a["books"] >= 1 for a in mine)   # 구조 탭 계좌 칸
         assert sum(a["cash_d0"] for a in mine) == c["cash_d0"] and sum(a["book_cost"] for a in mine) == c["book_cost"]
         totals, _ = rows(client, "STP1400R02", params={"company_id": c["company_id"]})
         assert totals and {t["company_id"] for t in totals} == {c["company_id"]}

@@ -81,6 +81,8 @@ def button_rank(label: str) -> int | None:
     if verb in COMMON_BUTTONS[:3] and label == label.strip() and "  " not in label:
         return COMMON_BUTTONS.index(verb)
     return None
+TAB_LAYOUTS = ("split", "stack", "row")   # 탭마다: 좌우(기본) · 위아래 · 가로 칸
+MAX_ROW = 4
 LAYOUTS = {"stack", "split"}   # stack: grids one under another · split: 목록 왼쪽, 상세 오른쪽
 MAX_DETAILS = 3                # a split screen shows at most this many detail grids next to its list
 CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
@@ -228,7 +230,7 @@ class Grid:
     chart: dict | None = None   # {x: column, y: column}: a line over the rows
     live: bool = False          # reload when the DB changes (SSE), changed rows highlighted
     key: str | None = None      # column that identifies a row across reloads (default: first column)
-    weight: int = 1             # split layout: this grid's share of its side's height
+    weight: int = 1             # split layout: this grid's share of its side's height · 가로 탭(layout: row): its share of the width
     actions: list[Button] = field(default_factory=list)   # 처리 버튼, top right of the grid
     # 입력 그리드: one column is typed in on the screen (nothing is saved). {column, base, param[, add]}
     #   column 고쳐 쓰는 열 · base 되돌아갈 값이 있는 열 · param 이 열의 값들을 받는 같은 화면 트랜잭션의 조건
@@ -290,8 +292,9 @@ class Screen:
     file: str = ""
     layout: str = "stack"       # split: the list that has details on the left, its details on the right
     left: int = 45              # split: width of the left side in percent
-    # 탭: [{id, title[, layout: stack]}]. Each grid names its tab; each tab is laid out on its own (split: its list left,
-    # details right; a tab with layout stack is laid out top to bottom, its last list reaching the bottom of the window)
+    # 탭: [{id, title[, layout: stack | row]}]. Each grid names its tab; each tab is laid out on its own (split: its list left,
+    # details right; a tab with layout stack is laid out top to bottom, its last list reaching the bottom of the window;
+    # a tab with layout row puts its grids side by side, e.g. 법인 | 계좌 | 장부 where each follows the one on its left)
     tabs: list[dict] = field(default_factory=list)
     summary: str = ""           # 제목 아래 한 줄. 있으면 purpose 대신 보이고, purpose는 화면정의서 본문으로 남아요
     guide: list[GuideStep] = field(default_factory=list)   # 설명 보기 단계
@@ -500,8 +503,8 @@ def _tab_problems(s: Screen, where: str) -> list[str]:
     errs = []
     ids = [t.get("id") for t in s.tabs]
     if any(not isinstance(t, dict) or not {"id", "title"} <= set(t) <= {"id", "title", "layout"} or not t["id"]
-           or not t["title"] or t.get("layout", "split") not in ("split", "stack") for t in s.tabs):
-        errs.append(f"{where}: tabs의 탭마다 id와 title이 있어야 해요 (더 적을 수 있는 건 layout: stack뿐)")
+           or not t["title"] or t.get("layout", "split") not in TAB_LAYOUTS for t in s.tabs):
+        errs.append(f"{where}: tabs의 탭마다 id와 title이 있어야 해요 (더 적을 수 있는 건 layout: stack 또는 row뿐)")
     if len(set(ids)) != len(ids) or len(ids) < 2:
         errs.append(f"{where}: 탭은 둘 이상이고 id가 겹치지 않아야 해요")
     by_id = {g.id: g for g in s.grids}
@@ -529,6 +532,10 @@ def _layout_problems(s: Screen, where: str) -> list[str]:
     errs = []
     for t, grids in tab_groups(s):
         if t and t.get("layout") == "stack":   # 좌우 화면의 한 탭만 위아래로 (상세가 딸리지 않은 넓은 목록, 예 1220 체결의 장부별 몫)
+            continue
+        if t and t.get("layout") == "row":     # 가로 칸 (12/4 1400 구조 탭: 법인 | 계좌 | 장부)
+            if not 2 <= len(grids) <= MAX_ROW:
+                errs.append(f"{where} 탭 {t.get('id')}: 가로 칸(row)은 그리드 2~{MAX_ROW}개예요 (지금 {len(grids)}개)")
             continue
         at = f"{where}" + (f" 탭 {t.get('id')}" if t else "")
         left, right, _ = split_sides(s, grids)

@@ -1163,11 +1163,13 @@ def company_list(conn: psycopg.Connection) -> Dataset:
 
 
 def company_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
-    """One company's accounts with their status, cash and holdings at book cost."""
+    """One company's accounts with their status, cash, holdings at book cost, 배분 여부 and how many books."""
     return _q(conn, """
         select t.account_id, t.alias, s.status,
                (select balance from cash_balance_v b where b.account_id = t.account_id) as cash_d0,
-               (select coalesce(sum(p.book_cost), 0) from positions_v p where p.account_id = t.account_id) as book_cost
+               (select coalesce(sum(p.book_cost), 0) from positions_v p where p.account_id = t.account_id) as book_cost,
+               case when ministp_account_uses_books(t.account_id) then 'Y' else 'N' end as uses_books,
+               (select count(*) from ledger_books b where b.account_id = t.account_id) as books
           from trading_accounts t join account_status_v s using (account_id)
          where t.company_id = %s
          order by t.account_id""", (company_id,))
@@ -1179,12 +1181,6 @@ def company_profiles(conn: psycopg.Connection, company_id: str) -> Dataset:
                     " fiscal_end_month, effective_from, reason, created_at"
                     " from company_profiles where company_id = %s order by effective_from desc, id desc",
               (company_id,))
-
-
-def company_erp_codes(conn: psycopg.Connection, company_id: str) -> Dataset:
-    """One company's ERP company codes, newest first (a change is a new row, never an update)."""
-    return _q(conn, "select id, erp_company_code, effective_from, reason, created_at from company_erp_codes"
-                    " where company_id = %s order by effective_from desc, id desc", (company_id,))
 
 
 # ---------- STP-4700 기관 정보, STP-4701 기관 외부 적재 (R-113, R-114) ----------

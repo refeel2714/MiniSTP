@@ -19,7 +19,7 @@
   const app = document.getElementById("app");
   const WANT = { row: new URLSearchParams(location.search).get("row") };   // the row an 알림 opened this screen for
   const NUMERIC = new Set(["number", "money", "rate"]);
-  const LEVELS = new Set(["class", "total"]);   // emphasis: rows drawn as 분류 합계 and 총합계
+  const LEVELS = new Set(["class", "sub", "total"]);   // emphasis: rows drawn as 분류 합계(소계), 중간 소계 and 총합계 — never added into the 합계 line
   const nf = new Intl.NumberFormat("ko-KR");
   const rf = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const pf = new Intl.NumberFormat("ko-KR", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -1434,6 +1434,9 @@
       const aboutCols = g => g.about && g.about.length ? g.about : Object.values(g.link);
       details.forEach(g => grids[g.id].about([...new Set(aboutCols(g).map(said).filter(v => v != null && v !== ""))]
         .map(v => typeof v === "number" ? nf.format(v) : v).join(" · ")));   // whose detail this is
+      // 줄줄이 딸린 표(법인 → 계좌 → 장부): 그 아래 표는 새 행을 고를 때까지 비워요 (계좌가 없는 법인이면 비운 채)
+      const below = id => def.grids.filter(x => x.load === "master" && x.master === id).flatMap(x => [x, ...below(x.id)]);
+      details.flatMap(d => below(d.id)).forEach(x => grids[x.id].clear("목록에서 행을 고르세요"));
       load(details, linked);
     }
 
@@ -1555,6 +1558,13 @@
       split.style.setProperty("--right", (100 - def.left) + "fr");
       return [split, ...pick(g => !leads(g) && !detail(g))];
     }
+    // 가로 칸 (탭 layout: row): the grids side by side, each as wide as its weight, filling the window's height
+    // like a split (법인 | 계좌 | 장부, each following the one on its left)
+    function rowView(list) {
+      const row = h("div", { class: "split row" }, list.map(g => h("div", { class: "side" }, grids[g.id].el)));
+      row.style.setProperty("--cols", list.map(g => `minmax(0, ${g.weight}fr)`).join(" "));
+      return [row];
+    }
     // 탭: each tab is laid out on its own (split: its list left, its details right). Every grid stays loaded
     // while its tab is hidden, so switching shows the rows and the picked row as they were.
     function tabbed() {
@@ -1586,7 +1596,8 @@
       });
       const list = t => def.grids.filter(g => g.tab === t.id);
       const out = def.tabs.map(t => panes[t.id] = h("div", { class: "tabpane", role: "tabpanel", "aria-labelledby": "tab-" + t.id },
-        def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
+        t.layout === "row" ? rowView(list(t))
+          : def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
       const saved = prefs.get(key);
       const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
       condsFor(first);
@@ -1941,6 +1952,7 @@
     let gone = new Set((readPref("hide") || []).filter(n => g.columns.some(c => c.name === n)));
     let frozen = g.columns.some(c => c.name === readPref("freeze")) ? readPref("freeze") : null;
     const tools = g.view === "grid" && !g.bands.length;   // 시산표처럼 묶음 머리가 있는 표는 제 순서대로 읽어요
+    const sortable = !g.bands.length && !g.emphasis;       // 소계 줄이 있는 표도 제 순서대로 (소계가 제 무리 위에 있어야 해요)
     let changed = new Map();   // row key -> Set of changed columns ("*" = new row), shown once
     let previous = new Map();  // row key -> the row before this fill (numbers roll from here)
     let loaded = false;
@@ -2761,7 +2773,7 @@
           oncontextmenu: tools ? e => { e.preventDefault(); columnMenu(c, e.clientX, e.clientY); } : null },
           c.display === "spark" ? c.label   // a run of numbers has no order to sort by
             : c.display === "steps" ? h("div", { class: "steps head" }, c.steps.map(n => h("span", { text: n })))   // each name over its dot
-            : g.bands.length ? c.label   // a banded table (시산표) is read in its own order
+            : !sortable ? c.label   // a banded table (시산표) or one with 소계 rows is read in its own order
             : h("button", { type: "button", onclick: () => sortBy(c.name) }, c.label, on ? (sortDir > 0 ? " ▲" : " ▼") : "",
                 filters.has(c.name) ? h("span", { class: "hfil", title: "이 열로 거르고 있어요", text: " ⏷" }) : null,
                 frozen === c.name ? h("span", { class: "hpin", title: "여기까지 틀 고정", text: " 📌" }) : null));
@@ -2820,7 +2832,8 @@
         ed && c.name === ed.column ? (editTotal = h("td", { class: "r" }))
         : g.totals.includes(c.name)
           ? (sum => h("td", { class: ("r " + (c.color === "sign" ? tone(sum, "sign") : "")).trim(), text: fmt(sum, c.format) }))(
-              (q || filters.size ? view : rows).reduce((s, r) => s + (Number(r[c.name]) || 0), 0))
+              (q || filters.size ? view : rows).filter(r => !(g.emphasis && LEVELS.has(r[g.emphasis])))
+                .reduce((s, r) => s + (Number(r[c.name]) || 0), 0))
           : h("td", {})))) : null;
       const table = h("table", { tabindex: "0", role: "grid", "aria-rowcount": rows.length,
         onkeydown: key, class: g.bands.length ? "grid banded" : "grid" },
@@ -2909,7 +2922,7 @@
           h("button", { type: "button", class: "primary", onclick: () => {
             closePop(); setFilter(c.name, ticked.size === vals.length ? null : new Set(ticked)); } }, "적용"))) : null;
       popMenu(x, y, [
-        { section: "정렬" }, sortRow, "sep",
+        sortable ? { section: "정렬" } : null, sortable ? sortRow : null, sortable ? "sep" : null,
         filterBox ? { section: "값으로 거르기" } : null, filterBox,
         now ? { label: "이 열 거르기 풀기", icon: "✕", on: () => setFilter(c.name, null) } : null,
         filterBox || now ? "sep" : null,

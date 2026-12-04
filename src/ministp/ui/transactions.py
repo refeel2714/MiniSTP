@@ -790,12 +790,6 @@ def _company_accounts(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.company_accounts(c.conn, p["company_id"])})
 
 
-def _company_erp_codes(c: TxContext, p) -> TxResult:
-    if not p.get("company_id"):
-        raise TxError("법인 ID가 필요해요")
-    return TxResult({"main": q.company_erp_codes(c.conn, p["company_id"])})
-
-
 def _institutions(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.institution_list(c.conn)})
 
@@ -2290,8 +2284,10 @@ def _book_master(c: TxContext, p) -> TxResult:
 STRUCTURE_COLUMNS = ("company_id", "company_alias", "account_id", "account_alias", "status", "uses_books", "book_id",
                      "book_name", "purpose", "fund_source", "is_default", "opened_on")
 HOLDING_LEVELS = ("법인", "계좌", "장부")
-UNIT_COLUMNS = ("unit", "level", "company_id", "company_alias", "account_id", "account_alias", "book_id", "book_name",
-                "purpose", "symbols", "cost", "value", "unrealized", "realized", "dividends", "k_account", "k_book")
+UNIT_COLUMNS = ("unit", "row_kind", "level", "unit_name", "company_id", "company_alias", "account_id", "account_alias",
+                "book_id", "book_name", "purpose", "symbols", "cost", "value", "unrealized", "realized", "dividends",
+                "k_account", "k_book")
+# row_kind: 소계 줄의 강조 (class 법인 소계, sub 계좌 소계, 빈 값은 고른 집계 단위의 줄). 합계에는 소계를 넣지 않아요.
 # k_account·k_book: 오른쪽 종목별 보유를 부를 때 보낼 계좌·장부 (그 줄의 값, 없으면 조회조건으로 좁힌 값)
 DETAIL_COLUMNS = ("symbol", "instrument_name", "asset_type", "qty", "cost", "avg_price", "close", "value", "unrealized",
                   "where")
@@ -2319,14 +2315,13 @@ def _holding_structure(c: TxContext, p) -> TxResult:
                     {"count": f"계좌 {len({r[2] for r in rows})}개 · 장부 {len({r[6] for r in rows if r[6]})}개"})
 
 
-def _holding_units(c: TxContext, p) -> tuple[str, dict[tuple, dict]]:
-    """법인·계좌·장부 조건으로 고른 범위의 장부 보유를 집계 단위(법인 > 계좌 > 장부)마다 더해요.
+def _holding_books(c: TxContext, p) -> tuple[str, dict[tuple, dict]]:
+    """법인·계좌·장부 조건으로 고른 범위의 장부 보유: (집계 단위, {(법인, 법인 별칭, 계좌, 계좌 별칭, 장부, 장부 이름): 보유}).
     장부 보유는 계좌마다 장부별 원장을 다시 계산한 값이라(D10) 장부를 더하면 계좌 보유와 같아요(장부 대사 STP-2120)."""
     from ..allocation import book_ledger
     level = p.get("level") or "장부"
     if level not in HOLDING_LEVELS:
         raise TxError(f"집계 단위는 {', '.join(HOLDING_LEVELS)} 중 하나예요")
-    depth = HOLDING_LEVELS.index(level) + 1
     accounts = {}
     for r in _structure_rows(c, p):
         accounts.setdefault(r[2], r[:4])
@@ -2337,19 +2332,30 @@ def _holding_units(c: TxContext, p) -> tuple[str, dict[tuple, dict]]:
         for b in bl.books.values():
             if p.get("book_id") and b.book_id != p["book_id"]:
                 continue
-            who = (company_id, company_alias, account_id, account_alias, b.book_id, b.name)[:2 * depth]
-            u = units.setdefault(who, {"syms": {}, "purposes": set(), "realized": 0, "dividends": 0})
-            u["purposes"].add(b.purpose)
-            u["realized"] += bl.realized.get(b.book_id, 0)
-            u["dividends"] += bl.dividends.get(b.book_id, 0)
-            for sym, x in bl.holdings(b.book_id).items():
-                h = u["syms"].setdefault(sym, {"qty": 0, "cost": 0, "purposes": set(), "close": None,
-                                               "inst": books.ledger.instruments.get(sym)})
-                h["qty"] += x.qty
-                h["cost"] += x.cost
-                h["purposes"].add(b.purpose)
-                h["close"] = bl.closes.get(sym, h["close"])
+            units[(company_id, company_alias, account_id, account_alias, b.book_id, b.name)] = {
+                "purposes": {b.purpose}, "realized": bl.realized.get(b.book_id, 0),
+                "dividends": bl.dividends.get(b.book_id, 0),
+                "syms": {sym: {"qty": x.qty, "cost": x.cost, "purposes": {b.purpose}, "close": bl.closes.get(sym),
+                               "inst": books.ledger.instruments.get(sym)}
+                         for sym, x in bl.holdings(b.book_id).items()}}
     return level, units
+
+
+def _roll(books: dict[tuple, dict], depth: int) -> dict[tuple, dict]:
+    """장부 보유를 법인(1)·계좌(2)·장부(3) 단위로 더해요. 키는 (ID, 이름) 쌍을 그 단위까지 자른 것이에요."""
+    out: dict[tuple, dict] = {}
+    for who, u in books.items():
+        t = out.setdefault(who[:2 * depth], {"syms": {}, "purposes": set(), "realized": 0, "dividends": 0})
+        t["purposes"] |= u["purposes"]
+        t["realized"] += u["realized"]
+        t["dividends"] += u["dividends"]
+        for sym, h in u["syms"].items():
+            x = t["syms"].setdefault(sym, {"qty": 0, "cost": 0, "purposes": set(), "close": None, "inst": h["inst"]})
+            x["qty"] += h["qty"]
+            x["cost"] += h["cost"]
+            x["purposes"] |= h["purposes"]
+            x["close"] = h["close"] or x["close"]
+    return out
 
 
 def _where(purposes: set) -> str:
@@ -2363,25 +2369,47 @@ def _scope(p) -> str:
 
 
 def _holding_unit_list(c: TxContext, p) -> TxResult:
-    """명세 탭 왼쪽: 고른 집계 단위(법인·계좌·장부)마다 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 처분손익, 배당수익."""
-    level, units = _holding_units(c, p)
-    rows = []
-    for who, u in units.items():
+    """명세 탭 왼쪽: 고른 집계 단위마다 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 처분손익, 배당수익.
+    단위가 계좌나 장부면 위 단위의 소계 줄이 먼저 와요(12/4 사용자): 법인 소계 > 계좌 소계 > 장부."""
+    level, books = _holding_books(c, p)
+    depth = HOLDING_LEVELS.index(level) + 1
+
+    def row(who: tuple, u: dict, kind: str) -> tuple:
         held = u["syms"]
         cost = sum(h["cost"] for h in held.values())
         priced = all(h["close"] for h in held.values())
         value = sum(h["qty"] * h["close"] for h in held.values()) if priced else None
         full = who + (None,) * (6 - len(who))
-        rows.append(("/".join(x for x in (full[0], full[2], full[4]) if x), level, *full,
-                     " · ".join(sorted(u["purposes"])), len(held), cost, value,
-                     value - cost if value is not None else None, u["realized"], u["dividends"],
-                     full[2] or p.get("account_id") or None, full[4] or p.get("book_id") or None))
-    return TxResult({"main": Dataset(UNIT_COLUMNS, tuple(rows))}, {"level": f"{level}별", "scope": _scope(p)})
+        names = [full[1], full[3], full[5]]
+        if kind:   # 소계는 바로 아래 단위 칸에 '소계'
+            names[len(who) // 2] = "소계"
+        return ("/".join(x for x in (full[0], full[2], full[4]) if x), kind, HOLDING_LEVELS[len(who) // 2 - 1],
+                " · ".join(x for x in (full[1], full[3], full[5]) if x), full[0], names[0], full[2], names[1], full[4],
+                names[2], " · ".join(sorted(u["purposes"])), len(held), cost, value,
+                value - cost if value is not None else None, u["realized"], u["dividends"],
+                full[2] or p.get("account_id") or None, full[4] or p.get("book_id") or None)
+
+    leaves = _roll(books, depth)
+    if depth == 1:
+        rows = [row(who, u, "") for who, u in leaves.items()]
+    else:
+        rows, accounts = [], _roll(books, 2)
+        for co, u in _roll(books, 1).items():
+            rows.append(row(co, u, "class"))
+            for ac, au in accounts.items():
+                if ac[:2] != co:
+                    continue
+                if depth == 3:
+                    rows.append(row(ac, au, "sub"))
+                rows += [row(who, lu, "") for who, lu in leaves.items() if who[:4] == ac]
+    return TxResult({"main": Dataset(UNIT_COLUMNS, tuple(rows))},
+                    {"level": f"{level}별" + (" (위 단위 소계)" if depth > 1 else ""), "scope": _scope(p)})
 
 
 def _holding_detail(c: TxContext, p) -> TxResult:
-    """명세 탭 오른쪽: 왼쪽에서 고른 단위의 종목별 보유. 평단은 그 단위의 장부금액 ÷ 수량이에요."""
-    level, units = _holding_units(c, p)
+    """명세 탭 오른쪽: 왼쪽에서 고른 단위(소계 줄이면 그 법인·계좌)의 종목별 보유. 평단은 그 단위의 장부금액 ÷ 수량이에요."""
+    level, books = _holding_books(c, p)
+    units = _roll(books, HOLDING_LEVELS.index(level) + 1)
     if len(units) != 1:
         raise TxError("왼쪽에서 법인·계좌·장부를 하나 골라 주세요")
     (u,) = units.values()
@@ -3058,7 +3086,6 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP4410R01", "장부 등록 정보", {}, _book_master),
     Tx("STP4410R02", "배분 비율표", {}, _ratio_list),
     Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
-    Tx("STP1400R04", "법인 ERP 회사코드 이력", {"company_id": "text"}, _company_erp_codes),
     Tx("STP1400R05", "법인·계좌·장부 구조", {"company_id": "text", "account_id": "text", "book_id": "text"},
        _holding_structure),
     Tx("STP1400R06", "보유 명세 단위 (법인·계좌·장부별 합계)", {"company_id": "text", "account_id": "text",
