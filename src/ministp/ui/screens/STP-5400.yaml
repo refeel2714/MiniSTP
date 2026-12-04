@@ -136,13 +136,13 @@ grids:
         note: 계산 방식은 셋 가운데 하나를 골라요(나중에 바꾸지 않아요). 변동폭은 '넘음·내려감 + 변동폭'에만 적어요. 목적 무관 기한이 함께 생기고, 보유 목적별 기한은 보유 목적별 보고 기한의 '수정'으로 더해요. 새 계산(예 금액 합산)이 필요하면 프로그램을 고쳐야 해요.
         fields:
           - {name: rule_code, source: disclosure_rules.rule_code}
-          - {name: method, source: disclosure_rules.method, lookup: code, lookup_params: {group_id: DISCLOSE_METHOD}}
+          - {name: method, source: disclosure_rules.method, lookup: code, lookup_params: {group_id: DISCLOSE_METHOD}, at: method_name}
           - {name: name, source: disclosure_rule_versions.name}
-          - {name: threshold_pct, source: disclosure_rule_versions.threshold_pct}
-          - {name: step_pct, source: disclosure_rule_versions.step_pct}
+          - {name: threshold_pct, source: disclosure_rule_versions.threshold_pct, at: threshold_text}
+          - {name: step_pct, source: disclosure_rule_versions.step_pct, at: step_text}
           - {name: basis, source: disclosure_rule_versions.basis}
-          - {name: due_kind, source: disclosure_dues.due_kind, lookup: code, lookup_params: {group_id: DUE_KIND}}
-          - {name: due_n, source: disclosure_dues.due_n}
+          - {name: due_kind, source: disclosure_dues.due_kind, lookup: code, lookup_params: {group_id: DUE_KIND}, at: dues}
+          - {name: due_n, source: disclosure_dues.due_n, at: dues}
           - {name: effective_from, source: disclosure_rule_versions.effective_from, type: date, default: today}
           - {name: reason, source: disclosure_rule_versions.reason}
       - id: edit

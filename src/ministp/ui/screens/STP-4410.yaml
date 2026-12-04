@@ -67,7 +67,7 @@ grids:
         fields:
           - {name: name, source: allocation_ratios.name}
           - {name: books, label: "장부별 비율 (예: B0001=60/B0003=40)", lookup: ratio_book}
-          - {name: make_default, label: 계좌 기본으로, type: bool}
+          - {name: make_default, label: 계좌 기본으로, type: bool, at: is_default}
       - id: stop
         label: 삭제
         tx: STP4410U05

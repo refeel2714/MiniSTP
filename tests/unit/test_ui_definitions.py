@@ -258,6 +258,11 @@ def test_buttons_share_one_vocabulary_and_one_order():
     assert problems("수정", "원인 판단") == []
     assert any("버튼 이름 '원인 바꾸기'" in e for e in problems("원인 바꾸기"))
     assert any("버튼 순서" in e for e in problems("원인 판단", "수정"))
+    # 추가의 새 행: 이름이 다른 칸에 쓰게 하려면 at으로 그리드 열을 가리켜요
+    placed = [Field("result_id", label="행", column="id", readonly=True), Field("cause", "select", label="원인", options=["TIMING"], at="status"),
+              Field("note", label="메모", at="nope")]
+    errs = validate(screen(cols, tx="STP2100R01", sid="STP-2100", actions=[Button("b", "원인 판단", "STP2100U01", placed, needs_row=True)]), CATALOG)
+    assert [e for e in errs if "at=" in e] == [e for e in errs if "at=nope" in e] and any("at=nope" in e for e in errs)
 
 
 def test_a_lookup_popup_is_checked_like_a_grid():

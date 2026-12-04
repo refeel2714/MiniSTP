@@ -5,6 +5,8 @@ column, the DB column and the Korean name taken from the schema COMMENT. The
 index adds 영향도 (which screens show a DB column), so a schema change shows
 at once which screens it touches.
 """
+import re
+
 from .actions import ACTIONS
 from .definitions import (Screen, column_comment, jump_targets, load_lookups, load_menu, menu_path, menu_tree,
                           parent_id, resolve, short, split_sides, tab_groups, usages)
@@ -193,6 +195,10 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
                 target += " (" + ", ".join(f"`{k}`가 {'·'.join(map(str, v))}일 때만" for k, v in b.when.items()) + ")"
             out += [f"### 처리 버튼 `{b.id}` {b.label}", "", f"- 위치: 그리드 오른쪽 위",
                     f"- 처리 트랜잭션: `{b.tx}` {bd['title']}", f"- 대상: {target}"]
+            new_row = not b.needs_row and re.search(r"(^| )추가$", b.label) and b.fields
+            if new_row:
+                out.append("- 입력: 입력 창 없이 그리드 맨 아래에 번호가 붙은 빈 행이 생기고 칸에서 바로 써요. 저장 버튼(또는 Enter)으로 처리하고, Esc나 ×로 빼요."
+                           " 열이 없는 항목은 그 행 바로 아래 줄에 나와요")
             if b.shows:
                 out.append(f"- 입력 창 위에 보여 주는 행의 값: {', '.join(f'`{c}`' for c in b.shows)}")
             if b.note:
@@ -208,27 +214,28 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             if not b.fields:
                 out += ["- 입력 창: 입력 항목 없이 확인만 받아요", ""]
                 continue
-            out += ["", "| 입력 항목 | 한글명 | 형식 | DB 컬럼 | 필수 | 처음 값 | 선택값 | 찾기 팝업 |",
-                    "|---|---|---|---|---|---|---|---|"]
+            out += ["", "| 입력 항목 | 한글명 | 형식 | DB 컬럼 | 필수 | 처음 값 | 선택값 | 찾기 팝업 |" + (" 칸 |" if new_row else ""),
+                    "|---|---|---|---|---|---|---|---|" + ("---|" if new_row else "")]
             for f, fd in zip(b.fields, bd["fields"]):
                 start = f"행의 `{f.column}`" if f.column else _cell(f.default)
                 if f.readonly:
                     start += " (고칠 수 없음)"
                 out.append(f"| `{f.name}` | {_cell(fd['label'])} | {f.type} | {_cell(f.source or '-')} "
                            f"| {'예' if fd['required'] else ''} | {start} | {_cell(', '.join(f.options))} "
-                           f"| {_lookup_text(f)} |")
+                           f"| {_lookup_text(f)} |" + (f" {_cell(f'`{f.at}`' if f.at else '')} |" if new_row else ""))
             out.append("")
     for g, gd in zip(screen.grids, r["grids"]):
         if not g.draft:
             continue
-        out += [f"### 줄 추가 `{g.id}` 추가", "", "- 위치: 그리드 오른쪽 위", "- 서버에 가지 않아요. 확인을 누르면 줄 하나가 그리드에 더해져요",
+        out += [f"### 줄 추가 `{g.id}` 추가", "", "- 위치: 그리드 오른쪽 위", "- 그리드 맨 아래에 번호가 붙고 체크된 빈 줄이 생기고 칸에서 바로 써요. 코드 칸은 직접 치거나 돋보기(F2)로 찾아요."
+                " 서버에 가지 않고, Enter를 누르거나 다 채우고 줄을 벗어나면 그리드에 더해져요",
                 "", "| 입력 항목 | 한글명 | 형식 | DB 컬럼 | 필수 | 선택값 | 찾기 팝업 |", "|---|---|---|---|---|---|---|"]
         for f, fd in zip(g.draft["fields"], gd["draft"]["fields"]):
             out.append(f"| `{f.name}` | {_cell(fd['label'])} | {f.type} | {_cell(f.source or '-')} | {'예' if fd['required'] else ''} "
                        f"| {_cell(', '.join(f.options))} | {_lookup_text(f)} |")
         out.append("")
     if r["lookups"]:
-        out += ["## 찾기 팝업", "", "입력 칸 옆 찾기 버튼(또는 F2)으로 여는 목록이에요. 여러 화면이 같은 정의(`lookups.yaml`)를 같이 써요.",
+        out += ["## 찾기 팝업", "", "코드 칸 안의 돋보기(또는 F2)로 여는 목록이에요. 코드는 직접 쳐도 되고, 치면 목록에서 이름을 찾아 옆에 보여요. 여러 화면이 같은 정의(`lookups.yaml`)를 같이 써요.",
                 "", "| 이름 | 제목 | 조회 트랜잭션 | 고르면 들어가는 열 | 함께 보여 주는 열 | 목록의 열 |", "|---|---|---|---|---|---|"]
         for name, lk in r["lookups"].items():
             cols = ", ".join(f"{c['label']}(`{c['name']}`)" for c in lk["columns"])

@@ -62,7 +62,7 @@ EDIT_KEYS = EDIT_NEEDS | {"add"}   # 버튼은 공통 버튼(추가는 add가 �
 # 화면에서 쓰는 줄(draft)·입력 그리드(edit)는 추가·삭제·초기화를 플랫폼이 그려요. 처리 버튼(actions)은
 #   추가·수정·삭제 그대로, 한 그리드에 같은 종류가 여럿이면 '항목 + 추가|수정|삭제'(예 식별자 추가, 상태 수정),
 #   그 밖의 업무 동작은 BUSINESS_BUTTONS의 이름만 써요(등록·변경·지정·바꾸기·입력·회수 같은 말은 쓰지 않아요).
-# 원장과 기준정보는 지우지 않아서 삭제는 '사용 안 함·해지·회수·지침 없음' 같은 새 이력 행이에요. 순서는 추가 → 수정 → 삭제 → 업무.
+# 원장과 기준정보는 지우지 않아서 삭제는 '사용 안 함·해지·회수·지침 없음' 같은 새 이력 행이에요. 정의 순서는 추가 → 수정 → 삭제 → 업무이고, 화면은 플랫폼이 붙이는 초기화·저장을 끼워 추가 → 수정 → 초기화 → 저장 → 삭제 → 업무로 그리드 머리 오른쪽에 놓아요(12/4).
 COMMON_BUTTONS = ("추가", "수정", "삭제", "초기화")
 BUSINESS_BUTTONS = {
     "결재 요청", "승인하고 전송", "승인", "반려", "요청 취소",          # 주문 결재
@@ -153,6 +153,7 @@ class Field:
     lookup_params: dict[str, str] = field(default_factory=dict)   # fixed parameters of that list
     optional: bool = False      # 화면에서 쓰는 줄의 항목만: 비워도 돼요 (예: 지정가가 비면 시장가)
     feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
+    at: str | None = None       # 추가의 새 행: 이 항목을 쓰는 칸(그리드 열). 없으면 이름·DB 컬럼이 같은 열, 그것도 없으면 행 아래 줄
 
 
 @dataclass
@@ -843,6 +844,9 @@ def _button_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[s
                 errs.append(f"{bw}: 고른 행의 열 {col}이 그리드에 없어요")
         if (b.shows or b.when) and not b.needs_row:
             errs.append(f"{bw}: shows·when은 행을 고르는 버튼(needs_row)에만 써요")
+        for f in b.fields:
+            if f.at and f.at not in cols:
+                errs.append(f"{bw}: 입력 항목 {f.name}의 칸 at={f.at}이 그리드에 없어요")
         names = [f.name for f in b.fields]
         given = grid_params(g) & set(action.params)    # 체크한 행, 화면에서 쓴 줄: 그리드가 채워요
         for name in given & set(names):
