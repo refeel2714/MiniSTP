@@ -354,9 +354,37 @@ def _master_row(symbol, name, market, group, **kw):
     f = dict(isin=("KR7" + symbol + "000")[:12].ljust(12, "0"), base_price=0, lot=1, halted=False,
              liquidation=False, managed=False, warning="00", lock="00", spac=False, preferred="0", margin=40,
              listed_on=dt.date(2010, 1, 4), par_value=100 if group == "ST" else 0, prev_volume=40_000,
-             listed_shares=1_000, market_cap=0)
+             listed_shares=1_000, market_cap=0, details=_sample_details(market, group))
     f.update(kw)
+    if "market_cap" not in kw:   # 상장주수(천 주) × 기준가, 억 원
+        f["market_cap"] = f["listed_shares"] * 1_000 * f["base_price"] // 100_000_000
     return MasterRow(symbol, f.pop("isin"), name, market, group, **f)
+
+
+def _sample_details(market, group: str, **kw) -> dict:
+    """마스터 파일의 나머지 항목(v2.27). 지어낸 값이에요."""
+    from decimal import Decimal
+
+    from .master import DETAILS
+    stock = group == "ST"
+    d = {col: (False if kind == "flag" else None) for col, _, kind, *_ in DETAILS}
+    d.update(cap_size="2" if stock else "0", sector_l="0027" if stock else None, sector_m="0013" if stock else None,
+             sector_s="0000" if stock else None, etp="0" if stock else "1", short_overheat="0", odd_lot=1,
+             credit_ok=stock, credit_days=90 if stock else 0, collateral_loan=stock, stock_lending=stock,
+             par_change="00", capital_change="00", krx=stock, krx300=stock, group_company="000",
+             fiscal_month="12" if stock else None, capital=50_000_000_000 if stock else None,
+             ipo_price=None, fin_base="202609" if stock else None, sales=12_345 if stock else None,
+             op_profit=1_234 if stock else None, ord_profit=1_100 if stock else None,
+             net_income=890 if stock else None, roe=Decimal("7.21") if stock else None)
+    if market is Market.KOSPI:
+        d.update(manufacturing=stock, kospi_member=stock, kospi100=stock, k200_sector="5" if stock else "0")
+    else:
+        d.update(venture=False, kosdaq150=stock)
+    for col, _, _, kospi, kosdaq, _ in DETAILS:   # what the other market does not have stays empty
+        if (kospi if market is Market.KOSPI else kosdaq) is None:
+            d[col] = None
+    d.update(kw)
+    return d
 
 
 def _sample_master(conn, first: dt.date, middle: dt.date, last: dt.date) -> None:
@@ -364,8 +392,9 @@ def _sample_master(conn, first: dt.date, middle: dt.date, last: dt.date) -> None
 
     from . import master_db
     from .master import KeptDay
-    base = [_master_row(i.symbol, i.name, i.market, "ST" if i.asset_type is AssetType.STOCK else "EF")
-            for i, _ in SAMPLE_INSTRUMENTS]
+    base = [_master_row(i.symbol, i.name, i.market, "ST" if i.asset_type is AssetType.STOCK else "EF",
+                        base_price=int(price))
+            for i, price in SAMPLE_INSTRUMENTS]
     base += [_master_row("900010", "샘플바이오", Market.KOSDAQ, "ST", listed_shares=18_000),
              _master_row("900020", "샘플스팩1호", Market.KOSDAQ, "ST", spac=True),
              _master_row("900030", "샘플리츠", Market.KOSPI, "RT"),
@@ -374,11 +403,14 @@ def _sample_master(conn, first: dt.date, middle: dt.date, last: dt.date) -> None
     by = {r.symbol: r for r in base}
     from dataclasses import replace
     days = [(first, by),
-            (middle, {**by, "900010": replace(by["900010"], managed=True, listed_shares=19_500),
+            (middle, {**by, "900010": replace(by["900010"], managed=True, listed_shares=19_500, base_price=12_400,
+                                              details={**by["900010"].details, "short_overheat": "1"}),
                       "900020": replace(by["900020"], halted=True),
                       "900060": _master_row("900060", "샘플에너지", Market.KOSDAQ, "ST")}),
             (last, {**{k: v for k, v in by.items() if k != "900040"},
-                    "900010": replace(by["900010"], managed=True, warning="01", listed_shares=19_500),
+                    "900010": replace(by["900010"], managed=True, warning="01", listed_shares=19_500, base_price=13_100,
+                                      details={**by["900010"].details, "short_overheat": "2",
+                                               "short_sell_overheat": True}),
                     "900020": replace(by["900020"], halted=True),
                     "900030": replace(by["900030"], name="샘플오피스리츠"),
                     "900060": _master_row("900060", "샘플에너지", Market.KOSDAQ, "ST")})]

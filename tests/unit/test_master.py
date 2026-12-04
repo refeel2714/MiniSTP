@@ -18,7 +18,8 @@ DEFAULTS = {"group": "ST", "base_price": 0, "lot": 1, "halted": "N", "liquidatio
 NUMERIC = {"base_price", "lot", "margin", "prev_volume", "par_value", "listed_shares", "market_cap"}
 
 
-def line(market, symbol, name, isin=None, tail_len=None, **fields):
+def line(market, symbol, name, isin=None, tail_len=None, details=None, **fields):
+    """`details`: the rest of the items (master.DETAILS) as the file writes them, e.g. {"krx300": "Y"}."""
     f = DEFAULTS | fields
     tail = [" "] * master.TAIL[market]
     for key, (start, width) in master._FIELDS[market].items():
@@ -26,6 +27,14 @@ def line(market, symbol, name, isin=None, tail_len=None, **fields):
         text = str(v).rjust(width, "0") if key in NUMERIC else str(v).ljust(width)
         assert len(text) == width, key
         tail[start:start + width] = text
+    for col, _, kind, kospi, kosdaq, _ in master.DETAILS:
+        at = kospi if market is Market.KOSPI else kosdaq
+        if at and col in (details or {}):
+            v = str(details[col])
+            text = v.rjust(at[1], "0") if kind == "int" and not v.startswith("-") else v.rjust(at[1]) if kind == "num" \
+                else v.ljust(at[1])
+            assert len(text) == at[1], col
+            tail[at[0]:at[0] + at[1]] = text
     tail = "".join(tail)
     if tail_len is not None:          # a layout that moved by a column or two
         tail = tail[:tail_len] if tail_len < len(tail) else tail + " " * (tail_len - len(tail))
@@ -69,6 +78,47 @@ def test_a_kosdaq_line_uses_its_own_offsets():
     r = master.parse_line(KOSDAQ[1], Market.KOSDAQ)
     assert (r.symbol, r.name, r.spac, r.halted, r.base_price) == ("0088M0", "에이치엠씨제5호스팩", True, True, 2_000)
     assert master.parse_line(KOSDAQ[0], Market.KOSDAQ).warning == "01"
+
+
+def test_the_layout_covers_every_column_of_the_fixed_block_once():
+    """KIS's part2: the items here and the rest (DETAILS) fill 227 and 221 characters with nothing twice. The one
+    KOSPI column left out is 'Non1', which KIS does not read either."""
+    for market, unused in ((Market.KOSPI, [35]), (Market.KOSDAQ, [])):
+        cells = [0] * master.TAIL[market]
+        spans = list(master._FIELDS[market].values()) + [
+            k if market is Market.KOSPI else q for _, _, _, k, q, _ in master.DETAILS
+            if (k if market is Market.KOSPI else q)]
+        for start, width in spans:
+            for i in range(start, start + width):
+                cells[i] += 1
+        assert [i for i, n in enumerate(cells) if n != 1] == unused
+
+
+def test_the_rest_of_the_items_are_read_by_market():
+    r = master.parse_line(line(Market.KOSPI, "005930", "삼성전자", details={
+        "cap_size": "1", "sector_l": "0027", "kospi_member": "Y", "kospi100": "Y", "krx300": "Y", "krx_semi": "Y",
+        "credit_ok": "Y", "credit_days": "150", "capital": "897514000000", "fiscal_month": "12", "fin_base": "202606",
+        "sales": "3008709", "op_profit": "-12345", "roe": "8.57", "short_overheat": "0", "manufacturing": "Y"}),
+        Market.KOSPI)
+    d = r.details
+    assert (d["cap_size"], d["sector_l"], d["kospi_member"], d["kospi100"], d["kospi50"]) == ("1", "0027", True, True, False)
+    assert (d["krx300"], d["krx_semi"], d["krx_bio"], d["credit_ok"], d["credit_days"]) == (True, True, False, True, 150)
+    assert (d["capital"], d["fiscal_month"], d["fin_base"], d["sales"], d["op_profit"]) == (
+        897_514_000_000, "12", "202606", 3_008_709, -12_345)
+    assert str(d["roe"]) == "8.57" and d["manufacturing"] is True
+    assert d["venture"] is None and d["kosdaq150"] is None          # KOSDAQ items: not in a KOSPI line
+    q = master.parse_line(line(Market.KOSDAQ, "247540", "에코프로비엠", details={"kosdaq150": "Y", "venture": "N"}),
+                          Market.KOSDAQ).details
+    assert (q["kosdaq150"], q["venture"], q["manufacturing"], q["kospi100"]) == (True, False, None, None)
+
+
+def test_an_item_of_the_rest_that_cannot_be_read_is_left_empty_not_the_line():
+    """Only the main items can refuse a line (and a file). The rest are new to the books: a value in an
+    unexpected form is kept as nothing, so a small change on KIS's side never stops the daily load."""
+    r = master.parse_line(line(Market.KOSPI, "005930", "삼성전자", details={"krx300": "X", "sales": "12A45", "roe": "x.y"}),
+                          Market.KOSPI)
+    assert (r.details["krx300"], r.details["sales"], r.details["roe"]) == (None, None, None)
+    assert r.symbol == "005930"
 
 
 def test_listed_funds_and_the_units_found_on_the_real_file():
