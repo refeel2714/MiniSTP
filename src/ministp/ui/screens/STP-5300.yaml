@@ -50,9 +50,9 @@ grids:
         label: 추가
         tx: STP5300U01
         lock: guide_lock
-        note: 지침 ID는 G와 숫자 2자리예요(예 G02, G00은 지침 없음 자리). 만든 뒤 오른쪽 오늘 한도의 '수정'으로 종류마다 한도를 넣어요. 한도를 넣지 않은 종류는 한도 없음이에요.
+        note: 지침 ID는 넣지 않아요. 저장할 때 다음 순번(G01부터, G00은 지침 없음 자리)으로 정해요. 만든 뒤 오른쪽 오늘 한도의 '수정'으로 종류마다 한도를 넣어요. 한도를 넣지 않은 종류는 한도 없음이에요.
         fields:
-          - {name: guide_id, source: investment_guides.guide_id}
+          - {name: guide_id, source: investment_guides.guide_id, auto: guide}
           - {name: name, source: investment_guides.name}
           - {name: description, source: investment_guides.description}
   - id: limits
@@ -145,9 +145,9 @@ grids:
         label: 추가
         tx: STP5300U04
         lock: guide_lock
-        note: 계산 방식은 프로그램이 아는 여덟 가지 가운데 하나를 골라요(나중에 바꾸지 않아요). 같은 계산 방식으로 이름과 위반 기준이 다른 종류를 여럿 둘 수 있어요(예 위원회 지분율). 위반 기준은 한도와 같은 단위(비율은 %, 금액은 원)이고, 비우면 없음이에요. 만든 뒤 지침마다 오늘 한도의 '수정'으로 값을 넣어요.
+        note: 코드는 넣지 않아요. 이름을 쓰면 용어 사전(STP-4610)으로 영어 코드를 바로 만들어요(종목당 비중 → SYMBOL_WEIGHT). 계산 방식은 프로그램이 아는 여덟 가지 가운데 하나를 골라요(나중에 바꾸지 않아요). 같은 계산 방식으로 이름과 위반 기준이 다른 종류를 여럿 둘 수 있어요(예 위원회 지분율). 위반 기준은 한도와 같은 단위(비율은 %, 금액은 원)이고, 비우면 없음이에요. 만든 뒤 지침마다 오늘 한도의 '수정'으로 값을 넣어요.
         fields:
-          - {name: kind_code, source: limit_kinds.kind_code}
+          - {name: kind_code, source: limit_kinds.kind_code, auto: limit_kind, auto_from: name}
           - {name: name, source: limit_kinds.name}
           - {name: measure, source: limit_kinds.measure, lookup: code, lookup_params: {group_id: LIMIT_MEASURE}}
           - {name: breach_value, source: limit_kinds.breach_value}

@@ -100,7 +100,7 @@ def test_the_buttons_add_rows_and_the_basket_reads_them(conn, sample):
         said = run_action("STP5300U02", ctx, {"guide_id": "G01", "kind": "SYMBOL_WEIGHT", "limit_value": "12.5",
                                               "reason": "지침 개정"})
         assert "12.5%" in said and "계좌 1개" in said
-        assert "G03" in run_action("STP5300U01", ctx, {"guide_id": "G03", "name": "단일종목 지침"})
+        assert "지침 G03 단일종목 지침" in run_action("STP5300U01", ctx, {"name": "단일종목 지침"})   # 다음 순번
     tx = TxContext(conn, CAL, FEES, sample.last_day)
     res = run_tx("STP1310R02", tx, {"amount": 10_000_000, "side": "BUY", "basis": "현재가 지정가",
                                     "start": "보유 전체"})
@@ -122,23 +122,26 @@ def test_the_buttons_add_rows_and_the_basket_reads_them(conn, sample):
 def test_users_add_and_change_limit_kinds_on_the_screen(conn, sample):
     ctx = ActionContext(conn, CAL, FEES, sample.last_day, DEFAULT_ACCOUNT)
     with audit.acting_as("UI", "choi.cfo"):
-        said = run_action("STP5300U04", ctx, {"kind_code": "RC_WEIGHT", "name": "위원회 종목 비중",
+        with pytest.raises(Exception, match="사전에 없는 단어: 위원회"):
+            run_action("STP5300U04", ctx, {"name": "위원회 종목 비중", "measure": "SYMBOL_WEIGHT"})
+        run_action("STP4610U01", ctx, {"word": "위원회", "abbr": "RC", "english": "risk committee"})
+        said = run_action("STP5300U04", ctx, {"name": "위원회 종목 비중",
                                               "measure": "SYMBOL_WEIGHT", "breach_value": "25",
                                               "breach_basis": "리스크위원회 상한"})
-        assert "RC_WEIGHT" in said and "위반 기준 25%" in said
-        said = run_action("STP5300U02", ctx, {"guide_id": "G02", "kind": "RC_WEIGHT", "limit_value": "20",
+        assert "RC_SYMBOL_WEIGHT" in said and "위반 기준 25%" in said
+        said = run_action("STP5300U02", ctx, {"guide_id": "G02", "kind": "RC_SYMBOL_WEIGHT", "limit_value": "20",
                                               "reason": "위원회 상한에서 5%p 아래"})
         assert "위반 기준까지 5%p" in said
         with pytest.raises(Exception, match="위반 기준이 지침에 넣어 둔 한도보다 낮아요"):
-            run_action("STP5300U05", ctx, {"kind_code": "RC_WEIGHT", "name": "위원회 종목 비중", "breach_value": "15",
+            run_action("STP5300U05", ctx, {"kind_code": "RC_SYMBOL_WEIGHT", "name": "위원회 종목 비중", "breach_value": "15",
                                            "breach_basis": "리스크위원회 상한", "in_use": "사용", "sort_order": 9,
                                            "description": ""})
-        said = run_action("STP5300U05", ctx, {"kind_code": "RC_WEIGHT", "name": "위원회 종목 비중",
+        said = run_action("STP5300U05", ctx, {"kind_code": "RC_SYMBOL_WEIGHT", "name": "위원회 종목 비중",
                                               "breach_value": "25", "breach_basis": "리스크위원회 상한",
                                               "in_use": "사용 안 함", "sort_order": 9, "description": ""})
         assert "사용 안 함" in said
     tx = TxContext(conn, CAL, FEES, sample.last_day)
-    assert "RC_WEIGHT" not in {r["kind"] for r in rows(run_tx("STP5300R02", tx, {"guide_id": "G02"}))}
-    assert {r["kind_code"]: r["in_use"] for r in rows(run_tx("STP5300R07", tx, {}))}["RC_WEIGHT"] == "사용 안 함"
+    assert "RC_SYMBOL_WEIGHT" not in {r["kind"] for r in rows(run_tx("STP5300R02", tx, {"guide_id": "G02"}))}
+    assert {r["kind_code"]: r["in_use"] for r in rows(run_tx("STP5300R07", tx, {}))}["RC_SYMBOL_WEIGHT"] == "사용 안 함"
     with audit.acting_as("UI", "kim.trader"), pytest.raises(Exception, match="권한 관리 권한이 없어요"):
-        run_action("STP5300U04", ctx, {"kind_code": "MINE", "name": "작성자", "measure": "ORDER_VALUE"})
+        run_action("STP5300U04", ctx, {"name": "주문 금액 상한", "measure": "ORDER_VALUE"})

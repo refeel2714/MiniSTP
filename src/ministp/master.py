@@ -313,6 +313,15 @@ def _load_cached(root: str, day: dt.date, stamp: int) -> Mapping[str, MasterRow]
     return load_day(Path(root), day)
 
 
+def listing_for(conn, root: Path | None, today: dt.date) -> Listing:
+    """R-115: 받아 둔 마스터 파일이 먼저, 없으면(샘플 DB처럼 폴더가 없거나 비었을 때) DB에 적재해 둔 이력 (12/4)."""
+    found = latest_listing(root, today) if root else Listing()
+    if found.day is None:
+        from .master_db import listing
+        found = listing(conn, today)
+    return found
+
+
 def latest_listing(root: Path, today: dt.date) -> Listing:
     """The newest master kept on or before `today` (screens call this on every input, so parsed files are cached
     until the manifest changes). No file kept: an empty Listing, which refuses every unknown symbol."""

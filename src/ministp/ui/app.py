@@ -318,7 +318,8 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                     acquire_writer(conn)      # one writer at a time: waits its turn behind run, daily, ...
                 require_current_schema(conn)  # like every CLI command: never write a ledger of another shape
                 with conn.transaction():      # all of it or none of it
-                    message = run_action(tx_id, ActionContext(conn, calendar, fees, business_day(), account),
+                    message = run_action(tx_id, ActionContext(conn, calendar, fees, business_day(), account,
+                                                              master_dir),
                                          body.get("params", {}))
         except (ActionError, TxError, OpsError, CalendarNotLoadedError) as e:
             return JSONResponse({"error": str(e)}, status_code=400)

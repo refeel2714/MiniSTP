@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import psycopg
 
-from .. import accounts, approval, codes, institutions, limits
+from .. import accounts, approval, codes, institutions, limits, terms
 from ..calendar import BusinessCalendar
 from ..fees import FeeSchedule
 from ..ops import OpsError, load_books, resolve_break
@@ -35,6 +35,7 @@ class ActionContext:
     fees: FeeSchedule
     today: dt.date
     account_id: str = DEFAULT_ACCOUNT   # the account the screen is looking at (계좌 선택)
+    master_dir: object = None           # R-115: 종목 마스터 폴더. 원장에 없는 종목을 주문하면 여기서 읽어 등록해요
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,7 @@ def _resolve(c: ActionContext, p) -> str:
 # ---------- 계좌 관리 (STP-4400), 법인 (STP-1400): the `company` and `account` commands ----------
 
 def _account_add(c: ActionContext, p) -> str:
-    a = accounts.add_account(c.conn, p["account_id"], p["company_id"], p["alias"],
+    a = accounts.add_account(c.conn, None, p["company_id"], p["alias"],
                              credential_ref=p["credential_ref"], opened_on=c.today)
     return (f"계좌를 등록했어요: {a.account_id} {a.alias} (법인 {a.company_id}, 모의투자, 개설일 {a.opened_on}). "
             f"키는 이 PC의 환경변수 {a.env_prefix}_*에서 읽어요.")
@@ -101,10 +102,10 @@ def _account_allocation(c: ActionContext, p) -> str:
 
 
 def _company_add(c: ActionContext, p) -> str:
-    accounts.add_company(c.conn, p["company_id"], p["alias"], erp_code=p.get("erp_code") or None,
-                         effective_from=c.today)
+    company_id = accounts.add_company(c.conn, None, p["alias"], erp_code=p.get("erp_code") or None,
+                                      effective_from=c.today)
     code = f" (ERP 회사코드 {p['erp_code']}, {c.today}부터)" if p.get("erp_code") else ""
-    return f"법인을 등록했어요: {p['company_id']} {p['alias']}{code}"
+    return f"법인을 등록했어요: {company_id} {p['alias']}{code}. 법인 ID는 순번으로 정했어요."
 
 
 def _book_add(c: ActionContext, p) -> str:
@@ -234,8 +235,8 @@ def _inst_discard(c: ActionContext, p) -> str:
 # ---------- 투자 지침 (STP-5300): the `guide` command ----------
 
 def _guide_add(c: ActionContext, p) -> str:
-    limits.add_guide(c.conn, p["guide_id"], p["name"], c.today, p.get("description"))
-    return (f"지침 {p['guide_id']} {p['name']}을 만들었어요. 한도는 오늘 한도의 '수정'으로 종류마다 넣고,"
+    guide_id = limits.add_guide(c.conn, None, p["name"], c.today, p.get("description"))
+    return (f"지침 {guide_id} {p['name']}을 만들었어요. 한도는 오늘 한도의 '수정'으로 종류마다 넣고,"
             " 계좌는 계좌별 지침의 '수정'으로 이 지침에 붙여요.")
 
 
@@ -249,7 +250,7 @@ def _guide_limit(c: ActionContext, p) -> str:
 
 
 def _kind_add(c: ActionContext, p) -> str:
-    k = limits.add_kind(c.conn, p["kind_code"], p["name"], p["measure"], c.today, p.get("breach_value"),
+    k = limits.add_kind(c.conn, terms.code_for(c.conn, p["name"], "limit_kind"), p["name"], p["measure"], c.today, p.get("breach_value"),
                         p.get("breach_basis"), p.get("description"), p.get("sort_order"))
     breach = f", 위반 기준 {limits.fmt(k.measure, k.breach)}" if k.breach is not None else ""
     return (f"한도 종류 {k.code} {k.name}을 만들었어요 (계산 방식 {k.measure}{breach})."
@@ -284,13 +285,20 @@ def _common(group_id: str) -> str:
 
 
 def _group_add(c: ActionContext, p) -> str:
-    codes.add_group(c.conn, p["group_id"], p["name"], p.get("description", ""))
-    return f"코드 그룹을 만들었어요: {p['group_id']} {p['name']}. 이제 이 그룹에 코드를 추가할 수 있어요."
+    group_id = terms.code_for(c.conn, p["name"], "group")
+    codes.add_group(c.conn, group_id, p["name"], p.get("description", ""))
+    return (f"코드 그룹을 만들었어요: {group_id} {p['name']}. 이 그룹은 아직 어느 화면·계산에도 이어져 있지 않아요."
+            " 코드를 더해 목록을 정한 뒤, 쓸 곳(저장할 컬럼, 고를 화면, 값마다 다른 처리)은 개발로 이어요.")
 
 
 def _code_add(c: ActionContext, p) -> str:
-    codes.add_code(c.conn, _common(p["group_id"]), p["code"], p["name"], p.get("description", ""))
-    return f"코드를 추가했어요: {p['group_id']} {p['code']} {p['name']}"
+    group_id = _common(p["group_id"])
+    if group_id == terms.TERM_GROUP:
+        raise ActionError("용어 사전의 단어는 용어 사전(STP-4610)에서 더해요. 한글 단어와 영문 약어를 따로 넣어요.")
+    codes.require_open(c.conn, group_id)
+    code = terms.code_for(c.conn, p["name"], "code", group_id)
+    codes.add_code(c.conn, group_id, code, p["name"], p.get("description", ""))
+    return f"코드를 추가했어요: {group_id} {code} {p['name']}. {codes.effect(c.conn, group_id)}"
 
 
 def _code_rename(c: ActionContext, p) -> str:
@@ -308,11 +316,29 @@ def _code_use(c: ActionContext, p) -> str:
     return f"사용 여부를 바꿨어요: {p['group_id']} {p['code']} → {p['in_use']}. 코드는 지우지 않아요."
 
 
+# ---------- 용어 사전 (STP-4610): 영어 코드를 만드는 단어 ----------
+
+def _word_set(c: ActionContext, p) -> str:
+    return terms.set_word(c.conn, p["word"], p["abbr"], p.get("english") or "")
+
+
+def _word_use(c: ActionContext, p) -> str:
+    if p["in_use"] not in IN_USE:
+        raise ActionError(f"사용 여부는 {', '.join(IN_USE)} 중 하나예요.")
+    return terms.set_word_in_use(c.conn, p["word"], IN_USE[p["in_use"]])
+
+
 # ---------- 주문 결재 (STP-1210, STP-5100, STP-5200): the `request`, `user` and `right` commands ----------
 # 누가 하는지는 감사 로그와 같은 값(화면 서버를 띄운 PC 로그인 이름)이에요. 권한은 버튼이 잠겨 있어도 여기서 다시 봐요.
 
 def _books(c: ActionContext):
-    return load_books(c.conn, c.calendar, c.fees, c.account_id)
+    """주문 쪽 처리는 종목 마스터를 함께 읽어요(R-115): 종목 찾기에서 고른 원장 밖 종목을 결재 요청하면 그때 등록해요."""
+    from ..master import MasterError, listing_for
+    try:
+        listing = listing_for(c.conn, c.master_dir, c.today)
+    except (MasterError, OSError, ValueError):
+        listing = None
+    return load_books(c.conn, c.calendar, c.fees, c.account_id, listing=listing)
 
 
 def _fill_assign(c: ActionContext, p) -> str:
@@ -514,7 +540,7 @@ def _disclose_scan(c: ActionContext, p) -> str:
 
 def _disclose_rule_add(c: ActionContext, p) -> str:
     from .. import disclosures as ds
-    r = ds.add_rule(c.conn, p["rule_code"], p["method"], p["name"], p["threshold_pct"], c.today,
+    r = ds.add_rule(c.conn, terms.code_for(c.conn, p["name"], "rule"), p["method"], p["name"], p["threshold_pct"], c.today,
                     step=p.get("step_pct"), basis=p["basis"], due_kind=p["due_kind"], due_n=p["due_n"],
                     effective_from=p.get("effective_from"), reason=p.get("reason"))
     return (f"공시 기준선 {r.code} {r.name} {ds.fmt_pct(r.threshold)}%를 만들었어요 ({r.effective_from}부터)."
@@ -558,9 +584,8 @@ def _related_holding(c: ActionContext, p) -> str:
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP2100U01", "불일치 원인 판단", {"result_id": "int", "cause": "text", "note": "text"}, _resolve,
            audit="RESOLVE", target=("result_id",)),
-    Action("STP4400U01", "계좌 등록", {"account_id": "text", "company_id": "text", "alias": "text",
-                                    "credential_ref": "text"}, _account_add,
-           audit="ACCOUNT_ADD", target=("account_id",), account="account_id"),
+    Action("STP4400U01", "계좌 등록", {"company_id": "text", "alias": "text", "credential_ref": "text"}, _account_add,
+           audit="ACCOUNT_ADD", target=("alias",)),
     Action("STP4400U03", "계좌 배분 여부 변경", {"account_id": "text", "uses_books": "text", "reason": "text"},
            _account_allocation, audit="ACCOUNT_ALLOCATION", target=("account_id",), account="account_id"),
     Action("STP4400U02", "계좌 상태 변경", {"account_id": "text", "status": "text", "effective_from": "date",
@@ -587,8 +612,8 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="BOOK_GUIDE", target=("book_id",), writer=False),
     Action("STP4410U05", "비율표 사용 중지", {"ratio_id": "text"}, _ratio_stop,
            audit="RATIO_STOP", target=("ratio_id",), writer=False),
-    Action("STP1400U01", "법인 등록", {"company_id": "text", "alias": "text", "erp_code": "text"}, _company_add,
-           optional=("erp_code",), audit="COMPANY_ADD", target=("company_id",)),
+    Action("STP1400U01", "법인 등록", {"alias": "text", "erp_code": "text"}, _company_add,
+           optional=("erp_code",), audit="COMPANY_ADD", target=("alias",)),
     Action("STP1400U02", "ERP 회사코드 지정", {"company_id": "text", "erp_code": "text", "effective_from": "date",
                                           "reason": "text"}, _company_erp_code, optional=("effective_from",),
            audit="COMPANY_ERP_CODE", target=("company_id",)),
@@ -621,14 +646,18 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            writer=False),
     Action("STP4701U02", "버리기", {"load_id": "int", "reason": "text"}, _inst_discard,
            audit="INST_LOAD_DISCARD", target=("load_id",), writer=False),
-    Action("STP4600U01", "코드 그룹 추가", {"group_id": "text", "name": "text", "description": "text"}, _group_add,
-           optional=("description",), audit="CODE_GROUP_ADD", target=("group_id",)),
-    Action("STP4600U02", "코드 추가", {"group_id": "text", "code": "text", "name": "text", "description": "text"},
-           _code_add, optional=("description",), audit="CODE_ADD", target=("group_id", "code")),
+    Action("STP4600U01", "코드 그룹 추가", {"name": "text", "description": "text"}, _group_add,
+           optional=("description",), audit="CODE_GROUP_ADD", target=("name",)),
+    Action("STP4600U02", "코드 추가", {"group_id": "text", "name": "text", "description": "text"},
+           _code_add, optional=("description",), audit="CODE_ADD", target=("group_id", "name")),
     Action("STP4600U03", "코드명 변경", {"group_id": "text", "code": "text", "name": "text", "description": "text"},
            _code_rename, optional=("description",), audit="CODE_RENAME", target=("group_id", "code")),
     Action("STP4600U04", "코드 사용 여부 변경", {"group_id": "text", "code": "text", "in_use": "text"}, _code_use,
            audit="CODE_USE", target=("group_id", "code")),
+    Action("STP4610U01", "용어 사전 단어 저장", {"word": "text", "abbr": "text", "english": "text"}, _word_set,
+           optional=("english",), audit="CODE_ADD", target=("word",)),
+    Action("STP4610U02", "용어 사전 단어 사용 여부", {"word": "text", "in_use": "text"}, _word_use,
+           audit="CODE_USE", target=("word",)),
     Action("STP1210U01", "결재 요청", {"lines": "text", "picked": "text"}, _request_only,
            audit="ORDER_REQUEST", target=("picked",), writer=False),
     Action("STP1210U02", "결재 요청하고 셀프 승인", {"lines": "text", "picked": "text"}, _request_send,
@@ -653,16 +682,16 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                     "effective_from": "date", "reason": "text"}, _revoke,
            optional=("account_id", "effective_from"),
            audit="RIGHT_REVOKE", target=("user_id",), account="account_id", writer=False),
-    Action("STP5300U01", "지침 추가", {"guide_id": "text", "name": "text", "description": "text"}, _guide_add,
-           optional=("description",), audit="GUIDE_ADD", target=("guide_id",), writer=False),
+    Action("STP5300U01", "지침 추가", {"name": "text", "description": "text"}, _guide_add,
+           optional=("description",), audit="GUIDE_ADD", target=("name",), writer=False),
     Action("STP5300U02", "한도 변경", {"guide_id": "text", "kind": "text", "limit_value": "text",
                                     "effective_from": "date", "reason": "text"}, _guide_limit,
            optional=("limit_value", "effective_from"), audit="LIMIT_SET", target=("guide_id", "kind"), writer=False),
-    Action("STP5300U04", "한도 종류 추가", {"kind_code": "text", "name": "text", "measure": "text",
+    Action("STP5300U04", "한도 종류 추가", {"name": "text", "measure": "text",
                                        "breach_value": "text", "breach_basis": "text", "sort_order": "int",
                                        "description": "text"}, _kind_add,
            optional=("breach_value", "breach_basis", "sort_order", "description"), audit="LIMIT_KIND_ADD",
-           target=("kind_code",), writer=False),
+           target=("name",), writer=False),
     Action("STP5300U05", "한도 종류 변경", {"kind_code": "text", "name": "text", "breach_value": "text",
                                        "breach_basis": "text", "in_use": "text", "sort_order": "int",
                                        "description": "text"}, _kind_set,
@@ -674,10 +703,10 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="DISCLOSE_SKIP", target=("event_no",), writer=False),
     Action("STP5400U03", "지금 다시 찾기", {"date_from": "date", "date_to": "date"}, _disclose_scan,
            optional=("date_from", "date_to"), audit="DISCLOSE_SCAN", writer=False),
-    Action("STP5400U04", "기준선 추가", {"rule_code": "text", "method": "text", "name": "text", "threshold_pct": "text",
+    Action("STP5400U04", "기준선 추가", {"method": "text", "name": "text", "threshold_pct": "text",
                                      "step_pct": "text", "basis": "text", "due_kind": "text", "due_n": "int",
                                      "effective_from": "date", "reason": "text"}, _disclose_rule_add,
-           optional=("step_pct", "effective_from", "reason"), audit="DISCLOSE_RULE_ADD", target=("rule_code",),
+           optional=("step_pct", "effective_from", "reason"), audit="DISCLOSE_RULE_ADD", target=("name",),
            writer=False),
     Action("STP5400U05", "기준선 변경", {"rule_code": "text", "name": "text", "threshold_pct": "text",
                                      "step_pct": "text", "basis": "text", "in_use": "text", "effective_from": "date",

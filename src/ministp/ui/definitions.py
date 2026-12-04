@@ -154,6 +154,11 @@ class Field:
     optional: bool = False      # 화면에서 쓰는 줄의 항목만: 비워도 돼요 (예: 지정가가 비면 시장가)
     feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
     at: str | None = None       # 추가의 새 행: 이 항목을 쓰는 칸(그리드 열). 없으면 이름·DB 컬럼이 같은 열, 그것도 없으면 행 아래 줄
+    # 자동 채번 칸 (12/4 사용자): 키는 사용자가 넣지 않아요. 보이기만 하고 보내지 않으며, 서버가 저장할 때 정해요.
+    # 순번 키(company·account·guide)는 다음 번호를, 영어 코드(group·code·limit_kind·rule)는 auto_from 항목의 한글 이름을
+    # 용어 사전으로 바꾼 코드를 미리 보여 줘요 (terms.py, STP4610R02).
+    auto: str | None = None
+    auto_from: str | None = None
 
 
 @dataclass
@@ -855,6 +860,9 @@ def _button_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[s
             errs.append(f"{bw}: {b.tx}의 필수 입력 {missing}에 해당하는 항목이 없어요")
         for f in b.fields:
             fw = f"{bw}.{f.name}"
+            if f.auto or f.auto_from:
+                errs += _auto_problems(f, names, action, fw)
+                continue
             if f.name not in action.params:
                 errs.append(f"{fw}: {b.tx}에 없는 입력 항목")
             elif f.type not in FIELD_KINDS[action.params[f.name]]:
@@ -883,6 +891,28 @@ def _button_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[s
             errs.append(f"{bw}: lock은 잠금 이유를 주는 상태값(meta)의 이름이에요")
         if b.clears and not (g.draft and g.pick):
             errs.append(f"{bw}: clears(체크한 줄 지우기)는 체크박스가 있는 화면에서 쓰는 줄 그리드에만 써요")
+    return errs
+
+
+def _auto_problems(f: Field, names: list[str], action, fw: str) -> list[str]:
+    """자동 채번 칸: 보내지 않는 값이라 처리 트랜잭션에 없어야 하고, 영어 코드는 한글 이름 항목이 있어야 해요."""
+    from ..terms import CODES, SEQ
+    errs = []
+    if f.auto not in (*SEQ, *CODES):
+        errs.append(f"{fw}: auto는 {', '.join((*SEQ, *CODES))} 가운데 하나예요")
+    if f.name in action.params:
+        errs.append(f"{fw}: 자동 채번 칸은 보내지 않아요. {action.tx_id}에서 {f.name}을 빼고 서버가 정하게 해요")
+    if f.auto in CODES:
+        if not f.auto_from or f.auto_from not in names or f.auto_from not in action.params:
+            errs.append(f"{fw}: 영어 코드는 auto_from에 한글 이름 항목(같은 버튼, {action.tx_id}의 입력)이 필요해요")
+        if f.auto == "code" and "group_id" not in names:
+            errs.append(f"{fw}: 그룹의 코드는 같은 버튼에 group_id 항목이 필요해요")
+    elif f.auto_from:
+        errs.append(f"{fw}: 순번 키는 이름에서 만들지 않아요 (auto_from 없음)")
+    if f.lookup or f.column or f.default:
+        errs.append(f"{fw}: 자동 채번 칸에는 lookup·column·default를 두지 않아요")
+    if not (f.source or f.label):
+        errs.append(f"{fw}: source나 label이 필요해요")
     return errs
 
 
@@ -1123,7 +1153,9 @@ def resolve(screen: Screen, catalog: dict, lookups: dict[str, Lookup] | None = N
             bd["params"] = list(ACTIONS[b.tx].params)
             for f, fd in zip(b.fields, bd["fields"]):
                 fd["label"] = label(f)
-                fd["required"] = ACTIONS[b.tx].required(f.name)
+                fd["required"] = not f.auto and ACTIONS[b.tx].required(f.name)
+                if f.auto:
+                    fd["readonly"] = True      # 보이기만 하는 칸: 입력 차례에서도 빠져요
         if g.draft:
             for f, fd in zip(g.draft["fields"], gd["draft"]["fields"]):
                 fd["label"] = label(f)

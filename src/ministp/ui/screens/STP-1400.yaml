@@ -39,9 +39,9 @@ grids:
       - id: add
         label: 추가
         tx: STP1400U01
-        note: ERP 회사코드는 비워 두고 나중에 정해도 돼요. 정하면 오늘부터 적용돼요.
+        note: 법인 ID는 넣지 않아요. 저장할 때 다음 순번(C0001, C0002 …)으로 정해요. ERP 회사코드는 비워 두고 나중에 정해도 돼요. 정하면 오늘부터 적용돼요.
         fields:
-          - {name: company_id, source: companies.company_id}
+          - {name: company_id, source: companies.company_id, auto: company}
           - {name: alias, source: companies.alias}
           - {name: erp_code, source: company_erp_codes.erp_company_code}
       - id: profile

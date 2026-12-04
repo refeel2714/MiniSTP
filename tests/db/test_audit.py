@@ -283,7 +283,7 @@ def test_applying_a_migration_is_the_first_row_of_a_migrated_database(capsys):
 # ---------- the screens ----------
 
 def test_a_button_leaves_rows_that_name_the_screen_transaction(press, conn):
-    assert press("STP1400U01", company_id="C0002", alias="둘째")[0] == 200
+    assert press("STP1400U01", alias="둘째")[0] == 200
     row = last(conn)
     assert (row.channel, row.actor, row.action, row.outcome, row.target) == (
         "UI", getpass.getuser(), "COMPANY_ADD", "DONE", "C0002")

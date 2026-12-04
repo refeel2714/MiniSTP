@@ -91,7 +91,10 @@ def test_every_page_carries_what_the_jump_box_can_open(client, conn):
     listed = client.post(f"/api/tx/{jump['tx']}", json={"params": {}}).json()["datasets"]["main"]
     assert {jump["value"], jump["shows"]} <= set(listed["columns"])     # what the box matches on and shows
     at = listed["columns"].index(jump["value"])
-    assert sorted(r[at] for r in listed["rows"]) == [r[0] for r in conn.execute("select symbol from instruments order by 1")]
+    books = {r[0] for r in conn.execute("select symbol from instruments")}
+    seen = {r[at] for r in listed["rows"]}
+    # 원장 종목과, 원장 밖이지만 적재해 둔 종목 마스터에 있는 주권·ETF (마스터 파일 폴더가 없는 샘플 DB, R-115 12/4)
+    assert books <= seen and seen - books == {"900010", "900020", "900060"}
     for t in jump["into"]:                                                # each target opens for that code
         screen = load_screens()[t["id"]]
         assert any(c.name == t["param"] and c.lookup == "symbol" for c in screen.conditions)
@@ -270,7 +273,7 @@ def test_order_capacity_says_no_on_a_closed_day(sample):
 
 def test_order_capacity_needs_a_known_symbol(client):
     r = client.post("/api/tx/STP1300R02", json={"params": {"symbol": "999999", "side": "BUY", "qty": 1}})
-    assert r.status_code == 400 and "종목 마스터가 없어요" in r.json()["error"]
+    assert r.status_code == 400 and "종목 마스터에 없는 종목코드예요: 999999" in r.json()["error"]   # 적재 이력에서 찾아요
     r = client.post("/api/tx/STP1300R02", json={"params": {"qty": 1}})
     assert r.status_code == 400 and "종목코드" in r.json()["error"]
 

@@ -175,3 +175,29 @@ def problems(conn: psycopg.Connection) -> list[str]:
         "select l.load_id, l.rows_total, count(v.symbol) from master_loads l left join master_volumes v using (load_id)"
         " group by l.load_id having count(v.symbol) not in (0, l.rows_total) order by l.load_id")]
     return out
+
+
+def listing(conn: psycopg.Connection, day: dt.date):
+    """R-115 (12/4): 적재해 둔 마스터 이력에서 `day`의 종목 목록. 마스터 파일을 받아 둔 폴더가 없는 화면(샘플 DB)이나
+    폴더가 비었을 때 쓰는 자리예요. 상장된 종목만, 그날 또는 그 전 마지막 적재 기준이에요. 기준가는 이력에 없어서 비어요."""
+    from .master import Listing
+    if not has_tables(conn):
+        return Listing()
+    on = conn.execute("select max(base_date) from master_loads where base_date <= %s", (day,)).fetchone()[0]
+    if on is None:
+        return Listing()
+    cur = conn.execute(
+        "select distinct on (m.symbol) m.symbol, m.listed, m.isin, m.name, m.market, m.sec_group, m.lot, m.halted,"
+        " m.liquidation, m.managed, m.warning, m.spac, m.preferred, m.listed_on, m.par_value, m.listed_shares_k,"
+        " coalesce(v.prev_volume, 0)"
+        "  from instrument_master m"
+        "  left join master_volumes v on v.symbol = m.symbol"
+        "   and v.load_id = (select load_id from master_loads where base_date = %s)"
+        " where m.valid_from <= %s order by m.symbol, m.valid_from desc", (on, on))
+    rows = {}
+    for (sym, listed, isin, name, market, group, lot, halted, liq, managed, warning, spac, pref, listed_on, par,
+         shares, volume) in cur.fetchall():
+        if listed:
+            rows[sym] = MasterRow(sym, isin, name, Market(market), group, 0, lot, halted, liq, managed, warning,
+                                  "00", spac, pref, 0, listed_on, par, volume, shares, 0)
+    return Listing(on, rows)

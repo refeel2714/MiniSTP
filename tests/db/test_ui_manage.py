@@ -60,12 +60,21 @@ def test_code_buttons_are_the_code_command(press, conn):
     assert codes.names(conn, "RECON_CAUSE")["TIMING"] == "조회 시점 차이"
     assert codes.check(conn) == []                                   # a name is free to change
 
-    assert press("STP4600U01", group_id="MEMO_KIND", name="메모 분류")[0] == 200
-    assert press("STP4600U02", group_id="MEMO_KIND", code="CHECK", name="확인 필요")[0] == 200
-    assert press("STP4600U02", group_id="MEMO_KIND", code="DONE", name="처리 완료", description="더 볼 것 없음")[0] == 200
+    # 키는 넣지 않아요 (12/4): 그룹 ID와 코드는 이름을 용어 사전으로 바꾼 영어 코드예요
+    status, said = press("STP4600U01", name="메모 종류")
+    assert status == 200 and said.startswith("코드 그룹을 만들었어요: MEMO_KIND 메모 종류.") and "개발로" in said
+    status, said = press("STP4600U02", group_id="MEMO_KIND", name="확인 필요")
+    assert status == 400 and "사전에 없는 단어: 확인, 필요" in said and "STP-4610" in said
+    assert press("STP4610U01", word="확인", abbr="check", english="check")[0] == 200     # 약어는 대문자로
+    assert press("STP4610U01", word="완료", abbr="DONE")[0] == 200
+    status, said = press("STP4600U02", group_id="MEMO_KIND", name="확인")
+    assert status == 200 and said.startswith("코드를 추가했어요: MEMO_KIND CHECK 확인.") and "목록에만" in said
+    assert press("STP4600U02", group_id="MEMO_KIND", name="완료", description="더 볼 것 없음")[0] == 200
+    status, said = press("STP4600U02", group_id="MEMO_KIND", name="확인")
+    assert status == 400 and "이미 있는 코드예요: CHECK 확인" in said
     assert press("STP4600U04", group_id="MEMO_KIND", code="CHECK", in_use="사용 안 함")[0] == 200
-    assert codes.list_codes(conn, "MEMO_KIND") == [("CHECK", "확인 필요", None, False),
-                                                   ("DONE", "처리 완료", "더 볼 것 없음", True)]
+    assert codes.list_codes(conn, "MEMO_KIND") == [("CHECK", "확인", None, False),
+                                                   ("DONE", "완료", "더 볼 것 없음", True)]
     assert press("STP4600U04", group_id="MEMO_KIND", code="CHECK", in_use="사용")[0] == 200
     assert codes.list_codes(conn, "MEMO_KIND")[0][3] is True
 
@@ -73,15 +82,18 @@ def test_code_buttons_are_the_code_command(press, conn):
 def test_code_buttons_refuse_what_the_command_refuses_and_write_nothing(press, conn):
     before = conn.execute("select count(*), max(updated_at) from common_codes").fetchone()
     for tx, params, problem in [
-        ("STP4600U02", dict(group_id="ACCOUNT_STATUS", code="FROZEN", name="동결"), "프로그램이 정한 코드"),
+        ("STP4600U02", dict(group_id="ACCOUNT_STATUS", name="동결"), "프로그램이 정한 코드"),
+        ("STP4600U02", dict(group_id="FUND_SOURCE", code="X", name="일반"), "없는 입력 항목: code"),   # 키는 못 넣어요
         ("STP4600U04", dict(group_id="ACCOUNT_STATUS", code="CLOSED", in_use="사용 안 함"), "끌 수 없어요"),
         ("STP4600U04", dict(group_id="ACCOUNT_STATUS", code="CLOSED", in_use="off"), "사용 여부는"),
         ("STP4600U03", dict(group_id="ACCOUNT_STATUS", code="FROZEN", name="동결"), "없는 코드예요"),
         ("STP4600U03", dict(group_id="NOPE", code="X", name="이름"), "없는 코드 그룹"),
         ("STP4600U03", dict(group_id="ACCOUNT_STATUS", code="OPEN"), "name 값을 넣어"),
-        ("STP4600U01", dict(group_id="memo kind", name="메모 분류"), "코드 그룹 ID는"),
+        ("STP4600U01", dict(name="당좌 메모"), "사전에 없는 단어: 당좌"),
+        ("STP4600U01", dict(name="자금 출처"), "이미 있는 코드 그룹 ID예요: FUND_SOURCE"),
+        ("STP4600U02", dict(group_id="TERM", name="자산"), "용어 사전"),
         ("STP4600U03", dict(group_id="accounts_chart", code="1010", name="현금"), "계정과목은"),   # 전용 테이블
-        ("STP4600U02", dict(group_id="accounts_chart", code="9999", name="새 계정"), "계정과목은"),
+        ("STP4600U02", dict(group_id="accounts_chart", name="새 계정"), "계정과목은"),
     ]:
         status, said = press(tx, **params)
         assert status == 400 and problem in said, (tx, params, said)
@@ -91,9 +103,10 @@ def test_code_buttons_refuse_what_the_command_refuses_and_write_nothing(press, c
 
 
 def test_account_buttons_are_the_company_and_account_commands(press, conn):
-    assert press("STP1400U01", company_id="C0002", alias="두 번째 법인") == (200, "법인을 등록했어요: C0002 두 번째 법인")
-    status, said = press("STP4400U01", account_id="A0002", company_id="C0002", alias="연금 계좌", credential_ref="KIS_2")
-    assert status == 200 and "환경변수 MINISTP_KIS_2_*" in said and "개설일 2026-11-20" in said   # opened on the screen's day
+    assert press("STP1400U01", alias="두 번째 법인") == (
+        200, "법인을 등록했어요: C0002 두 번째 법인. 법인 ID는 순번으로 정했어요.")        # 키는 순번 (12/4)
+    status, said = press("STP4400U01", company_id="C0002", alias="연금 계좌", credential_ref="KIS_2")
+    assert status == 200 and said.startswith("계좌를 등록했어요: A0002 연금 계좌") and "환경변수 MINISTP_KIS_2_*" in said and "개설일 2026-11-20" in said   # opened on the screen's day
     a = accounts.get_account(conn, "A0002")
     assert (a.company_id, a.alias, a.env, a.status, a.opened_on) == ("C0002", "연금 계좌", "PAPER", "OPEN", TODAY)
     assert [x["account_id"] for x in page_data(press.client)["accounts"]] == ["A0001", "A0002"]   # the top bar picks it up
@@ -114,14 +127,15 @@ def test_account_buttons_refuse_what_the_commands_refuse_and_write_nothing(press
     before = rows()
     kis = conn.execute("select credential_ref from trading_accounts where account_id = 'A0001'").fetchone()[0]
     for tx, params, problem in [
-        ("STP1400U01", dict(company_id="C0001", alias="또"), "이미 있는 법인"),
-        ("STP1400U01", dict(company_id="법인2", alias="별칭"), "법인 ID는"),
-        ("STP4400U01", dict(account_id="A0002", company_id="C0009", alias="계좌", credential_ref="KIS_2"),
-         "등록되지 않은 법인"),
-        ("STP4400U01", dict(account_id="A0002", company_id="C0001", alias="계좌", credential_ref=kis), "쓰고 있어요"),
-        ("STP4400U01", dict(account_id="A0002", company_id="C0001", alias="계좌", credential_ref="12345678-01"),
+        ("STP1400U01", dict(company_id="C0009", alias="또"), "없는 입력 항목: company_id"),   # 키는 순번 (12/4)
+        ("STP1400U01", dict(alias=""), "alias 값을 넣어"),
+        ("STP4400U01", dict(account_id="A0002", company_id="C0001", alias="계좌", credential_ref="KIS_2"),
+         "없는 입력 항목: account_id"),
+        ("STP4400U01", dict(company_id="C0009", alias="계좌", credential_ref="KIS_2"), "등록되지 않은 법인"),
+        ("STP4400U01", dict(company_id="C0001", alias="계좌", credential_ref=kis), "쓰고 있어요"),
+        ("STP4400U01", dict(company_id="C0001", alias="계좌", credential_ref="12345678-01"),
          "계좌번호나 키를 넣는 자리가 아니에요"),
-        ("STP4400U01", dict(account_id="A0002", company_id="C0001", alias="계좌"), "credential_ref 값을 넣어"),
+        ("STP4400U01", dict(company_id="C0001", alias="계좌"), "credential_ref 값을 넣어"),
         ("STP4400U02", dict(account_id="A0001", status="FROZEN", reason="동결"), "상태는"),
         ("STP4400U02", dict(account_id="A0001", status="OPEN", reason="다시"), "이미 OPEN"),
         ("STP4400U02", dict(account_id="A0009", status="SUSPENDED", reason="없는 계좌"), "등록되지 않은 계좌"),
@@ -173,7 +187,8 @@ def test_the_page_carries_code_names_and_a_renamed_code_shows_on_the_next_open(p
     assert press("STP4600U03", group_id="EVENT_TYPE", code="ExecutionEvent", name="매매 체결")[0] == 200
     assert page_data(press.client, "STP-3100")["codes"]["EVENT_TYPE"]["ExecutionEvent"] == "매매 체결"
     # a code switched off keeps its name: rows recorded with it are still read
-    assert press("STP4600U01", group_id="MEMO_KIND", name="메모 종류")[0] == 200
-    assert press("STP4600U02", group_id="MEMO_KIND", code="CALL", name="통화")[0] == 200
+    assert press("STP4600U01", name="메모 종류")[0] == 200
+    assert press("STP4610U01", word="통화", abbr="CALL")[0] == 200
+    assert press("STP4600U02", group_id="MEMO_KIND", name="통화")[0] == 200
     assert press("STP4600U04", group_id="MEMO_KIND", code="CALL", in_use="사용 안 함")[0] == 200
     assert page_data(press.client, "STP-3100")["codes"]["MEMO_KIND"] == {"CALL": "통화"}
