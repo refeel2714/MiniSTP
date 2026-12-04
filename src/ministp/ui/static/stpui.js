@@ -68,6 +68,13 @@
   const ACCOUNT_STATUS = { SUSPENDED: "정지", CLOSED: "해지" };
   const knownAccount = id => ACCOUNTS.some(a => a.account_id === id);
   function rememberAccount(id) { try { localStorage.setItem(ACCOUNT_KEY, id); } catch (e) { /* private mode */ } }
+  // 사람이 계좌 선택에서 고른 계좌: 그 계좌가 맞지 않는 화면이면 짝 화면으로 가요 (메뉴로 들어온 화면은 맞는 계좌로 바꿔 열어요)
+  const PICKED_KEY = "stpui.account.picked";
+  function pickAccount(id) {
+    rememberAccount(id);
+    try { sessionStorage.setItem(PICKED_KEY, "1"); } catch (e) { /* private mode */ }
+    location.reload();
+  }
   const ACCOUNT = (function () {
     const url = new URL(location.href), asked = url.searchParams.get("account");
     let saved = null;
@@ -121,7 +128,7 @@
     const el = h("select", { id: "acct", "aria-label": "조회할 계좌" }, ACCOUNTS.map(a => h("option", {
       value: a.account_id, selected: a.account_id === ACCOUNT, text: label(a),
     })));
-    el.addEventListener("change", () => { rememberAccount(el.value); location.reload(); });
+    el.addEventListener("change", () => pickAccount(el.value));
     return h("label", { class: cls, for: "acct", title }, h("span", { text: "계좌" }), el);
   }
 
@@ -1221,7 +1228,7 @@
         const mine = ACCOUNTS.filter(a => fits(c.accounts, a));     // 이 화면에서 주문하는 계좌만
         const el = h("select", { id, disabled: mine.length < 2 }, mine.map(a => h("option", {
           value: a.account_id, selected: a.account_id === ACCOUNT, text: accountLabel(a) })));
-        el.addEventListener("change", () => { rememberAccount(el.value); location.reload(); });
+        el.addEventListener("change", () => pickAccount(el.value));
         condEls[c.name] = el;
         return [h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el),
           def.conditions.length > 1 ? h("div", { class: "cond-break", "aria-hidden": "true" }) : null];   // 나머지 조건은 아래 줄
@@ -3038,8 +3045,25 @@
   const fits = (want, a) => !want || (want.startsWith("!") ? !hasFeature(a, want.slice(1)) : hasFeature(a, want));
   function hasFeature(a, f) { return !!((a || {}).features || {})[f]; }
   const acctCond = DATA.screen && (DATA.screen.conditions || []).find(c => c.type === "account" && c.accounts);
-  if (acctCond && !fits(acctCond.accounts, ACCOUNTS.find(a => a.account_id === ACCOUNT)) && acctCond.other) {
-    location.replace("/screen/" + acctCond.other + location.search);
+  // 12/4 사용자 '장부 배분 메뉴가 안 들어가짐': 배분 계좌가 아닌 계좌로 메뉴에서 장부 배분 주문을 누르면 말없이 주식 주문으로
+  // 옮겨 가서 화면이 안 열리는 것처럼 보였어요. 이제 메뉴·링크로 들어온 화면은 그 화면에서 주문하는 계좌가 있으면 그 계좌로
+  // 바꿔 열고, 계좌 선택에서 고른 계좌가 맞지 않거나 맞는 계좌가 없을 때만 짝 화면으로 옮기며, 어느 쪽이든 까닭을 알려요.
+  let picked = false;
+  try { picked = sessionStorage.getItem(PICKED_KEY) === "1"; sessionStorage.removeItem(PICKED_KEY); } catch (e) { /* private mode */ }
+  const here = ACCOUNTS.find(a => a.account_id === ACCOUNT);
+  if (acctCond && !fits(acctCond.accounts, here) && acctCond.other) {
+    const mine = ACCOUNTS.filter(a => fits(acctCond.accounts, a) && a.status !== "CLOSED");
+    const say = msg => { try { sessionStorage.setItem(TOAST_KEY, msg); } catch (e) { /* private mode */ } };
+    const title = DATA.screen.title;
+    if (!picked && mine.length) {
+      say(`${title}은 ${ACCOUNT} 계좌에서 쓰지 않아서 ${accountLabel(mine[0])} 계좌로 바꿔 열었어요. 배분 여부는 계좌 관리(STP-4400)에서 정해요.`);
+      rememberAccount(mine[0].account_id);
+      location.reload();
+    } else {
+      say(`${title}은 ${ACCOUNT} 계좌에서 쓰지 않아서 ${acctCond.other}로 왔어요.`
+        + (mine.length ? "" : " 이 화면을 쓰는 계좌가 아직 없어요. 계좌 관리(STP-4400)에서 배분 여부를 정해요."));
+      location.replace("/screen/" + acctCond.other + location.search);
+    }
   } else if (DATA.screen) Screen(DATA.screen); else home();
   try {
     const said = sessionStorage.getItem(TOAST_KEY);
