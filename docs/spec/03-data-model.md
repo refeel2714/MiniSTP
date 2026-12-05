@@ -35,7 +35,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 | settlement_events | settlement_id, status(SETTLED/FAILED), occurred_at | |
 | cash_ledger | date, reason(SETTLEMENT/DEPOSIT/WITHDRAWAL/DIVIDEND/ADJUSTMENT), amount, ref_type, ref_id | 예수금 변동만 |
 | position_ledger | trade_date, symbol, qty_delta, cost_delta, realized_pnl, ref_exec_id | R-30~34 |
-| corporate_actions | action_id, symbol, action_type(CASH_DIVIDEND/CANCEL), record_date, pay_date, amount_per_share, cancels_id | v1.17에서 구현. 아래 "권리처리" 절 |
+| corporate_actions | action_id, symbol, action_type(CASH_DIVIDEND/SPLIT/BONUS/CANCEL), record_date, pay_date, amount_per_share, cancels_id, shares_from, shares_to | v1.17에서 구현, v1.82에 수량이 바뀌는 권리. 아래 "권리처리" 절 |
 
 현재 잔고는 뷰로 계산한다: `positions_v`(종목별 Σqty_delta, Σcost_delta), `cash_balance_v`(Σamount).
 
@@ -79,6 +79,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 9. (v1.12) `schema.sql`로 만든 새 DB와 마이그레이션으로 올린 기존 DB는 스키마가 같아야 한다(컬럼 순서, 제약 이름, 인덱스, 트리거, 뷰, 한글 주석까지). v1.1 DB의 덤프(`tests/db/fixtures/sample_v1_1.sql`)에 마이그레이션을 적용해 새 DB와 비교하는 테스트가 이를 강제한다.
 10. (v1.12) 리허설은 지문 비교에 더해, 적용한 상태에서 원장 무결성 점검(아래)을 실행한다. 하나라도 어긋나면 실패다. `--apply`는 항상 리허설을 먼저 하고, 통과하지 못하면 아무것도 적용하지 않는다.
 11. (v1.49) 4의 복사본 리허설은 `db-rehearse`로 한 번에 한다. 운영 DB는 pg_dump로 읽기만 하고, 이름에 `rehearsal`이 들어간 복사본 DB에만 복원·적용한다. 복원 뒤 모든 테이블의 행 수가 원본과 같은지 대조하고, `db-migrate` 상태 → `--dry-run` → `--apply` → `verify`(→ `--then` 명령)를 차례로 돌려 단계별 결과·걸린 시간·행 수를 보고서로 남긴다. 단계가 실패하면 거기서 멈춘다. 증권사에 닿는 명령(buy, sell, run, cancel, daily)은 복사본으로도 돌리지 않는다. 덤프와 보고서에는 실제 데이터가 있으므로 저장소 밖 `rehearsal/`에 둔다.
+12. (v1.83, 12/5 리뷰) `db-migrate --apply`는 리허설이 통과하면 적용 직전의 DB를 pg_dump(custom 형식)로 `--backup-dir`(기본 `backup`)에 `DB이름_날짜_시각_before_번호.dump`로 뜬 뒤에 적용한다. 서버와 같은 버전의 pg_dump를 찾고(`--pg-bin`으로 지정 가능), 덤프를 만들지 못하면 적용하지 않는다. 이미 따로 백업했을 때만 `--no-backup`. 샘플 DB(`--sample`)와 `db-rehearse`의 복사본은 뜨지 않는다. 되돌리기는 지금처럼 덤프 복원(pg_restore)이고, 덤프에는 실제 데이터가 있으므로 저장소 밖에 둔다(`backup/`은 .gitignore).
 
 ## 다계좌 (v1.12, ERD v2.0, 스펙 D7)
 
@@ -169,6 +170,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 4. **daily의 순서** (R-75의 ②와 ③ 사이): 권리 원장을 번호 순으로 읽어 ① 취소된 권리의 인식 되돌리기 ② 인식일이 된 권리의 인식(기준일 보유가 있을 때만) ③ 지급일이 된 권리의 입금(R-23 세금). 그 뒤에 평가와 기준가를 산출하므로 미수배당금이 그날 순자산에 들어간다(R-60).
 5. **명령**: `dividend add 종목 --record 기준일 --pay 지급일 --per-share 주당배당금`, `dividend cancel 권리번호 사유`, `dividend list`, `dividend pay 권리번호 [--gross 세전] [--tax 세금] [--date 날짜] [--account 계좌]`(증권사가 실제로 준 금액이 예상과 다르거나 원장 시작 전 보유분일 때). 모두 감사 로그에 남는다.
 6. **한계**: 인식한 뒤에 기준일 이전 매매일의 체결이 뒤늦게 들어오면(R-78) 권리 수량이 달라질 수 있다. 자동으로 고치지 않으므로 취소 후 다시 등록해 인식을 새로 한다. 증권사 권리 내역 조회로 자동 등록하는 것과 권리 화면은 다음 PR.
+7. **수량이 바뀌는 권리 (v1.82, ERD v2.28, R-126)**: 권리 원장에 유형 둘(`SPLIT` 분할·병합, `BONUS` 무상증자·주식배당)과 비율 열 둘(`shares_from`, `shares_to`, 소수 여덟째 자리까지)을 더했다. 분할·병합은 `pay_date`가 효력일이고 `record_date`는 비운다. 무상증자·주식배당은 `record_date`가 기준일, `pay_date`가 신주 상장일이다. 유형마다 채울 열은 CHECK 제약이 지킨다. 계좌의 반영은 원장 이벤트 `ShareChangeEvent`이고 분개가 없어서 `position_ledger`에 수량 증감 한 행(`exec_id = CA-권리번호`, 장부금액 증감 0)만 는다. 계좌마다 권리 하나에 이벤트 하나(부분 유일 인덱스 `ledger_events_share_change_key`). 뷰 `share_changes_v`(계좌, 권리 번호, 종목, 유형, 효력일, 반영한 날, 대상 수량, 수량 증감)가 이벤트에서 바로 읽는다. 무결성 점검 '권리'가 이 뷰를 권리 원장과 대조한다. 명령 `share-change split 종목 --date 효력일 --from 1 --to 5`, `share-change bonus 종목 --record 기준일 --listing 신주상장일 --per-share 0.2`, `share-change cancel 권리번호 사유`, `share-change list`.
 
 ## 입출금·대체 (v1.18, ERD v2.5)
 
@@ -359,6 +361,7 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | 조정 (v1.19) | `adjustments_v`가 재생 결과와 같고, 조정이 가리키는 대사 불일치 행이 같은 계좌의 불일치다 (R-66) |
 | 계정과 원장 맞물림 (v1.71) | 1100 FVPL 주식 = 보유 종목 장부금액 합계(`positions_v`), 1010 예수금 = 현금 원장 합계(`cash_balance_v`), 2010 매수미지급금·1020 매도미수금 = 결제 전 매수·매도의 정산금액 합계, 1110 평가조정 = 마지막 평가 전표 금액(앞 평가는 모두 되돌림) |
 | 매도원가 규칙 R-32 v2 (v1.71) | 보유 종목마다 장부금액이 R-32 v2를 처음부터 적용한 결과와 같다. 다르면 `cost-fix` 대상이다. 장부의 마지막 기록이 v2 적용일(2026-12-02) 전이면 그때 규칙대로라 맞는 것으로 보고 차이는 설명에만 적는다 |
+| 장부 전표 확정 (v1.79) | 일 마감 때 확정 저장한 장부 전표(`book_journal_entries`·`book_journal_lines`)가 장부별 원장을 처음부터 다시 계산한 값과 전표마다 같다 (R-120). 장부 배분 계좌가 아니면 계좌 전표가 공식 전표라 볼 것이 없고, 마감한 날의 전표 중 아직 저장 전인 것은 설명에만 적는다(다음 마감 때 저장). 어긋나도 명령은 막지 않고 다음 마감과 ERP 장부 전표가 멈춘다 |
 
 위 표에서 v1.71의 두 가지(계정과 원장 맞물림, 매도원가 규칙)를 뺀 나머지는 저장이 이벤트와 같은지, 그 두 가지는 이벤트로 만든 장부가 스스로 맞물리는지 본다. 저장이 맞아도 규칙 코드가 계정과 원장을 따로 움직이면 뒤의 두 가지에서 드러난다. 뒤의 두 가지는 보여 주기만 하고 명령을 막지 않는다(STP-2110 원장 내부 대사, STP-2400 마감 점검의 원장 내부 대사 단계).
 

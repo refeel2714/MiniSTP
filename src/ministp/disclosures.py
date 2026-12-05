@@ -404,7 +404,8 @@ def basis_rows(conn, ev: Event) -> list[tuple]:
             (ev.company_id, ev.symbol, ev.event_date)):
         own += int(delta)
         total = own + rel_before
-        rows.append((ev.event_date, f"{acct} {'매수' if delta > 0 else '매도'} 체결", int(delta), own, rel_before, total,
+        what = "권리 수량 변경" if exec_id.startswith("CA-") else f"{'매수' if delta > 0 else '매도'} 체결"
+        rows.append((ev.event_date, f"{acct} {what}", int(delta), own, rel_before, total,
                      pct(total, ev.listed_shares)))
     if ev.related_qty != rel_before:
         rows.append((ev.event_date, "특별관계자 보유 변경", ev.related_qty - rel_before, own, ev.related_qty,
