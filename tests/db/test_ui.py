@@ -52,7 +52,8 @@ def test_every_grid_column_comes_from_its_transaction(conn, sample, tmp_path):
     from fake_dart import FakeDart, filings_near
     ctx = TxContext(conn, CAL, FEES, sample.last_day, dart_key="K", dart_dir=tmp_path,
                     dart_download=FakeDart(filings_near(sample.last_day)))
-    assert output_problems(load_screens(), ctx) == []
+    # 계좌가 하나인 샘플에는 그룹 주문이 없어요 (그 그리드는 test_ui_accounts의 세 계좌 샘플에서 확인)
+    assert output_problems(load_screens(), ctx) == ["STP-1320 members: 마스터 groups에 행이 없어 확인하지 못했어요"]
 
 
 def test_committed_screen_docs_are_current(conn):

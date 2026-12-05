@@ -845,6 +845,103 @@ def _basket_plan(c: TxContext, p) -> TxResult:
                      "zero": f"{len(zero)}종목, 배분 금액 {sum(ln.target_amount for ln in zero):,}원" if zero else "없음"})
 
 
+GROUP_PLAN_COLUMNS = ("account_id", "company_alias", "symbol", "instrument_name", "asset_type", "order_price",
+                      "target_amount", "qty", "amount", "actual_weight", "costs", "ok", "check_text")
+
+
+def _group_accounts(c: TxContext, p) -> TxResult:
+    """STP-1320 참여 계좌 금액 창 (R-127): 열린 계좌와 주문가능금액. 행마다 이번 금액을 적으면 합계가 총 주문금액."""
+    from ..basket import load_portfolio
+    from ..ops import load_books
+    rows = []
+    for a in c.conn.execute("select t.account_id, t.alias, c.alias from trading_accounts t join companies c using"
+                            " (company_id) join account_status_v s using (account_id) where s.status = 'OPEN'"
+                            " order by t.company_id, t.account_id").fetchall():
+        pf = load_portfolio(load_books(c.conn, c.calendar, c.fees, a[0]), c.conn, c.today)
+        rows.append((a[0], a[2], a[1], pf.available_cash))
+    return TxResult({"main": Dataset(("account_id", "company_alias", "alias", "available_cash"), tuple(rows))})
+
+
+def _group_plan(c: TxContext, p) -> TxResult:
+    """STP-1320 계좌별 주문안 (R-127): 같은 배분 비율·주문가 기준으로 계좌마다 바스켓 시뮬레이션. 쓰지 않아요."""
+    from ..basket import BasketError, PriceBasis, issue_text
+    from ..group_orders import GroupOrderError, simulate
+    from ..ledger import Side
+    side, basis, targets, amounts = _group_inputs(c, p)
+    if len(amounts) < 2 or not targets:
+        why = "조건의 참여 계좌에서 계좌를 둘 이상 정해 주세요" if len(amounts) < 2 else "왼쪽에서 종목을 추가해 주세요"
+        return TxResult({"main": Dataset(GROUP_PLAN_COLUMNS, ())}, {"accounts": why, "ok": False, "verdict": why, "request_lock": why})
+    try:
+        plans = simulate(c.conn, c.calendar, c.fees, c.today, amounts, targets, Side(side), PriceBasis(basis))
+    except (GroupOrderError, BasketError) as e:
+        return TxResult({"main": Dataset(GROUP_PLAN_COLUMNS, ())}, {"accounts": str(e), "ok": False, "verdict": str(e), "request_lock": str(e)})
+    names = dict(c.conn.execute("select t.account_id, c.alias from trading_accounts t join companies c using (company_id)"))
+    rows, bad = [], []
+    for acct, r in plans.items():
+        for ln in r.lines:
+            rows.append((acct, names.get(acct, ""), ln.symbol, ln.name, ln.asset_type, ln.order_price, ln.target_amount,
+                         ln.qty, ln.amount, ln.actual_weight, ln.commission + ln.taxes, not ln.blocked, issue_text(ln.issues)))
+        if not r.ok:
+            bad.append(f"{acct} " + (issue_text(r.issues) if r.issues else "검사에 걸린 종목"))
+    ok = not bad
+    return TxResult({"main": Dataset(GROUP_PLAN_COLUMNS, tuple(rows))},
+                    {"accounts": f"{len(plans)}개 계좌 · 합계 {sum(amounts.values()):,}원", "ok": ok,
+                     "verdict": "결재 요청할 수 있어요" if ok else " / ".join(bad),
+                     "request_lock": "" if ok else "검사에 걸린 계좌가 있어요: " + " / ".join(bad)})
+
+
+def _group_inputs(c: TxContext, p):
+    """STP-1320 조건: 매매구분, 주문가 기준, 바스켓(없으면 처음 구성), 참여 계좌 금액."""
+    from ..group_orders import GroupOrderError, parse_amounts
+    side = (p.get("side") or "BUY").upper()
+    if side not in BASKET_SIDES:
+        raise TxError(f"매매구분은 BUY 또는 SELL이에요: {side}")
+    basis = BASKET_BASES.get(p.get("basis") or "현재가 지정가")
+    if basis is None:
+        raise TxError(f"주문가 기준은 {', '.join(BASKET_BASES)} 가운데 하나예요")
+    targets = parse_basket(p["basket"]) if p.get("basket") else _starting(_basket_portfolio(c), p)
+    try:
+        amounts = parse_amounts(p.get("accounts"))
+    except GroupOrderError as e:
+        raise TxError(str(e)) from e
+    return side, basis, targets, amounts
+
+
+GROUP_COLUMNS = ("group_key", "group_date", "group_label", "side", "total_amount", "status", "accounts", "approved",
+                 "created_by", "created_at")
+
+
+def _group_list(c: TxContext, p) -> TxResult:
+    """STP-1320 그룹 주문 목록 (R-127): 주문일 기간의 그룹 주문, 최근 것부터. 계좌 수와 승인된 계좌 수."""
+    from ..group_orders import groups
+    frm, to = p.get("date_from") or c.today, p.get("date_to") or c.today
+    rows = tuple((f"{g.group_date:%Y%m%d}-{g.group_no}", g.group_date, g.label, g.side, g.total_amount, g.status,
+                  len(g.members), sum(m.status in ("APPROVED", "SENT") for m in g.members), g.created_by, g.created_at)
+                 for g in groups(c.conn) if frm <= g.group_date <= to)
+    return TxResult({"main": Dataset(GROUP_COLUMNS, rows)})
+
+
+GROUP_MEMBER_COLUMNS = ("account_id", "company_alias", "amount", "trade_date", "request_no", "request_key", "status")
+
+
+def _group_members(c: TxContext, p) -> TxResult:
+    """STP-1320 그룹 주문의 계좌별 요청: 계좌마다 바스켓 요청 한 건과 그 상태."""
+    from ..group_orders import groups
+    key = p.get("group_key") or ""
+    day, _, no = key.partition("-")
+    try:
+        gd, gn = dt.datetime.strptime(day, "%Y%m%d").date(), int(no)
+    except ValueError:
+        raise TxError(f"그룹 주문 키가 이상해요: {key}") from None
+    g = next((x for x in groups(c.conn, group_date=gd) if x.group_no == gn), None)
+    if g is None:
+        raise TxError(f"그룹 주문이 없어요: {key}")
+    names = dict(c.conn.execute("select t.account_id, c.alias from trading_accounts t join companies c using (company_id)"))
+    rows = tuple((m.account_id, names.get(m.account_id, ""), m.amount, m.trade_date, m.request_no,
+                  f"{m.trade_date:%Y%m%d}-{m.request_no}", m.status) for m in g.members)
+    return TxResult({"main": Dataset(GROUP_MEMBER_COLUMNS, rows)})
+
+
 def _risk(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.risk_rules()})
 
@@ -1405,6 +1502,18 @@ def _request_amount(state, r) -> int | None:
     return None if None in prices else sum(ln.qty * pr for ln, pr in zip(r.lines, prices))
 
 
+def _request_groups(conn, account_id: str) -> dict:
+    """그룹 공동 매수 (R-127): 이 계좌 요청 가운데 그룹 주문에 묶인 것 → (G0001, '승인 1/2')."""
+    from ..group_orders import groups
+    out = {}
+    for g in groups(conn, account_id=account_id):
+        done = sum(m.status in ("APPROVED", "SENT") for m in g.members)
+        for m in g.members:
+            if m.account_id == account_id:
+                out[(m.trade_date, m.request_no)] = (g.label, f"승인 {done}/{len(g.members)}")
+    return out
+
+
 def _approval_requests(c: TxContext, p) -> TxResult:
     """STP-5100 결재할 요청: 요청 한 건이 한 행(바스켓도 한 행). 체크한 요청을 승인하면 어떻게 되는지도."""
     from .. import approval
@@ -1414,6 +1523,7 @@ def _approval_requests(c: TxContext, p) -> TxResult:
         "select distinct v.trade_date, v.request_no from order_line_books_v v join ledger_books b using (book_id)"
         " join order_requests q using (trade_date, request_no) where q.account_id = %s and b.purpose = 'FVOCI'",
         (c.account_id,))}
+    grouped = _request_groups(c.conn, c.account_id)
     rows = []
     for r in reqs:
         k = str(r.key)
@@ -1427,7 +1537,7 @@ def _approval_requests(c: TxContext, p) -> TxResult:
                      check_short(alone[k]) if k in alone else "",
                      check_short(_issues_of(together, f"{k}:")) if k in picked_pending else
                      (NOT_PICKED if r.status == "PENDING" else ""), r.status, r.approved_by, r.last_reason,
-                     "Y" if (r.trade_date, r.request_no) in fvoci else "N"))
+                     "Y" if (r.trade_date, r.request_no) in fvoci else "N", *grouped.get((r.trade_date, r.request_no), (None, None))))
     user, rights = _who(c)
     right = rights.get("ORDER_APPROVE")
     pending = [r for r in chosen_reqs if r.status == "PENDING"]
@@ -1452,7 +1562,8 @@ def _approval_requests(c: TxContext, p) -> TxResult:
         cancel = "이미 나간 줄이 있는 요청은 거둘 수 없어요 (나간 주문은 주문 취소로)"
     return TxResult({"main": Dataset(("request_key", "pickable", "trade_date", "request_no", "order_type", "created_by",
                                       "symbol", "instrument_name", "asset_type", "side", "line_count", "amount",
-                                      "alone", "together", "status", "approved_by", "last_reason", "fvoci"), tuple(rows))},
+                                      "alone", "together", "status", "approved_by", "last_reason", "fvoci",
+                                      "group_label", "group_progress"), tuple(rows))},
                     {"user": user, "approve_lock": lock, "reject_lock": reject, "cancel_lock": cancel})
 
 
@@ -3130,6 +3241,12 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1310R02", "종목별 주문안", {"amount": "int", "side": "text", "basis": "text", "limit": "int",
                                    "basket": "text", "start": "text", "books": "text"}, _basket_plan),
     Tx("STP1310R03", "장부 금액 고르기", {"amount": "int"}, _basket_books),
+    Tx("STP1320R01", "바스켓 (처음 구성)", {"start": "text"}, _basket_current),
+    Tx("STP1320R02", "계좌별 주문안", {"amount": "int", "side": "text", "basis": "text", "basket": "text", "start": "text",
+                                   "accounts": "text"}, _group_plan),
+    Tx("STP1320R03", "참여 계좌 고르기", {}, _group_accounts),
+    Tx("STP1320R04", "그룹 주문", {"date_from": "date", "date_to": "date"}, _group_list),
+    Tx("STP1320R05", "그룹 주문의 계좌별 요청", {"group_key": "text"}, _group_members),
     Tx("STP1200R01", "주문·체결 블로터", {"day": "date"}, _blotter),
     Tx("STP1200R02", "주문의 접수와 체결별 결제, 나간 요청과 그 줄", {"client_id": "text"}, _order),
     Tx("STP2100R01", "대사 결과", {"date_from": "date", "date_to": "date", "kind": "text", "only_breaks": "bool"},

@@ -108,3 +108,43 @@ def test_the_database_keeps_group_orders(team, broker):
         with team.transaction():
             team.execute("update group_orders set total_amount = 1")
     assert g.label == "G0001"
+
+
+def test_the_group_screen_requests_and_shows_group_orders(team, broker):
+    """STP-1320 (R-127): 참여 계좌 창, 계좌별 주문안, 결재 요청, 그룹 주문 목록·계좌별 요청, 그리고 STP-5100의 그룹 열."""
+    from ministp.ui.actions import ActionContext, run_action
+    from ministp.ui.transactions import TxContext, run_tx
+    from ministp.ops import _snapshot
+    from ministp.quotes import KIND
+    _second_company(team)
+    _snapshot(team, DAY, KIND, {"at": NOW.isoformat(), "prices": {"069500": 80_540, "005930": 80_000}, "failed": {}})
+
+    def tx(tx_id, p, account="A0001"):
+        r = run_tx(tx_id, TxContext(team, CAL, FEES, DAY, account_id=account), p)
+        return r.datasets["main"].records(), r.meta
+
+    accts, _ = tx("STP1320R03", {})
+    assert [(a["account_id"], a["company_alias"]) for a in accts][-1] == ("A0002", "한빛소재")
+    assert accts[-1]["available_cash"] == 50_000_000
+    cond = {"side": "BUY", "basis": "현재가 지정가", "basket": "069500:60,005930:40",
+            "accounts": "A0001=20000000/A0002=10000000"}
+    plan, meta = tx("STP1320R02", cond)
+    assert [(r["account_id"], r["symbol"], r["qty"]) for r in plan] == [
+        ("A0001", "069500", 148), ("A0001", "005930", 100), ("A0002", "069500", 74), ("A0002", "005930", 50)]
+    assert (meta["ok"], meta["request_lock"], meta["accounts"]) == (True, "", "2개 계좌 · 합계 30,000,000원")
+    _, one = tx("STP1320R02", {**cond, "accounts": "A0001=1000000"})
+    assert one["request_lock"] == "조건의 참여 계좌에서 계좌를 둘 이상 정해 주세요"
+    _, over = tx("STP1320R02", {**cond, "accounts": "A0001=1000000/A0002=90000000"})
+    assert over["request_lock"].startswith("검사에 걸린 계좌가 있어요: A0002")
+
+    with as_("lee"):
+        msg = run_action("STP1320U01", ActionContext(team, CAL, FEES, DAY), cond)
+    assert msg.startswith("그룹 주문 G0001을 만들었어요") and "A0002 요청 2" in msg
+    groups, _ = tx("STP1320R04", {"date_from": DAY.isoformat(), "date_to": DAY.isoformat()})
+    assert [(g["group_label"], g["status"], g["accounts"], g["approved"], g["total_amount"]) for g in groups] == [
+        ("G0001", "WAITING", 2, 0, 30_000_000)]
+    members, _ = tx("STP1320R05", {"group_key": groups[0]["group_key"]})
+    assert [(m["account_id"], m["company_alias"], m["request_label"], m["status"]) for m in members] == [
+        ("A0001", "기본 법인", "R0001", "PENDING"), ("A0002", "한빛소재", "R0002", "PENDING")]
+    reqs, _ = tx("STP5100R01", {"status": "PENDING"}, account="A0002")
+    assert [(r["group_label"], r["group_progress"]) for r in reqs] == [("G0001", "승인 0/2")]

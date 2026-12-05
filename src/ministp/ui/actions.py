@@ -431,6 +431,36 @@ def _request_only(c: ActionContext, p) -> str:
     return _request(c, p, False)
 
 
+def _group_request(c: ActionContext, p) -> str:
+    """STP-1320 그룹 공동 매수 결재 요청 (R-127): 계좌마다 바스켓 요청 한 건을 남기고 그룹 주문으로 묶어요.
+    화면의 주문안을 믿지 않고 같은 계산을 다시 해요. 하나라도 걸리면 아무 요청도 남기지 않아요."""
+    from .. import group_orders
+    from ..basket import BasketError, PriceBasis
+    from ..ledger import Side
+    from .transactions import BASKET_BASES, BASKET_SIDES, TxError, parse_basket
+    side = (p.get("side") or "BUY").upper()
+    basis = BASKET_BASES.get(p.get("basis") or "현재가 지정가")
+    if side not in BASKET_SIDES or basis is None:
+        raise ActionError("매매구분이나 주문가 기준이 이상해요. 조건을 다시 골라 주세요")
+    try:
+        targets = parse_basket(p["basket"])
+        amounts = group_orders.parse_amounts(p["accounts"])
+    except (TxError, group_orders.GroupOrderError) as e:
+        raise ActionError(str(e)) from e
+    if not [t for t in targets if t.weight > 0]:
+        raise ActionError("배분 비율이 있는 종목이 없어요")
+    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    day = approval.order_day(c.calendar, now)
+    try:
+        g = group_orders.submit(c.conn, c.calendar, c.fees, c.today, day, amounts, targets, Side(side),
+                                PriceBasis(basis), now)
+    except (group_orders.GroupOrderError, BasketError) as e:
+        raise ActionError(str(e)) from e
+    reqs = ", ".join(f"{m.account_id} 요청 {m.request_no}" for m in g.members)
+    return (f"그룹 주문 {g.label}을 만들었어요 ({day} 주문, {len(g.members)}개 계좌 {g.total_amount:,}원): {reqs}. "
+            "계좌마다 승인 권한자가 STP-5100에서 승인하고, 모두 승인되면 run이 함께 보내요.")
+
+
 def _picked_requests(c: ActionContext, p) -> list:
     keys = approval.parse_keys(picked_keys(p["picked"]), c.today)
     if not keys:
@@ -682,6 +712,8 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("english",), audit="CODE_ADD", target=("word",)),
     Action("STP4610U02", "용어 사전 단어 사용 여부", {"word": "text", "in_use": "text"}, _word_use,
            audit="CODE_USE", target=("word",)),
+    Action("STP1320U01", "그룹 결재 요청", {"side": "text", "basis": "text", "basket": "text", "accounts": "text"},
+           _group_request, optional=("basis",), audit="GROUP_ORDER", target=("accounts",), writer=False),
     Action("STP1210U01", "결재 요청", {"lines": "text", "picked": "text"}, _request_only,
            audit="ORDER_REQUEST", target=("picked",), writer=False),
     Action("STP1210U02", "결재 요청하고 셀프 승인", {"lines": "text", "picked": "text"}, _request_send,

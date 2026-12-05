@@ -449,7 +449,7 @@
     function show() {
       const got = splitText(input.value);
       const total = got.reduce((a, [, v]) => a + v, 0);
-      shown.textContent = got.length ? `장부 ${got.length}개 · ${nf.format(total)}${unit === "원" ? "" : unit}` : "정하지 않음";
+      shown.textContent = got.length ? `${lk.split_noun || "장부"} ${got.length}개 · ${nf.format(total)}${unit === "원" ? "" : unit}` : "정하지 않음";
       shown.classList.toggle("none", !got.length);
       const t = target();
       if (t) {
@@ -1415,6 +1415,14 @@
       status.textContent = `${opts.live ? "실시간 갱신 " + when + " · " : ""}${done.join(" · ")} · 화면 ${Math.round(performance.now() - started)}ms`;
     }
 
+    function editValues() {
+      const out = {};
+      for (const e of def.grids.filter(x => x.edit)) {
+        const v = grids[e.id] && grids[e.id].editValue();
+        if (v !== undefined) out[e.edit.param] = v;
+      }
+      return out;
+    }
     function searchParams(g) {
       const all = condValues();
       // 다른 탭의 조건은 이 탭 그리드에 보내지 않아요 (같은 트랜잭션을 탭마다 쓰는 화면: 종목정보 자산별 탭)
@@ -1489,7 +1497,9 @@
     function onAction(g, b, row) {
       const ctx = Object.assign({}, grids[g.id].params || {}, row || {});
       const given = grids[g.id].given();
-      const cv = condValues();     // 이번 주문 배분처럼 조건 칸의 값도 받는 처리 (그리드가 주는 값이 먼저)
+      // 이번 주문 배분처럼 조건 칸의 값도 받는 처리 (그리드가 주는 값이 먼저). 다른 그리드에서 고친 값(그룹 공동 매수의
+      // 바스켓 배분 비율)도 그 이름의 값으로 받아요
+      const cv = Object.assign(condValues(), editValues());
       const extra = Object.fromEntries((b.params || []).filter(p => p in given || p in cv).map(p => [p, p in given ? given[p] : cv[p]]));
       const n = g.pick && b.params.includes(g.pick.param) ? grids[g.id].pickedKeys().length : 0;
       openForm(def, g, b, ctx, async res => {
