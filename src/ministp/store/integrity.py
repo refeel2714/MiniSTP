@@ -46,7 +46,7 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
                       "related_holdings", "disclosure_events", "disclosure_filings",
                       "book_journal_entries", "book_journal_lines", "cash_allocations",
-                      "book_cash_move_requests", "book_cash_move_decisions")
+                      "book_cash_move_requests", "book_cash_move_decisions", "group_orders", "group_order_requests")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
                     "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
@@ -58,7 +58,8 @@ APPROVAL_TRIGGERS = (APPROVAL_FLOW_TRIGGER, "order_request_lines_fixed", "order_
 LATER_TRIGGERS = ("erp_export_docs_once", "close_steps_guard", "journal_lines_account_in_use",
                   "limit_kinds_guard", "guide_limits_unit", "book_journal_entries_book",
                   "cash_allocations_book", "ledger_events_book_cash_move",   # 입출금 장부 지정 (v2.29), 장부 간 자금 대체 (v2.30)
-                  "book_cash_move_requests_books", "book_cash_move_decisions_decider")   # 장부 간 대체 승인 (v2.31)
+                  "book_cash_move_requests_books", "book_cash_move_decisions_decider",   # 장부 간 대체 승인 (v2.31)
+                  "group_order_requests_basket")   # 그룹 공동 매수 (v2.32)
 SHOWN = 3   # how many differing items a detail line names
 
 

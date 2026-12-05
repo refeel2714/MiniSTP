@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.31 · 스키마 해시: `4b43d7f2fd64`
+ERD 버전: v2.32 · 스키마 해시: `7c76639a90f1`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -537,6 +537,22 @@ erDiagram
         bigint move_id UK "원장 대체 번호 (승인하면 기록한 BookCashMoveEvent)"
         timestamptz decided_at "결정 시각"
     }
+    group_orders {
+        date group_date PK "그룹 주문일"
+        integer group_no PK "그룹 주문 번호 (그룹 주문일마다 1부터)"
+        text side "매매구분"
+        bigint total_amount "총 주문금액"
+        text created_by FK "작성자"
+        timestamptz created_at "작성 시각"
+    }
+    group_order_requests {
+        date trade_date PK,FK "주문일"
+        integer request_no PK,FK "요청 번호"
+        date group_date FK "그룹 주문일"
+        integer group_no FK "그룹 주문 번호"
+        text account_id FK "계좌 ID"
+        bigint amount "계좌 금액"
+    }
     unallocated_executions {
         bigint event_seq FK "원장 이벤트 순번"
         text account_id PK,FK "계좌 ID"
@@ -938,6 +954,10 @@ erDiagram
     ledger_books ||--o{ book_cash_move_requests : "from_book"
     ledger_books ||--o{ book_cash_move_requests : "to_book"
     book_cash_move_requests ||--o{ book_cash_move_decisions : "move_date, move_no"
+    app_users ||--o{ group_orders : "created_by"
+    order_requests ||--o{ group_order_requests : "trade_date, request_no"
+    group_orders ||--o{ group_order_requests : "group_date, group_no"
+    trading_accounts ||--o{ group_order_requests : "account_id"
     ledger_events ||--o{ unallocated_executions : "event_seq, account_id"
     ledger_events ||--o{ unallocated_executions : "event_seq"
     trading_accounts ||--o{ unallocated_executions : "account_id"
@@ -1680,6 +1700,28 @@ erDiagram
 | `reason` | 결정 사유 (반려는 필수) | text |  |  |
 | `move_id` | 원장 대체 번호 (승인하면 기록한 BookCashMoveEvent) | bigint |  | UK |
 | `decided_at` | 결정 시각 | timestamp with time zone | Y |  |
+
+### group_orders — 그룹 공동 매수 (한 바스켓을 그룹 법인 계좌로 주문 전에 나눔, 계좌마다 바스켓 요청, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `group_date` | 그룹 주문일 | date | Y | PK |
+| `group_no` | 그룹 주문 번호 (그룹 주문일마다 1부터) | integer | Y | PK |
+| `side` | 매매구분 | text | Y |  |
+| `total_amount` | 총 주문금액 | bigint | Y |  |
+| `created_by` | 작성자 | text | Y | FK → app_users.user_id |
+| `created_at` | 작성 시각 | timestamp with time zone | Y |  |
+
+### group_order_requests — 그룹 주문의 계좌별 요청 (계좌마다 바스켓 요청 한 건, 모두 승인돼야 보냄, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK, FK → order_requests.trade_date |
+| `request_no` | 요청 번호 | integer | Y | PK, FK → order_requests.request_no |
+| `group_date` | 그룹 주문일 | date | Y | FK → group_orders.group_date |
+| `group_no` | 그룹 주문 번호 | integer | Y | FK → group_orders.group_no |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `amount` | 계좌 금액 | bigint | Y |  |
 
 ### unallocated_executions — 미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가) (테이블)
 
@@ -2470,6 +2512,20 @@ erDiagram
 | `qty` | 배분 수량 | bigint |  |  |
 | `specified` | 장부 배분으로 정함 여부 (거짓이면 기본 장부) | boolean |  |  |
 
+### group_orders_v — 그룹 주문의 지금 상태 (승인 대기·전송 가능·전송·막힘) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `group_date` | 그룹 주문일 | date |  |  |
+| `group_no` | 그룹 주문 번호 | integer |  |  |
+| `side` | 매매구분 | text |  |  |
+| `total_amount` | 총 주문금액 | bigint |  |  |
+| `created_by` | 작성자 | text |  |  |
+| `created_at` | 작성 시각 | timestamp with time zone |  |  |
+| `requests` | 계좌 수 | integer |  |  |
+| `approved` | 승인 계좌 수 | integer |  |  |
+| `status` | 그룹 상태 | text |  |  |
+
 ### allocation_ratios_v — 배분 비율표의 지금 상태 (구성, 사용 여부, 계좌 기본 여부) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -2532,3 +2588,4 @@ erDiagram
 | v2.29 | 2026-12-05 | 입출금 장부 지정(스펙 R-120 v1.84, 12/5 전체 리뷰 결함 5, 12/5 사용자 결정 '입출금에 장부 지정', 마이그레이션 `0029_cash_allocations`). `cash_allocations` 신설: 입금·출금·계좌 간 대체·수동 조정과 그 취소 이벤트마다 어느 장부의 돈인지 한 행(event_seq, account_id, book_id, amount 예수금 증감, chosen 사람이 골랐는지). 원장이 그 이벤트를 기록하는 같은 트랜잭션에서 남기고 고치지 못한다. 고르지 않으면 계좌의 기본 장부, 조정 취소는 그 조정의 장부. 트리거 `cash_allocations_book`이 장부가 그 계좌의 장부인지, 이벤트가 입출금·대체·조정인지 본다. 행이 있는 이벤트는 장부별 원장에 계좌 전표와 같은 분개의 장부 전표를 만들어 장부별 시산표에 예치금·투자원금이 잡히고, 이미 기록된 입출금·대체·조정은 적용 때 기본 장부로 채운다(그 이벤트들에는 장부 전표가 없었으므로 확정 저장한 장부 전표는 그대로). 기존 행은 바뀌지 않는다. |
 | v2.30 | 2026-12-05 | 장부 간 자금 대체(스펙 R-120 v1.85, 결함 5의 다음 단계, 마이그레이션 `0030_book_cash_moves`). 원장 이벤트 `BookCashMoveEvent`(대체 번호 move_id, 보내는 장부, 받는 장부, 금액, 메모): 같은 계좌의 한 장부 예치금을 다른 장부로 옮긴다. 증권사에서는 움직이지 않아 계좌 전표·예수금·기준가는 그대로이고, 장부별 원장에 보내는 장부(차 3010 / 대 1010)와 받는 장부(차 1010 / 대 3010) 전표 한 쌍(분개 모형 JT-42·JT-43). 부분 유일 인덱스 `ledger_events_book_cash_move_key`(대체 번호 하나에 이벤트 하나), 트리거 `ledger_events_book_cash_move`(그 계좌의 서로 다른 두 장부, 금액 > 0). 공통코드 셋(EVENT_TYPE `BookCashMoveEvent`, JOURNAL_KIND `BOOK_CASH_MOVE`, AUDIT_ACTION `BOOK_CASH_MOVE`). 테이블 변경 없음. |
 | v2.31 | 2026-12-05 | 장부 간 자금 대체 승인(스펙 R-120 v1.87, 12/5 사용자 결정 '승인 거치기', 마이그레이션 `0031_book_cash_move_requests`). v2.30의 대체는 명령 한 번으로 원장에 바로 기록됐다. 이제 요청 `book_cash_move_requests`(대체일·대체 요청 번호(대체일마다 1부터, 화면 M0001), 계좌, 보내는 장부·받는 장부, 금액, 적요, 요청한 사람: 두 장부는 그 계좌의 서로 다른 장부(`ministp_book_cash_move_request`))와 결정 `book_cash_move_decisions`(승인·반려, 결정한 사람, 사유(반려는 필수), 승인이면 기록한 원장 대체 번호 `move_id`(유일): 승인은 요청한 사람이 아닌 사람만(`ministp_book_cash_move_decider`)) 신설, 둘 다 수정·삭제 금지(테이블 86개). 뷰 `book_cash_move_requests_v`(결정이 없으면 요청). 승인하는 트랜잭션에서 `BookCashMoveEvent`가 대체일 그대로 기록되고, 결정 전에는 그날 마감이 막힌다(MOVE_PENDING). 공통코드 그룹 BOOK_MOVE_STATUS와 감사 행위 `BOOK_CASH_MOVE_REQUEST`·`BOOK_CASH_MOVE_REJECT`(`BOOK_CASH_MOVE`는 이제 승인). 기존 행은 그대로. |
+| v2.32 | 2026-12-05 | 그룹 공동 매수(스펙 R-127 v1.88, 12/1 사용자 활용 ③, 12/5 사용자 결정 '전원 승인 뒤 함께 전송', 마이그레이션 `0032_group_orders`). 그룹 주문 `group_orders`(그룹 주문일·번호(화면 G0001), 매매구분, 총 주문금액, 작성자)와 계좌별 요청 `group_order_requests`(요청 키, 그룹, 계좌, 계좌 금액: 그룹·계좌마다 하나, 그 계좌의 바스켓 요청만(`ministp_group_order_request`)) 신설, 둘 다 수정·삭제 금지(테이블 88개). 뷰 `group_orders_v`(계좌 수, 승인 계좌 수, 그룹 상태: 반려·취소·만료가 있으면 막힘, 결재 대기가 있으면 승인 대기, 모두 보냈으면 전송, 그 밖은 전송 가능). 전송은 그룹이 전송 가능일 때만(프로그램). 공통코드 그룹 GROUP_ORDER_STATUS와 감사 행위 `GROUP_ORDER`. 기존 행은 그대로. |

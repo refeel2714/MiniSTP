@@ -553,6 +553,9 @@ def send_approved(books: Books, session, day: dt.date, *, keys=None, limits: Ris
     try:
         reqs = [r for r in requests(conn, account_id=books.account_id, trade_date=day, statuses=("APPROVED",))
                 if keys is None or r.key in keys]
+        from .group_orders import held_back      # R-127: 그룹 주문은 묶인 요청이 모두 승인돼야 함께 보내요
+        waiting = held_back(conn, [r.key for r in reqs])
+        reqs = [r for r in reqs if r.key not in waiting]
         todo = [(r, ln) for r in reqs for ln in r.unsent]
         if not todo:
             return []

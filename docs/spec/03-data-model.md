@@ -174,6 +174,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 8. **입출금 장부 지정 (v1.84, ERD v2.29, R-120)**: `cash_allocations` 신설(`0029_cash_allocations`). 기존 행은 바뀌지 않고 원장 이벤트·전표도 그대로다. 이미 기록된 입출금·대체·조정은 계좌의 기본 장부로 채운다(chosen = false, 금액은 그 이벤트의 1010 증감). 그 이벤트들에는 장부 전표가 없었으므로 확정 저장한 장부 전표의 번호·내용은 그대로이고, 마감한 날에 새로 생긴 장부 전표는 다음 마감 때 저장된다.
 9. **장부 간 자금 대체 (v1.85, ERD v2.30, R-120)**: `0030_book_cash_moves`. 테이블 변경 없음. 원장 이벤트 유형 `BookCashMoveEvent`(payload: date, move_id, from_book, to_book, amount, memo), 대체 번호 부분 유일 인덱스, 두 장부 확인 트리거, 공통코드 셋. 기존 행은 바뀌지 않는다.
 10. **장부 간 자금 대체 승인 (v1.87, ERD v2.31, R-120)**: `0031_book_cash_move_requests`. 요청 `book_cash_move_requests`(PK 대체일 + 대체 요청 번호)와 결정 `book_cash_move_decisions`(승인이면 원장 대체 번호 `move_id`, 유일), 뷰 `book_cash_move_requests_v`, 두 장부 확인과 요청자 승인 금지 트리거, 둘 다 수정·삭제 금지. 공통코드 그룹 BOOK_MOVE_STATUS와 감사 행위 둘. 기존 행은 바뀌지 않는다.
+11. **그룹 공동 매수 (v1.88, ERD v2.32, R-127)**: `0032_group_orders`. 그룹 주문 `group_orders`와 계좌별 요청 `group_order_requests`(바스켓 요청만, 트리거), 뷰 `group_orders_v`(그룹 상태), 둘 다 수정·삭제 금지. 공통코드 그룹 GROUP_ORDER_STATUS와 감사 행위 하나. 기존 행은 바뀌지 않는다.
 
 ## 입출금·대체 (v1.18, ERD v2.5)
 

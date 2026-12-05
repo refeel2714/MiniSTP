@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "80개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "82개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -318,6 +318,28 @@ def _an_allocation_flow(conn, tmp):
         cash.decide_book_move(t.books(conn), DAY, 1, True, None, DAY)
 
 
+def _a_group_order(conn, tmp):
+    """그룹 공동 매수 (R-127): 배분 흐름 뒤 다른 법인 계좌 하나를 열고 두 계좌로 바스켓을 나눠 요청해요."""
+    from decimal import Decimal
+
+    from db import test_ops as t
+    from db.test_approval import DAY, NOW, as_
+    from ministp import accounts, group_orders
+    from ministp.basket import PriceBasis, Target
+    from ministp.ledger import Side
+    from ministp.ops import load_books, open_books
+    _an_allocation_flow(conn, tmp)
+    with as_("kim"):
+        accounts.add_company(conn, "C0002", "한빛소재")
+        accounts.add_account(conn, "A0002", "C0002", "소재 계좌", credential_ref="KIS_2", opened_on=DAY)
+    b2 = t.SimBroker(cash=50_000_000)
+    b2.set_day(DAY)
+    open_books(load_books(conn, t.CAL, t.FEES, "A0002"), b2, DAY)
+    with as_("park"):
+        group_orders.submit(conn, t.CAL, t.FEES, DAY, DAY, {"A0001": 2_000_000, "A0002": 1_000_000},
+                            [Target("069500", Decimal(100), 80_540)], Side.BUY, PriceBasis.CURRENT, now=NOW)
+
+
 def _a_book_journal(conn, tmp):
     """장부 전표 확정 저장 (R-120 v1.79): 배분 흐름 뒤 미배분 체결을 확정하고 그날을 마감하면 장부 전표가 저장돼요."""
     from db import test_ops as t
@@ -363,6 +385,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                                         "unallocated_executions", "allocation_fixes", "allocation_fix_decisions",
                                         "book_cash_move_requests", "book_cash_move_decisions"),
                                        _an_allocation_flow),
+                       **dict.fromkeys(("group_orders", "group_order_requests"), _a_group_order),
                        **dict.fromkeys(("book_journal_entries", "book_journal_lines"), _a_book_journal),
                        **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),
                                        _an_asset_allocation)}
