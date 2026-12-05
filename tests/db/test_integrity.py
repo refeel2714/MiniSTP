@@ -51,9 +51,9 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "75개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "82개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -128,7 +128,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 18 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 19 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -311,6 +311,48 @@ def _an_allocation_flow(conn, tmp):
         allocation.request_fix(conn, t.books(conn).ledger, "A0001", x, "B0001", "B0003", 2, "자금 출처 정정", DAY)
     with as_("kim"):
         allocation.decide_fix(conn, t.books(conn).ledger, "A0001", DAY, 1, True, "확인함", DAY)
+    from ministp import cash                                          # 장부 간 자금 대체 요청·승인 (v2.31)
+    with as_("park"):
+        cash.request_book_move(t.books(conn), DAY, "B0001", "B0003", 1_000, "예산 배정", DAY)
+    with as_("kim"):
+        cash.decide_book_move(t.books(conn), DAY, 1, True, None, DAY)
+
+
+def _a_group_order(conn, tmp):
+    """그룹 공동 매수 (R-127): 배분 흐름 뒤 다른 법인 계좌 하나를 열고 두 계좌로 바스켓을 나눠 요청해요."""
+    from decimal import Decimal
+
+    from db import test_ops as t
+    from db.test_approval import DAY, NOW, as_
+    from ministp import accounts, group_orders
+    from ministp.basket import PriceBasis, Target
+    from ministp.ledger import Side
+    from ministp.ops import load_books, open_books
+    _an_allocation_flow(conn, tmp)
+    with as_("kim"):
+        accounts.add_company(conn, "C0002", "한빛소재")
+        accounts.add_account(conn, "A0002", "C0002", "소재 계좌", credential_ref="KIS_2", opened_on=DAY)
+    b2 = t.SimBroker(cash=50_000_000)
+    b2.set_day(DAY)
+    open_books(load_books(conn, t.CAL, t.FEES, "A0002"), b2, DAY)
+    with as_("park"):
+        group_orders.submit(conn, t.CAL, t.FEES, DAY, DAY, {"A0001": 2_000_000, "A0002": 1_000_000},
+                            [Target("069500", Decimal(100), 80_540)], Side.BUY, PriceBasis.CURRENT, now=NOW)
+
+
+def _a_book_journal(conn, tmp):
+    """장부 전표 확정 저장 (R-120 v1.79): 배분 흐름 뒤 미배분 체결을 확정하고 그날을 마감하면 장부 전표가 저장돼요."""
+    from db import test_ops as t
+    from db.test_approval import DAY, as_
+    from ministp import allocation
+    _an_allocation_flow(conn, tmp)
+    with as_("kim"):
+        for u in allocation.unallocated(conn, "A0001"):
+            allocation.assign_execution(conn, t.books(conn).ledger, "A0001", u.exec_id, "점검용 확정", DAY)
+    led = t.books(conn).ledger
+    led.revalue(DAY, {"069500": 80_600})
+    led.nav(DAY, {"069500": 80_600})
+    led.close_day(DAY)
 
 
 def _an_asset_allocation(conn, tmp):
@@ -340,8 +382,11 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
                        **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
-                                        "unallocated_executions", "allocation_fixes", "allocation_fix_decisions"),
+                                        "unallocated_executions", "allocation_fixes", "allocation_fix_decisions",
+                                        "book_cash_move_requests", "book_cash_move_decisions"),
                                        _an_allocation_flow),
+                       **dict.fromkeys(("group_orders", "group_order_requests"), _a_group_order),
+                       **dict.fromkeys(("book_journal_entries", "book_journal_lines"), _a_book_journal),
                        **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),
                                        _an_asset_allocation)}
 

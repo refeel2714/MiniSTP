@@ -261,3 +261,20 @@ def test_a_drill_that_names_an_account_column_must_have_it(conn):
     assert grid.drill == {"screen": "STP-3400", "account": "account_id"}
     grid.drill = {"screen": "STP-3400", "account": "no_such_column"}
     assert any("이동할 계좌 열 no_such_column" in e for e in validate(screens, catalog))
+
+
+def test_the_group_screen_reads_the_samples_group_order(client, conn, sample):
+    """STP-1320 (R-127): 샘플의 그룹 주문 G0001(기본 계좌 + 두 번째 계좌)과 계좌별 요청. 계좌가 하나인 샘플
+    (test_ui)에는 그룹 주문이 없어 그 화면의 계좌별 요청 그리드는 여기서 열을 확인해요."""
+    from ministp.ui.transactions import TxContext, output_problems
+    day = sample.last_day.isoformat()
+    groups, _ = rows(client, "STP1320R04", params={"date_from": day, "date_to": day})
+    assert [(g["group_label"], g["status"], g["accounts"], g["approved"], g["total_amount"]) for g in groups] == [
+        ("G0001", "WAITING", 2, 0, 3_000_000)]
+    members, _ = rows(client, "STP1320R05", params={"group_key": groups[0]["group_key"]})
+    assert [(m["account_id"], m["amount"], m["status"]) for m in members] == [
+        ("A0001", 2_000_000, "PENDING"), ("A0002", 1_000_000, "PENDING")]
+    waiting, _ = rows(client, "STP5100R01", account="A0002", params={"status": "PENDING"})
+    assert ("G0001", "승인 0/2") in {(r["group_label"], r["group_progress"]) for r in waiting}
+    screen = {k: v for k, v in load_screens().items() if k == "STP-1320"}
+    assert output_problems(screen, TxContext(conn, CAL, FEES, sample.last_day)) == []

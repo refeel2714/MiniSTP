@@ -367,6 +367,24 @@ def _fix_decide(approve: bool):
     return run
 
 
+def _book_move_request(c: ActionContext, p) -> str:
+    from .. import cash
+    r = cash.request_book_move(_books(c), c.today, p["from_book"], p["to_book"], p["amount"], p["memo"], c.today)
+    return (f"장부 간 대체 {r.label}을 요청했어요: {r.from_book} → {r.to_book} {r.amount:,}원. 요청한 사람이 아닌 승인 "
+            "권한자가 승인해야 장부에 반영되고, 결정 전에는 오늘 마감이 막혀요.")
+
+
+def _book_move_decide(approve: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import cash
+        r = cash.decide_book_move(_books(c), p["move_date"], p["move_no"], approve, p.get("reason"), c.today)
+        if approve:
+            return (f"장부 간 대체 {r.label}을 승인했어요. {r.from_book} → {r.to_book} {r.amount:,}원이 원장에 "
+                    f"BM-{r.move_id}로 기록됐어요. 계좌 예수금·기준가는 그대로예요.")
+        return f"장부 간 대체 {r.label}을 반려했어요. 장부는 그대로예요."
+    return run
+
+
 def _picked_lines(p) -> tuple[list, bool]:
     drafts = {d.key: d for d in parse_lines(p["lines"])}
     keys = picked_keys(p["picked"])
@@ -411,6 +429,36 @@ def _request_send(c: ActionContext, p) -> str:
 
 def _request_only(c: ActionContext, p) -> str:
     return _request(c, p, False)
+
+
+def _group_request(c: ActionContext, p) -> str:
+    """STP-1320 그룹 공동 매수 결재 요청 (R-127): 계좌마다 바스켓 요청 한 건을 남기고 그룹 주문으로 묶어요.
+    화면의 주문안을 믿지 않고 같은 계산을 다시 해요. 하나라도 걸리면 아무 요청도 남기지 않아요."""
+    from .. import group_orders
+    from ..basket import BasketError, PriceBasis
+    from ..ledger import Side
+    from .transactions import BASKET_BASES, BASKET_SIDES, TxError, parse_basket
+    side = (p.get("side") or "BUY").upper()
+    basis = BASKET_BASES.get(p.get("basis") or "현재가 지정가")
+    if side not in BASKET_SIDES or basis is None:
+        raise ActionError("매매구분이나 주문가 기준이 이상해요. 조건을 다시 골라 주세요")
+    try:
+        targets = parse_basket(p["basket"])
+        amounts = group_orders.parse_amounts(p["accounts"])
+    except (TxError, group_orders.GroupOrderError) as e:
+        raise ActionError(str(e)) from e
+    if not [t for t in targets if t.weight > 0]:
+        raise ActionError("배분 비율이 있는 종목이 없어요")
+    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    day = approval.order_day(c.calendar, now)
+    try:
+        g = group_orders.submit(c.conn, c.calendar, c.fees, c.today, day, amounts, targets, Side(side),
+                                PriceBasis(basis), now)
+    except (group_orders.GroupOrderError, BasketError) as e:
+        raise ActionError(str(e)) from e
+    reqs = ", ".join(f"{m.account_id} 요청 {m.request_no}" for m in g.members)
+    return (f"그룹 주문 {g.label}을 만들었어요 ({day} 주문, {len(g.members)}개 계좌 {g.total_amount:,}원): {reqs}. "
+            "계좌마다 승인 권한자가 STP-5100에서 승인하고, 모두 승인되면 run이 함께 보내요.")
 
 
 def _picked_requests(c: ActionContext, p) -> list:
@@ -607,6 +655,12 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("reason",), audit="FIX_APPROVE", target=("fix_date", "fix_no"), writer=False),
     Action("STP1220U04", "배분 정정 반려", {"fix_date": "date", "fix_no": "int", "reason": "text"}, _fix_decide(False),
            audit="FIX_REJECT", target=("fix_date", "fix_no"), writer=False),
+    Action("STP3400U01", "장부 간 대체 요청", {"from_book": "text", "to_book": "text", "amount": "int", "memo": "text"},
+           _book_move_request, audit="BOOK_CASH_MOVE_REQUEST", target=("from_book", "to_book"), writer=False),
+    Action("STP3400U02", "장부 간 대체 승인", {"move_date": "date", "move_no": "int", "reason": "text"},
+           _book_move_decide(True), optional=("reason",), audit="BOOK_CASH_MOVE", target=("move_date", "move_no")),
+    Action("STP3400U03", "장부 간 대체 반려", {"move_date": "date", "move_no": "int", "reason": "text"},
+           _book_move_decide(False), audit="BOOK_CASH_MOVE_REJECT", target=("move_date", "move_no"), writer=False),
     Action("STP5300U06", "장부 지침 매핑", {"book_id": "text", "guide_id": "text", "effective_from": "date",
                                        "reason": "text"}, _book_guide, optional=("guide_id", "effective_from"),
            audit="BOOK_GUIDE", target=("book_id",), writer=False),
@@ -658,6 +712,8 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("english",), audit="CODE_ADD", target=("word",)),
     Action("STP4610U02", "용어 사전 단어 사용 여부", {"word": "text", "in_use": "text"}, _word_use,
            audit="CODE_USE", target=("word",)),
+    Action("STP1320U01", "그룹 결재 요청", {"side": "text", "basis": "text", "basket": "text", "accounts": "text"},
+           _group_request, optional=("basis",), audit="GROUP_ORDER", target=("accounts",), writer=False),
     Action("STP1210U01", "결재 요청", {"lines": "text", "picked": "text"}, _request_only,
            audit="ORDER_REQUEST", target=("picked",), writer=False),
     Action("STP1210U02", "결재 요청하고 셀프 승인", {"lines": "text", "picked": "text"}, _request_send,

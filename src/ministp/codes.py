@@ -140,7 +140,9 @@ SEED: tuple[CodeGroup, ...] = (
                   ("TransferOutEvent", "대체 출금", "같은 고객의 다른 계좌로 보냄"),
                   ("TransferInEvent", "대체 입금", "같은 고객의 다른 계좌에서 받음"),
                   ("AdjustmentEvent", "수동 조정", "원장이 계산할 수 없는 예수금 변동을 사유와 함께 기록"),
-                  ("AdjustmentCancelEvent", "수동 조정 취소", "조정을 반대 전표로 되돌림"))),
+                  ("AdjustmentCancelEvent", "수동 조정 취소", "조정을 반대 전표로 되돌림"),
+                  ("ShareChangeEvent", "수량 변경 권리", "분할·병합, 무상증자·주식배당으로 보유 수량만 바뀜 (R-126)"),
+                  ("BookCashMoveEvent", "장부 간 자금 대체", "같은 계좌의 장부 사이에 예치금을 옮김, 계좌 전표 없음 (R-120)"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
         ("DEPOSIT", "입금", ""),
         ("OPENING", "시작 보유", ""),
@@ -157,7 +159,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("TRANSFER_OUT", "대체 출금", "다른 계좌로 보낸 돈"),
         ("TRANSFER_IN", "대체 입금", "다른 계좌에서 받은 돈"),
         ("ADJUSTMENT", "수동 조정", "사유 코드가 정한 계정으로 기록"),
-        ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정 전표의 반대 전표"))),
+        ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정 전표의 반대 전표"),
+        ("BOOK_CASH_MOVE", "장부 간 자금 대체", "장부별 원장에만, 보내는 장부와 받는 장부의 전표 한 쌍"))),
     CodeGroup("CASH_REASON", "예수금 변동 사유", "예수금이 움직인 이유. 예수금은 결제일에만 변해요 (R-13).",
               "cash_ledger.reason", (
                   ("DEPOSIT", "입금", ""),
@@ -173,7 +176,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("C", "대변", "부채, 자본, 수익"))),
     CodeGroup("CORPORATE_ACTION_TYPE", "권리 유형", "종목에 생긴 권리의 종류.", "corporate_actions.action_type", (
         ("CASH_DIVIDEND", "현금배당", "주식 배당금과 ETF 분배금"),
-        ("CANCEL", "취소", "앞서 등록한 권리를 무효로 하는 행"))),
+        ("CANCEL", "취소", "앞서 등록한 권리를 무효로 하는 행"),
+        ("SPLIT", "분할·병합", "액면분할과 병합. 효력일에 가진 주식 수가 비율대로 바뀜"),
+        ("BONUS", "무상증자·주식배당", "기준일 보유에 비례해 신주를 더 받음"))),
     CodeGroup("DIVIDEND_STATUS", "배당 상태", "계좌에서 배당이 어디까지 진행됐는지.", "dividends_v.status", (
         ("ACCRUED", "인식", "미수배당금으로 잡혀 있고 아직 입금 전"),
         ("PAID", "입금", "배당금이 예수금으로 들어옴"),
@@ -367,6 +372,18 @@ SEED: tuple[CodeGroup, ...] = (
         ("PENDING", "요청", "승인을 기다림. 그날 마감이 막혀요"),
         ("APPROVED", "승인", "장부별 원장에 반영됨"),
         ("REJECTED", "반려", "반영하지 않음"))),
+    CodeGroup("BOOK_MOVE_STATUS", "장부 간 대체 상태",
+              "장부 간 자금 대체 요청의 진행 (R-120). 요청한 사람이 아닌 승인 권한자가 마감 전에 승인하거나 반려해요.",
+              "book_cash_move_requests_v.status", (
+        ("PENDING", "요청", "승인을 기다림. 그날 마감이 막혀요"),
+        ("APPROVED", "승인", "원장에 장부 간 대체로 기록됨"),
+        ("REJECTED", "반려", "기록하지 않음"))),
+    CodeGroup("GROUP_ORDER_STATUS", "그룹 주문 상태", "그룹 공동 매수의 진행 (R-127). 묶인 계좌 요청이 모두 승인돼야 보내요.",
+              "group_orders_v.status", (
+        ("WAITING", "승인 대기", "결재를 기다리는 계좌가 있어 아무 계좌도 보내지 않아요"),
+        ("READY", "전송 가능", "모든 계좌가 승인해 계좌마다 보내요"),
+        ("SENT", "전송", "모든 계좌 요청을 보냄"),
+        ("BLOCKED", "막힘", "한 계좌라도 반려·취소·만료되어 나머지도 보내지 않아요"))),
     CodeGroup("ASSET_CLASS", "자산군", "목표 자산배분의 자산군 (R-122, D10). 법인이 정하는 값이라 코드 관리(STP-4600)에서"
               " 더하고 이름을 바꿔요. 예수금은 늘 현금성(CASH)이고, 정하지 않은 주권은 국내주식(KR_EQ)으로 세요.",
               "instrument_asset_classes.class_code", (
@@ -486,7 +503,11 @@ SEED: tuple[CodeGroup, ...] = (
         ("RELATED_HOLDING_SET", "특별관계자 보유 입력", "법인의 특별관계자 보유 수량에 새 행을 더함"),
         ("DISCLOSE_SCAN", "공시 사건 찾기", "체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김"),
         ("DISCLOSE_FILE", "공시 보고 기록", "찾은 사건에 보고함(DART 접수번호)을 적음"),
-        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"))),
+        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"),
+        ("BOOK_CASH_MOVE", "장부 간 자금 대체", "같은 계좌의 한 장부에서 다른 장부로 예치금을 옮김"),
+        ("BOOK_CASH_MOVE_REQUEST", "장부 간 자금 대체 요청", "장부 사이에 예치금을 옮기자고 요청함 (승인 전에는 장부 그대로)"),
+        ("BOOK_CASH_MOVE_REJECT", "장부 간 자금 대체 반려", "장부 간 자금 대체 요청을 사유와 함께 반려함"),
+        ("GROUP_ORDER", "그룹 공동 매수 요청", "한 바스켓을 그룹 법인 계좌로 나눠 계좌마다 바스켓 결재 요청을 남김"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -579,7 +600,7 @@ def program_codes() -> dict[str, set[str]]:
     from .accounts import STATUSES
     from .instruments import AssetType, Market
     from .ledger import ADJUSTMENT_ACCOUNTS, DIVIDEND_STATUSES, Side
-    from . import closeboard, erp
+    from . import cash, closeboard, erp, group_orders
     from .master_db import MATCH_STATUSES
     from .rights import ACTION_TYPES
     from .oms import OrderStatus
@@ -622,6 +643,8 @@ def program_codes() -> dict[str, set[str]]:
         "BOOK_PURPOSE": set(allocation.PURPOSES),
         "RATIO_EVENT": set(allocation.RATIO_EVENTS),
         "ALLOC_FIX_STATUS": set(allocation.FIX_STATUSES),
+        "BOOK_MOVE_STATUS": set(cash.MOVE_STATUSES),
+        "GROUP_ORDER_STATUS": set(group_orders.STATUSES),
         "TARGET_OVER_BUY": set(asset_allocation.OVER_BUY),
         "DISCLOSE_METHOD": set(disclosures.METHODS),
         "DUE_KIND": set(disclosures.DUE_KINDS),
@@ -790,7 +813,7 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
-              "unallocated_executions.side": "ORDER_SIDE",
+              "unallocated_executions.side": "ORDER_SIDE", "group_orders.side": "ORDER_SIDE",
               "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",

@@ -25,6 +25,7 @@ pytestmark = [pytest.mark.db,
               pytest.mark.skipif(not URL, reason="MINISTP_TEST_DATABASE_URL not set")]
 
 KODEX = Instrument("069500", "KODEX 200", Market.KOSPI, AssetType.ETF)
+SAMSUNG = Instrument("005930", "삼성전자", Market.KOSPI, AssetType.STOCK)   # FVOCI 장부에는 주식만 (R-120)
 CAL = krx_calendar()
 FEES = FeeSchedule.kis_paper()
 D = dt.date.fromisoformat
@@ -38,7 +39,8 @@ class SimBroker:
         self.pending: list[tuple[dt.date, int]] = []  # (settle date, signed cash)
         self.positions: dict[str, list[int]] = {}
         self.orders: dict[dt.date, dict[str, BrokerOrder]] = {}
-        self.prices = {"069500": 80_540}
+        self.prices = {"069500": 80_540, "005930": 80_000}
+        self.instruments = {"069500": KODEX, "005930": SAMSUNG}
         self.today = D("2026-11-18")
         self.cash_skew = 0
         self.calls = []
@@ -53,7 +55,7 @@ class SimBroker:
     def fill(self, order_no, price):
         o = self.orders[self.today][order_no]
         gross = o.qty * price
-        fee = FEES.costs(KODEX, o.side == "SELL", gross)
+        fee = FEES.costs(self.instruments.get(o.symbol, KODEX), o.side == "SELL", gross)
         pos = self.positions.setdefault(o.symbol, [0, 0])
         if o.side == "BUY":
             pos[0] += o.qty
@@ -279,6 +281,47 @@ def test_cli_end_to_end(conn, broker, capsys):
     assert "원장 시작: 예수금 99,919,450" in out
     assert "무오류. 무오류 연속 영업일 1 / 10 · 매도 체결 X · 매도 결제 X" in out
     assert "069500 KODEX 200: 2주" in out
+
+
+def test_a_past_day_is_never_valued_at_a_later_sessions_price(conn, broker, capsys):
+    """R-55 (v1.78, 12/5 리뷰 결함 7): `daily --date`로 지난 날짜를 돌릴 때 그 뒤로 장이 다시 열렸으면 증권사 현재가는
+    그날 종가가 아니에요. 전에는 그 값으로 조용히 기준가를 냈어요. 이제 기준가를 내지 않고 알리고, 사람이 준 종가로만 내요.
+    다음 영업일 장 시작 전에는 현재가가 곧 그날 종가라 전처럼 돼요."""
+    env = {"MINISTP_DATABASE_URL": URL, "MINISTP_KIS_APP_KEY": "k", "MINISTP_KIS_APP_SECRET": "s",
+           "MINISTP_KIS_ACCOUNT": "12345678-01"}
+    kw = dict(environ=env, client_factory=lambda cfg: broker, sleep=lambda s: None)
+    at = lambda d, h, m: (lambda: dt.datetime(2026, 11, d, h, m))  # noqa: E731
+    broker.set_day(D("2026-11-20"))
+    assert cli.run(["open"], now=at(20, 8, 0), **kw) == 0
+    # 금요일(11/20) daily를 빠뜨리고 월요일 장 시작 전에: 현재가 = 금요일 종가
+    broker.set_day(D("2026-11-23"))
+    broker.orders[D("2026-11-20")] = {}
+    assert cli.run(["daily", "--date", "2026-11-20"], now=at(23, 8, 30), **kw) == 0
+    assert "장부 마감: 2026-11-20까지" in capsys.readouterr().out
+    # 월요일(11/23) daily를 빠뜨리고 화요일 장중에: 현재가는 화요일 가격이라 월요일을 평가하지 않아요
+    broker.set_day(D("2026-11-24"))
+    broker.orders[D("2026-11-23")] = {}
+    broker.prices["069500"] = 85_000                         # 화요일 장중 가격
+    assert cli.run(["daily", "--date", "2026-11-23"], now=at(24, 10, 0), **kw) == 3
+    out = capsys.readouterr().out
+    assert "2026-11-23 종가를 지금은 증권사에서 받을 수 없어요" in out and "--close 069500=종가" in out
+    assert "설정 이후 수익률" not in out and "장부 마감:" not in out and "순자산: 누락" in out    # 마감 점검도 알려요
+    led = books(conn).ledger
+    assert not led.is_closed(D("2026-11-23")) and led.nav_history()[-1].date == D("2026-11-20")
+    # 그날 종가를 넣어 다시: 그 종가로 평가하고 마감해요. 감사 로그에 직접 넣은 값이 남아요
+    assert cli.run(["daily", "--date", "2026-11-23", "--close", "069500=81,000"], now=at(24, 10, 5), **kw) == 0
+    out = capsys.readouterr().out
+    assert "직접 넣은 종가로 평가했어요: 069500 81,000" in out and "장부 마감: 2026-11-23까지" in out
+    led = books(conn).ledger
+    assert led.nav_history()[-1].date == D("2026-11-23")
+    assert led.nav_history()[-1].net_assets == led.cash_balance() + 81_000
+    detail = conn.execute("select detail from audit_log where action = 'DAILY' order by id desc limit 1").fetchone()[0]
+    assert detail["manual_closes"] == {"069500": 81_000}
+    # 오늘이나 장이 다시 열리기 전의 날짜에는 종가를 직접 넣지 못해요
+    assert cli.run(["daily", "--close", "069500=1"], now=at(24, 16, 0), **kw) == 1
+    assert "지난 날짜에만" in "".join(capsys.readouterr())
+    assert cli.run(["daily", "--date", "2026-11-23", "--close", "069500"], now=at(24, 16, 0), **kw) == 1
+    assert "종목=종가 형식" in "".join(capsys.readouterr())
 
 
 def test_capacity_from_the_db_matches_the_session(conn, broker):

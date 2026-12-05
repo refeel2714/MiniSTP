@@ -178,6 +178,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
                    summary.last_day, market)
     _sample_approvals(conn, calendar, fees, summary.last_day)
     _sample_allocation(conn, calendar, fees, summary.last_day)
+    _sample_group(conn, calendar, fees, summary.last_day)
     _sample_institutions(conn, summary.first_day, summary.last_day)
     _sample_disclosures(conn, calendar, summary.first_day, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
@@ -256,6 +257,22 @@ def _sample_allocation(conn, calendar, fees, day: dt.date) -> None:
     with audit.acting_as("SYSTEM", "kim.trader"):
         approval.submit(books, day, day, [line("069500", 10)])                               # 기본 비율표로 6:4
         approval.submit(books, day, day, [line("360750", 6)], allocations=[{short.book_id: 6}])
+
+
+def _sample_group(conn, calendar, fees, day: dt.date) -> None:
+    """그룹 공동 매수 (R-127): 기본 계좌 200만 원, 두 번째 계좌 100만 원으로 KODEX 200 60 : TIGER 미국S&P500 40
+    바스켓을 나눈 그룹 주문 G0001 하나. 두 요청 모두 결재 대기라 그룹은 승인 대기예요. 계좌가 하나면 만들지 않아요."""
+    from decimal import Decimal
+
+    from . import group_orders
+    from .basket import PriceBasis, Target
+    if not conn.execute("select 1 from trading_accounts where account_id = 'A0002'").fetchone():
+        return
+    base = {i.symbol: p for i, p in SAMPLE_INSTRUMENTS}     # 짧은 샘플에서 현재가·종가가 없을 때 쓸 가격
+    targets = [Target("069500", Decimal(60), base["069500"]), Target("360750", Decimal(40), base["360750"])]
+    with audit.acting_as("SYSTEM", "kim.trader"):
+        group_orders.submit(conn, calendar, fees, day, day, {DEFAULT_ACCOUNT: 2_000_000, "A0002": 1_000_000}, targets,
+                            Side.BUY, PriceBasis.CURRENT, now=dt.datetime.combine(day, dt.time(10, 0)))
 
 
 def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
