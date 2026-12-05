@@ -358,6 +358,7 @@ class DailyReport:
     run_id: int
     notes: list[str] = field(default_factory=list)
     closed: bool = False        # R-77: this run closed the day
+    needs_closes: tuple[str, ...] = ()   # R-55 (v1.78): 지난 날짜라 종가를 받지 못해 기준가를 내지 않은 종목들
 
     @property
     def clean(self) -> bool:
@@ -416,11 +417,34 @@ def close_books(books: Books, day: dt.date) -> NavRow:
     return nav
 
 
-def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyReport:
+NEXT_SESSION_FROM = dt.time(9, 0)    # 다음 영업일 정규장 시작: 이때부터 증권사 현재가는 전날 종가가 아니에요
+
+
+def price_is_past_close(calendar, day: dt.date, now: dt.datetime) -> bool:
+    """`day` 뒤로 장이 다시 열렸는지 (R-55, v1.78). 열렸으면 증권사 현재가는 `day`의 종가가 아니라 그 뒤 장의 가격이라
+    `day`를 그 값으로 평가하면 안 돼요. 다음 영업일 09:00 전까지는 현재가가 곧 `day`의 종가예요."""
+    d = day + dt.timedelta(days=1)
+    while d <= now.date():
+        if calendar.is_business_day(d):
+            return now >= dt.datetime.combine(d, NEXT_SESSION_FROM)
+        d += dt.timedelta(days=1)
+    return False
+
+
+def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.datetime | None = None,
+                closes: dict[str, int] | None = None) -> DailyReport:
+    """`now`: 실행 시각. 주면 지난 날짜(`daily --date`)를 그 뒤 장의 현재가로 평가하지 않아요(R-55, v1.78): `day` 뒤로
+    장이 다시 열렸으면 사람이 준 종가(`closes`: 종목 -> 그날 종가)로만 평가하고, 없으면 기준가를 내지 않고 알려요."""
     ledger = books.ledger
     if not is_opened(books):
         raise OpsError("원장 시작값이 없어요. 먼저 open 명령을 실행해 주세요.")
     notes = []
+    given = dict(closes or {})
+    stale = now is not None and price_is_past_close(ledger.calendar, day, now)
+    if given and not stale:
+        raise OpsError("종가를 직접 넣는 건 그 뒤로 장이 다시 열린 지난 날짜에만 돼요. 그 전에는 증권사 현재가가 그날 종가예요.")
+    if any(not isinstance(v, int) or v <= 0 for v in given.values()):
+        raise OpsError("종가는 0보다 큰 정수(원)예요.")
 
     # 1. settlements due, each on its own settlement date (R-12)
     settled = []
@@ -443,18 +467,27 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyRepor
         dividends = []
 
     # 3. valuation and NAV at the close (R-55, R-60). Until the day is closed it can be struck again (R-75).
-    nav = None
+    nav, needs = None, ()
     has_nav = any(isinstance(e, NavEvent) and e.date == day for e in ledger.events)
     if ledger.is_closed(day):
         notes.append(f"{day}은 이미 마감한 날이라 대사만 다시 실행했어요.")
     elif has_nav and not _nav_outdated(ledger, day):
         notes.append("오늘 NAV는 이미 기록돼 있어 대사만 다시 실행했어요.")
+    elif stale and (missing := [s for s in sorted(ledger.positions()) if s not in given]):
+        # 지난 날짜인데 그 뒤로 장이 열렸어요: 지금 현재가로 평가하면 그날 기준가가 조용히 틀려요
+        notes.append(f"{day} 종가를 지금은 증권사에서 받을 수 없어요({day} 뒤로 장이 다시 열려, 현재가는 그날 종가가 아니에요). "
+                     "기준가를 산출하지 않았고 장부도 마감하지 않아요. 그날 종가를 넣어 다시 실행해 주세요: "
+                     f"daily --date {day} " + " ".join(f"--close {s}=종가" for s in missing))
+        needs = tuple(missing)
     else:
         if has_nav:
             notes.append("기준가를 산출한 뒤에 반영된 거래가 있어, 마감 전이라 기준가를 다시 산출했어요.")
-        closes = {sym: broker.get_price(sym) for sym in sorted(ledger.positions())}
-        ledger.revalue(day, closes)
-        nav = ledger.nav(day, closes)
+        held = sorted(ledger.positions())
+        prices = {sym: given[sym] if stale else broker.get_price(sym) for sym in held}
+        if stale and held:
+            notes.append("직접 넣은 종가로 평가했어요: " + ", ".join(f"{s} {prices[s]:,}" for s in held))
+        ledger.revalue(day, prices)
+        nav = ledger.nav(day, prices)
 
     # 4. reconciliation, broker answers stored first (R-70)
     results = session.reconcile(day)
@@ -495,8 +528,9 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyRepor
                  detail={"run_id": run_id, "settled": len(settled), "booked": len(booked), "breaks": breaks,
                          "dividends": len(dividends) or None,
                          "disclosures": [e.no for e in disclosed] or None,
-                         "closed": closed, "nav_per_1000": nav.nav_per_1000 if nav else None})
-    return DailyReport(day, settled, booked, nav, results, session.anomalies, run_id, notes, closed)
+                         "closed": closed, "nav_per_1000": nav.nav_per_1000 if nav else None,
+                         "manual_closes": ({s: p for s, p in given.items() if s in prices} or None) if stale and nav else None})
+    return DailyReport(day, settled, booked, nav, results, session.anomalies, run_id, notes, closed, needs)
 
 
 GATE_DAYS = 10   # R-74 (v1.40): this many clean business days in a row, with a sell traded and settled in them
