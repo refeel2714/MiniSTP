@@ -25,6 +25,7 @@ pytestmark = [pytest.mark.db,
               pytest.mark.skipif(not URL, reason="MINISTP_TEST_DATABASE_URL not set")]
 
 KODEX = Instrument("069500", "KODEX 200", Market.KOSPI, AssetType.ETF)
+SAMSUNG = Instrument("005930", "삼성전자", Market.KOSPI, AssetType.STOCK)   # FVOCI 장부에는 주식만 (R-120)
 CAL = krx_calendar()
 FEES = FeeSchedule.kis_paper()
 D = dt.date.fromisoformat
@@ -38,7 +39,8 @@ class SimBroker:
         self.pending: list[tuple[dt.date, int]] = []  # (settle date, signed cash)
         self.positions: dict[str, list[int]] = {}
         self.orders: dict[dt.date, dict[str, BrokerOrder]] = {}
-        self.prices = {"069500": 80_540}
+        self.prices = {"069500": 80_540, "005930": 80_000}
+        self.instruments = {"069500": KODEX, "005930": SAMSUNG}
         self.today = D("2026-11-18")
         self.cash_skew = 0
         self.calls = []
@@ -53,7 +55,7 @@ class SimBroker:
     def fill(self, order_no, price):
         o = self.orders[self.today][order_no]
         gross = o.qty * price
-        fee = FEES.costs(KODEX, o.side == "SELL", gross)
+        fee = FEES.costs(self.instruments.get(o.symbol, KODEX), o.side == "SELL", gross)
         pos = self.positions.setdefault(o.symbol, [0, 0])
         if o.side == "BUY":
             pos[0] += o.qty
