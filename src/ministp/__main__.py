@@ -1422,8 +1422,11 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p = sub.add_parser("db-migrate", help="기존 DB를 다음 ERD 버전으로 (기본은 상태와 계획만 보여줘요)")
     how = p.add_mutually_exclusive_group()
     how.add_argument("--dry-run", action="store_true", help="적용해 보고 전부 되돌려요 (리허설)")
-    how.add_argument("--apply", action="store_true", help="실제로 적용해요. 먼저 pg_dump로 백업하세요")
-    p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)에 실행")
+    how.add_argument("--apply", action="store_true", help="실제로 적용해요. 리허설이 통과하면 pg_dump 백업을 뜬 뒤에 적용해요")
+    p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)에 실행 (백업하지 않아요)")
+    p.add_argument("--backup-dir", default="backup", metavar="폴더", help="--apply 전 백업을 둘 폴더 (기본 backup, 실제 데이터가 들어 있어요)")
+    p.add_argument("--no-backup", action="store_true", help="--apply 전 백업을 건너뛰어요 (이미 따로 백업했을 때만)")
+    p.add_argument("--pg-bin", help=r"pg_dump가 있는 폴더 (예: C:\Program Files\PostgreSQL\18\bin)")
     p = sub.add_parser("db-role", help="앱 전용 DB 계정을 만들고 권한을 맞춰요 (조회·추가만, 트리거를 끌 수 없는 계정). postgres 계정으로 실행")
     p.add_argument("--name", default="ministp_app", help="계정 이름 (기본 ministp_app)")
     p.add_argument("--new-password", action="store_true", help="이미 있는 계정의 비밀번호를 바꿔요")
@@ -1546,7 +1549,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.sample:
                 target = (environ.get("MINISTP_SAMPLE_DATABASE_URL")
                           or psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB))
-            return _db_migrate(target, connect, calendar, fees, dry_run=args.dry_run, apply=args.apply)
+            backup = None if args.sample or args.no_backup else (args.backup_dir, args.pg_bin)
+            return _db_migrate(target, connect, calendar, fees, dry_run=args.dry_run, apply=args.apply,
+                               backup=backup, environ=environ)
 
         if args.cmd == "db-rehearse":
             return _db_rehearse(url, environ, connect, args)
@@ -2591,8 +2596,11 @@ def _master(args, environ, url, connect, calendar, fees, started, download=None)
     return 1 if rep.level == master.BAD else 0
 
 
-def _db_migrate(url: str, connect, calendar, fees, *, dry_run: bool, apply: bool) -> int:
+def _db_migrate(url: str, connect, calendar, fees, *, dry_run: bool, apply: bool, backup=None, environ=None) -> int:
     """Status and plan by default; `--dry-run` rehearses and rolls back; `--apply` rehearses, then applies.
+
+    `backup`: (folder, pg_bin) to dump the database into before `--apply` changes it (v1.83), once the
+    rehearsal has passed. No dump, no apply. None: no backup (the sample database, or `--no-backup`).
 
     A rehearsal also runs the ledger integrity checks on the migrated state, so `--apply`
     never changes a database whose ledger would not verify afterwards."""
@@ -2626,7 +2634,7 @@ def _db_migrate(url: str, connect, calendar, fees, *, dry_run: bool, apply: bool
                 print("적용할 마이그레이션이 없어요.")
                 return 0
             if not (dry_run or apply):
-                print("리허설은 --dry-run (적용해 보고 되돌려요), 실제 적용은 --apply 예요. 적용 전에 pg_dump로 백업해 주세요.")
+                print("리허설은 --dry-run (적용해 보고 되돌려요), 실제 적용은 --apply 예요. --apply는 적용 직전에 pg_dump 백업을 떠요.")
                 return 0
             acquire_writer(conn)
             verified = []
@@ -2644,6 +2652,20 @@ def _db_migrate(url: str, connect, calendar, fees, *, dry_run: bool, apply: bool
             print("리허설 통과: DB는 바뀌지 않았어요.")
             if dry_run:
                 return 0
+            if backup is not None:   # v1.83: 적용 직전의 DB를 덤프로. 덤프가 없으면 적용하지 않아요
+                from pathlib import Path
+
+                from . import rehearse as rh
+                try:
+                    dump = rh.backup(url, Path(backup[0]), environ=environ or os.environ, connect=connect,
+                                     pg_bin=backup[1], label=f"before_{todo[0].version:04d}")
+                except rh.RehearsalError as e:
+                    raise OpsError(f"적용 전 백업을 만들지 못해서 적용하지 않았어요. {e} "
+                                   "이미 따로 백업했다면 --no-backup으로 적용할 수 있어요.") from None
+                print(f"백업: {dump} ({dump.stat().st_size:,}바이트). 되돌릴 일이 생기면 pg_restore로 복원해요. "
+                      "실제 데이터가 들어 있으니 확인이 끝나면 안전한 곳으로 옮기거나 지워 주세요.")
+            else:
+                print("백업은 건너뛰었어요 (샘플 DB이거나 --no-backup).")
             for r in mg.migrate(conn, migrations):
                 print(f"적용: {r.migration.label}")
             print(f"  적용된 DB에서 {ledger_still_verifies(conn)}")

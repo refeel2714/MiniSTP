@@ -73,7 +73,7 @@ python -m ministp sample-db            # ministp_sample DB에 영업일 40일치
 ```bash
 python -m ministp db-migrate            # 상태와 계획만 (DB를 바꾸지 않아요)
 python -m ministp db-migrate --dry-run  # 적용해 보고 전부 되돌려요 (리허설)
-python -m ministp db-migrate --apply    # 리허설을 한 번 더 하고, 통과하면 실제 적용. 먼저 pg_dump로 백업
+python -m ministp db-migrate --apply    # 리허설을 한 번 더 하고, 통과하면 pg_dump 백업(backup 폴더)을 뜬 뒤 실제 적용
 python -m ministp db-rehearse           # 운영 적용 리허설: 운영 DB 복사본에서 위 과정을 한 번에
 ```
 

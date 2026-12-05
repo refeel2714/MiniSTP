@@ -188,7 +188,7 @@ def test_code_ahead_of_the_database_refuses_instead_of_guessing(old, capsys):
     assert mg.fingerprint(old) == before and _shape(old) == shape
 
 
-def test_db_migrate_and_verify_commands_on_v1_1(old, capsys):
+def test_db_migrate_and_verify_commands_on_v1_1(old, capsys, tmp_path):
     env = {"MINISTP_DATABASE_URL": URL}
     assert cli.run(["verify"], environ=env) == 1                 # the code is ahead: it says so instead of guessing
     assert "db-migrate --dry-run" in capsys.readouterr().out
@@ -197,8 +197,23 @@ def test_db_migrate_and_verify_commands_on_v1_1(old, capsys):
     assert "대기: 0001 다계좌" in out and "ERD v2.0" in out and "리허설 통과" in out and "새 테이블 customers" in out
     assert "적용한 상태에서 원장 무결성 점검 19개 통과 (계좌 1개)" in out
     assert not mg._has_table(old, mg.TABLE)
-    assert cli.run(["db-migrate", "--apply"], environ=env) == 0
+    # v1.83: --apply는 리허설이 통과하면 적용 직전의 DB를 덤프로 떠요. 덤프를 못 만들면 적용하지 않아요
+    empty = tmp_path / "no-tools"
+    empty.mkdir()
+    assert cli.run(["db-migrate", "--apply", "--backup-dir", str(tmp_path / "b"), "--pg-bin", str(empty)], environ=env) == 1
     out = capsys.readouterr().out
+    assert "적용 전 백업을 만들지 못해서 적용하지 않았어요" in out and "--no-backup" in out and "적용: 0001" not in out
+    assert not mg._has_table(old, mg.TABLE) and not (tmp_path / "b").exists()
+    import shutil
+    how = ["--backup-dir", str(tmp_path / "b")] if shutil.which("pg_dump") else ["--no-backup"]
+    assert cli.run(["db-migrate", "--apply", *how], environ=env) == 0
+    out = capsys.readouterr().out
+    if shutil.which("pg_dump"):
+        (dump,) = (tmp_path / "b").iterdir()
+        assert dump.name.startswith("ministp_test_") and dump.name.endswith("_before_0001.dump") and dump.stat().st_size > 0
+        assert out.index("리허설 통과") < out.index(f"백업: {dump}") < out.index("적용: 0001")
+    else:
+        assert "백업은 건너뛰었어요" in out
     assert out.index("리허설(되돌림): 0001") < out.index("적용: 0001") < out.index("마이그레이션 완료")
     assert "적용된 DB에서 원장 무결성 점검 19개 통과" in out and out.count("19개 통과") == 2   # rehearsed, then applied
     assert cli.run(["verify"], environ=env) == 0
