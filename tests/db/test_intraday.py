@@ -354,3 +354,57 @@ def test_settlements_due_today_are_booked_when_the_runner_starts(opened):
     assert all(x.status.value == "MATCH" for x in r2.recon())        # CASH_D0 matches the broker
     rep = daily_close(books(conn), broker, settle_day)
     assert rep.settled == [] and rep.clean                            # nothing left for the close
+
+
+def test_while_the_feed_is_up_an_unannounced_fill_waits_one_poll(opened):
+    """R-76 (v1.76): a fill the query shows but no notice announced may have its notice on the way,
+    so the periodic poll books it only if it is still unannounced one poll later."""
+    conn, broker = opened
+    clock, out = Clock(), []
+    r = runner(conn, broker, clock, out)
+    r.events.put(("feed", "up", "ok", dt.datetime(2026, 11, 23, 10, 0)))
+    r.step(timeout=0)
+    r.on_command("buy 069500 1")
+    broker.fill("0000000001", 80_100)                # its notice got lost
+    clock.t = 61
+    r.step(timeout=0)
+    assert r.books.ledger.position("069500").qty == 1
+    clock.t = 122
+    r.step(timeout=0)
+    assert r.books.ledger.position("069500").qty == 2 and r.stats.polls_booked == 1
+
+
+def test_a_restarted_runner_does_not_take_a_resent_notice_again(opened):
+    conn, broker = opened
+    r = runner(conn, broker, Clock(), [])
+    r.on_command("buy 069500 2")
+    broker.fill("0000000001", 80_000)
+    n = notice("0000000001", 2, 80_000)
+    r.events.put(("notice", n, dt.datetime(2026, 11, 23, 10, 0, 1)))
+    r.step(timeout=0)
+    assert r.books.ledger.position("069500").qty == 3
+    again = runner(conn, broker, Clock(), [])
+    assert (n.order_no, n.time, n.qty, n.price) in again.session._seen_notices
+    again.events.put(("notice", n, dt.datetime(2026, 11, 23, 10, 0, 5)))
+    again.step(timeout=0)
+    assert again.books.ledger.position("069500").qty == 3
+
+
+def test_fills_at_several_prices_with_no_notice_reach_the_ledger_at_the_broker_total(opened):
+    """12/5 리뷰 결함 4: 통보 없이(`order`·`daily`만) 한 주문이 여러 가격으로 체결돼도 원장에 들어가요.
+    전에는 ODD_FILL_PRICE로 영영 반영되지 않아 대사가 매일 어긋났어요. 저장된 원장은 다시 읽어도 그대로 재생돼요."""
+    from ministp.broker import BrokerOrder
+    conn, broker = opened
+    r = runner(conn, broker, Clock(), [])
+    r.on_command("buy 069500 3")
+    o = broker.orders[DAY]["0000000001"]             # 2주 @80,000 + 1주 @80,050: 평균 80,016.67
+    broker.orders[DAY]["0000000001"] = BrokerOrder(o.order_no, o.symbol, o.side, 3, 3, 240_050, 0, 0)
+    booked = r.poll()
+    assert booked == ["20261123-0000000001-1", "20261123-0000000001-2"]
+    assert [a.kind for a in r.session.anomalies] == ["AVERAGED_FILL"]
+    led = books(conn).ledger                          # 다시 읽기: 저장된 행과 재생 결과 대조를 지나요
+    pos = led.position("069500")
+    assert (pos.qty, pos.book_cost) == (4, 80_540 + 240_050)
+    assert [led.execution_result(e).gross for e in booked] == [80_016, 2 * 80_017]
+    again = runner(conn, broker, Clock(), [])         # 다시 띄워도 더 반영할 게 없어요
+    assert again.poll() == [] and again.session.anomalies == []

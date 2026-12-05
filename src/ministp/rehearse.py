@@ -24,7 +24,8 @@ from psycopg import sql
 TARGET_MARK = "rehearsal"
 # 증권사에 주문·조회를 보내는 명령: 복사본 DB로 돌려도 증권사 쪽은 진짜라서 리허설에서는 막아요.
 BROKER_COMMANDS = frozenset({"buy", "sell", "run", "cancel", "daily", "order", "intraday"})
-STEPS = (["db-migrate"], ["db-migrate", "--dry-run"], ["db-migrate", "--apply"], ["verify"])
+STEPS = (["db-migrate"], ["db-migrate", "--dry-run"], ["db-migrate", "--apply", "--no-backup"], ["verify"])
+# 복사본은 방금 뜬 덤프에서 만든 것이라 적용 전 백업(v1.83)을 다시 뜨지 않아요.
 
 
 class RehearsalError(Exception):
@@ -99,6 +100,27 @@ def find_tool(name: str, pg_bin: str | None = None, major: int | None = None) ->
         return installs[-1]
     raise RehearsalError(f"{name}을 찾지 못했어요. --pg-bin에 PostgreSQL bin 폴더를 알려 주세요 "
                          r"(예: C:\Program Files\PostgreSQL\18\bin).")
+
+
+def backup(url: str, out_dir: Path, *, environ=os.environ, connect=psycopg.connect, pg_bin: str | None = None,
+           runner=subprocess.run, now: dt.datetime | None = None, label: str = "") -> Path:
+    """`db-migrate --apply` 직전의 백업 (스펙 v1.83): DB를 pg_dump(custom 형식)로 `out_dir`에 떠요. 읽기만 해요.
+    파일 이름은 DB이름_날짜_시각[_label].dump. 덤프를 만들지 못하면 RehearsalError (적용하지 말라는 뜻)."""
+    with connect(url, autocommit=True) as conn:
+        db, major = conn.info.dbname, conn.info.server_version // 10000
+    tool = find_tool("pg_dump", pg_bin, major)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = (now or dt.datetime.now()).strftime("%Y%m%d_%H%M%S")
+    path = out_dir / f"{db}_{stamp}{'_' + label if label else ''}.dump"
+    try:
+        r = runner([tool, "--format=custom", "--no-owner", "--no-privileges", f"--file={path}"],
+                   env=pg_env(url, environ), capture_output=True, text=True)
+    except OSError as e:
+        raise RehearsalError(f"pg_dump를 실행하지 못했어요: {e}") from None
+    if r.returncode != 0 or not path.exists() or path.stat().st_size == 0:
+        raise RehearsalError(f"pg_dump가 실패했어요 ({tool_version(tool, runner)}, 서버 {major}): "
+                             + ((r.stderr or r.stdout or "").strip().splitlines() or ["출력 없음"])[-1])
+    return path
 
 
 def tool_version(tool: str, runner=subprocess.run) -> str:

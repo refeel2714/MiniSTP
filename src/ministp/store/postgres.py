@@ -18,15 +18,15 @@ import psycopg
 from ..accounting import Account
 from ..ledger import (AdjustmentCancelEvent, AdjustmentEvent, CostCorrectionEvent, DayClosedEvent, DepositEvent, DividendAccrualEvent,
                       DividendCancelEvent, DividendPaymentEvent, ExecutionEvent, LateExecutionEvent, Ledger, NavEvent,
-                      OpeningPositionEvent, RevaluationEvent, SettlementEvent, Side, TransferInEvent, TransferOutEvent,
-                      WithdrawalEvent)
+                      OpeningPositionEvent, RevaluationEvent, SettlementEvent, ShareChangeEvent, Side, TransferInEvent,
+                      TransferOutEvent, WithdrawalEvent)
 
 EVENT_TYPES = {cls.__name__: cls for cls in
                (DepositEvent, OpeningPositionEvent, ExecutionEvent, SettlementEvent, RevaluationEvent,
                 NavEvent, LateExecutionEvent, DayClosedEvent, DividendAccrualEvent, DividendPaymentEvent,
                 DividendCancelEvent, WithdrawalEvent, TransferOutEvent, TransferInEvent, AdjustmentEvent,
-                AdjustmentCancelEvent, CostCorrectionEvent)}
-DATE_FIELDS = {"date", "trade_date", "booked_on"}
+                AdjustmentCancelEvent, CostCorrectionEvent, ShareChangeEvent)}
+DATE_FIELDS = {"date", "trade_date", "booked_on", "effective"}
 DEFAULT_ACCOUNT = "A0001"    # the account every pre-v2.0 row belongs to
 DEFAULT_COMPANY = "C0001"
 
@@ -74,6 +74,8 @@ def position_row(ledger: Ledger, ev) -> tuple | None:
         return (ev.date, ev.symbol, f"OPEN-{ev.symbol}", ev.qty, ev.book_cost, None)
     if isinstance(ev, CostCorrectionEvent):   # R-32 v2 정정: 수량은 그대로, 장부금액과 실현손익만
         return (ev.date, ev.symbol, f"COSTFIX-{ev.date:%Y%m%d}-{ev.symbol}", 0, ev.amount, ev.amount)
+    if isinstance(ev, ShareChangeEvent):      # R-126 분할·병합·무상증자: 수량만, 장부금액과 손익은 그대로
+        return (ev.date, ev.symbol, f"CA-{ev.action_id}", ev.qty_delta, 0, None)
     if isinstance(ev, ExecutionEvent):
         r = ledger.execution_result(ev.exec_id)
         buy = ev.side is Side.BUY
@@ -94,11 +96,16 @@ def cash_rows(entry) -> list[tuple]:
             for ln in entry.lines if ln.account is Account.CASH]
 
 
+CASH_EVENTS = ("DepositEvent", "WithdrawalEvent", "TransferInEvent", "TransferOutEvent", "AdjustmentEvent",
+               "AdjustmentCancelEvent")   # allocation.CASH_EVENTS와 같음 (store는 allocation을 늦게 불러와요)
+
+
 class PostgresLedgerStore:
     def __init__(self, conn: psycopg.Connection, account_id: str = DEFAULT_ACCOUNT):
         self.conn = conn
         self.account_id = account_id
         self._entry_ids: list[int] = []  # index in ledger.journal -> entry_id
+        self.cash_book: str | None = None   # 다음 입출금·대체·조정 이벤트에 고른 장부 (R-120 v1.84, cash.booked_to가 정함)
 
     # ----- schema -----
 
@@ -227,10 +234,17 @@ class PostgresLedgerStore:
                 r = ledger.execution_result(ev.exec_id)
                 allocate_execution(self.conn, acct, seq, ev.exec_id, ev.qty, r.commission, r.tx_tax + r.rural_tax,
                                    symbol=ev.symbol, side=ev.side.value, trade_date=ev.trade_date)
+            if type(ev).__name__ in CASH_EVENTS:   # ERD v2.29 (R-120): 입출금·대체·조정이 어느 장부의 돈인지도 같은 트랜잭션에서
+                from ..allocation import allocate_cash
+                moved = sum(ln.debit - ln.credit for e in entries for ln in e.lines if ln.account.code == "1010")
+                allocate_cash(self.conn, acct, seq, ev, moved, self.cash_book)
             if isinstance(ev, DayClosedEvent):   # ERD v2.2: from here the database itself refuses entries on that day
                 self.conn.execute(
                     "insert into day_closes (account_id, date, event_seq, net_assets, units, nav_per_1000)"
                     " values (%s, %s, %s, %s, %s, %s)", (acct, ev.date, seq, *close_row(ledger, ev)[1:]))
+                # ERD v2.27 (R-120): 마감과 같은 트랜잭션에서 그날까지의 장부 전표를 확정 저장 (장부 배분 계좌만)
+                from ..allocation import store_book_journal
+                store_book_journal(self.conn, ledger, acct, ev.date)
 
     # ----- read path -----
 

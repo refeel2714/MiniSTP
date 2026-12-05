@@ -142,3 +142,22 @@ def test_close_and_late_fill_events_survive_storage(traded):
     assert to_payload(traded.events[-1])["booked_on"] == "2026-11-03"
     assert to_payload(traded.events[-2]) == {"date": "2026-11-02"}
     assert sum(isinstance(e, NavEvent) for e in traded.events) == 1
+
+
+def test_abor_replays_with_the_cost_rule_date_of_the_books_it_came_from(calendar, instruments):
+    """12/5 리뷰: `abor()`가 매도원가 규칙의 적용일(R-32 v2)을 넘기지 않아, 기본 날짜와 다른 원장에서는 마감 장부의
+    매도원가가 지금 장부와 1원 달라질 수 있었다."""
+    from ministp.fees import FeeSchedule
+    led = Ledger(calendar, FeeSchedule.spec_v1(), instruments, sell_cost_v2_from=d("11-01"))   # v2 from the start
+    led.deposit(d("11-02"), 10_000_000)
+    led.execute("B1", d("11-02"), "A", Side.BUY, 3, 10_001)
+    led.execute("B2", d("11-02"), "A", Side.BUY, 3, 10_000)
+    sold = led.execute("S1", d("11-03"), "A", Side.SELL, 5, 10_100)      # v2: 매도원가 50,003, v1이면 50,002
+    assert sold.cost_of_sale == 50_003 and led.position("A").book_cost == 10_000
+    led.settle_due(d("11-05"))
+    led.revalue(d("11-05"), {"A": 10_000})
+    led.nav(d("11-05"), {"A": 10_000})
+    led.close_day(d("11-05"))
+    abor = led.abor()
+    assert abor.sell_cost_v2_from == led.sell_cost_v2_from
+    assert abor.position("A") == led.position("A") and abor.journal == led.journal

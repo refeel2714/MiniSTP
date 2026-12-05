@@ -24,7 +24,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import audit
-from .allocation import apply_ratio, check_allocations, check_book_budgets, insert_allocations, resolve_sells
+from .allocation import (apply_ratio, check_allocations, check_book_budgets, check_fvoci_eligible, insert_allocations,
+                         resolve_sells)
 from .ledger import Side
 from .ops import Books, OpsError, refuse_halted, register_from_master
 from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
@@ -358,6 +359,7 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
         check_allocations(conn, books.account_id, lines, allocations)
         allocs = resolve_sells(conn, books.ledger, books.account_id, lines, allocations)
         allocs, by_ratio = apply_ratio(conn, books.account_id, lines, allocs, ratio)
+        check_fvoci_eligible(conn, books.account_id, lines, allocs, books.instruments, by_ratio)
         live = requests(conn, account_id=books.account_id, from_date=today, statuses=LIVE)
         state = account_state(books, today, now, prices)
         selected = [_proposed(state, ln.symbol, ln.side, ln.qty, ln.limit_price, f"#{i}", "new" if basket else "")

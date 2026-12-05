@@ -46,8 +46,12 @@ def _detail(a: Adjustment, day: dt.date, **more) -> dict:
 
 
 def add(books: Books, day: dt.date, reason: str, amount: int, tax: int = 0, memo: str = "",
-        recon_result_id: int | None = None, today: dt.date | None = None, confirmed: bool = False) -> Adjustment:
-    """`adjust add`: book the cash and the account its reason names, in one transaction with the audit row."""
+        recon_result_id: int | None = None, today: dt.date | None = None, confirmed: bool = False,
+        book: str | None = None) -> Adjustment:
+    """`adjust add`: book the cash and the account its reason names, in one transaction with the audit row.
+    `book`: the book it belongs to (R-120 v1.84); without one, the account's default book. A cancellation
+    follows the book of its adjustment."""
+    from .cash import booked_to, cash_book
     conn = books.conn
     if reason not in ADJUSTMENT_ACCOUNTS:
         raise OpsError(f"조정 사유는 {', '.join(REASONS)} 중 하나예요. 받은 값: {reason}")
@@ -73,13 +77,15 @@ def add(books: Books, day: dt.date, reason: str, amount: int, tax: int = 0, memo
         raise OpsError(f"{reason} 조정으로는 큰 금액이에요 ({amount:+,}원, 확인 기준 {CONFIRM_ABOVE:,}원). 차이 사유는 끝전 차이를"
                        " 정리하는 용도라, 빠진 체결·권리·입출금이나 수수료율 설정이 아닌지 먼저 봐 주세요."
                        " 증권사 거래내역의 금액과 같다면 --confirm을 붙여 다시 실행해요.")
-    with conn.transaction():   # the event and its audit row together
+    book = cash_book(books, book)
+    with conn.transaction(), booked_to(books, book):   # the event, its book and its audit row together
         new_id = conn.execute("select coalesce(max((payload ->> 'adjustment_id')::bigint), 0) + 1 from ledger_events"
                               " where event_type = 'AdjustmentEvent'").fetchone()[0]
         a = books.ledger.adjust(day, new_id, reason, amount, tax, memo, recon_result_id)
         _verified(books)
         audit.record(conn, "ADJUSTMENT_ADD", account_id=books.account_id, target=a.ref,
-                     detail=_detail(a, day, memo=a.memo, **({"confirmed": True} if big else {})))
+                     detail=_detail(a, day, memo=a.memo, **({"confirmed": True} if big else {}),
+                                    **({"book": book} if book else {})))
     return a
 
 
