@@ -35,7 +35,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 | settlement_events | settlement_id, status(SETTLED/FAILED), occurred_at | |
 | cash_ledger | date, reason(SETTLEMENT/DEPOSIT/WITHDRAWAL/DIVIDEND/ADJUSTMENT), amount, ref_type, ref_id | 예수금 변동만 |
 | position_ledger | trade_date, symbol, qty_delta, cost_delta, realized_pnl, ref_exec_id | R-30~34 |
-| corporate_actions | action_id, symbol, action_type(CASH_DIVIDEND/CANCEL), record_date, pay_date, amount_per_share, cancels_id | v1.17에서 구현. 아래 "권리처리" 절 |
+| corporate_actions | action_id, symbol, action_type(CASH_DIVIDEND/SPLIT/BONUS/CANCEL), record_date, pay_date, amount_per_share, cancels_id, shares_from, shares_to | v1.17에서 구현, v1.82에 수량이 바뀌는 권리. 아래 "권리처리" 절 |
 
 현재 잔고는 뷰로 계산한다: `positions_v`(종목별 Σqty_delta, Σcost_delta), `cash_balance_v`(Σamount).
 
@@ -169,6 +169,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 4. **daily의 순서** (R-75의 ②와 ③ 사이): 권리 원장을 번호 순으로 읽어 ① 취소된 권리의 인식 되돌리기 ② 인식일이 된 권리의 인식(기준일 보유가 있을 때만) ③ 지급일이 된 권리의 입금(R-23 세금). 그 뒤에 평가와 기준가를 산출하므로 미수배당금이 그날 순자산에 들어간다(R-60).
 5. **명령**: `dividend add 종목 --record 기준일 --pay 지급일 --per-share 주당배당금`, `dividend cancel 권리번호 사유`, `dividend list`, `dividend pay 권리번호 [--gross 세전] [--tax 세금] [--date 날짜] [--account 계좌]`(증권사가 실제로 준 금액이 예상과 다르거나 원장 시작 전 보유분일 때). 모두 감사 로그에 남는다.
 6. **한계**: 인식한 뒤에 기준일 이전 매매일의 체결이 뒤늦게 들어오면(R-78) 권리 수량이 달라질 수 있다. 자동으로 고치지 않으므로 취소 후 다시 등록해 인식을 새로 한다. 증권사 권리 내역 조회로 자동 등록하는 것과 권리 화면은 다음 PR.
+7. **수량이 바뀌는 권리 (v1.82, ERD v2.28, R-126)**: 권리 원장에 유형 둘(`SPLIT` 분할·병합, `BONUS` 무상증자·주식배당)과 비율 열 둘(`shares_from`, `shares_to`, 소수 여덟째 자리까지)을 더했다. 분할·병합은 `pay_date`가 효력일이고 `record_date`는 비운다. 무상증자·주식배당은 `record_date`가 기준일, `pay_date`가 신주 상장일이다. 유형마다 채울 열은 CHECK 제약이 지킨다. 계좌의 반영은 원장 이벤트 `ShareChangeEvent`이고 분개가 없어서 `position_ledger`에 수량 증감 한 행(`exec_id = CA-권리번호`, 장부금액 증감 0)만 는다. 계좌마다 권리 하나에 이벤트 하나(부분 유일 인덱스 `ledger_events_share_change_key`). 뷰 `share_changes_v`(계좌, 권리 번호, 종목, 유형, 효력일, 반영한 날, 대상 수량, 수량 증감)가 이벤트에서 바로 읽는다. 무결성 점검 '권리'가 이 뷰를 권리 원장과 대조한다. 명령 `share-change split 종목 --date 효력일 --from 1 --to 5`, `share-change bonus 종목 --record 기준일 --listing 신주상장일 --per-share 0.2`, `share-change cancel 권리번호 사유`, `share-change list`.
 
 ## 입출금·대체 (v1.18, ERD v2.5)
 

@@ -311,6 +311,8 @@ def _memos(conn: psycopg.Connection, seqs: set[int]) -> dict[int, str]:
             out[seq] = "본사 자금 입금"
         elif t == "OpeningPositionEvent":
             out[seq] = f"기초 보유 {stock(p['symbol'])} {p['qty']:,}주"
+        elif t == "ShareChangeEvent":
+            out[seq] = f"권리 수량 변경 {stock(p['symbol'])} {p['qty_delta']:+,}주 (권리 {p['action_id']})"
         elif t == "CostCorrectionEvent":
             out[seq] = f"매입원가 정정 {stock(p['symbol'])} {p['amount']:+,}원 ({p['note']})"
         elif t in ("NavEvent", "RevaluationEvent"):

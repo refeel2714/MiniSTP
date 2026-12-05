@@ -98,11 +98,22 @@ def compare_rights(conn: psycopg.Connection) -> list[Compared]:
         "   and a.action_id is not null), 0),"
         " count(*) filter (where d.status = 'PAID' and a.canceled_at is not null)"
         " from dividends_v d left join corporate_actions_v a using (action_id)").fetchone()
+    # R-126: share changes (분할·병합, 무상증자·주식배당) against the register
+    stray, delta, ratio = conn.execute(
+        "select count(*) filter (where a.action_id is null or a.action_type not in ('SPLIT', 'BONUS')"
+        "   or a.symbol <> c.symbol or a.action_type <> c.kind or a.canceled_at is not null"
+        "   or c.effective <> a.pay_date or c.booked_on < a.pay_date),"
+        " coalesce(sum(c.qty_delta) filter (where a.shares_from is not null), 0),"
+        " coalesce(sum(trunc(c.base_qty * a.shares_to / a.shares_from)"
+        "   - case when a.action_type = 'SPLIT' then c.base_qty else 0 end) filter (where a.shares_from is not null), 0)"
+        " from share_changes_v c left join corporate_actions_v a using (action_id)").fetchone()
     none = "하나도 없어야 함"
     return [Compared("권리 원장에 없는 배당 수", orphans, 0, none),
             Compared("권리와 종목이 다른 배당 수", symbols, 0, none),
             Compared("배당 인식 금액 합계", int(gross), int(want), "기준일 보유수량 × 주당 배당금의 합계"),
-            Compared("취소된 권리인데 입금으로 기록된 배당 수", paid, 0, none)]
+            Compared("취소된 권리인데 입금으로 기록된 배당 수", paid, 0, none),
+            Compared("권리 원장과 다른 수량 변경 수", stray, 0, "권리 원장에 없거나, 취소됐거나, 종목·유형·효력일이 다른 것. " + none),
+            Compared("수량 변경 권리의 수량 증감 합계", int(delta), int(ratio), "대상 수량 × 비율의 합계 (한 주 미만 버림)")]
 
 
 def compare_transfers(conn: psycopg.Connection) -> list[Compared]:

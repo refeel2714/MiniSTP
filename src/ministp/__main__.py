@@ -13,6 +13,7 @@
     python -m ministp account list                # 계좌 목록. open/run/order/daily/status는 --account 계좌ID
     python -m ministp code list                   # 공통코드 그룹. code list 그룹ID는 그 그룹의 코드와 코드명
     python -m ministp dividend list               # 현금배당 권리와 계좌별 인식·입금 현황 (등록은 dividend add)
+    python -m ministp share-change list           # 분할·병합, 무상증자·주식배당 권리와 계좌별 반영 (등록은 split, bonus)
     python -m ministp cash list                   # 입출금·대체 내역과 출금가능금액 (기록은 cash deposit | withdraw | transfer)
     python -m ministp adjust list                 # 수동 조정 내역 (예탁금 이용료, 수수료·세금·배당 차이. 기록은 adjust add)
     python -m ministp audit                       # 감사 로그: 누가 언제 무엇을 했고 어떻게 끝났는지 (거부·실패 포함)
@@ -200,6 +201,15 @@ def audited(args, today: dt.date):
         return "CORPORATE_ACTION_ADD", None, None, {"symbol": args.symbol, "record_date": args.record,
                                                     "pay_date": args.pay, "amount_per_share": args.per_share}
     if cmd == "dividend" and what == "cancel":
+        return "CORPORATE_ACTION_CANCEL", None, f"CA-{args.action_id}", {"reason": args.reason}
+    if cmd == "share-change" and what == "split":
+        return "CORPORATE_ACTION_ADD", None, None, {"symbol": args.symbol, "action_type": "SPLIT", "pay_date": args.date,
+                                                    "shares_from": args.shares_from, "shares_to": args.shares_to}
+    if cmd == "share-change" and what == "bonus":
+        return "CORPORATE_ACTION_ADD", None, None, {"symbol": args.symbol, "action_type": "BONUS",
+                                                    "record_date": args.record, "pay_date": args.listing,
+                                                    "shares_from": args.per, "shares_to": args.per_share}
+    if cmd == "share-change" and what == "cancel":
         return "CORPORATE_ACTION_CANCEL", None, f"CA-{args.action_id}", {"reason": args.reason}
     if cmd == "dividend" and what == "pay":
         return "DIVIDEND_PAY", args.account, f"CA-{args.action_id}", {"gross": args.gross, "tax": args.tax,
@@ -1352,6 +1362,24 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("action_id", type=int, metavar="권리번호")
     q.add_argument("--gross", type=int, metavar="세전금액"), q.add_argument("--tax", type=int, metavar="세금")
     q.add_argument("--date", type=dt.date.fromisoformat, help="기록할 날짜 (기본: 오늘)")
+    p = sub.add_parser("share-change", help="수량이 바뀌는 권리(액면분할·병합, 무상증자·주식배당): 권리 등록·취소, 계좌별 반영 현황")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list")
+    q = what.add_parser("split", help="액면분할·병합 등록. 효력일의 첫 주문·체결 전에(늦어도 그날 daily가) 보유 수량에 반영해요")
+    q.add_argument("symbol", metavar="종목코드")
+    q.add_argument("--date", required=True, type=dt.date.fromisoformat, metavar="효력일", help="새 수량으로 거래되는 첫날 (변경상장일)")
+    q.add_argument("--from", required=True, dest="shares_from", metavar="기존주식수", help="예: 1 (1주가 5주로), 10 (10주가 1주로)")
+    q.add_argument("--to", required=True, dest="shares_to", metavar="새주식수")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("bonus", help="무상증자·주식배당 등록. 기준일에 결제된 보유에 비례한 신주를 상장일에 보유 수량에 더해요")
+    q.add_argument("symbol", metavar="종목코드")
+    q.add_argument("--record", required=True, type=dt.date.fromisoformat, metavar="기준일", help="신주배정기준일")
+    q.add_argument("--listing", required=True, type=dt.date.fromisoformat, metavar="신주상장일")
+    q.add_argument("--per-share", required=True, metavar="주당신주수", help="1주당 받는 신주 수. 예: 0.2")
+    q.add_argument("--per", default="1", metavar="기존주식수", help="--per-share를 기존 몇 주당으로 셀지 (기본 1)")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("cancel", help="잘못 등록했거나 취소된 권리를 무효로 (어느 계좌에도 반영되기 전에만)")
+    q.add_argument("action_id", type=int, metavar="권리번호"), q.add_argument("reason", metavar="사유")
     p = sub.add_parser("cash", help="입출금·대체: 증권사에서 넣거나 뺀 돈, 내 계좌끼리 옮긴 돈을 원장에 기록")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list", parents=[by_account], help="입출금·대체 내역과 출금가능금액")
@@ -1595,7 +1623,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 return _approval(conn, args, today, order_day(calendar, started))
 
             if args.cmd in ("open", "order", "cancel", "confirm", "daily", "close", "run", "resolve", "cost-fix") or (
-                    args.cmd in ("dividend", "cash", "adjust") and args.what != "list") or (
+                    args.cmd in ("dividend", "share-change", "cash", "adjust") and args.what != "list") or (
                     args.cmd in ("account", "company") and args.what != "list") or (
                     args.cmd == "code" and args.what not in ("list", "check")) or (
                     args.cmd == "close-step" and args.what == "set"):
@@ -1616,6 +1644,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "dividend" and args.what != "pay":
                 require_current_schema(conn)
                 return _dividends(conn, args, calendar)
+
+            if args.cmd == "share-change":
+                require_current_schema(conn)
+                return _share_changes(conn, args)
 
             if args.cmd == "resolve":
                 rid = resolve_break(conn, args.result_id, Cause(args.cause), args.note)
@@ -2182,6 +2214,37 @@ def _dividends(conn, args, calendar) -> int:
             print(line)
     if not actions:
         print("등록된 권리가 없어요. dividend add 종목코드 --record 기준일 --pay 지급일 --per-share 주당배당금")
+    return 0
+
+
+def _share_changes(conn, args) -> int:
+    """`share-change list | split | bonus | cancel` (R-126)."""
+    if args.what == "split":
+        a = rights.add_split(conn, args.symbol, args.date, args.shares_from, args.shares_to, args.note)
+        print(f"권리 등록 {a.ref}: {a.symbol} 분할·병합 {a.ratio_text}, 효력일 {a.pay_date}")
+        print("각 계좌가 효력일의 첫 주문·체결 전에(늦어도 그날 daily에서) 보유 수량을 바꿔요. 장부금액은 그대로예요.")
+        return 0
+    if args.what == "bonus":
+        a = rights.add_bonus(conn, args.symbol, args.record, args.listing, args.per_share, args.note, per=args.per)
+        print(f"권리 등록 {a.ref}: {a.symbol} 무상증자·주식배당 {a.ratio_text}, 기준일 {a.record_date}, 신주 상장일 {a.pay_date}")
+        print("각 계좌가 상장일에 기준일 결제 보유분에 비례한 신주를 보유 수량에 더해요. 장부금액은 그대로예요.")
+        return 0
+    if args.what == "cancel":
+        a = rights.cancel_action(conn, args.action_id, args.reason)
+        print(f"권리 취소 {a.ref}: {a.symbol} {rights.SHARE_ACTION_NAMES.get(a.action_type, a.action_type)}. "
+              "등록 행은 그대로 두고 취소 행을 더했어요.")
+        return 0
+    actions, booked = rights.list_share_actions(conn), rights.account_share_changes(conn)
+    names = dict(conn.execute("select symbol, name from instruments").fetchall())
+    for a in actions:
+        when = f"효력일 {a.pay_date}" if a.action_type == "SPLIT" else f"기준일 {a.record_date}, 신주 상장일 {a.pay_date}"
+        print(f"{a.ref}  {a.symbol} {names.get(a.symbol, '')}: {rights.SHARE_ACTION_NAMES[a.action_type]} {a.ratio_text}, "
+              f"{when}" + (f"  [취소: {a.cancel_reason}]" if a.canceled else "") + (f"  ({a.note})" if a.note else ""))
+        for acct, _, _, _, _, booked_on, base, delta in (r for r in booked if r[1] == a.action_id):
+            print(f"    {acct}: 대상 {base:,}주에 {delta:+,}주 ({booked_on} 반영)")
+    if not actions:
+        print("등록된 수량 변경 권리가 없어요. share-change split 종목코드 --date 효력일 --from 1 --to 5, "
+              "share-change bonus 종목코드 --record 기준일 --listing 신주상장일 --per-share 0.2")
     return 0
 
 

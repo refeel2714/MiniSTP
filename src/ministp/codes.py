@@ -140,7 +140,8 @@ SEED: tuple[CodeGroup, ...] = (
                   ("TransferOutEvent", "대체 출금", "같은 고객의 다른 계좌로 보냄"),
                   ("TransferInEvent", "대체 입금", "같은 고객의 다른 계좌에서 받음"),
                   ("AdjustmentEvent", "수동 조정", "원장이 계산할 수 없는 예수금 변동을 사유와 함께 기록"),
-                  ("AdjustmentCancelEvent", "수동 조정 취소", "조정을 반대 전표로 되돌림"))),
+                  ("AdjustmentCancelEvent", "수동 조정 취소", "조정을 반대 전표로 되돌림"),
+                  ("ShareChangeEvent", "수량 변경 권리", "분할·병합, 무상증자·주식배당으로 보유 수량만 바뀜 (R-126)"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
         ("DEPOSIT", "입금", ""),
         ("OPENING", "시작 보유", ""),
@@ -173,7 +174,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("C", "대변", "부채, 자본, 수익"))),
     CodeGroup("CORPORATE_ACTION_TYPE", "권리 유형", "종목에 생긴 권리의 종류.", "corporate_actions.action_type", (
         ("CASH_DIVIDEND", "현금배당", "주식 배당금과 ETF 분배금"),
-        ("CANCEL", "취소", "앞서 등록한 권리를 무효로 하는 행"))),
+        ("CANCEL", "취소", "앞서 등록한 권리를 무효로 하는 행"),
+        ("SPLIT", "분할·병합", "액면분할과 병합. 효력일에 가진 주식 수가 비율대로 바뀜"),
+        ("BONUS", "무상증자·주식배당", "기준일 보유에 비례해 신주를 더 받음"))),
     CodeGroup("DIVIDEND_STATUS", "배당 상태", "계좌에서 배당이 어디까지 진행됐는지.", "dividends_v.status", (
         ("ACCRUED", "인식", "미수배당금으로 잡혀 있고 아직 입금 전"),
         ("PAID", "입금", "배당금이 예수금으로 들어옴"),

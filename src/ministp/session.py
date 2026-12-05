@@ -72,6 +72,7 @@ class TradingSession:
     on_cancel: object = None  # callable(cid, ack) after the broker took a cancel request
     on_unknown: object = None  # callable(cid, detail): sent, but no usable answer (R-103)
     confirming: bool = False   # a person is settling an unanswered order (audit names it ORDER_CONFIRM)
+    before_day: object = None  # callable(day): what must be in the books before the day's orders and fills (R-126)
 
     @property
     def unacked(self) -> list[str]:
@@ -114,6 +115,8 @@ class TradingSession:
     def submit(self, day: dt.date, symbol: str, side: Side, qty: int,
                limit_price: int | None = None) -> str | None:
         """Returns the client order id, or None if risk or the broker refused it."""
+        if self.before_day:    # R-126: a split in effect today changes what can be sold
+            self.before_day(day)
         # 그날 DB 최댓값과 이 세션이 이미 쓴 번호(검증에 걸려 DB에 남지 않은 시도 포함) 가운데 큰 쪽 + 1
         used = self._seq if self._seq_day == day else 0
         self._seq = max(self.seq_source(day) if self.seq_source else 0, used) + 1
@@ -281,6 +284,8 @@ class TradingSession:
         executions at the two whole prices around the average whose amounts add up to it exactly, and
         flagged `AVERAGED_FILL`. Before v1.76 such a gap was never booked (`ODD_FILL_PRICE`).
         Running this any number of times never books a fill twice."""
+        if self.before_day:    # R-126: a sell in the new shares takes its cost from the new share count
+            self.before_day(day)
         for n in notices:
             key = (n.order_no, n.time, n.qty, n.price)
             if key not in self._seen_notices:

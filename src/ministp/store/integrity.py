@@ -132,9 +132,27 @@ def check_rights(conn: psycopg.Connection) -> Check:
         " from dividends_v d left join corporate_actions_v a using (action_id)").fetchone()
     if bad:
         return Check("rights", "권리", False, f"권리 원장과 다른 배당: {_some(bad)}")
+    # R-126: every share change in the books comes from a split or bonus issue of the register, not cancelled,
+    # for the number of shares its ratio gives (× first, then ÷, so a whole result is exact)
+    changed, off = conn.execute(
+        "select count(*), array_remove(array_agg(case"
+        "   when a.action_id is null or a.action_type not in ('SPLIT', 'BONUS')"
+        "     then c.account_id || ' CA-' || c.action_id || ' 권리 원장에 없음'"
+        "   when a.symbol <> c.symbol or a.action_type <> c.kind then c.account_id || ' CA-' || c.action_id || ' 종목·유형이 다름'"
+        "   when a.canceled_at is not null then c.account_id || ' CA-' || c.action_id || ' 취소된 권리인데 수량에 반영됨'"
+        "   when c.effective <> a.pay_date or c.booked_on < a.pay_date"
+        "     then c.account_id || ' CA-' || c.action_id || ' 효력일이 다름'"
+        "   when c.qty_delta <> trunc(c.base_qty * a.shares_to / a.shares_from)"
+        "        - case when a.action_type = 'SPLIT' then c.base_qty else 0 end"
+        "     then c.account_id || ' CA-' || c.action_id || ' 수량 증감이 대상 수량 × 비율과 다름'"
+        " end order by c.action_id, c.account_id), null)"
+        " from share_changes_v c left join corporate_actions_v a using (action_id)").fetchone()
+    if off:
+        return Check("rights", "권리", False, f"권리 원장과 다른 수량 변경: {_some(off)}")
     if not actions:
         return Check("rights", "권리", True, "등록된 권리가 아직 없어요")
-    return Check("rights", "권리", True, f"권리 {actions:,}건, 계좌별 배당 {booked:,}건이 권리 원장과 맞음")
+    return Check("rights", "권리", True, f"권리 {actions:,}건, 계좌별 배당 {booked:,}건"
+                 + (f"·수량 변경 {changed:,}건" if changed else "") + "이 권리 원장과 맞음")
 
 
 def transfer_halves(conn: psycopg.Connection) -> tuple[dict, list[str]]:

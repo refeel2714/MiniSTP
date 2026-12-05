@@ -18,15 +18,15 @@ import psycopg
 from ..accounting import Account
 from ..ledger import (AdjustmentCancelEvent, AdjustmentEvent, CostCorrectionEvent, DayClosedEvent, DepositEvent, DividendAccrualEvent,
                       DividendCancelEvent, DividendPaymentEvent, ExecutionEvent, LateExecutionEvent, Ledger, NavEvent,
-                      OpeningPositionEvent, RevaluationEvent, SettlementEvent, Side, TransferInEvent, TransferOutEvent,
-                      WithdrawalEvent)
+                      OpeningPositionEvent, RevaluationEvent, SettlementEvent, ShareChangeEvent, Side, TransferInEvent,
+                      TransferOutEvent, WithdrawalEvent)
 
 EVENT_TYPES = {cls.__name__: cls for cls in
                (DepositEvent, OpeningPositionEvent, ExecutionEvent, SettlementEvent, RevaluationEvent,
                 NavEvent, LateExecutionEvent, DayClosedEvent, DividendAccrualEvent, DividendPaymentEvent,
                 DividendCancelEvent, WithdrawalEvent, TransferOutEvent, TransferInEvent, AdjustmentEvent,
-                AdjustmentCancelEvent, CostCorrectionEvent)}
-DATE_FIELDS = {"date", "trade_date", "booked_on"}
+                AdjustmentCancelEvent, CostCorrectionEvent, ShareChangeEvent)}
+DATE_FIELDS = {"date", "trade_date", "booked_on", "effective"}
 DEFAULT_ACCOUNT = "A0001"    # the account every pre-v2.0 row belongs to
 DEFAULT_COMPANY = "C0001"
 
@@ -74,6 +74,8 @@ def position_row(ledger: Ledger, ev) -> tuple | None:
         return (ev.date, ev.symbol, f"OPEN-{ev.symbol}", ev.qty, ev.book_cost, None)
     if isinstance(ev, CostCorrectionEvent):   # R-32 v2 정정: 수량은 그대로, 장부금액과 실현손익만
         return (ev.date, ev.symbol, f"COSTFIX-{ev.date:%Y%m%d}-{ev.symbol}", 0, ev.amount, ev.amount)
+    if isinstance(ev, ShareChangeEvent):      # R-126 분할·병합·무상증자: 수량만, 장부금액과 손익은 그대로
+        return (ev.date, ev.symbol, f"CA-{ev.action_id}", ev.qty_delta, 0, None)
     if isinstance(ev, ExecutionEvent):
         r = ledger.execution_result(ev.exec_id)
         buy = ev.side is Side.BUY

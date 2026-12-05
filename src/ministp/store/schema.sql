@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.27  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.28  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -78,6 +78,9 @@ create unique index if not exists ledger_events_transfer_key on ledger_events ((
 -- v2.6: 조정 번호 하나에 조정 이벤트 하나, 취소 이벤트 하나 (R-66).
 create unique index if not exists ledger_events_adjustment_key on ledger_events ((payload ->> 'adjustment_id'), event_type)
     where event_type in ('AdjustmentEvent', 'AdjustmentCancelEvent');
+-- 수량이 바뀌는 권리(ERD v2.28, R-126)는 계좌마다 한 번만 반영한다.
+create unique index if not exists ledger_events_share_change_key on ledger_events (account_id, (payload ->> 'action_id'))
+    where event_type = 'ShareChangeEvent';
 
 create table if not exists journal_entries (
     entry_id          bigserial primary key,
@@ -172,21 +175,33 @@ create table if not exists instruments (
 
 -- 권리 원장 (ERD v2.4, R-57~59). 종목에 생긴 현금배당을 한 번 등록하면 모든 계좌의 daily가 읽는다.
 -- 행은 고치지 않는다. 잘못 넣었거나 취소된 권리는 취소 행(action_type = 'CANCEL')을 더해 무효로 한다.
+-- ERD v2.28 (R-126): 돈이 오가지 않고 수량만 바뀌는 권리 둘을 더한다. SPLIT(액면분할·병합)은 효력일(pay_date)에
+-- 가진 주식 shares_from주가 shares_to주가 되고, BONUS(무상증자·주식배당)는 기준일(record_date)에 결제된 보유
+-- shares_from주마다 shares_to주를 신주 상장일(pay_date)에 더 받는다. 한 주에 못 미치는 끝수는 버린다.
 create table if not exists corporate_actions (
     action_id        bigserial primary key,
     symbol           text not null references instruments (symbol),
-    action_type      text not null check (action_type in ('CASH_DIVIDEND', 'CANCEL')),
+    action_type      text not null,
     record_date      date,
     pay_date         date,
     amount_per_share numeric(18,2) check (amount_per_share > 0),
     cancels_id       bigint references corporate_actions (action_id),
     note             text,
     registered_at    timestamptz not null default now(),
+    shares_from      numeric(18,8) check (shares_from > 0),
+    shares_to        numeric(18,8) check (shares_to > 0),
     constraint corporate_actions_cancel_key unique (cancels_id),
+    constraint corporate_actions_action_type_check check (action_type in ('CASH_DIVIDEND', 'SPLIT', 'BONUS', 'CANCEL')),
     constraint corporate_actions_dividend_check check ((action_type = 'CASH_DIVIDEND')
         = (record_date is not null and pay_date is not null and amount_per_share is not null and cancels_id is null)),
     constraint corporate_actions_cancel_check check ((action_type = 'CANCEL') = (cancels_id is not null)),
-    constraint corporate_actions_dates_check check (pay_date >= record_date)
+    constraint corporate_actions_dates_check check (pay_date >= record_date),
+    constraint corporate_actions_shares_check check ((action_type in ('SPLIT', 'BONUS'))
+        = (shares_from is not null and shares_to is not null) and (shares_from is null) = (shares_to is null)),
+    constraint corporate_actions_split_check check (action_type <> 'SPLIT'
+        or (pay_date is not null and record_date is null and shares_from <> shares_to)),
+    constraint corporate_actions_bonus_check check (action_type <> 'BONUS'
+        or (pay_date is not null and record_date is not null))
 );
 create index if not exists corporate_actions_symbol_idx on corporate_actions (symbol, record_date);
 
@@ -1736,9 +1751,18 @@ select e.account_id, e.seq, e.event_type, e.recorded_at
 -- 권리 목록과 계좌별 배당 현황 (ERD v2.4). 배당 현황은 원장 이벤트에서 바로 읽는다.
 create or replace view corporate_actions_v as
 select a.action_id, a.symbol, a.action_type, a.record_date, a.pay_date, a.amount_per_share, a.note,
-       a.registered_at, c.registered_at as canceled_at, c.note as cancel_reason
+       a.registered_at, c.registered_at as canceled_at, c.note as cancel_reason, a.shares_from, a.shares_to
   from corporate_actions a left join corporate_actions c on c.cancels_id = a.action_id
  where a.action_type <> 'CANCEL';
+
+-- 계좌별 수량 변경 권리 반영 내역 (ERD v2.28, R-126). 원장 이벤트에서 바로 읽는다.
+create or replace view share_changes_v as
+select e.account_id, (e.payload ->> 'action_id')::bigint as action_id, e.payload ->> 'symbol' as symbol,
+       e.payload ->> 'kind' as kind, (e.payload ->> 'effective')::date as effective,
+       (e.payload ->> 'date')::date as booked_on, (e.payload ->> 'base_qty')::bigint as base_qty,
+       (e.payload ->> 'qty_delta')::bigint as qty_delta, e.seq as event_seq
+  from ledger_events e
+ where e.event_type = 'ShareChangeEvent';
 
 create or replace view dividends_v as
 select e.account_id, (e.payload ->> 'action_id')::bigint as action_id, max(e.payload ->> 'symbol') as symbol,
@@ -2054,7 +2078,7 @@ comment on column account_guides.created_at is '기록 시각';
 comment on column ledger_events.account_id is '계좌 ID';
 comment on column journal_entries.account_id is '계좌 ID';
 comment on column position_ledger.account_id is '계좌 ID';
-comment on column position_ledger.exec_id is '체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드)';
+comment on column position_ledger.exec_id is '체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드, 수량 변경 권리는 CA-권리번호)';
 comment on column cash_ledger.account_id is '계좌 ID';
 comment on column oms_orders.account_id is '계좌 ID';
 comment on column broker_snapshots.account_id is '계좌 ID';
@@ -2138,28 +2162,42 @@ comment on column unclosed_events_v.seq is '이벤트 순번';
 comment on column unclosed_events_v.event_type is '이벤트 유형';
 comment on column unclosed_events_v.recorded_at is '기록 시각';
 
-comment on table corporate_actions is '권리 원장 (종목에 생긴 현금배당과 그 취소, 수정·삭제 불가)';
+comment on table corporate_actions is '권리 원장 (종목에 생긴 현금배당, 수량이 바뀌는 권리, 그 취소. 수정·삭제 불가)';
 comment on column corporate_actions.action_id is '권리 번호';
 comment on column corporate_actions.symbol is '종목코드';
-comment on column corporate_actions.action_type is '권리 유형 (CASH_DIVIDEND 현금배당 / CANCEL 취소)';
-comment on column corporate_actions.record_date is '배당기준일';
-comment on column corporate_actions.pay_date is '지급일';
+comment on column corporate_actions.action_type is '권리 유형 (CASH_DIVIDEND 현금배당 / SPLIT 분할·병합 / BONUS 무상증자·주식배당 / CANCEL 취소)';
+comment on column corporate_actions.record_date is '기준일 (배당기준일, 신주배정기준일. 분할·병합은 비움)';
+comment on column corporate_actions.pay_date is '지급일 (분할·병합은 효력일, 무상증자·주식배당은 신주 상장일)';
 comment on column corporate_actions.amount_per_share is '주당 배당금 (세전, 원)';
 comment on column corporate_actions.cancels_id is '취소 대상 권리 번호 (취소 행일 때)';
 comment on column corporate_actions.note is '메모 (취소 행은 취소 사유)';
 comment on column corporate_actions.registered_at is '등록 시각';
+comment on column corporate_actions.shares_from is '기존 주식 수 (분할·병합: 이만큼이 shares_to주가 됨 / 무상증자·주식배당: 이만큼마다 shares_to주를 더 받음)';
+comment on column corporate_actions.shares_to is '새 주식 수 (shares_from 참고)';
 
 comment on view corporate_actions_v is '권리 목록 (취소 여부 포함)';
 comment on column corporate_actions_v.action_id is '권리 번호';
 comment on column corporate_actions_v.symbol is '종목코드';
 comment on column corporate_actions_v.action_type is '권리 유형';
-comment on column corporate_actions_v.record_date is '배당기준일';
-comment on column corporate_actions_v.pay_date is '지급일';
+comment on column corporate_actions_v.record_date is '기준일 (분할·병합은 비움)';
+comment on column corporate_actions_v.pay_date is '지급일 (분할·병합은 효력일, 무상증자·주식배당은 신주 상장일)';
 comment on column corporate_actions_v.amount_per_share is '주당 배당금 (세전, 원)';
 comment on column corporate_actions_v.note is '메모';
 comment on column corporate_actions_v.registered_at is '등록 시각';
 comment on column corporate_actions_v.canceled_at is '취소 시각 (취소되지 않았으면 비움)';
 comment on column corporate_actions_v.cancel_reason is '취소 사유';
+comment on column corporate_actions_v.shares_from is '기존 주식 수';
+comment on column corporate_actions_v.shares_to is '새 주식 수';
+comment on view share_changes_v is '계좌별 수량 변경 권리 반영 내역 (분할·병합, 무상증자·주식배당)';
+comment on column share_changes_v.account_id is '계좌 ID';
+comment on column share_changes_v.action_id is '권리 번호';
+comment on column share_changes_v.symbol is '종목코드';
+comment on column share_changes_v.kind is '권리 유형 (SPLIT 분할·병합 / BONUS 무상증자·주식배당)';
+comment on column share_changes_v.effective is '효력일 (새 수량으로 거래되기 시작한 날)';
+comment on column share_changes_v.booked_on is '원장에 반영한 날';
+comment on column share_changes_v.base_qty is '권리 대상 수량 (분할·병합: 효력일 시작 때 보유 / 무상증자·주식배당: 기준일에 결제된 보유)';
+comment on column share_changes_v.qty_delta is '수량 증감';
+comment on column share_changes_v.event_seq is '원장 이벤트 순번';
 
 comment on view dividends_v is '계좌별 배당 현황 (인식, 입금, 취소)';
 comment on column dividends_v.account_id is '계좌 ID';

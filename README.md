@@ -203,7 +203,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 | `precheck` | 묶음 검증: 여러 주문 줄을 계좌 단위로 보내는 순서대로 쌓아 검사(혼자 통과·같이 실패, 비중 한도, 묶음 단위), 읽기 전용 | D9, R-98 |
 | `approval` | 주문 결재: 사용자·권한(1건 한도, 셀프 승인), 요청·승인·반려·취소, 승인된 요청을 run이 재검증 후 전송, 장 마감 만료 | D9, R-99~101 |
 | `broker.kis_ws` | 실시간 체결통보 수신(접속키, 구독, AES 복호화, PINGPONG, 재연결) | D6 |
-| `rights` | 권리처리: 현금배당 권리 원장(등록·취소 행), `daily`의 인식·입금·취소 반영, 실제 입금액 기록 | R-23, R-57~59 |
+| `rights` | 권리처리: 현금배당 권리 원장(등록·취소 행), `daily`의 인식·입금·취소 반영, 실제 입금액 기록. 수량이 바뀌는 권리(분할·병합, 무상증자·주식배당)의 등록과 계좌 반영 | R-23, R-57~59, R-126 |
 | `cash` | 입출금·대체: 증권사에서 넣거나 뺀 돈과 내 계좌끼리 옮긴 돈의 기록, 출금가능금액, 대체의 두 기록을 한 트랜잭션으로 | R-56, R-61, R-64, R-65 |
 | `adjustments` | 수동 조정: 예탁금 이용료와 증권사와의 수수료·세금·배당 차이를 사유 코드로 기록, 반대 전표로 취소 | R-66 |
 | `audit` | 감사 로그: 요청마다 한 줄(처리·거부·실패), 경로와 실행 계정, DB가 채우는 번호·시각·해시 사슬 | R-85~87 |
@@ -354,6 +354,15 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp dividend list                 :: 권리와 계좌별 인식·입금 현황
 .venv\Scripts\python -m ministp dividend cancel 1 "주당 금액 오타"   :: 지우지 않고 취소 행을 더해요
 .venv\Scripts\python -m ministp dividend pay 1 --gross 450 --tax 60   :: 실제 입금액이 예상과 다를 때만
+```
+
+수량이 바뀌는 권리 (ERD v2.28부터, R-126): 액면분할·병합과 무상증자·주식배당은 돈이 오가지 않고 보유 수량만 바뀝니다. 권리를 등록해 두면 각 계좌가 효력일의 첫 주문·체결 전에(늦어도 그날 `daily`에서) 수량을 바꿉니다. 장부금액은 그대로라 전표가 없고 평균단가만 바뀝니다. 분할·병합은 효력일 전에 등록하세요. 한 주 미만 끝수는 버리고, 단주대금이 들어오면 `adjust add`로 기록합니다.
+
+```bat
+.venv\Scripts\python -m ministp share-change split 005930 --date 2027-03-02 --from 1 --to 5        :: 1주가 5주로 (병합은 --from 10 --to 1)
+.venv\Scripts\python -m ministp share-change bonus 005930 --record 2027-03-31 --listing 2027-04-20 --per-share 0.2   :: 1주당 신주 0.2주
+.venv\Scripts\python -m ministp share-change list                :: 권리와 계좌별 반영 현황
+.venv\Scripts\python -m ministp share-change cancel 3 "비율 오타"   :: 어느 계좌에도 반영되기 전에만
 ```
 
 배당기준일, 지급일, 세전 주당 배당금을 한 번 등록하면 각 계좌의 `daily`가 날짜에 맞춰 반영합니다. 기준일 다음 영업일에 기준일까지 결제된 보유분을 미수배당금으로 인식하고(R-57, R-58), 지급일에 원천징수액을 떼고 예수금에 넣습니다(R-23: 법인 기준이라 주식 배당은 떼지 않고, ETF 분배금만 법인세 14% + 지방소득세 1.4%. 실제로 뗀 금액이 다르면 `dividend pay --tax`). 미수배당금은 그날부터 순자산과 기준가에 들어갑니다. 권리 원장의 행은 고치지 않습니다. 잘못 넣은 권리는 취소하고 다시 등록하면, 이미 인식한 계좌는 다음 `daily`가 되돌립니다(R-59).

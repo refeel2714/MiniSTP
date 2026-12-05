@@ -187,6 +187,11 @@ def session_for(books: Books, broker: BrokerGateway, day: dt.date) -> TradingSes
     """A session that knows every order MiniSTP placed today and persists new ones."""
     session = TradingSession(books.ledger, broker, account_open=books.status == "OPEN", id_prefix="S",
                              seq_source=lambda d: last_order_seq(books.conn, d))
+
+    def before_day(d: dt.date) -> None:   # R-126: 분할·병합, 무상증자는 그날 첫 주문·체결 전에 보유 수량에 반영
+        from .rights import apply_share_changes   # rights builds on this module
+        apply_share_changes(books, d)
+    session.before_day = before_day
     rows = _stored_orders(books.conn, day, books.account_id)
     cancel_requested = {r[0] for r in books.conn.execute(
         "select payload ->> 'client_id' from broker_snapshots where kind = %s and date = %s and account_id = %s",

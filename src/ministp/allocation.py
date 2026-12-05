@@ -1069,6 +1069,7 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
         OpeningPositionEvent,
         RevaluationEvent,
         SettlementEvent,
+        ShareChangeEvent,
         Side,
         book_date,
     )
@@ -1167,6 +1168,37 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
         _revalue_books(bl, ev.date, bl.closes)
     elif isinstance(ev, (DividendAccrualEvent, DividendPaymentEvent, DividendCancelEvent)):
         _book_dividend(bl, ledger, ev, default)
+    elif isinstance(ev, ShareChangeEvent):
+        _book_share_change(bl, ev, default)
+
+
+def _book_share_change(bl: "BookLedger", ev, default: str | None) -> None:
+    """수량만 바뀌는 권리(R-126)를 장부에 나눠요. 계좌 원장처럼 수량만 바뀌고 장부금액·전표는 그대로예요.
+    분할·병합: 효력일이 시작될 때 장부마다 가진 수량의 비율로 새 수량을 나눠요(정수 배 분할이면 장부마다 꼭 그 배수).
+    무상증자·주식배당: 배당처럼 기준일에 장부마다 결제된 보유의 비율로 신주를 나눠요. 끝수는 `split_by` 규칙."""
+    held = {b: x.qty for b, syms in bl.positions.items() for sym, x in syms.items() if sym == ev.symbol and x.qty}
+    if ev.kind == "SPLIT":
+        # 효력일 뒤의 체결이 먼저 장부에 들어와 있으면(늦게 등록한 분할) 그 수량은 이미 새 주식이라 빼고 셈해요
+        for m in bl.moves:
+            if m.symbol == ev.symbol and m.kind in ("ExecutionEvent", "LateExecutionEvent") and m.date >= ev.effective:
+                held[m.book_id] = held.get(m.book_id, 0) - m.qty_delta
+        weights = {b: q for b, q in held.items() if q > 0}
+        if not weights:
+            return
+        after = split_by(sum(weights.values()) + ev.qty_delta, weights)
+        deltas = {b: after[b] - q for b, q in weights.items()}
+    else:
+        rec = bl.record_dates.get(ev.action_id)
+        weights = (bl.dividend_shares(ev.symbol, rec) if rec else {}) or ({default: 1} if default else held)
+        if not weights:
+            return
+        deltas = split_by(ev.qty_delta, weights)
+    for book, d in sorted(deltas.items()):
+        if not d:
+            continue
+        bl.positions.setdefault(book, {}).setdefault(ev.symbol, BookPosition()).qty += d
+        bl.lots.setdefault((book, ev.symbol), []).append((ev.effective, d))
+        bl.moves.append(BookMove(book, ev.symbol, ev.date, type(ev).__name__, d, 0, None))
 
 
 def _dividend_weights(bl: "BookLedger", action_id: int, symbol: str, default: str | None) -> dict[str, int]:
