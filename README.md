@@ -332,6 +332,8 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 
 장부 전표 확정 (ERD v2.27부터, R-120): 장부 배분 계좌의 장부 전표는 마감 전에는 다시 계산하는 값이라 배분 정정이 그대로 반영되고, `daily`·`close`가 그날을 마감할 때 수정 금지 표(`book_journal_entries`)에 확정됩니다. ERP 장부 전표는 마감한 날의 것만 내보냅니다. 확정한 전표가 다시 계산한 값과 달라지면 `verify`의 '장부 전표 확정' 점검이 알려 주고, 다음 마감과 ERP 장부 전표가 멈춥니다.
 
+앱 전용 DB 계정 (R-04): 수정·삭제 금지 트리거는 postgres 계정이면 끌 수 있습니다. `python -m ministp db-role`(postgres 비밀번호를 묻습니다)로 조회·추가만 되는 계정 `ministp_app`을 만들고, PowerShell에서 `setx MINISTP_DB_USER ministp_app`을 한 번 실행하면 그 뒤로 여는 창의 평소 명령(`run`, `order`, `daily`, `ui`)은 이 계정 비밀번호를 묻습니다. `db-init`, `db-migrate`, `db-rehearse`, `sample-db`, `db-role`은 계속 postgres 계정으로 접속합니다. `verify` 끝에 지금 접속 계정이 어떤 계정인지 나옵니다.
+
 ```bat
 .venv\Scripts\python -m ministp erp mapping check --company C0001 --as-of 2026-12-21   :: 계정·모형 줄마다 어느 법인 계정으로 가는지, 빈 줄이 있으면 종료코드 3
 ```

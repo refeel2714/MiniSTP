@@ -90,12 +90,16 @@ def since_start(nav) -> float:
     return float(nav.nav_per_1000 / INITIAL_NAV - 1) * 100
 
 
-def database_url(environ) -> str:
+def database_url(environ, cmd: str | None = None) -> str:
+    """DB 주소. MINISTP_DATABASE_URL이 있으면 그대로, 없으면 비밀번호를 물어요. 평소 명령은 MINISTP_DB_USER에 적은
+    앱 전용 계정(`db-role`로 만든 계정, 스펙 v1.81)으로, 스키마를 바꾸는 명령은 언제나 postgres 계정으로 접속해요."""
+    from .store.roles import ADMIN_COMMANDS
     url = environ.get("MINISTP_DATABASE_URL")
     if url:
         return url
-    pw = getpass.getpass("PostgreSQL postgres 계정 비밀번호 (화면에 표시되지 않아요): ").strip()
-    return f"postgresql://postgres:{urllib.parse.quote(pw, safe='')}@localhost:5432/{DB_NAME}"
+    user = "postgres" if cmd in ADMIN_COMMANDS else (environ.get("MINISTP_DB_USER") or "postgres")
+    pw = getpass.getpass(f"PostgreSQL {user} 계정 비밀번호 (화면에 표시되지 않아요): ").strip()
+    return f"postgresql://{urllib.parse.quote(user, safe='')}:{urllib.parse.quote(pw, safe='')}@localhost:5432/{DB_NAME}"
 
 
 def _broker(environ, client_factory, acct, others=()):
@@ -1392,6 +1396,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     how.add_argument("--dry-run", action="store_true", help="적용해 보고 전부 되돌려요 (리허설)")
     how.add_argument("--apply", action="store_true", help="실제로 적용해요. 먼저 pg_dump로 백업하세요")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)에 실행")
+    p = sub.add_parser("db-role", help="앱 전용 DB 계정을 만들고 권한을 맞춰요 (조회·추가만, 트리거를 끌 수 없는 계정). postgres 계정으로 실행")
+    p.add_argument("--name", default="ministp_app", help="계정 이름 (기본 ministp_app)")
+    p.add_argument("--new-password", action="store_true", help="이미 있는 계정의 비밀번호를 바꿔요")
+    p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)에 실행")
     p = sub.add_parser("db-rehearse", help="운영 적용 리허설: 운영 DB를 복사본으로 떠서 복사본에만 마이그레이션을 적용해 보고 보고서를 남겨요. 운영 DB는 읽기만 해요")
     p.add_argument("--target", default="ministp_rehearsal", help="복사본 DB 이름 ('rehearsal'이 들어가야 해요)")
     p.add_argument("--out", default="rehearsal", help="덤프와 보고서를 둘 폴더 (실제 데이터가 들어 있어요)")
@@ -1483,9 +1491,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         return _upload(None, args, today)
     if args.cmd == "inst" and args.what == "fetch":
         return _inst_fetch(args, environ, started, inst_download, connect)
-    url = database_url(environ)
+    url = database_url(environ, args.cmd)
 
     try:
+        if args.cmd == "db-role":
+            return _db_role(url, connect, args)
+
         if args.cmd == "master" and args.action != "load":
             return _master(args, environ, url, connect, calendar, fees, started, master_download)
 
@@ -2369,6 +2380,32 @@ def _print_checks(checks) -> None:
         print(f"  {'OK  ' if c.ok else '문제'}  {who}{c.title}: {c.detail}")
 
 
+def _db_role(url: str, connect, args) -> int:
+    """`db-role`: 앱 전용 계정을 만들거나 권한을 다시 맞춰요. 비밀번호는 숨김 입력으로만 받아요."""
+    from .store import roles
+    target = psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB) if args.sample else url
+    try:
+        with connect(target, autocommit=True) as conn:
+            exists = conn.execute("select 1 from pg_roles where rolname = %s", (args.name,)).fetchone() is not None
+            password = None
+            if not exists or args.new_password:
+                password = getpass.getpass(f"{args.name} 계정에 쓸 새 비밀번호 (화면에 표시되지 않아요): ").strip()
+                if password != getpass.getpass("한 번 더: ").strip():
+                    print("오류: 두 번 입력한 비밀번호가 달라요.")
+                    return 1
+            for line in roles.grant_app_role(conn, args.name, password):
+                print(line)
+    except roles.RoleError as e:
+        print(f"오류: {e}")
+        return 1
+    except psycopg.errors.InsufficientPrivilege:
+        print("오류: 계정을 만들 권한이 없어요. postgres 계정으로 실행해 주세요.")
+        return 1
+    print(f"이제 평소 명령은 이 계정으로 접속해요. PowerShell: setx MINISTP_DB_USER {args.name} (새 창부터 적용). "
+          "db-init, db-migrate, db-rehearse, sample-db, db-role은 계속 postgres 계정 비밀번호를 물어요.")
+    return 0
+
+
 def _verify(url: str, connect, calendar, fees) -> int:
     """Print the integrity report. Takes no writer lock and writes nothing, so it can run beside `run`."""
     from .ops import load_instruments
@@ -2385,6 +2422,8 @@ def _verify(url: str, connect, calendar, fees) -> int:
         checks = integrity_report(conn, calendar, fees, load_instruments(conn))
         print(f"DB '{conn.info.dbname}' 원장 무결성 점검 (읽기만 해요)")
         _print_checks(checks)
+        from .store import roles
+        print(roles.connection_note(conn))
         bad = [c for c in checks if not c.ok]
         if bad:
             print(f"문제 {len(bad)}건. 원장을 쓰는 명령(run, order, daily)을 멈추고 원인을 먼저 확인해 주세요.")
