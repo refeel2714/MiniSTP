@@ -44,8 +44,10 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "account_allocation_history", "allocation_fixes", "allocation_fix_decisions", "book_guides",
                       "instrument_asset_classes", "allocation_target_sets", "allocation_targets",
                       "disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
-                      "related_holdings", "disclosure_events", "disclosure_filings")
-BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced")
+                      "related_holdings", "disclosure_events", "disclosure_filings",
+                      "book_journal_entries", "book_journal_lines")
+BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
+                    "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
 CLOSED_DAY_TRIGGERS = ("journal_entries_closed_day", "cash_ledger_closed_day", "day_closes_closed_day")
 AUDIT_CHAIN_TRIGGER = "audit_log_chain"   # numbers, stamps and links each audit row (ERD v2.3)
@@ -53,7 +55,7 @@ APPROVAL_FLOW_TRIGGER = "order_approvals_flow"   # 결재 순서와 셀프 승�
 APPROVAL_TRIGGERS = (APPROVAL_FLOW_TRIGGER, "order_request_lines_fixed", "order_sends_flow")
 # 같은 전표 두 번 막기 (v2.11), 단계 기준 보호 (v2.12), 사용 중지 계정 막기 (v2.13), 한도 종류 보호와 한도 단위 (v2.16).
 LATER_TRIGGERS = ("erp_export_docs_once", "close_steps_guard", "journal_lines_account_in_use",
-                  "limit_kinds_guard", "guide_limits_unit")
+                  "limit_kinds_guard", "guide_limits_unit", "book_journal_entries_book")
 SHOWN = 3   # how many differing items a detail line names
 
 
@@ -367,8 +369,35 @@ def check_cost_rule(ledger: Ledger) -> Check:
                  f"장부금액이 새 규칙 결과와 달라요: {said}. `python -m ministp cost-fix`로 확인 뒤 정정하세요")
 
 
+def check_book_journal(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
+    """R-120 (v1.79): 일 마감 때 확정 저장한 장부 전표(`book_journal_entries`)가 지금 다시 계산한 값과 같은지.
+    장부 전표는 계좌 원장 이벤트와 체결 배분에서 나오는 값이라, 저장한 뒤에 달라졌다면 배분 기록이나 장부 규칙이 바뀐
+    거예요. 명령을 막지는 않고(계좌 원장은 그대로 맞아요) 다음 마감과 ERP 장부 전표 내보내기가 멈춰요."""
+    from .. import allocation
+    title = "장부 전표 확정"
+    stored = allocation.stored_book_journal(conn, account_id)
+    books = allocation._has_books(conn, account_id)
+    if not stored and not books:
+        return Check("book_journal", title, True, "장부 배분 계좌가 아니라 계좌 전표가 공식 전표예요")
+    try:
+        vouchers = allocation.book_vouchers(conn, ledger, account_id)
+    except allocation.AllocationError as e:
+        return Check("book_journal", title, False, str(e))
+    drift = allocation.book_journal_drift(conn, ledger, account_id, vouchers, stored)
+    if drift:
+        return Check("book_journal", title, False,
+                     f"저장한 장부 전표 {len(drift):,}건이 다시 계산한 값과 달라요: {_some(drift)}")
+    through = ledger.closed_through
+    waiting = [v for v in vouchers if v.key not in stored and through and v.entry.date <= through]
+    note = f", 마감한 날의 전표 {len(waiting):,}건은 다음 마감 때 저장" if waiting else ""
+    last = allocation.book_journal_stored_through(conn, account_id)
+    return Check("book_journal", title, True,
+                 f"저장한 장부 전표 {len(stored):,}건({last or '없음'}까지 확정)이 다시 계산한 값과 같아요{note}")
+
+
 def rule_checks(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Check]:
-    return [replace(c, account=account_id) for c in (check_ties(conn, ledger, account_id), check_cost_rule(ledger))]
+    return [replace(c, account=account_id) for c in (check_ties(conn, ledger, account_id), check_cost_rule(ledger),
+                                                     check_book_journal(conn, ledger, account_id))]
 
 
 def check_dividends(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
