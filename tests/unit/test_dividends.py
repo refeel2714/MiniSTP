@@ -4,6 +4,7 @@ import pytest
 from conftest import d
 from ministp.accounting import Account
 from ministp.fees import dividend_withholding
+from ministp.instruments import AssetType
 from ministp.ledger import (ClosedDayError, DividendAccrualEvent, DividendCancelEvent, DividendError,
                             DividendPaymentEvent, Ledger, Side)
 from ministp.store import from_payload, to_payload
@@ -61,11 +62,28 @@ def test_an_accrual_is_income_and_a_receivable_before_any_cash(held):
     assert len(held.dividends()) == 1
 
 
+def test_a_corporation_is_withheld_on_an_etf_distribution_but_not_on_a_share_dividend(held):
+    """R-23 v2 (12/5 리뷰 결함 8): 내국법인이 받는 주식 배당은 원천징수가 없고, ETF 분배금(투자신탁의 이익)만
+    법인세 14% + 지방소득세 1.4%를 떼요. 실제 세액이 다르면 그 금액을 적어요."""
+    assert dividend_withholding(3_610, AssetType.STOCK) == 0
+    assert dividend_withholding(3_610, AssetType.ETF) == 505 + 50     # 14%와 1.4%, 각각 원 미만 절사
+    held.accrue_dividend(d("11-05"), 3, "A", 10, 3_610)
+    cash = held.cash_balance()
+    paid = held.pay_dividend(d("11-20"), 3)                           # 주식: 세전 금액이 그대로 들어와요
+    assert lines(held.journal[-1]) == [("1010", 3_610, 0), ("1030", 0, 3_610)]
+    assert (paid.tax, held.cash_balance(), held.account_balance(TAX)) == (0, cash + 3_610, 0)
+    held.execute("X2", d("11-23"), "E", Side.BUY, 10, 10_000)
+    held.settle_due(d("11-25"))
+    held.accrue_dividend(d("11-26"), 4, "E", 10, 3_610)
+    etf = held.pay_dividend(d("11-30"), 4)                            # ETF 분배금: 15.4%
+    assert lines(held.journal[-1]) == [("1010", 3_055, 0), ("1030", 0, 3_610), ("1040", 555, 0)]
+    assert (etf.tax, held.account_balance(TAX)) == (555, 555)
+
+
 def test_the_payment_withholds_the_tax_and_clears_the_receivable(held):
     held.accrue_dividend(d("11-05"), 3, "A", 10, 3_610)
     cash = held.cash_balance()
-    assert dividend_withholding(3_610) == 505 + 50                    # R-23: 14% and 1.4%, each cut to the won
-    paid = held.pay_dividend(d("11-20"), 3)
+    paid = held.pay_dividend(d("11-20"), 3, tax=555)                  # 실제로 뗀 세금을 적은 입금
     assert lines(held.journal[-1]) == [("1010", 3_055, 0), ("1030", 0, 3_610), ("1040", 555, 0)]
     assert (held.journal[-1].kind, held.journal[-1].source_id) == ("DIVIDEND", "CA-3")
     assert held.cash_balance() == cash + 3_055 and held.account_balance(RECV) == 0
@@ -83,7 +101,7 @@ def test_the_income_follows_what_was_actually_paid(held):
     assert lines(held.journal[-1]) == [("1010", 3_131, 0), ("1030", 0, 3_610), ("1040", 569, 0), ("4030", 0, 90)]
     held.accrue_dividend(d("11-05"), 4, "A", 10, 5_000)
     held.pay_dividend(d("11-20"), 4, gross=4_000)                     # and here less: income comes back down
-    assert lines(held.journal[-1]) == [("1010", 3_384, 0), ("1030", 0, 5_000), ("1040", 616, 0), ("4030", 1_000, 0)]
+    assert lines(held.journal[-1]) == [("1010", 4_000, 0), ("1030", 0, 5_000), ("4030", 1_000, 0)]   # 주식: 원천징수 없음
     assert held.account_balance(INCOME) == 3_700 + 4_000 and held.account_balance(RECV) == 0
     # a dividend of a holding from before the ledger: never accrued, so the payment names itself
     with pytest.raises(DividendError, match="was not accrued"):
@@ -117,7 +135,7 @@ def test_a_cancelled_action_takes_its_accrual_back(held):
 def test_dividend_events_survive_storage_and_replay(held, calendar, instruments):
     held.accrue_dividend(d("11-05"), 3, "A", 10, 3_610)
     held.accrue_dividend(d("11-05"), 4, "A", 10, 500)
-    held.pay_dividend(d("11-20"), 3)
+    held.pay_dividend(d("11-20"), 3, tax=555)
     held.cancel_dividend(d("11-20"), 4)
     kinds = [type(e) for e in held.events[-4:]]
     assert kinds == [DividendAccrualEvent, DividendAccrualEvent, DividendPaymentEvent, DividendCancelEvent]

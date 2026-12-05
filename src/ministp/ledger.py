@@ -57,6 +57,11 @@ class DividendError(ValueError):
     """R-57: a dividend step that does not follow from the ones before it (accrued twice, paid twice, ...)."""
 
 
+class ShareChangeError(ValueError):
+    """R-126: a change of share count the books cannot take (applied twice, a holding that would not stay
+    positive, a split behind a sell that was already booked in the new shares)."""
+
+
 class CashError(ValueError):
     """R-56, R-64: a cash movement the books cannot take: more than can leave the account,
     or a date behind entries that are already booked."""
@@ -213,6 +218,28 @@ class DividendCancelEvent:
     symbol: str
 
 
+SHARE_CHANGE_KINDS = ("SPLIT", "BONUS")
+
+
+@dataclass(frozen=True)
+class ShareChangeEvent:
+    """R-126: the share count of a holding changes with no money moving (액면분할·병합, 무상증자, 주식배당).
+
+    The quantity changes and the book cost stays, so the average price follows by itself and there is no
+    journal entry. `action_id` is the row of `corporate_actions` it comes from, and the event carries its own
+    numbers so a replay needs nothing else. `effective` is the day the new count trades from (변경상장일,
+    신주 상장일), `date` the day it was booked (the same day unless it was registered late). `base_qty` is the
+    holding the ratio was applied to: for a SPLIT everything held when `effective` began, for a BONUS what had
+    settled by the record date. `qty_delta` is signed (a reverse split takes shares away)."""
+    date: dt.date
+    action_id: int
+    symbol: str
+    kind: str
+    effective: dt.date
+    base_qty: int
+    qty_delta: int
+
+
 @dataclass(frozen=True)
 class AdjustmentEvent:
     """R-66: cash that moved at the broker for a reason the ledger cannot work out by itself
@@ -240,7 +267,8 @@ class AdjustmentCancelEvent:
 
 Event = (DepositEvent | OpeningPositionEvent | ExecutionEvent | SettlementEvent | CostCorrectionEvent | RevaluationEvent | NavEvent
          | LateExecutionEvent | DayClosedEvent | DividendAccrualEvent | DividendPaymentEvent | DividendCancelEvent
-         | WithdrawalEvent | TransferOutEvent | TransferInEvent | AdjustmentEvent | AdjustmentCancelEvent)
+         | WithdrawalEvent | TransferOutEvent | TransferInEvent | AdjustmentEvent | AdjustmentCancelEvent
+         | ShareChangeEvent)
 
 
 def adjustment_ref(adjustment_id: int) -> str:
@@ -416,6 +444,7 @@ class _State:
     movements: list[CashMovement] = field(default_factory=list)     # deposits, withdrawals, transfers (R-56)
     adjustments: dict[int, Adjustment] = field(default_factory=dict)   # adjustment id -> its state here (R-66)
     adjustment_entries: dict[int, JournalEntry] = field(default_factory=dict)   # the entry a cancel reverses
+    share_changes: dict[int, ShareChangeEvent] = field(default_factory=dict)    # corporate action id -> R-126
     # Running debit/credit per account over journal[:summed] (the journal only grows), so a balance
     # costs the entries since the last ask instead of the whole journal: NAV history asks per NAV.
     sums: dict = field(default_factory=dict)
@@ -598,8 +627,9 @@ class Ledger:
 
     def pay_dividend(self, date: dt.date, action_id: int, symbol: str | None = None, gross: int | None = None,
                      tax: int | None = None) -> Dividend:
-        """R-57: the dividend is paid (차 예수금, 법인세등 / 대 미수배당금). Without numbers it is the
-        accrued gross and the R-23 withholding; the actual numbers can be given when they differ.
+        """R-57: the dividend is paid (차 예수금, 선납세금 / 대 미수배당금). Without numbers it is the
+        accrued gross and the R-23 withholding (법인 기준: 주식 배당 0, ETF 분배금 14% + 1.4%); the actual
+        numbers can be given when they differ.
         A payment that was never accrued (a holding from before the ledger) needs its symbol and gross."""
         d = self._s.dividends.get(action_id)
         if d is not None and d.status != "ACCRUED":
@@ -612,7 +642,7 @@ class Ledger:
         if symbol not in self.instruments:
             raise ValueError(f"unknown instrument {symbol}")
         gross = d.accrued if gross is None else gross
-        tax = dividend_withholding(gross) if tax is None else tax
+        tax = dividend_withholding(gross, self.instruments[symbol].asset_type) if tax is None else tax
         if gross <= 0 or not 0 <= tax < gross:
             raise ValueError("gross must be positive and the tax smaller than it")
         self._record(DividendPaymentEvent(date, action_id, symbol, gross, tax))
@@ -624,6 +654,34 @@ class Ledger:
         if d is None or d.status != "ACCRUED":
             raise DividendError(f"corporate action {action_id} has no open accrual to cancel")
         self._record(DividendCancelEvent(date, action_id, d.symbol))
+
+    def change_shares(self, date: dt.date, action_id: int, symbol: str, kind: str, effective: dt.date,
+                      base_qty: int, qty_delta: int) -> ShareChangeEvent:
+        """R-126: book a split, a reverse split or bonus shares. Quantity only: the book cost stays.
+
+        Once per corporate action. A split restates every share held when `effective` began, so it must be
+        booked before a sell of that day or later: such a sell took its cost from the old share count."""
+        if action_id in self._s.share_changes:
+            raise ShareChangeError(f"corporate action {action_id} is already booked")
+        if symbol not in self.instruments:
+            raise ValueError(f"unknown instrument {symbol}")
+        if kind not in SHARE_CHANGE_KINDS:
+            raise ShareChangeError(f"unknown share change {kind}")
+        if base_qty <= 0 or qty_delta == 0 or (kind == "BONUS" and qty_delta < 0):
+            raise ShareChangeError(f"{symbol}: {base_qty:,} shares cannot change by {qty_delta:+,}")
+        if date < effective:
+            raise ShareChangeError(f"{symbol}: {date} is before the change takes effect ({effective})")
+        if self.position(symbol).qty + qty_delta <= 0:
+            raise ShareChangeError(f"{symbol}: {self.position(symbol).qty:,} held cannot change by {qty_delta:+,}")
+        if kind == "SPLIT" and base_qty != self.qty_before(symbol, effective):
+            raise ShareChangeError(f"{symbol}: {base_qty:,} is not the holding when {effective} began "
+                                   f"({self.qty_before(symbol, effective):,})")
+        if kind == "SPLIT" and any(isinstance(e, ExecutionEvent) and e.symbol == symbol and e.side is Side.SELL
+                                   and e.trade_date >= effective for e in self._events):
+            raise ShareChangeError(f"{symbol}: a sell on or after {effective} is already booked")
+        ev = ShareChangeEvent(date, action_id, symbol, kind, effective, base_qty, qty_delta)
+        self._record(ev)
+        return ev
 
     def close_blocker(self, date: dt.date) -> str | None:
         """Why `date` cannot be closed now (one of CLOSE_BLOCKERS), or None when it can."""
@@ -713,15 +771,42 @@ class Ledger:
 
     def settled_qty(self, symbol: str, as_of: dt.date) -> int:
         """Shares of `symbol` that had settled by `as_of`: the holding a record date counts (R-58).
-        A buy counts from its settlement date, a sell stops counting on its own."""
+        A buy counts from its settlement date, a sell stops counting on its own. A split in effect by then
+        restates what was traded before its day (R-126), bonus shares count from the day they are listed."""
+        parts: list[tuple[dt.date, int]] = []      # (the day it was traded or took effect, shares ±)
+        for ev in self._events:
+            if getattr(ev, "symbol", None) != symbol:
+                continue
+            if isinstance(ev, OpeningPositionEvent) and ev.date <= as_of:
+                parts.append((ev.date, ev.qty))
+            elif isinstance(ev, ExecutionEvent) and self._s.results[ev.exec_id].settle_date <= as_of:
+                parts.append((ev.trade_date, ev.qty if ev.side is Side.BUY else -ev.qty))
+            elif isinstance(ev, ShareChangeEvent) and ev.effective <= as_of:
+                if ev.kind == "SPLIT":             # what was traded on its day or later is in new shares already
+                    old = sum(q for day, q in parts if day < ev.effective)
+                    parts = [(day, q) for day, q in parts if day >= ev.effective]
+                    parts.append((dt.date.min, old * (ev.base_qty + ev.qty_delta) // ev.base_qty))
+                else:
+                    parts.append((ev.effective, ev.qty_delta))
+        return sum(q for _, q in parts)
+
+    def qty_before(self, symbol: str, day: dt.date) -> int:
+        """Shares of `symbol` held when `day` began, by trade date: what a split effective that day restates."""
         qty = 0
         for ev in self._events:
-            if isinstance(ev, OpeningPositionEvent) and ev.symbol == symbol and ev.date <= as_of:
+            if getattr(ev, "symbol", None) != symbol:
+                continue
+            if isinstance(ev, OpeningPositionEvent) and ev.date < day:
                 qty += ev.qty
-            elif isinstance(ev, ExecutionEvent) and ev.symbol == symbol \
-                    and self._s.results[ev.exec_id].settle_date <= as_of:
+            elif isinstance(ev, ExecutionEvent) and ev.trade_date < day:
                 qty += ev.qty if ev.side is Side.BUY else -ev.qty
+            elif isinstance(ev, ShareChangeEvent) and ev.effective < day:
+                qty += ev.qty_delta
         return qty
+
+    def share_changes(self) -> dict[int, ShareChangeEvent]:
+        """Every share change booked in this account, by corporate action id, in booking order (R-126)."""
+        return dict(self._s.share_changes)
 
     def dividends(self) -> dict[int, Dividend]:
         """Every corporate action booked in this account, by id, in booking order."""
@@ -875,6 +960,10 @@ class Ledger:
                                 for ln in booked.lines)
                 self._s.journal.append(entry(ev.date, "ADJUSTMENT_CANCEL", booked.source_id, *swapped,
                                              reverses=booked))
+            case ShareChangeEvent():   # R-126: the quantity changes, the book cost (and what is below a won) stays
+                pos = self.position(ev.symbol)
+                self._s.positions[ev.symbol] = Position(pos.qty + ev.qty_delta, pos.book_cost, pos.exact)
+                self._s.share_changes[ev.action_id] = ev
             case DayClosedEvent():
                 self._s.closed_through = ev.date
                 self._s.closed_days[ev.date] = self._s.last_nav_row
