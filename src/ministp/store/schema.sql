@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.26  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.30  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -78,6 +78,12 @@ create unique index if not exists ledger_events_transfer_key on ledger_events ((
 -- v2.6: 조정 번호 하나에 조정 이벤트 하나, 취소 이벤트 하나 (R-66).
 create unique index if not exists ledger_events_adjustment_key on ledger_events ((payload ->> 'adjustment_id'), event_type)
     where event_type in ('AdjustmentEvent', 'AdjustmentCancelEvent');
+-- 수량이 바뀌는 권리(ERD v2.28, R-126)는 계좌마다 한 번만 반영한다.
+create unique index if not exists ledger_events_share_change_key on ledger_events (account_id, (payload ->> 'action_id'))
+    where event_type = 'ShareChangeEvent';
+-- 장부 간 자금 대체(ERD v2.30, R-120 v1.85): 대체 번호 하나에 이벤트 하나.
+create unique index if not exists ledger_events_book_cash_move_key on ledger_events ((payload ->> 'move_id'))
+    where event_type = 'BookCashMoveEvent';
 
 create table if not exists journal_entries (
     entry_id          bigserial primary key,
@@ -172,21 +178,33 @@ create table if not exists instruments (
 
 -- 권리 원장 (ERD v2.4, R-57~59). 종목에 생긴 현금배당을 한 번 등록하면 모든 계좌의 daily가 읽는다.
 -- 행은 고치지 않는다. 잘못 넣었거나 취소된 권리는 취소 행(action_type = 'CANCEL')을 더해 무효로 한다.
+-- ERD v2.28 (R-126): 돈이 오가지 않고 수량만 바뀌는 권리 둘을 더한다. SPLIT(액면분할·병합)은 효력일(pay_date)에
+-- 가진 주식 shares_from주가 shares_to주가 되고, BONUS(무상증자·주식배당)는 기준일(record_date)에 결제된 보유
+-- shares_from주마다 shares_to주를 신주 상장일(pay_date)에 더 받는다. 한 주에 못 미치는 끝수는 버린다.
 create table if not exists corporate_actions (
     action_id        bigserial primary key,
     symbol           text not null references instruments (symbol),
-    action_type      text not null check (action_type in ('CASH_DIVIDEND', 'CANCEL')),
+    action_type      text not null,
     record_date      date,
     pay_date         date,
     amount_per_share numeric(18,2) check (amount_per_share > 0),
     cancels_id       bigint references corporate_actions (action_id),
     note             text,
     registered_at    timestamptz not null default now(),
+    shares_from      numeric(18,8) check (shares_from > 0),
+    shares_to        numeric(18,8) check (shares_to > 0),
     constraint corporate_actions_cancel_key unique (cancels_id),
+    constraint corporate_actions_action_type_check check (action_type in ('CASH_DIVIDEND', 'SPLIT', 'BONUS', 'CANCEL')),
     constraint corporate_actions_dividend_check check ((action_type = 'CASH_DIVIDEND')
         = (record_date is not null and pay_date is not null and amount_per_share is not null and cancels_id is null)),
     constraint corporate_actions_cancel_check check ((action_type = 'CANCEL') = (cancels_id is not null)),
-    constraint corporate_actions_dates_check check (pay_date >= record_date)
+    constraint corporate_actions_dates_check check (pay_date >= record_date),
+    constraint corporate_actions_shares_check check ((action_type in ('SPLIT', 'BONUS'))
+        = (shares_from is not null and shares_to is not null) and (shares_from is null) = (shares_to is null)),
+    constraint corporate_actions_split_check check (action_type <> 'SPLIT'
+        or (pay_date is not null and record_date is null and shares_from <> shares_to)),
+    constraint corporate_actions_bonus_check check (action_type <> 'BONUS'
+        or (pay_date is not null and record_date is not null))
 );
 create index if not exists corporate_actions_symbol_idx on corporate_actions (symbol, record_date);
 
@@ -695,6 +713,66 @@ create table if not exists execution_allocations (
 );
 create index if not exists execution_allocations_line_idx on execution_allocations (trade_date, request_no, line_no);
 
+-- 입출금 장부 지정 (R-120 v1.84, ERD v2.29, 12/5 사용자 결정 '입출금에 장부 지정'): 입금·출금·계좌 간 대체·수동 조정과
+-- 그 취소가 어느 장부의 돈인지. 원장이 그 이벤트를 기록하는 같은 트랜잭션에서 한 행을 남긴다(이벤트 하나 = 장부 하나,
+-- 나누지 않음). 장부를 고르지 않으면 계좌의 기본 장부, 조정 취소는 그 조정의 장부. 이 행이 있는 이벤트는 장부별 원장에
+-- 계좌 전표와 같은 분개의 장부 전표를 만든다(0029가 이미 있던 기록을 기본 장부로 채움). 행이 없으면 계좌 공통.
+create table if not exists cash_allocations (
+    event_seq   bigint primary key references ledger_events (seq),
+    account_id  text not null references trading_accounts (account_id),
+    book_id     text not null references ledger_books (book_id),
+    amount      bigint not null check (amount <> 0),
+    chosen      boolean not null,
+    recorded_at timestamptz not null default now(),
+    foreign key (event_seq, account_id) references ledger_events (seq, account_id)
+);
+create index if not exists cash_allocations_book_idx on cash_allocations (book_id);
+
+-- 장부는 그 계좌의 장부, 이벤트는 그 계좌의 입출금·대체·조정 이벤트여야 한다.
+create or replace function ministp_cash_allocation() returns trigger language plpgsql as $$
+begin
+    if not exists (select 1 from ledger_books b where b.book_id = new.book_id and b.account_id = new.account_id) then
+        raise exception 'cash allocation %: book % is not a book of account %', new.event_seq, new.book_id,
+            new.account_id using errcode = 'check_violation';
+    end if;
+    if not exists (select 1 from ledger_events e where e.seq = new.event_seq and e.event_type in
+                   ('DepositEvent', 'WithdrawalEvent', 'TransferInEvent', 'TransferOutEvent', 'AdjustmentEvent',
+                    'AdjustmentCancelEvent')) then
+        raise exception 'cash allocation %: the event is not a deposit, withdrawal, transfer or adjustment',
+            new.event_seq using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'cash_allocations_book') then
+        create trigger cash_allocations_book before insert on cash_allocations
+            for each row execute function ministp_cash_allocation();
+    end if;
+end $$;
+
+-- 장부 간 자금 대체(ERD v2.30, R-120 v1.85)의 두 장부는 그 계좌의 서로 다른 장부, 금액은 0보다 커야 한다.
+create or replace function ministp_book_cash_move() returns trigger language plpgsql as $$
+begin
+    if new.payload ->> 'from_book' = new.payload ->> 'to_book'
+       or coalesce((new.payload ->> 'amount')::bigint, 0) <= 0
+       or (select count(*) from ledger_books b where b.account_id = new.account_id
+            and b.book_id in (new.payload ->> 'from_book', new.payload ->> 'to_book')) <> 2 then
+        raise exception 'book cash move %: needs two different books of account % and a positive amount',
+            new.payload ->> 'move_id', new.account_id using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'ledger_events_book_cash_move') then
+        create trigger ledger_events_book_cash_move before insert on ledger_events
+            for each row when (new.event_type = 'BookCashMoveEvent') execute function ministp_book_cash_move();
+    end if;
+end $$;
+
 -- 미배분 체결 (ERD v2.24, 12/2 사용자 결정): 배분 여부 Y 계좌에서 결재 요청 없이 낸 주문의 체결은 장부에 넣지 않고
 -- 여기 남긴다. 승인 권한자가 사유와 함께 장부를 지정하면(`execution_allocations.assigned_by`) 지정된 것이고,
 -- 지정 전에는 그날 마감이 막힌다. 수정·삭제 금지.
@@ -848,6 +926,111 @@ comment on column book_guides.effective_from is '적용 시작일';
 comment on column book_guides.reason is '사유';
 comment on column book_guides.set_by is '정한 사람';
 comment on column book_guides.created_at is '기록 시각';
+
+-- 장부 전표 확정 저장 (ERD v2.27, R-120, 12/5 사용자 결정 '일 마감 때 확정 저장'). 장부별 원장의 분개는 계좌 원장
+-- 이벤트와 체결 배분에서 다시 계산하는 값이라, 마감 전에는 배분 정정·미배분 확정이 그대로 반영된다. 일 마감 이벤트를
+-- 기록하는 트랜잭션에서 그날까지의 장부 전표 가운데 아직 저장하지 않은 것을 여기에 확정해 남긴다. 전표 번호는 계좌 원장
+-- 이벤트 번호 + 그 이벤트가 만든 장부 전표의 차례(ERP 증빙번호 MSTP-<이벤트>-<차례>와 같음). 저장한 뒤에는 다시 계산한
+-- 값과 같아야 하고(verify, 다음 마감, ERP 내보내기가 대조), ERP 장부 단위 전표는 저장한 것만 내보낸다. 수정·삭제 금지.
+create table if not exists book_journal_entries (
+    account_id   text not null references trading_accounts (account_id),
+    event_seq    bigint not null,
+    entry_no     integer not null check (entry_no > 0),
+    book_id      text not null references ledger_books (book_id),
+    entry_date   date not null,
+    kind         text not null check (kind <> ''),
+    source_id    text not null,
+    symbol       text not null default '',
+    reverses_seq bigint,
+    reverses_no  integer,
+    closed_on    date not null,
+    recorded_at  timestamptz not null default now(),
+    primary key (account_id, event_seq, entry_no),
+    foreign key (event_seq, account_id) references ledger_events (seq, account_id),
+    foreign key (account_id, reverses_seq, reverses_no)
+        references book_journal_entries (account_id, event_seq, entry_no),
+    check ((reverses_seq is null) = (reverses_no is null)),
+    check (entry_date <= closed_on)
+);
+create index if not exists book_journal_entries_date_idx on book_journal_entries (account_id, entry_date);
+create index if not exists book_journal_entries_book_idx on book_journal_entries (book_id, entry_date);
+
+create table if not exists book_journal_lines (
+    account_id   text not null,
+    event_seq    bigint not null,
+    entry_no     integer not null,
+    line_no      integer not null check (line_no > 0),
+    account_code text not null references accounts_chart (code),
+    debit        bigint not null default 0 check (debit >= 0),
+    credit       bigint not null default 0 check (credit >= 0),
+    primary key (account_id, event_seq, entry_no, line_no),
+    foreign key (account_id, event_seq, entry_no)
+        references book_journal_entries (account_id, event_seq, entry_no),
+    check ((debit = 0) <> (credit = 0))
+);
+
+-- 장부 전표의 장부는 그 계좌의 장부, 확정한 마감일은 그 계좌가 실제로 마감한 날이어야 한다.
+create or replace function ministp_book_entry_book() returns trigger language plpgsql as $$
+begin
+    if not exists (select 1 from day_closes c where c.account_id = new.account_id and c.date = new.closed_on) then
+        raise exception 'book journal entry %-%: account % has no day close on %', new.event_seq, new.entry_no,
+            new.account_id, new.closed_on using errcode = 'check_violation';
+    end if;
+    if not exists (select 1 from ledger_books b where b.book_id = new.book_id and b.account_id = new.account_id) then
+        raise exception 'book journal entry %-%: book % is not a book of account %', new.event_seq, new.entry_no,
+            new.book_id, new.account_id using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+-- 장부 전표도 줄이 있고 차변 합 = 대변 합이어야 한다 (커밋 때 확인, 계좌 전표의 R-50과 같음).
+create or replace function ministp_check_book_entry_balance() returns trigger language plpgsql as $$
+declare
+    dr bigint; cr bigint; n int;
+begin
+    select coalesce(sum(debit), 0), coalesce(sum(credit), 0), count(*) into dr, cr, n
+      from book_journal_lines
+     where account_id = new.account_id and event_seq = new.event_seq and entry_no = new.entry_no;
+    if n = 0 or dr <> cr then
+        raise exception 'book journal entry %-% unbalanced: % lines, debit %, credit %', new.event_seq,
+            new.entry_no, n, dr, cr using errcode = 'check_violation';
+    end if;
+    return null;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'book_journal_entries_book') then
+        create trigger book_journal_entries_book before insert on book_journal_entries
+            for each row execute function ministp_book_entry_book();
+        create constraint trigger book_journal_entries_balanced after insert on book_journal_entries
+            deferrable initially deferred for each row execute function ministp_check_book_entry_balance();
+        create constraint trigger book_journal_lines_balanced after insert on book_journal_lines
+            deferrable initially deferred for each row execute function ministp_check_book_entry_balance();
+    end if;
+end $$;
+
+comment on table book_journal_entries is '장부 전표 (일 마감 때 확정 저장한 장부별 분개, 수정·삭제 불가)';
+comment on column book_journal_entries.account_id is '계좌 ID';
+comment on column book_journal_entries.event_seq is '원장 이벤트 순번';
+comment on column book_journal_entries.entry_no is '전표 차례 (그 이벤트가 만든 장부 전표 중 몇 번째, 1부터)';
+comment on column book_journal_entries.book_id is '장부 ID';
+comment on column book_journal_entries.entry_date is '회계일';
+comment on column book_journal_entries.kind is '전표 유형';
+comment on column book_journal_entries.source_id is '원천 참조 (체결번호 등)';
+comment on column book_journal_entries.symbol is '종목코드 (종목과 무관한 전표는 빈 값)';
+comment on column book_journal_entries.reverses_seq is '되돌리는 전표의 이벤트 순번 (평가 환입)';
+comment on column book_journal_entries.reverses_no is '되돌리는 전표의 차례';
+comment on column book_journal_entries.closed_on is '확정한 마감일 (이 전표를 저장한 일 마감)';
+comment on column book_journal_entries.recorded_at is '기록 시각';
+comment on table book_journal_lines is '장부 전표 명세 (차변·대변 라인, 수정·삭제 불가)';
+comment on column book_journal_lines.account_id is '계좌 ID';
+comment on column book_journal_lines.event_seq is '원장 이벤트 순번';
+comment on column book_journal_lines.entry_no is '전표 차례';
+comment on column book_journal_lines.line_no is '라인 번호';
+comment on column book_journal_lines.account_code is '계정코드';
+comment on column book_journal_lines.debit is '차변 금액';
+comment on column book_journal_lines.credit is '대변 금액';
 
 
 -- ERP 전송 이력 (ERD v2.11, R-104): 내보낸 파일마다 한 행, 그 파일의 전표마다 한 행, ERP가 받지 않은 파일의 무효.
@@ -1217,7 +1400,7 @@ begin
                              'allocation_target_sets', 'allocation_targets',
                              'disclosure_rules', 'disclosure_rule_versions', 'disclosure_dues',
                              'company_hold_purposes', 'related_holdings', 'disclosure_events',
-                             'disclosure_filings'] loop
+                             'disclosure_filings', 'book_journal_entries', 'book_journal_lines', 'cash_allocations'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1631,9 +1814,18 @@ select e.account_id, e.seq, e.event_type, e.recorded_at
 -- 권리 목록과 계좌별 배당 현황 (ERD v2.4). 배당 현황은 원장 이벤트에서 바로 읽는다.
 create or replace view corporate_actions_v as
 select a.action_id, a.symbol, a.action_type, a.record_date, a.pay_date, a.amount_per_share, a.note,
-       a.registered_at, c.registered_at as canceled_at, c.note as cancel_reason
+       a.registered_at, c.registered_at as canceled_at, c.note as cancel_reason, a.shares_from, a.shares_to
   from corporate_actions a left join corporate_actions c on c.cancels_id = a.action_id
  where a.action_type <> 'CANCEL';
+
+-- 계좌별 수량 변경 권리 반영 내역 (ERD v2.28, R-126). 원장 이벤트에서 바로 읽는다.
+create or replace view share_changes_v as
+select e.account_id, (e.payload ->> 'action_id')::bigint as action_id, e.payload ->> 'symbol' as symbol,
+       e.payload ->> 'kind' as kind, (e.payload ->> 'effective')::date as effective,
+       (e.payload ->> 'date')::date as booked_on, (e.payload ->> 'base_qty')::bigint as base_qty,
+       (e.payload ->> 'qty_delta')::bigint as qty_delta, e.seq as event_seq
+  from ledger_events e
+ where e.event_type = 'ShareChangeEvent';
 
 create or replace view dividends_v as
 select e.account_id, (e.payload ->> 'action_id')::bigint as action_id, max(e.payload ->> 'symbol') as symbol,
@@ -1949,7 +2141,7 @@ comment on column account_guides.created_at is '기록 시각';
 comment on column ledger_events.account_id is '계좌 ID';
 comment on column journal_entries.account_id is '계좌 ID';
 comment on column position_ledger.account_id is '계좌 ID';
-comment on column position_ledger.exec_id is '체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드)';
+comment on column position_ledger.exec_id is '체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드, 수량 변경 권리는 CA-권리번호)';
 comment on column cash_ledger.account_id is '계좌 ID';
 comment on column oms_orders.account_id is '계좌 ID';
 comment on column broker_snapshots.account_id is '계좌 ID';
@@ -2033,28 +2225,42 @@ comment on column unclosed_events_v.seq is '이벤트 순번';
 comment on column unclosed_events_v.event_type is '이벤트 유형';
 comment on column unclosed_events_v.recorded_at is '기록 시각';
 
-comment on table corporate_actions is '권리 원장 (종목에 생긴 현금배당과 그 취소, 수정·삭제 불가)';
+comment on table corporate_actions is '권리 원장 (종목에 생긴 현금배당, 수량이 바뀌는 권리, 그 취소. 수정·삭제 불가)';
 comment on column corporate_actions.action_id is '권리 번호';
 comment on column corporate_actions.symbol is '종목코드';
-comment on column corporate_actions.action_type is '권리 유형 (CASH_DIVIDEND 현금배당 / CANCEL 취소)';
-comment on column corporate_actions.record_date is '배당기준일';
-comment on column corporate_actions.pay_date is '지급일';
+comment on column corporate_actions.action_type is '권리 유형 (CASH_DIVIDEND 현금배당 / SPLIT 분할·병합 / BONUS 무상증자·주식배당 / CANCEL 취소)';
+comment on column corporate_actions.record_date is '기준일 (배당기준일, 신주배정기준일. 분할·병합은 비움)';
+comment on column corporate_actions.pay_date is '지급일 (분할·병합은 효력일, 무상증자·주식배당은 신주 상장일)';
 comment on column corporate_actions.amount_per_share is '주당 배당금 (세전, 원)';
 comment on column corporate_actions.cancels_id is '취소 대상 권리 번호 (취소 행일 때)';
 comment on column corporate_actions.note is '메모 (취소 행은 취소 사유)';
 comment on column corporate_actions.registered_at is '등록 시각';
+comment on column corporate_actions.shares_from is '기존 주식 수 (분할·병합: 이만큼이 shares_to주가 됨 / 무상증자·주식배당: 이만큼마다 shares_to주를 더 받음)';
+comment on column corporate_actions.shares_to is '새 주식 수 (shares_from 참고)';
 
 comment on view corporate_actions_v is '권리 목록 (취소 여부 포함)';
 comment on column corporate_actions_v.action_id is '권리 번호';
 comment on column corporate_actions_v.symbol is '종목코드';
 comment on column corporate_actions_v.action_type is '권리 유형';
-comment on column corporate_actions_v.record_date is '배당기준일';
-comment on column corporate_actions_v.pay_date is '지급일';
+comment on column corporate_actions_v.record_date is '기준일 (분할·병합은 비움)';
+comment on column corporate_actions_v.pay_date is '지급일 (분할·병합은 효력일, 무상증자·주식배당은 신주 상장일)';
 comment on column corporate_actions_v.amount_per_share is '주당 배당금 (세전, 원)';
 comment on column corporate_actions_v.note is '메모';
 comment on column corporate_actions_v.registered_at is '등록 시각';
 comment on column corporate_actions_v.canceled_at is '취소 시각 (취소되지 않았으면 비움)';
 comment on column corporate_actions_v.cancel_reason is '취소 사유';
+comment on column corporate_actions_v.shares_from is '기존 주식 수';
+comment on column corporate_actions_v.shares_to is '새 주식 수';
+comment on view share_changes_v is '계좌별 수량 변경 권리 반영 내역 (분할·병합, 무상증자·주식배당)';
+comment on column share_changes_v.account_id is '계좌 ID';
+comment on column share_changes_v.action_id is '권리 번호';
+comment on column share_changes_v.symbol is '종목코드';
+comment on column share_changes_v.kind is '권리 유형 (SPLIT 분할·병합 / BONUS 무상증자·주식배당)';
+comment on column share_changes_v.effective is '효력일 (새 수량으로 거래되기 시작한 날)';
+comment on column share_changes_v.booked_on is '원장에 반영한 날';
+comment on column share_changes_v.base_qty is '권리 대상 수량 (분할·병합: 효력일 시작 때 보유 / 무상증자·주식배당: 기준일에 결제된 보유)';
+comment on column share_changes_v.qty_delta is '수량 증감';
+comment on column share_changes_v.event_seq is '원장 이벤트 순번';
 
 comment on view dividends_v is '계좌별 배당 현황 (인식, 입금, 취소)';
 comment on column dividends_v.account_id is '계좌 ID';
@@ -2686,13 +2892,25 @@ begin
     return new;
 end $$;
 
--- 장부 배분의 장부는 요청 계좌의 장부여야 한다.
+-- 장부 배분의 장부는 요청 계좌의 장부여야 한다. FVOCI 장부로 사는 줄은 주식(지분상품)만 (v2.27, R-120:
+-- ETF 같은 수익증권은 FVOCI로 지정할 수 없다, K-IFRS 1109 4.1.4·5.7.5. 프로그램 검사 `check_fvoci_eligible`의 DB 쪽).
 create or replace function ministp_allocation_book() returns trigger language plpgsql as $$
+declare kind text;
 begin
     if not exists (select 1 from order_requests q join ledger_books b on b.account_id = q.account_id
                     where q.trade_date = new.trade_date and q.request_no = new.request_no and b.book_id = new.book_id) then
         raise exception 'order request %-%: book % is not a book of the request''s account', new.trade_date,
             new.request_no, new.book_id using errcode = 'check_violation';
+    end if;
+    if (select purpose from ledger_books where book_id = new.book_id) = 'FVOCI' then
+        select i.asset_type into kind
+          from order_request_lines l join instruments i using (symbol)
+         where l.trade_date = new.trade_date and l.request_no = new.request_no and l.line_no = new.line_no
+           and l.side = 'BUY';
+        if kind is not null and kind <> 'STOCK' then
+            raise exception 'order request %-% line %: FVOCI book % takes shares only, not %', new.trade_date,
+                new.request_no, new.line_no, new.book_id, kind using errcode = 'check_violation';
+        end if;
     end if;
     return new;
 end $$;
@@ -2785,6 +3003,13 @@ comment on column execution_allocations.request_no is '요청 번호';
 comment on column execution_allocations.line_no is '줄 번호';
 comment on column execution_allocations.assigned_by is '장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움)';
 comment on column execution_allocations.assign_reason is '지정 사유';
+comment on table cash_allocations is '입출금 장부 지정 (입금·출금·대체·조정 이벤트마다 어느 장부의 돈인지, 원장이 기록할 때 함께, 수정·삭제 불가)';
+comment on column cash_allocations.event_seq is '원장 이벤트 순번';
+comment on column cash_allocations.account_id is '계좌 ID';
+comment on column cash_allocations.book_id is '장부 ID';
+comment on column cash_allocations.amount is '예수금 증감 (들어오면 +, 나가면 −, 세금 뗀 뒤)';
+comment on column cash_allocations.chosen is '장부를 사람이 골랐는지 (false = 기본 장부나 조정의 장부로 자동)';
+comment on column cash_allocations.recorded_at is '기록 시각';
 comment on table unallocated_executions is '미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가)';
 comment on column unallocated_executions.event_seq is '원장 이벤트 순번';
 comment on column unallocated_executions.account_id is '계좌 ID';

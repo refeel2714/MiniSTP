@@ -51,9 +51,9 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "75개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "78개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -128,7 +128,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 18 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 19 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -313,6 +313,21 @@ def _an_allocation_flow(conn, tmp):
         allocation.decide_fix(conn, t.books(conn).ledger, "A0001", DAY, 1, True, "확인함", DAY)
 
 
+def _a_book_journal(conn, tmp):
+    """장부 전표 확정 저장 (R-120 v1.79): 배분 흐름 뒤 미배분 체결을 확정하고 그날을 마감하면 장부 전표가 저장돼요."""
+    from db import test_ops as t
+    from db.test_approval import DAY, as_
+    from ministp import allocation
+    _an_allocation_flow(conn, tmp)
+    with as_("kim"):
+        for u in allocation.unallocated(conn, "A0001"):
+            allocation.assign_execution(conn, t.books(conn).ledger, "A0001", u.exec_id, "점검용 확정", DAY)
+    led = t.books(conn).ledger
+    led.revalue(DAY, {"069500": 80_600})
+    led.nav(DAY, {"069500": 80_600})
+    led.close_day(DAY)
+
+
 def _an_asset_allocation(conn, tmp):
     """목표 자산배분 (R-122): 종목 자산군 하나와 지침의 목표 한 벌."""
     from ministp import audit, limits
@@ -342,6 +357,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
                                         "unallocated_executions", "allocation_fixes", "allocation_fix_decisions"),
                                        _an_allocation_flow),
+                       **dict.fromkeys(("book_journal_entries", "book_journal_lines"), _a_book_journal),
                        **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),
                                        _an_asset_allocation)}
 
