@@ -2454,7 +2454,8 @@ def _book_recon(c: TxContext, p) -> TxResult:
 # 비우면 계좌의 공식 전표(저장되고 ERP로 나가는 분개), 장부를 고르면 장부별 원장에서 다시 계산한 장부 분개예요.
 
 ALL_BOOKS = "ALL"
-BOOK_ENTRY_KINDS = {"OPENING": "기초 보유", "EXECUTION": "체결", "SETTLEMENT": "결제", "COST_CORRECTION": "장부금액 정정",
+BOOK_ENTRY_KINDS = {"OPENING": "기초 보유", "EXECUTION": "체결", "LATE_EXECUTION": "마감 후 체결", "SETTLEMENT": "결제",
+                    "COST_CORRECTION": "장부금액 정정",
                     "VALUATION": "평가", "VALUATION_REVERSAL": "평가 환입"}
 BOOK_ASSETS = {"FVPL": ("1100", "1110"), "FVOCI": ("1120", "1130")}   # 보유 목적별 금융자산·평가조정 계정
 

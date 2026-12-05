@@ -88,6 +88,7 @@ EVENT_NAMES = {
     "JT-32": "FVOCI 평가 이익", "JT-33": "FVOCI 평가 손실",
     "JT-34": "FVOCI 장부금액 증액 정정", "JT-35": "FVOCI 장부금액 감액 정정",
     "JT-36": "분배금 인식", "JT-37": "분배금 입금", "JT-38": "분배금 인식 취소",
+    "JT-39": "FVOCI 마감 후 매수 체결", "JT-40": "FVOCI 마감 후 매도 체결 이익", "JT-41": "FVOCI 마감 후 매도 체결 손실",
 }
 
 
@@ -288,6 +289,13 @@ TEMPLATES += tuple(
                              _DIVIDENDS))
 
 
+# FVOCI 장부의 마감 후 체결 (R-78·R-120, v1.79): 장부 전표도 계좌 전표처럼 열린 날의 '마감 후 체결'이에요.
+TEMPLATES += tuple(
+    JournalTemplate(code, "LateExecutionEvent", "LATE_EXECUTION", f"{t.case}, 마감한 날의 체결", t.lines,
+                    f"줄은 {t.code}와 같고 회계일만 다음 영업일이에요 (R-78)")
+    for code, t in zip(("JT-39", "JT-40", "JT-41"), (t for t in TEMPLATES if t.code in ("JT-29", "JT-30", "JT-31"))))
+
+
 def template_of(e: JournalEntry) -> JournalTemplate | None:
     """The template a journal entry fits, or None (the ledger made an entry this table does not describe)."""
     return next((t for t in TEMPLATES if t.fits(e)), None)
@@ -301,7 +309,7 @@ TEMPLATES_BY_CODE = {t.code: t for t in TEMPLATES}
 REVERSALS = frozenset(t.code for t in TEMPLATES if any(ln.account is None for ln in t.lines))
 # 손익이 0인 매도처럼 줄 하나가 빠지면 두 모형이 다 맞아요. 이 쌍의 공통 줄은 법인 계정도 같아야 해요.
 # 무작위 장부 시험(tests/unit/test_ledger_properties.py)이 이 쌍 밖에서는 두 모형이 함께 맞는 전표가 없는지 확인해요.
-CO_FIT: tuple[tuple[str, str], ...] = (("JT-04", "JT-05"), ("JT-14", "JT-15"), ("JT-30", "JT-31"))
+CO_FIT: tuple[tuple[str, str], ...] = (("JT-04", "JT-05"), ("JT-14", "JT-15"), ("JT-30", "JT-31"), ("JT-40", "JT-41"))
 
 
 def line_keys(t: JournalTemplate) -> list[tuple[str, str]]:

@@ -1063,10 +1063,12 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
         DividendCancelEvent,
         DividendPaymentEvent,
         ExecutionEvent,
+        LateExecutionEvent,
         OpeningPositionEvent,
         RevaluationEvent,
         SettlementEvent,
         Side,
+        book_date,
     )
     kind = type(ev).__name__
     if isinstance(ev, OpeningPositionEvent) and default:
@@ -1125,7 +1127,11 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
                 bl.realized[book] = bl.realized.get(book, 0) + real
                 bl.moves.append(BookMove(book, ev.symbol, ev.trade_date, kind, -q, -cos, real))
             pay.setdefault(ev.exec_id, []).append((book, net, not sell))
-            bl.entries.append(BookEntry(book, ev.trade_date, "EXECUTION", ev.exec_id, ev.symbol, lines))
+            # 마감 뒤에 들어온 체결(R-78)은 계좌 전표처럼 아직 열린 날(booked_on)의 '마감 후 체결' 전표예요. 마감한
+            # 매매일로 장부 전표를 더 만들지 않아요(v1.79, 그 전에는 계좌 전표와 장부 전표의 날짜가 달랐어요).
+            late = isinstance(ev, LateExecutionEvent)
+            bl.entries.append(BookEntry(book, book_date(ev), "LATE_EXECUTION" if late else "EXECUTION",
+                                        ev.exec_id, ev.symbol, lines))
             bl.fills.append(BookFill(book, ev.exec_id, ev.trade_date, ev.symbol, ev.side.value, q, ev.price, comm,
                                      tax, cos, real, req, req in specified if req else False,
                                      bl.fixed.get(ev.exec_id)))
