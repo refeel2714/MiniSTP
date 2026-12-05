@@ -182,39 +182,51 @@ def book_accounts(conn: psycopg.Connection, accounts) -> set[str]:
     return {a for a in accounts if a and _has_books(conn, a)}
 
 
-def _book_rows(conn, account_id: str, ledger, date_from: dt.date, date_to: dt.date, openings: bool):
+def _book_rows(conn, account_id: str, ledger, date_from: dt.date, date_to: dt.date, openings: bool,
+               closed_only: bool = False):
     """장부별 원장(R-120)의 분개를 `_LINES_SQL`과 같은 모양의 행으로: 전표 번호는 계좌 원장 이벤트 번호와 그 이벤트가
-    만든 장부 전표의 차례(MSTP-<이벤트>-<k>). 행의 전표 ID는 음수(저장된 전표가 아니라 다시 계산한 전표). 평가 환입은
-    같은 장부의 직전 평가 전표를 되돌리는 전표로 가리켜요. (행, 전표 ID → _Entry, 전표 ID → (장부, 장부명, 보유 목적))."""
-    from .allocation import UNALLOCATED, book_ledger, unallocated
+    만든 장부 전표의 차례(MSTP-<이벤트>-<k>, `allocation.book_vouchers`). 행의 전표 ID는 음수(계좌 전표 번호와 겹치지
+    않게). 평가 환입은 같은 장부의 직전 평가 전표를 되돌리는 전표로 가리켜요.
+    일 마감 때 확정 저장한 전표(`book_journal_entries`, v1.79)가 다시 계산한 값과 다르면 만들지 않아요. `closed_only`
+    (ERP 내보내기)면 기간 안에 마감 전인 날의 전표가 있어도 만들지 않아요: 마감 전 전표는 배분 정정으로 바뀔 수 있어요.
+    (행, 전표 ID → _Entry, 전표 ID → (장부, 장부명, 보유 목적))."""
+    from .allocation import (UNALLOCATED, AllocationError, book_journal_drift, book_ledger, book_vouchers,
+                             stored_book_journal, unallocated)
     if unallocated(conn, account_id, upto=date_to):
         raise ErpError(f"계좌 {account_id}에 장부를 정하지 않은 미배분 체결이 있어 장부 단위 전표를 만들 수 없어요. "
                        "체결 배분(STP-1220)이나 book assign으로 먼저 장부를 지정해 주세요.")
     bl = book_ledger(conn, ledger, account_id)
-    seqs = [q for (q,) in conn.execute("select seq from ledger_events where account_id = %s order by seq", (account_id,))]
-    if len(seqs) != len(ledger.events):
-        raise ErpError(f"계좌 {account_id}의 원장 이벤트 수가 DB와 달라요. verify로 확인해 주세요.")
+    try:
+        vouchers = book_vouchers(conn, ledger, account_id, bl)
+    except AllocationError as e:
+        raise ErpError(str(e)) from e
+    stored = stored_book_journal(conn, account_id)
+    drift = book_journal_drift(conn, ledger, account_id, vouchers, stored)
+    if drift:
+        raise ErpError(f"계좌 {account_id}의 확정 저장한 장부 전표가 다시 계산한 값과 달라 전표를 만들지 않았어요: "
+                       f"{_some(drift)}. verify로 확인해 주세요.")
     skip = [] if not openings else conn.execute(
         "select first_seq, last_seq from account_openings where account_id = %s", (account_id,)).fetchall()
-    k_of: dict[int, int] = defaultdict(int)
-    last_val: dict[str, tuple[int, int, int]] = {}
-    rows, entries, books = [], {}, {}
-    for i, e in enumerate(bl.entries):
-        seq = seqs[e.event]
-        k_of[seq] += 1
-        k, eid = k_of[seq], -(i + 1)
-        rev = last_val.get(e.book_id) if e.kind == "VALUATION_REVERSAL" else None
-        if e.kind == "VALUATION":
-            last_val[e.book_id] = (seq, k, eid)
+    through = _closed_through(conn).get(account_id, dt.date.min)
+    eid_of = {v.key: -(i + 1) for i, v in enumerate(vouchers)}
+    rows, entries, books, open_days = [], {}, {}, set()
+    for v in vouchers:
+        e, seq, k, eid = v.entry, v.seq, v.k, eid_of[v.key]
+        rev_eid = eid_of[v.reverses] if v.reverses else None
         b = bl.books[e.book_id]
         books[eid] = ("" if e.book_id == UNALLOCATED else e.book_id, b.name, b.purpose)
-        entries[eid] = _Entry(e.kind, e.date, seq, account_id, rev[2] if rev else None,
-                              [(ln.code, ln.debit > 0) for ln in e.lines])
+        entries[eid] = _Entry(e.kind, e.date, seq, account_id, rev_eid, [(ln.code, ln.debit > 0) for ln in e.lines])
         if not (date_from <= e.date <= date_to) or any(f <= seq <= t for f, t in skip):
             continue
+        if e.date > through:
+            open_days.add(e.date)
         for ln in e.lines:
-            rows.append((eid, seq, k, e.date, e.kind, e.source_id, rev[0] if rev else None, rev[1] if rev else None,
-                         ln.code, ln.debit, ln.credit, account_id, rev[2] if rev else None))
+            rows.append((eid, seq, k, e.date, e.kind, e.source_id, *(v.reverses or (None, None)),
+                         ln.code, ln.debit, ln.credit, account_id, rev_eid))
+    if closed_only and open_days:
+        raise ErpError(f"계좌 {account_id}의 장부 전표는 일 마감한 날의 것만 내보내요(마감 전에는 배분 정정으로 바뀔 수 "
+                       "있어요). close 명령이나 daily로 마감한 뒤 내보내세요: "
+                       + _some([d.isoformat() for d in sorted(open_days)]))
     return rows, entries, books
 
 
@@ -223,7 +235,8 @@ ACCOUNT_COMMON = frozenset({"DEPOSIT", "WITHDRAWAL", "TRANSFER_OUT", "TRANSFER_I
 # 증권사와의 차이)은 계좌 전체의 일이라 장부 칸을 비워 공식 전표 그대로 내보내요. 장부별 원장은 이 이벤트로 전표를 만들지 않아요.
 
 
-def _journal_rows(conn, date_from: dt.date, date_to: dt.date, account_id: str | None, openings: bool, ledger_of):
+def _journal_rows(conn, date_from: dt.date, date_to: dt.date, account_id: str | None, openings: bool, ledger_of,
+                  closed_only: bool = False):
     """전표 줄: 계좌 공식 전표(`journal_entries`), 장부 배분 계좌는 장부별 원장의 전표로 바꿔서 (R-120, 12/2).
     단 입출금·대체·조정(ACCOUNT_COMMON)은 장부 배분 계좌도 계좌 공식 전표 그대로(장부 칸 빈칸).
     (행, 다시 계산한 전표의 _Entry, 전표 ID → 장부)."""
@@ -237,7 +250,7 @@ def _journal_rows(conn, date_from: dt.date, date_to: dt.date, account_id: str | 
     rows = [r for r in rows if r[11] not in by_book or r[4] in ACCOUNT_COMMON]   # 입출금·대체·조정은 계좌 공통
     entries, books = {}, {}
     for a in sorted(by_book):
-        brows, bents, bks = _book_rows(conn, a, ledger_of(a), date_from, date_to, openings)
+        brows, bents, bks = _book_rows(conn, a, ledger_of(a), date_from, date_to, openings, closed_only)
         rows += brows
         entries.update(bents)
         books.update(bks)
@@ -352,7 +365,7 @@ def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date
     if account_id is not None and account_id not in aliases:
         raise ErpError(f"계좌 {account_id}가 없어요. account list로 확인하세요.")
     # 기초 잔고(R-110)의 전표는 이미 ERP 장부에 있어서 내보내지 않아요. 3자 대사(reconcile)는 넣어요.
-    rows, entries, books = _journal_rows(conn, date_from, date_to, account_id, True, ledger_of)
+    rows, entries, books = _journal_rows(conn, date_from, date_to, account_id, True, ledger_of, closed_only=True)
     tables = _tables(conn, rows, mapping, account_id)
     if tables is not None:
         codes, settings = _table_codes(conn, rows, tables, entries=entries)
@@ -718,8 +731,12 @@ class Delivered:
 
 
 def deliver(conn: psycopg.Connection, result: Export, path: str | pathlib.Path, date_from: dt.date, date_to: dt.date,
-            new_only: bool = False) -> Delivered:
+            new_only: bool = False, ledger_of=None) -> Delivered:
     """`erp export`: the upload file, its control file and the send history, all or nothing (R-104).
+
+    장부 배분 계좌(R-120): 내보내는 장부 전표는 마감한 날의 것이에요. 그 가운데 아직 확정 저장하지 않은 전표(이 기능 전에
+    마감했거나 마감 뒤에 장부를 더한 계좌)는 `ledger_of`가 있으면 같은 트랜잭션에서 저장해요: ERP로 나간 장부 전표는
+    `book_journal_entries`에 있어요.
 
     A document an export not voided already holds stops the export, unless `new_only`, which leaves those out.
     The same account and day in the other unit always stops it. The files are published inside the
@@ -744,6 +761,15 @@ def deliver(conn: psycopg.Connection, result: Export, path: str | pathlib.Path, 
             skipped, result = len(sent), without(result, sent)
             if not result.lines:
                 raise ErpError(f"새로 낼 전표가 없어요. 이 기간의 전표 {skipped}건은 모두 이미 내보냈어요.")
+        if ledger_of is not None:
+            from .allocation import AllocationError, store_book_journal
+            through = _closed_through(conn)
+            for a in sorted(book_accounts(conn, {ln.account_id for ln in result.lines})):
+                if a in through:
+                    try:
+                        store_book_journal(conn, ledger_of(a), a, through[a])
+                    except AllocationError as e:
+                        raise ErpError(str(e)) from e
         data = render_csv(result)
         digest = hashlib.sha256(data).hexdigest()
         _, actor, _ = audit.origin()

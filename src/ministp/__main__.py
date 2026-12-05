@@ -808,7 +808,7 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
                 conn.rollback()
             else:
                 done = erp.deliver(conn, result, args.out or erp.default_out(date_from, date_to, args.by, account_id),
-                                   date_from, date_to, new_only=args.new_only)
+                                   date_from, date_to, new_only=args.new_only, ledger_of=_ledger_of(conn))
                 result, path = done.result, done.csv
     except erp.ErpError as e:
         print(f"내보내지 않았어요: {e}")
@@ -998,6 +998,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     found.add_argument("--not-placed", action="store_true", help="증권사에 그런 주문이 없음 (그 줄은 전송 실패로 닫혀요)")
     p = sub.add_parser("daily", parents=[by_account])
     p.add_argument("--date", type=dt.date.fromisoformat, help="지난 영업일을 다시 대사할 때")
+    p.add_argument("--close", action="append", default=[], metavar="종목=종가", dest="closes",
+                   help="지난 날짜를 그 뒤 장이 열린 다음에 돌릴 때 그날 종가 (종목마다 한 번씩, 예: --close 069500=80540)")
     p = sub.add_parser("close", parents=[by_account],
                        help="장부 마감: 불일치가 있던 날을 원인 판단(resolve) 뒤에 직접 마감 (깨끗한 날은 daily가 마감해요)")
     p.add_argument("--date", type=dt.date.fromisoformat, help="마감할 영업일 (기본: 오늘)")
@@ -1758,7 +1760,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                     return _not_now(conn, args, today, f"{day}는 영업일이 아니에요.")
                 if args.date is None and started.time() < DAILY_FROM:
                     return _not_now(conn, args, today, "장 마감 후(15:40 이후)에 실행해 주세요.")
-                report = daily_close(books, broker, day)
+                given = {}
+                for part in args.closes:
+                    sym, _, price = part.partition("=")
+                    if not sym.strip() or not price.strip().replace(",", "").isdigit():
+                        raise OpsError(f"--close는 종목=종가 형식이에요 (예: 069500=80540): {part}")
+                    given[sym.strip()] = int(price.strip().replace(",", ""))
+                report = daily_close(books, broker, day, now=started, closes=given)
                 print(f"[{day}] 결제 {len(report.settled)}건, 신규 체결 {len(report.booked)}건")
                 if report.nav:
                     print(f"순자산 {report.nav.net_assets:,} (설정 이후 수익률 {since_start(report.nav):+.2f}%)")
@@ -1771,7 +1779,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 if report.closed:
                     print(f"장부 마감: {day}까지. 이 날짜로는 더 기록되지 않아요.")
                 _close_check(conn, calendar, fees, today, day, args.account, "daily", quiet=True)
-                return 0 if report.clean else 3
+                return 0 if report.clean and not report.needs_closes else 3
     except (OpsError, KisError, CalendarNotLoadedError, SchemaError, mg.MigrationError) as e:
         print(f"오류: {e}")
         return 1
