@@ -808,7 +808,7 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
                 conn.rollback()
             else:
                 done = erp.deliver(conn, result, args.out or erp.default_out(date_from, date_to, args.by, account_id),
-                                   date_from, date_to, new_only=args.new_only)
+                                   date_from, date_to, new_only=args.new_only, ledger_of=_ledger_of(conn))
                 result, path = done.result, done.csv
     except erp.ErpError as e:
         print(f"내보내지 않았어요: {e}")

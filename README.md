@@ -330,6 +330,8 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 
 공시 보고 일정 (ERD v2.26부터, R-123): 법인 전체 보유 + 특별관계자 보유가 공시 기준선(대량보유 5%, 주요주주 10% 등)을 넘거나 내려간 체결일을 `daily`가 찾아 보고 기한과 함께 STP-5400에 남기고 알림을 띄웁니다. DART에 제출한 뒤 `disclose file E00001 <접수번호14자리> --filed-on 2026-12-03`(또는 화면 '보고함 기록')으로 닫습니다. 주문은 막지 않고 주식 주문 화면에 '공시 보고 대상'만 보여 줍니다. 기준선·기한은 `disclose rule-set`·`disclose due`로 제도 시행일부터 새 행을 더하고, 보유 목적·특별관계자 보유는 `disclose purpose`·`disclose related`로 넣습니다. 지난 날은 `disclose scan --from 2026-11-01 --to 2026-11-30`으로 찾습니다.
 
+장부 전표 확정 (ERD v2.27부터, R-120): 장부 배분 계좌의 장부 전표는 마감 전에는 다시 계산하는 값이라 배분 정정이 그대로 반영되고, `daily`·`close`가 그날을 마감할 때 수정 금지 표(`book_journal_entries`)에 확정됩니다. ERP 장부 전표는 마감한 날의 것만 내보냅니다. 확정한 전표가 다시 계산한 값과 달라지면 `verify`의 '장부 전표 확정' 점검이 알려 주고, 다음 마감과 ERP 장부 전표가 멈춥니다.
+
 ```bat
 .venv\Scripts\python -m ministp erp mapping check --company C0001 --as-of 2026-12-21   :: 계정·모형 줄마다 어느 법인 계정으로 가는지, 빈 줄이 있으면 종료코드 3
 ```

@@ -227,6 +227,27 @@ def compare_cost_rule(conn: psycopg.Connection, ledger: Ledger, account_id: str 
             for s, p in sorted(ledger.positions().items())]
 
 
+def compare_book_journal(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Compared]:
+    """R-120 (v1.79): 일 마감 때 확정 저장한 장부 전표와 지금 다시 계산한 장부 전표."""
+    from .. import allocation
+    stored = allocation.stored_book_journal(conn, account_id)
+    try:
+        now = {v.key: v.content for v in allocation.book_vouchers(conn, ledger, account_id)}
+    except allocation.AllocationError:
+        return []
+    basis = "장부별 원장을 처음부터 다시 계산한 값"
+    amount = lambda c: sum(dr for _, dr, _ in c[6])   # noqa: E731
+    rows = [Compared("저장한 장부 전표 중 다시 계산한 값과 다른 전표 수",
+                     sum(now.get(k) != c for k, c in stored.items()), 0, "하나도 없어야 함"),
+            Compared("저장한 장부 전표 차변 합계", sum(amount(c) for c in stored.values()),
+                     sum(amount(now[k]) for k in stored if k in now), basis)]
+    if stored or allocation._has_books(conn, account_id):   # 기본 장부뿐인 계좌는 저장하지 않아요 (계좌 전표가 공식)
+        rows.append(Compared("마감한 날의 장부 전표 수", len(stored),
+                             sum(1 for c in now.values() if ledger.closed_through and c[1] <= ledger.closed_through),
+                             basis + " (모자라면 다음 마감 때 저장)"))
+    return rows
+
+
 def compare_dividends(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Compared]:
     """R-57: the dividend view against a replay, and 미수배당금 against the accruals still open."""
     stored = conn.execute(
@@ -280,7 +301,8 @@ PLAIN = {"events": compare_events, "guards": compare_guards, "balanced": compare
          "transfers": compare_transfers, "master": compare_master, "erp": compare_erp,
          "audit": compare_audit}
 REPLAYED = {"journal": compare_journal, "accounts": compare_accounts, "positions": compare_positions,
-            "cash": compare_cash, "closes": compare_closes, "dividends": compare_dividends, "movements": compare_movements, "adjustments": compare_adjustments, "ties": compare_ties, "cost_rule": compare_cost_rule}
+            "cash": compare_cash, "closes": compare_closes, "dividends": compare_dividends, "movements": compare_movements, "adjustments": compare_adjustments, "ties": compare_ties, "cost_rule": compare_cost_rule,
+            "book_journal": compare_book_journal}
 
 
 def compared(conn: psycopg.Connection, key: str, calendar, fees, instruments,

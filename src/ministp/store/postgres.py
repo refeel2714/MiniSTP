@@ -231,6 +231,9 @@ class PostgresLedgerStore:
                 self.conn.execute(
                     "insert into day_closes (account_id, date, event_seq, net_assets, units, nav_per_1000)"
                     " values (%s, %s, %s, %s, %s, %s)", (acct, ev.date, seq, *close_row(ledger, ev)[1:]))
+                # ERD v2.27 (R-120): 마감과 같은 트랜잭션에서 그날까지의 장부 전표를 확정 저장 (장부 배분 계좌만)
+                from ..allocation import store_book_journal
+                store_book_journal(self.conn, ledger, acct, ev.date)
 
     # ----- read path -----
 

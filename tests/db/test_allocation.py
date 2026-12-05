@@ -1,4 +1,5 @@
 """배분 장부와 주문 줄 배분 (R-120, ERD v2.24): 장부는 계좌 법인 소속, 요청 줄마다 장부별 수량, 요청 뒤에는 고정."""
+import psycopg
 import pytest
 
 from db.test_approval import DAY, NOW, as_, team  # noqa: F401
@@ -261,10 +262,20 @@ def test_an_fvoci_book_takes_shares_only_never_an_etf(team, broker, monkeypatch)
     assert pre.meta["total"].endswith("FVOCI 장부에 살 수 없는 종목")
     fine = run_tx("STP1230R04", ctx, {"alloc": "B0001=3/B0002=2", "qty": 5, "symbol": "005930", "side": "BUY"})
     assert {r["note"] for r in fine.datasets["main"].records()} == {"장부 배분"} and "FVOCI" not in fine.meta["total"]
-    # 규칙이 생기기 전에 FVOCI 장부에 들어간 ETF는 그대로 팔 수 있어요 (매도는 보지 않아요)
+    # 프로그램 검사를 비켜 가도 DB 트리거가 막아요 (ERD v2.27, ministp_allocation_book)
     with monkeypatch.context() as m:
         m.setattr(approval, "check_fvoci_eligible", lambda *a, **k: None)
-        _trade(team, broker, BUY, 2, 80_000, {"B0002": 2})
+        with as_("lee"), pytest.raises(psycopg.errors.CheckViolation, match="FVOCI book B0002 takes shares only, not ETF"):
+            approval.submit(books(team), DAY, DAY, [etf], now=NOW, allocations=[{"B0002": 5}])
+    # 규칙이 생기기 전에 FVOCI 장부에 들어간 ETF는 그대로 팔 수 있어요 (매도는 보지 않아요). 옛 데이터를 만들려고
+    # 이 시험에서만 트리거를 잠깐 꺼요.
+    with monkeypatch.context() as m:
+        m.setattr(approval, "check_fvoci_eligible", lambda *a, **k: None)
+        team.execute("alter table order_request_allocations disable trigger order_request_allocations_book")
+        try:
+            _trade(team, broker, BUY, 2, 80_000, {"B0002": 2})
+        finally:
+            team.execute("alter table order_request_allocations enable trigger order_request_allocations_book")
     _trade(team, broker, SELL, 1, 81_000, {"B0002": 1})
     bl = allocation.book_ledger(team, books(team).ledger, "A0001")
     assert bl.positions["B0002"]["069500"].qty == 1
@@ -954,6 +965,12 @@ def test_the_erp_journal_of_a_book_account_is_the_book_journal_with_fvoci_accoun
     ledger_of = lambda a: books(team).ledger            # noqa: E731
     with pytest.raises(erp.ErpError, match="원장을 불러오지 못했어요"):
         erp.export(team, None, DAY, day2, "entry", "A0001")
+    with pytest.raises(erp.ErpError, match="일 마감한 날의 것만 내보내요"):      # 장부 전표는 마감한 날만 (v1.79)
+        erp.export(team, None, DAY, day2, "entry", "A0001", ledger_of=ledger_of)
+    led = books(team).ledger
+    led.settle_due(day2)
+    led.nav(day2, {"005930": 79_000, "069500": 80_540})
+    led.close_day(day2)
     result = erp.export(team, None, DAY, day2, "entry", "A0001", ledger_of=ledger_of)
     team.rollback()
     codes = {ln.ministp_accounts for ln in result.lines}
@@ -1046,8 +1063,12 @@ def test_a_dividend_is_split_by_each_book_settled_holding_on_the_record_date(tea
     bal = bl.balances()
     assert sum(v for (b, c), v in bal.items() if c == "1030") == 0     # 미수배당금은 지급으로 다 지워져요
 
-    result = erp.export(team, None, DAY, record + dt.timedelta(days=7), "entry", "A0001",
-                        ledger_of=lambda x: books(team).ledger)
+    last = record + dt.timedelta(days=7)                               # 장부 전표는 마감한 날만 내보내요 (v1.79)
+    led = books(team).ledger
+    led.settle_due(last)
+    led.nav(last, {"005930": 80_000, "069500": 80_540})
+    led.close_day(last)
+    result = erp.export(team, None, DAY, last, "entry", "A0001", ledger_of=lambda x: books(team).ledger)
     team.rollback()
     assert result.debit == result.credit
     dep = [ln for ln in result.lines if ln.debit == 1_000_000]
@@ -1209,3 +1230,144 @@ def test_a_book_budget_limits_what_a_request_puts_into_that_book(team, broker, c
     assert "장부 지침 매핑: B0002 → G05" in capsys.readouterr().out
     assert cli.run(["book", "budgets"], environ=env) == 0
     assert "B0002 지침 G05 신사업 예산 · 투자 합계" in capsys.readouterr().out
+
+
+# ---------- 장부 전표 확정 저장 (R-120 v1.79, ERD v2.27) ----------
+
+def _close(team, day, closes):
+    """시험용 일 마감: 결제, 종가 평가, 기준가, 마감 (daily가 하는 순서를 원장에 직접)."""
+    led = books(team).ledger
+    led.settle_due(day)
+    led.revalue(day, closes)
+    led.nav(day, closes)
+    assert allocation.close_blocker(team, led, "A0001", day) is None
+    led.close_day(day)
+
+
+def test_book_vouchers_are_stored_when_the_day_closes_and_must_equal_a_recompute_afterwards(team, broker):
+    """12/5 사용자 결정 '일 마감 때 확정 저장': 마감 전에는 장부 전표를 다시 계산하고(배분 정정 반영), 마감하면 그날까지의
+    장부 전표를 수정 금지 표에 남겨요. 그 뒤로 저장한 전표가 다시 계산한 값과 다르면 verify·다음 마감·ERP가 멈춰요."""
+    import datetime as dt
+    from ministp import erp, ops
+    from ministp.store.integrity import check_book_journal
+    add_instrument(team, SAMSUNG)
+    _three_books(team)
+    x = _trade(team, broker, BUY, 10, 80_000, {"B0001": 6, "B0003": 4}, "005930")
+    led = lambda: books(team).ledger                      # noqa: E731
+    ledger_of = lambda a: led()                           # noqa: E731
+    stored = lambda: allocation.stored_book_journal(team, "A0001")   # noqa: E731
+    closes = {"005930": 81_000, "069500": 80_540}
+    assert stored() == {}                                 # 마감 전에는 저장하지 않아요
+    assert check_book_journal(team, led(), "A0001").ok
+    with pytest.raises(erp.ErpError, match=r"일 마감한 날의 것만 내보내요.*2026-11-20"):
+        erp.export(team, None, DAY, DAY, "entry", "A0001", ledger_of=ledger_of)
+    with as_("lee"):                                      # 마감 전 배분 정정은 저장 전이라 그대로 반영돼요
+        allocation.request_fix(team, led(), "A0001", x, "B0001", "B0003", 2, "자금 출처를 잘못 골랐음", DAY)
+    with as_("kim"):
+        allocation.decide_fix(team, led(), "A0001", DAY, 1, True, "확인함", DAY)
+
+    _close(team, DAY, closes)
+    now = {v.key: v.content for v in allocation.book_vouchers(team, led(), "A0001")}
+    assert stored() == now                                # 저장 = 다시 계산
+    bought = {c[0]: c[6] for c in now.values() if c[2] == "EXECUTION"}
+    assert bought["B0003"][0] == ("1100", 6 * 80_000, 0) and bought["B0001"][0] == ("1100", 4 * 80_000, 0)   # 정정 뒤 몫
+    assert {c[2] for c in now.values()} == {"OPENING", "EXECUTION", "VALUATION"}
+    assert team.execute("select distinct closed_on from book_journal_entries").fetchall() == [(DAY,)]
+    c = check_book_journal(team, led(), "A0001")
+    assert c.ok and f"저장한 장부 전표 {len(now)}건(2026-11-20까지 확정)" in c.detail
+    r = erp.export(team, None, DAY, DAY, "entry", "A0001", ledger_of=ledger_of)   # 마감한 날은 내보내요
+    team.rollback()
+    assert r.documents and r.debit == r.credit
+
+    nxt = DAY + dt.timedelta(days=3)                      # 다음 영업일 마감: 그날 전표만 더 쌓여요 (평가 환입 + 평가)
+    _close(team, nxt, {"005930": 79_000, "069500": 80_540})
+    later = team.execute("select kind, reverses_seq is not null from book_journal_entries where closed_on = %s"
+                         " order by event_seq, entry_no", (nxt,)).fetchall()
+    assert later and {k for k, _ in later} == {"VALUATION_REVERSAL", "VALUATION"}
+    assert all(rev == (k == "VALUATION_REVERSAL") for k, rev in later)     # 환입은 되돌리는 전표를 가리켜요
+    assert stored() == {v.key: v.content for v in allocation.book_vouchers(team, led(), "A0001")}
+
+    # DB도 지켜요: 수정·삭제 금지, 다른 계좌의 장부나 마감하지 않은 날로는 넣지 못해요
+    for change in ("update book_journal_entries set kind = 'X'", "delete from book_journal_lines",
+                   "truncate book_journal_lines, book_journal_entries"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            team.execute(change)
+    seq = max(k[0] for k in now)
+    with pytest.raises(psycopg.errors.CheckViolation, match="no day close on"):
+        team.execute("insert into book_journal_entries (account_id, event_seq, entry_no, book_id, entry_date, kind,"
+                     " source_id, closed_on) values ('A0001', %s, 99, 'B0001', %s, 'EXECUTION', 'x', %s)",
+                     (seq, DAY, nxt + dt.timedelta(days=1)))
+
+    # 마감 뒤에 배분이 바뀌면(프로그램은 막아요, 여기서는 DB에 직접) 저장한 전표와 다시 계산한 값이 달라져요
+    with as_("lee"), pytest.raises(AllocationError, match="이미 마감했어요"):
+        allocation.request_fix(team, led(), "A0001", x, "B0003", "B0001", 1, "마감 뒤", nxt)
+    team.execute("insert into allocation_fixes (fix_date, fix_no, account_id, exec_id, trade_date, from_book, to_book,"
+                 " qty, reason, requested_by) values (%s, 1, 'A0001', %s, %s, 'B0003', 'B0001', 1, '마감 뒤', 'lee')",
+                 (nxt, x, DAY))
+    team.execute("insert into allocation_fix_decisions (fix_date, fix_no, decision, decided_by) values (%s, 1, 'APPROVED',"
+                 " 'kim')", (nxt,))
+    drift = allocation.book_journal_drift(team, led(), "A0001")
+    assert drift and all(d.startswith("MSTP-") for d in drift)
+    c = check_book_journal(team, led(), "A0001")
+    assert not c.ok and "다시 계산한 값과 달라요" in c.detail and drift[0] in c.detail
+    day3 = nxt + dt.timedelta(days=1)
+    assert allocation.close_blocker(team, led(), "A0001", day3) == "BOOK_JOURNAL"
+    assert "verify" in ops.CLOSE_BLOCKER_TEXT["BOOK_JOURNAL"]
+    with pytest.raises(erp.ErpError, match="확정 저장한 장부 전표가 다시 계산한 값과 달라"):
+        erp.export(team, None, DAY, nxt, "entry", "A0001", ledger_of=ledger_of)
+
+
+def test_days_closed_before_the_account_had_books_are_stored_at_the_next_close_or_export(team, tmp_path):
+    """기본 장부뿐인 계좌는 계좌 전표가 공식 전표라 저장하지 않아요. 장부를 더한 뒤에는 이미 마감한 날의 장부 전표도
+    다음 마감이나 ERP 내보내기 때 확정 저장돼요 (이 기능 전에 마감한 날도 같은 길)."""
+    import datetime as dt
+    from ministp import erp
+    from ministp.store.integrity import check_book_journal
+    led = lambda: books(team).ledger                      # noqa: E731
+    closes = {"069500": 80_540}
+    _close(team, DAY, closes)
+    assert allocation.stored_book_journal(team, "A0001") == {}
+    assert "계좌 전표가 공식 전표" in check_book_journal(team, led(), "A0001").detail
+    _three_books(team)
+    c = check_book_journal(team, led(), "A0001")
+    assert c.ok and "다음 마감 때 저장" in c.detail
+    r = erp.export(team, None, DAY, DAY, "entry", "A0001", ledger_of=lambda a: led())
+    team.rollback()
+    erp.deliver(team, r, tmp_path / "e.csv", DAY, DAY, ledger_of=lambda a: led())
+    first = allocation.stored_book_journal(team, "A0001")
+    assert first and {c[1] for c in first.values()} == {DAY}             # 내보낸 날의 장부 전표가 저장됐어요
+    nxt = DAY + dt.timedelta(days=3)
+    _close(team, nxt, {"069500": 80_600})                               # 평가 전표가 하나 생겨요
+    assert allocation.stored_book_journal(team, "A0001") == {
+        v.key: v.content for v in allocation.book_vouchers(team, led(), "A0001")}
+    assert dict(team.execute("select closed_on, count(*) > 0 from book_journal_entries group by 1")) == {
+        DAY: True, nxt: True}
+
+
+def test_a_fill_after_the_close_is_a_book_voucher_of_the_open_day_like_the_account_entry(team, broker):
+    """12/5 리뷰 결함 3: 마감 뒤에 들어온 체결의 장부 전표는 계좌 전표처럼 아직 열린 날의 '마감 후 체결'이에요
+    (전에는 장부 전표만 마감한 매매일로 잡혔어요). 미배분이면 열린 날 마감 전에 확정할 수 있어요."""
+    import datetime as dt
+    from ministp.ledger import LateExecutionEvent
+    from ministp.ops import daily_close, place_order
+    _three_books(team)
+    nxt = DAY + dt.timedelta(days=3)
+    place_order(books(team), broker, DAY, "069500", BUY, 2, limit_price=80_000)
+    assert daily_close(books(team), broker, DAY).closed               # 체결 전: 그날은 마감
+    broker.fill("0000000001", 80_000)                                 # 마감 뒤에 체결이 나타나요
+    rep = daily_close(books(team), broker, DAY)
+    (x,) = rep.booked
+    led = lambda: books(team).ledger                      # noqa: E731
+    assert isinstance(led().events[-1], LateExecutionEvent)
+    assert [u.exec_id for u in allocation.unallocated(team, "A0001")] == [x]   # 요청 없는 주문이라 미배분
+    with as_("kim"):
+        got = allocation.assign_execution(team, led(), "A0001", x, "마감 후 체결 확정", nxt)
+    assert got == {"B0001": 2}
+    (e,) = [e for e in allocation.book_ledger(team, led(), "A0001").entries if e.source_id == x]
+    assert (e.date, e.kind, e.book_id) == (nxt, "LATE_EXECUTION", "B0001")
+    assert team.execute("select date, kind from journal_entries where source_id = %s", (x,)).fetchone() == (
+        nxt, "LATE_EXECUTION")                                        # 계좌 전표와 같은 날, 같은 유형
+    broker.set_day(nxt)
+    assert daily_close(books(team), broker, nxt).closed
+    assert team.execute("select entry_date, kind, closed_on from book_journal_entries where source_id = %s",
+                        (x,)).fetchone() == (nxt, "LATE_EXECUTION", nxt)
