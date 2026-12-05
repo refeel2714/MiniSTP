@@ -13,6 +13,7 @@
     python -m ministp account list                # 계좌 목록. open/run/order/daily/status는 --account 계좌ID
     python -m ministp code list                   # 공통코드 그룹. code list 그룹ID는 그 그룹의 코드와 코드명
     python -m ministp dividend list               # 현금배당 권리와 계좌별 인식·입금 현황 (등록은 dividend add)
+    python -m ministp share-change list           # 분할·병합, 무상증자·주식배당 권리와 계좌별 반영 (등록은 split, bonus)
     python -m ministp cash list                   # 입출금·대체 내역과 출금가능금액 (기록은 cash deposit | withdraw | transfer)
     python -m ministp adjust list                 # 수동 조정 내역 (예탁금 이용료, 수수료·세금·배당 차이. 기록은 adjust add)
     python -m ministp audit                       # 감사 로그: 누가 언제 무엇을 했고 어떻게 끝났는지 (거부·실패 포함)
@@ -90,12 +91,16 @@ def since_start(nav) -> float:
     return float(nav.nav_per_1000 / INITIAL_NAV - 1) * 100
 
 
-def database_url(environ) -> str:
+def database_url(environ, cmd: str | None = None) -> str:
+    """DB 주소. MINISTP_DATABASE_URL이 있으면 그대로, 없으면 비밀번호를 물어요. 평소 명령은 MINISTP_DB_USER에 적은
+    앱 전용 계정(`db-role`로 만든 계정, 스펙 v1.81)으로, 스키마를 바꾸는 명령은 언제나 postgres 계정으로 접속해요."""
+    from .store.roles import ADMIN_COMMANDS
     url = environ.get("MINISTP_DATABASE_URL")
     if url:
         return url
-    pw = getpass.getpass("PostgreSQL postgres 계정 비밀번호 (화면에 표시되지 않아요): ").strip()
-    return f"postgresql://postgres:{urllib.parse.quote(pw, safe='')}@localhost:5432/{DB_NAME}"
+    user = "postgres" if cmd in ADMIN_COMMANDS else (environ.get("MINISTP_DB_USER") or "postgres")
+    pw = getpass.getpass(f"PostgreSQL {user} 계정 비밀번호 (화면에 표시되지 않아요): ").strip()
+    return f"postgresql://{urllib.parse.quote(user, safe='')}:{urllib.parse.quote(pw, safe='')}@localhost:5432/{DB_NAME}"
 
 
 def _broker(environ, client_factory, acct, others=()):
@@ -196,6 +201,15 @@ def audited(args, today: dt.date):
         return "CORPORATE_ACTION_ADD", None, None, {"symbol": args.symbol, "record_date": args.record,
                                                     "pay_date": args.pay, "amount_per_share": args.per_share}
     if cmd == "dividend" and what == "cancel":
+        return "CORPORATE_ACTION_CANCEL", None, f"CA-{args.action_id}", {"reason": args.reason}
+    if cmd == "share-change" and what == "split":
+        return "CORPORATE_ACTION_ADD", None, None, {"symbol": args.symbol, "action_type": "SPLIT", "pay_date": args.date,
+                                                    "shares_from": args.shares_from, "shares_to": args.shares_to}
+    if cmd == "share-change" and what == "bonus":
+        return "CORPORATE_ACTION_ADD", None, None, {"symbol": args.symbol, "action_type": "BONUS",
+                                                    "record_date": args.record, "pay_date": args.listing,
+                                                    "shares_from": args.per, "shares_to": args.per_share}
+    if cmd == "share-change" and what == "cancel":
         return "CORPORATE_ACTION_CANCEL", None, f"CA-{args.action_id}", {"reason": args.reason}
     if cmd == "dividend" and what == "pay":
         return "DIVIDEND_PAY", args.account, f"CA-{args.action_id}", {"gross": args.gross, "tax": args.tax,
@@ -808,7 +822,7 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
                 conn.rollback()
             else:
                 done = erp.deliver(conn, result, args.out or erp.default_out(date_from, date_to, args.by, account_id),
-                                   date_from, date_to, new_only=args.new_only)
+                                   date_from, date_to, new_only=args.new_only, ledger_of=_ledger_of(conn))
                 result, path = done.result, done.csv
     except erp.ErpError as e:
         print(f"내보내지 않았어요: {e}")
@@ -998,6 +1012,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     found.add_argument("--not-placed", action="store_true", help="증권사에 그런 주문이 없음 (그 줄은 전송 실패로 닫혀요)")
     p = sub.add_parser("daily", parents=[by_account])
     p.add_argument("--date", type=dt.date.fromisoformat, help="지난 영업일을 다시 대사할 때")
+    p.add_argument("--close", action="append", default=[], metavar="종목=종가", dest="closes",
+                   help="지난 날짜를 그 뒤 장이 열린 다음에 돌릴 때 그날 종가 (종목마다 한 번씩, 예: --close 069500=80540)")
     p = sub.add_parser("close", parents=[by_account],
                        help="장부 마감: 불일치가 있던 날을 원인 판단(resolve) 뒤에 직접 마감 (깨끗한 날은 daily가 마감해요)")
     p.add_argument("--date", type=dt.date.fromisoformat, help="마감할 영업일 (기본: 오늘)")
@@ -1346,6 +1362,24 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("action_id", type=int, metavar="권리번호")
     q.add_argument("--gross", type=int, metavar="세전금액"), q.add_argument("--tax", type=int, metavar="세금")
     q.add_argument("--date", type=dt.date.fromisoformat, help="기록할 날짜 (기본: 오늘)")
+    p = sub.add_parser("share-change", help="수량이 바뀌는 권리(액면분할·병합, 무상증자·주식배당): 권리 등록·취소, 계좌별 반영 현황")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list")
+    q = what.add_parser("split", help="액면분할·병합 등록. 효력일의 첫 주문·체결 전에(늦어도 그날 daily가) 보유 수량에 반영해요")
+    q.add_argument("symbol", metavar="종목코드")
+    q.add_argument("--date", required=True, type=dt.date.fromisoformat, metavar="효력일", help="새 수량으로 거래되는 첫날 (변경상장일)")
+    q.add_argument("--from", required=True, dest="shares_from", metavar="기존주식수", help="예: 1 (1주가 5주로), 10 (10주가 1주로)")
+    q.add_argument("--to", required=True, dest="shares_to", metavar="새주식수")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("bonus", help="무상증자·주식배당 등록. 기준일에 결제된 보유에 비례한 신주를 상장일에 보유 수량에 더해요")
+    q.add_argument("symbol", metavar="종목코드")
+    q.add_argument("--record", required=True, type=dt.date.fromisoformat, metavar="기준일", help="신주배정기준일")
+    q.add_argument("--listing", required=True, type=dt.date.fromisoformat, metavar="신주상장일")
+    q.add_argument("--per-share", required=True, metavar="주당신주수", help="1주당 받는 신주 수. 예: 0.2")
+    q.add_argument("--per", default="1", metavar="기존주식수", help="--per-share를 기존 몇 주당으로 셀지 (기본 1)")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("cancel", help="잘못 등록했거나 취소된 권리를 무효로 (어느 계좌에도 반영되기 전에만)")
+    q.add_argument("action_id", type=int, metavar="권리번호"), q.add_argument("reason", metavar="사유")
     p = sub.add_parser("cash", help="입출금·대체: 증권사에서 넣거나 뺀 돈, 내 계좌끼리 옮긴 돈을 원장에 기록")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list", parents=[by_account], help="입출금·대체 내역과 출금가능금액")
@@ -1389,6 +1423,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     how = p.add_mutually_exclusive_group()
     how.add_argument("--dry-run", action="store_true", help="적용해 보고 전부 되돌려요 (리허설)")
     how.add_argument("--apply", action="store_true", help="실제로 적용해요. 먼저 pg_dump로 백업하세요")
+    p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)에 실행")
+    p = sub.add_parser("db-role", help="앱 전용 DB 계정을 만들고 권한을 맞춰요 (조회·추가만, 트리거를 끌 수 없는 계정). postgres 계정으로 실행")
+    p.add_argument("--name", default="ministp_app", help="계정 이름 (기본 ministp_app)")
+    p.add_argument("--new-password", action="store_true", help="이미 있는 계정의 비밀번호를 바꿔요")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)에 실행")
     p = sub.add_parser("db-rehearse", help="운영 적용 리허설: 운영 DB를 복사본으로 떠서 복사본에만 마이그레이션을 적용해 보고 보고서를 남겨요. 운영 DB는 읽기만 해요")
     p.add_argument("--target", default="ministp_rehearsal", help="복사본 DB 이름 ('rehearsal'이 들어가야 해요)")
@@ -1481,9 +1519,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         return _upload(None, args, today)
     if args.cmd == "inst" and args.what == "fetch":
         return _inst_fetch(args, environ, started, inst_download, connect)
-    url = database_url(environ)
+    url = database_url(environ, args.cmd)
 
     try:
+        if args.cmd == "db-role":
+            return _db_role(url, connect, args)
+
         if args.cmd == "master" and args.action != "load":
             return _master(args, environ, url, connect, calendar, fees, started, master_download)
 
@@ -1582,7 +1623,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 return _approval(conn, args, today, order_day(calendar, started))
 
             if args.cmd in ("open", "order", "cancel", "confirm", "daily", "close", "run", "resolve", "cost-fix") or (
-                    args.cmd in ("dividend", "cash", "adjust") and args.what != "list") or (
+                    args.cmd in ("dividend", "share-change", "cash", "adjust") and args.what != "list") or (
                     args.cmd in ("account", "company") and args.what != "list") or (
                     args.cmd == "code" and args.what not in ("list", "check")) or (
                     args.cmd == "close-step" and args.what == "set"):
@@ -1603,6 +1644,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "dividend" and args.what != "pay":
                 require_current_schema(conn)
                 return _dividends(conn, args, calendar)
+
+            if args.cmd == "share-change":
+                require_current_schema(conn)
+                return _share_changes(conn, args)
 
             if args.cmd == "resolve":
                 rid = resolve_break(conn, args.result_id, Cause(args.cause), args.note)
@@ -1758,7 +1803,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                     return _not_now(conn, args, today, f"{day}는 영업일이 아니에요.")
                 if args.date is None and started.time() < DAILY_FROM:
                     return _not_now(conn, args, today, "장 마감 후(15:40 이후)에 실행해 주세요.")
-                report = daily_close(books, broker, day)
+                given = {}
+                for part in args.closes:
+                    sym, _, price = part.partition("=")
+                    if not sym.strip() or not price.strip().replace(",", "").isdigit():
+                        raise OpsError(f"--close는 종목=종가 형식이에요 (예: 069500=80540): {part}")
+                    given[sym.strip()] = int(price.strip().replace(",", ""))
+                report = daily_close(books, broker, day, now=started, closes=given)
                 print(f"[{day}] 결제 {len(report.settled)}건, 신규 체결 {len(report.booked)}건")
                 if report.nav:
                     print(f"순자산 {report.nav.net_assets:,} (설정 이후 수익률 {since_start(report.nav):+.2f}%)")
@@ -1771,7 +1822,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 if report.closed:
                     print(f"장부 마감: {day}까지. 이 날짜로는 더 기록되지 않아요.")
                 _close_check(conn, calendar, fees, today, day, args.account, "daily", quiet=True)
-                return 0 if report.clean else 3
+                return 0 if report.clean and not report.needs_closes else 3
     except (OpsError, KisError, CalendarNotLoadedError, SchemaError, mg.MigrationError) as e:
         print(f"오류: {e}")
         return 1
@@ -2166,6 +2217,37 @@ def _dividends(conn, args, calendar) -> int:
     return 0
 
 
+def _share_changes(conn, args) -> int:
+    """`share-change list | split | bonus | cancel` (R-126)."""
+    if args.what == "split":
+        a = rights.add_split(conn, args.symbol, args.date, args.shares_from, args.shares_to, args.note)
+        print(f"권리 등록 {a.ref}: {a.symbol} 분할·병합 {a.ratio_text}, 효력일 {a.pay_date}")
+        print("각 계좌가 효력일의 첫 주문·체결 전에(늦어도 그날 daily에서) 보유 수량을 바꿔요. 장부금액은 그대로예요.")
+        return 0
+    if args.what == "bonus":
+        a = rights.add_bonus(conn, args.symbol, args.record, args.listing, args.per_share, args.note, per=args.per)
+        print(f"권리 등록 {a.ref}: {a.symbol} 무상증자·주식배당 {a.ratio_text}, 기준일 {a.record_date}, 신주 상장일 {a.pay_date}")
+        print("각 계좌가 상장일에 기준일 결제 보유분에 비례한 신주를 보유 수량에 더해요. 장부금액은 그대로예요.")
+        return 0
+    if args.what == "cancel":
+        a = rights.cancel_action(conn, args.action_id, args.reason)
+        print(f"권리 취소 {a.ref}: {a.symbol} {rights.SHARE_ACTION_NAMES.get(a.action_type, a.action_type)}. "
+              "등록 행은 그대로 두고 취소 행을 더했어요.")
+        return 0
+    actions, booked = rights.list_share_actions(conn), rights.account_share_changes(conn)
+    names = dict(conn.execute("select symbol, name from instruments").fetchall())
+    for a in actions:
+        when = f"효력일 {a.pay_date}" if a.action_type == "SPLIT" else f"기준일 {a.record_date}, 신주 상장일 {a.pay_date}"
+        print(f"{a.ref}  {a.symbol} {names.get(a.symbol, '')}: {rights.SHARE_ACTION_NAMES[a.action_type]} {a.ratio_text}, "
+              f"{when}" + (f"  [취소: {a.cancel_reason}]" if a.canceled else "") + (f"  ({a.note})" if a.note else ""))
+        for acct, _, _, _, _, booked_on, base, delta in (r for r in booked if r[1] == a.action_id):
+            print(f"    {acct}: 대상 {base:,}주에 {delta:+,}주 ({booked_on} 반영)")
+    if not actions:
+        print("등록된 수량 변경 권리가 없어요. share-change split 종목코드 --date 효력일 --from 1 --to 5, "
+              "share-change bonus 종목코드 --record 기준일 --listing 신주상장일 --per-share 0.2")
+    return 0
+
+
 CASH_KIND_NAMES = {"DEPOSIT": "입금", "WITHDRAWAL": "출금", "TRANSFER_IN": "대체 입금", "TRANSFER_OUT": "대체 출금"}
 
 
@@ -2361,6 +2443,32 @@ def _print_checks(checks) -> None:
         print(f"  {'OK  ' if c.ok else '문제'}  {who}{c.title}: {c.detail}")
 
 
+def _db_role(url: str, connect, args) -> int:
+    """`db-role`: 앱 전용 계정을 만들거나 권한을 다시 맞춰요. 비밀번호는 숨김 입력으로만 받아요."""
+    from .store import roles
+    target = psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB) if args.sample else url
+    try:
+        with connect(target, autocommit=True) as conn:
+            exists = conn.execute("select 1 from pg_roles where rolname = %s", (args.name,)).fetchone() is not None
+            password = None
+            if not exists or args.new_password:
+                password = getpass.getpass(f"{args.name} 계정에 쓸 새 비밀번호 (화면에 표시되지 않아요): ").strip()
+                if password != getpass.getpass("한 번 더: ").strip():
+                    print("오류: 두 번 입력한 비밀번호가 달라요.")
+                    return 1
+            for line in roles.grant_app_role(conn, args.name, password):
+                print(line)
+    except roles.RoleError as e:
+        print(f"오류: {e}")
+        return 1
+    except psycopg.errors.InsufficientPrivilege:
+        print("오류: 계정을 만들 권한이 없어요. postgres 계정으로 실행해 주세요.")
+        return 1
+    print(f"이제 평소 명령은 이 계정으로 접속해요. PowerShell: setx MINISTP_DB_USER {args.name} (새 창부터 적용). "
+          "db-init, db-migrate, db-rehearse, sample-db, db-role은 계속 postgres 계정 비밀번호를 물어요.")
+    return 0
+
+
 def _verify(url: str, connect, calendar, fees) -> int:
     """Print the integrity report. Takes no writer lock and writes nothing, so it can run beside `run`."""
     from .ops import load_instruments
@@ -2377,6 +2485,8 @@ def _verify(url: str, connect, calendar, fees) -> int:
         checks = integrity_report(conn, calendar, fees, load_instruments(conn))
         print(f"DB '{conn.info.dbname}' 원장 무결성 점검 (읽기만 해요)")
         _print_checks(checks)
+        from .store import roles
+        print(roles.connection_note(conn))
         bad = [c for c in checks if not c.ok]
         if bad:
             print(f"문제 {len(bad)}건. 원장을 쓰는 명령(run, order, daily)을 멈추고 원인을 먼저 확인해 주세요.")
