@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.29  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.30  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -81,6 +81,9 @@ create unique index if not exists ledger_events_adjustment_key on ledger_events 
 -- 수량이 바뀌는 권리(ERD v2.28, R-126)는 계좌마다 한 번만 반영한다.
 create unique index if not exists ledger_events_share_change_key on ledger_events (account_id, (payload ->> 'action_id'))
     where event_type = 'ShareChangeEvent';
+-- 장부 간 자금 대체(ERD v2.30, R-120 v1.85): 대체 번호 하나에 이벤트 하나.
+create unique index if not exists ledger_events_book_cash_move_key on ledger_events ((payload ->> 'move_id'))
+    where event_type = 'BookCashMoveEvent';
 
 create table if not exists journal_entries (
     entry_id          bigserial primary key,
@@ -746,6 +749,27 @@ begin
     if not exists (select 1 from pg_trigger where tgname = 'cash_allocations_book') then
         create trigger cash_allocations_book before insert on cash_allocations
             for each row execute function ministp_cash_allocation();
+    end if;
+end $$;
+
+-- 장부 간 자금 대체(ERD v2.30, R-120 v1.85)의 두 장부는 그 계좌의 서로 다른 장부, 금액은 0보다 커야 한다.
+create or replace function ministp_book_cash_move() returns trigger language plpgsql as $$
+begin
+    if new.payload ->> 'from_book' = new.payload ->> 'to_book'
+       or coalesce((new.payload ->> 'amount')::bigint, 0) <= 0
+       or (select count(*) from ledger_books b where b.account_id = new.account_id
+            and b.book_id in (new.payload ->> 'from_book', new.payload ->> 'to_book')) <> 2 then
+        raise exception 'book cash move %: needs two different books of account % and a positive amount',
+            new.payload ->> 'move_id', new.account_id using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'ledger_events_book_cash_move') then
+        create trigger ledger_events_book_cash_move before insert on ledger_events
+            for each row when (new.event_type = 'BookCashMoveEvent') execute function ministp_book_cash_move();
     end if;
 end $$;
 

@@ -182,6 +182,9 @@ def audited(args, today: dt.date):
     if cmd == "book" and what == "fix":
         return "FIX_REQUEST", args.account, args.exec_id, {"from": args.from_book, "to": args.to_book, "qty": args.qty,
                                                            "reason": args.reason}
+    if cmd == "book" and what == "cash-move":
+        return "BOOK_CASH_MOVE", args.account, None, {"date": args.date or today, "from_book": args.from_book,
+                                                      "to_book": args.to_book, "amount": args.amount, "memo": args.memo}
     if cmd == "book" and what == "guide":
         return "BOOK_GUIDE", args.account, args.book_id, {"guide_id": args.guide_id, "effective_from": args.effective_from,
                                                          "reason": args.reason}
@@ -1187,6 +1190,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--account", help="이 계좌의 장부만 (기본: 모든 계좌)")
     what.add_parser("cash", parents=[by_account],
                     help="장부별 예치금: 그 장부로 기록한 입출금·대체·조정, 결제, 배당 (합계 + 장부 미지정 = 계좌 예치금)")
+    q = what.add_parser("cash-move", parents=[by_account],
+                        help="장부 간 자금 대체: 한 장부의 예치금을 같은 계좌의 다른 장부로 (증권사에서는 움직이지 않아요)")
+    q.add_argument("amount", type=int, metavar="금액")
+    q.add_argument("--from", dest="from_book", required=True, metavar="장부", help="보내는 장부")
+    q.add_argument("--to", dest="to_book", required=True, metavar="장부", help="받는 장부")
+    q.add_argument("--memo", required=True, metavar="메모", help="왜 옮기는지")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="기록할 날짜 (기본: 오늘)")
     q = what.add_parser("add", parents=[by_account])
     q.add_argument("purpose", choices=["FVPL", "FVOCI", "fvpl", "fvoci"], metavar="보유목적",
                    help="FVPL 또는 FVOCI. 정한 뒤에는 바꾸지 못해요 (FVOCI 최초 지정은 취소 불가)")
@@ -1625,7 +1635,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _guides(conn, args, today)
 
-            if args.cmd == "book":
+            if args.cmd == "book" and args.what != "cash-move":
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _books(conn, args, today, calendar, fees)
 
@@ -1639,6 +1649,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd in ("open", "order", "cancel", "confirm", "daily", "close", "run", "resolve", "cost-fix") or (
                     args.cmd in ("dividend", "share-change", "cash", "adjust") and args.what != "list") or (
+                    args.cmd == "book" and args.what == "cash-move") or (
                     args.cmd in ("account", "company") and args.what != "list") or (
                     args.cmd == "code" and args.what not in ("list", "check")) or (
                     args.cmd == "close-step" and args.what == "set"):
@@ -1708,6 +1719,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "adjust":
                 return _adjust(conn, args, books, today)
+
+            if args.cmd == "book":       # cash-move: 장부별 원장에 쓰는 원장 이벤트라 쓰기 잠금 뒤에서
+                day = args.date or today
+                ev = cash.move_between_books(books, day, args.from_book, args.to_book, args.amount, args.memo, today)
+                print(f"[{day}] 장부 간 자금 대체 BM-{ev.move_id}: {ev.from_book} → {ev.to_book} {ev.amount:,}원 "
+                      f"({books.account_id}). 계좌 예수금·기준가는 그대로예요.")
+                return 0
 
             if args.cmd == "dividend":   # pay: one account's books
                 day = args.date or today
@@ -2090,6 +2108,8 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
             print(f"장부 미지정: {c.unassigned:,}원 (장부를 남기기 전에 기록한 입출금·대체·조정)")
         print(f"계좌 {args.account} 예치금 {c.account:,}원" + ("" if c.ok else
               f" · 장부 합계 {sum(c.books.values()) + c.unassigned:,}원과 달라요. verify로 확인해 주세요."))
+        for m in books.ledger.book_cash_moves().values():
+            print(f"  {m.date} BM-{m.move_id} {m.from_book} → {m.to_book} {m.amount:,}원 ({m.memo})")
         return 0 if c.ok else 1
     if args.what == "guide":
         allocation.assign_book_guide(conn, args.book_id, args.guide_id, args.effective_from or today, args.reason, today)

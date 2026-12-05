@@ -141,7 +141,8 @@ SEED: tuple[CodeGroup, ...] = (
                   ("TransferInEvent", "대체 입금", "같은 고객의 다른 계좌에서 받음"),
                   ("AdjustmentEvent", "수동 조정", "원장이 계산할 수 없는 예수금 변동을 사유와 함께 기록"),
                   ("AdjustmentCancelEvent", "수동 조정 취소", "조정을 반대 전표로 되돌림"),
-                  ("ShareChangeEvent", "수량 변경 권리", "분할·병합, 무상증자·주식배당으로 보유 수량만 바뀜 (R-126)"))),
+                  ("ShareChangeEvent", "수량 변경 권리", "분할·병합, 무상증자·주식배당으로 보유 수량만 바뀜 (R-126)"),
+                  ("BookCashMoveEvent", "장부 간 자금 대체", "같은 계좌의 장부 사이에 예치금을 옮김, 계좌 전표 없음 (R-120)"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
         ("DEPOSIT", "입금", ""),
         ("OPENING", "시작 보유", ""),
@@ -158,7 +159,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("TRANSFER_OUT", "대체 출금", "다른 계좌로 보낸 돈"),
         ("TRANSFER_IN", "대체 입금", "다른 계좌에서 받은 돈"),
         ("ADJUSTMENT", "수동 조정", "사유 코드가 정한 계정으로 기록"),
-        ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정 전표의 반대 전표"))),
+        ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정 전표의 반대 전표"),
+        ("BOOK_CASH_MOVE", "장부 간 자금 대체", "장부별 원장에만, 보내는 장부와 받는 장부의 전표 한 쌍"))),
     CodeGroup("CASH_REASON", "예수금 변동 사유", "예수금이 움직인 이유. 예수금은 결제일에만 변해요 (R-13).",
               "cash_ledger.reason", (
                   ("DEPOSIT", "입금", ""),
@@ -489,7 +491,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("RELATED_HOLDING_SET", "특별관계자 보유 입력", "법인의 특별관계자 보유 수량에 새 행을 더함"),
         ("DISCLOSE_SCAN", "공시 사건 찾기", "체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김"),
         ("DISCLOSE_FILE", "공시 보고 기록", "찾은 사건에 보고함(DART 접수번호)을 적음"),
-        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"))),
+        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"),
+        ("BOOK_CASH_MOVE", "장부 간 자금 대체", "같은 계좌의 한 장부에서 다른 장부로 예치금을 옮김"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),

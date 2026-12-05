@@ -55,7 +55,8 @@ APPROVAL_FLOW_TRIGGER = "order_approvals_flow"   # 결재 순서와 셀프 승�
 APPROVAL_TRIGGERS = (APPROVAL_FLOW_TRIGGER, "order_request_lines_fixed", "order_sends_flow")
 # 같은 전표 두 번 막기 (v2.11), 단계 기준 보호 (v2.12), 사용 중지 계정 막기 (v2.13), 한도 종류 보호와 한도 단위 (v2.16).
 LATER_TRIGGERS = ("erp_export_docs_once", "close_steps_guard", "journal_lines_account_in_use",
-                  "limit_kinds_guard", "guide_limits_unit", "book_journal_entries_book")
+                  "limit_kinds_guard", "guide_limits_unit", "book_journal_entries_book",
+                  "cash_allocations_book", "ledger_events_book_cash_move")   # 입출금 장부 지정 (v2.29), 장부 간 자금 대체 (v2.30)
 SHOWN = 3   # how many differing items a detail line names
 
 

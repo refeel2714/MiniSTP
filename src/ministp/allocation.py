@@ -963,7 +963,7 @@ class BookEntry:
     book_id: str
     date: dt.date
     kind: str            # OPENING / EXECUTION / SETTLEMENT / COST_CORRECTION / VALUATION_REVERSAL / VALUATION
-                         # / DIVIDEND_ACCRUAL / DIVIDEND / DIVIDEND_CANCEL
+                         # / DIVIDEND_ACCRUAL / DIVIDEND / DIVIDEND_CANCEL / 입출금·조정(CASH_KINDS) / BOOK_CASH_MOVE
     source_id: str
     symbol: str
     lines: tuple[BookLine, ...]
@@ -1143,6 +1143,7 @@ def book_cash(ledger, bl: "BookLedger") -> BookCash:
 def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) -> None:
     """계좌 원장 이벤트 하나를 장부에 반영해요 (book_ledger의 한 걸음)."""
     from .ledger import (
+        BookCashMoveEvent,
         CostCorrectionEvent,
         DividendAccrualEvent,
         DividendCancelEvent,
@@ -1253,6 +1254,13 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
         _book_dividend(bl, ledger, ev, default)
     elif isinstance(ev, ShareChangeEvent):
         _book_share_change(bl, ev, default)
+    elif isinstance(ev, BookCashMoveEvent):
+        # 장부 간 자금 대체 (v1.85): 보내는 장부의 예치금·투자원금이 줄고 받는 장부의 것이 늘어요. 계좌 전표는 없어요.
+        ref, amt = f"BM-{ev.move_id}", ev.amount
+        bl.entries.append(BookEntry(ev.from_book, ev.date, "BOOK_CASH_MOVE", ref, "",
+                                    _lines(_dr("3010", amt), _cr("1010", amt))))
+        bl.entries.append(BookEntry(ev.to_book, ev.date, "BOOK_CASH_MOVE", ref, "",
+                                    _lines(_dr("1010", amt), _cr("3010", amt))))
 
 
 def _book_share_change(bl: "BookLedger", ev, default: str | None) -> None:

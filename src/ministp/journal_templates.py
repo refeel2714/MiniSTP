@@ -66,7 +66,7 @@ KIND_NAMES = {
     "VALUATION_REVERSAL": "평가 환입", "LATE_EXECUTION": "마감 후 체결", "DIVIDEND_ACCRUAL": "배당 인식",
     "DIVIDEND": "배당 입금", "DIVIDEND_CANCEL": "배당 인식 취소", "WITHDRAWAL": "출금", "TRANSFER_OUT": "대체 출금",
     "TRANSFER_IN": "대체 입금", "ADJUSTMENT": "수동 조정", "ADJUSTMENT_CANCEL": "수동 조정 취소",
-    "COST_CORRECTION": "장부금액 정정",
+    "COST_CORRECTION": "장부금액 정정", "BOOK_CASH_MOVE": "장부 간 자금 대체",
 }
 SIDE_NAMES = {"D": "차변", "C": "대변"}
 
@@ -89,6 +89,7 @@ EVENT_NAMES = {
     "JT-34": "FVOCI 장부금액 증액 정정", "JT-35": "FVOCI 장부금액 감액 정정",
     "JT-36": "분배금 인식", "JT-37": "분배금 입금", "JT-38": "분배금 인식 취소",
     "JT-39": "FVOCI 마감 후 매수 체결", "JT-40": "FVOCI 마감 후 매도 체결 이익", "JT-41": "FVOCI 마감 후 매도 체결 손실",
+    "JT-42": "장부 자금 내보냄", "JT-43": "장부 자금 받음",
 }
 
 
@@ -294,6 +295,19 @@ TEMPLATES += tuple(
     JournalTemplate(code, "LateExecutionEvent", "LATE_EXECUTION", f"{t.case}, 마감한 날의 체결", t.lines,
                     f"줄은 {t.code}와 같고 회계일만 다음 영업일이에요 (R-78)")
     for code, t in zip(("JT-39", "JT-40", "JT-41"), (t for t in TEMPLATES if t.code in ("JT-29", "JT-30", "JT-31"))))
+
+
+# 장부 간 자금 대체 (R-120 v1.85): 계좌 원장은 그대로이고 장부별 원장에만 두 전표, 보내는 장부와 받는 장부.
+TEMPLATES += (
+    JournalTemplate("JT-42", "BookCashMoveEvent", "BOOK_CASH_MOVE", "보내는 장부", (
+        D(A.CONTRIBUTED_CAPITAL, "옮긴 금액", "R-120"),
+        C(A.CASH, "옮긴 금액", "R-120")),
+        "같은 대체 번호의 JT-43과 한 쌍, 계좌 전표는 없어요"),
+    JournalTemplate("JT-43", "BookCashMoveEvent", "BOOK_CASH_MOVE", "받는 장부", (
+        D(A.CASH, "옮긴 금액", "R-120"),
+        C(A.CONTRIBUTED_CAPITAL, "옮긴 금액", "R-120")),
+        "같은 대체 번호의 JT-42와 한 쌍"),
+)
 
 
 def template_of(e: JournalEntry) -> JournalTemplate | None:

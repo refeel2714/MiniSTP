@@ -67,6 +67,10 @@ class CashError(ValueError):
     or a date behind entries that are already booked."""
 
 
+class BookCashMoveError(ValueError):
+    """R-120 (v1.85): a move of cash between two books the books cannot take (the same book, no memo, twice)."""
+
+
 class AdjustmentError(ValueError):
     """R-66: an adjustment the rules do not allow (an unknown reason, no memo, cancelled twice, ...)."""
 
@@ -241,6 +245,21 @@ class ShareChangeEvent:
 
 
 @dataclass(frozen=True)
+class BookCashMoveEvent:
+    """R-120 (v1.85): cash moved from one book of this account to another (장부 간 자금 대체).
+
+    Nothing moves at the broker and the account's own journal does not change: 예수금, 투자원금 and the NAV stay.
+    Only the books do: the sending book's 증권예치금 and 투자원금 go down, the receiving book's go up. The account
+    ledger keeps the event so the move has a number, a date inside an open day and a place in the replay."""
+    date: dt.date
+    move_id: int
+    from_book: str
+    to_book: str
+    amount: int
+    memo: str
+
+
+@dataclass(frozen=True)
 class AdjustmentEvent:
     """R-66: cash that moved at the broker for a reason the ledger cannot work out by itself
     (예탁금 이용료), or a difference left between what the broker booked and what the ledger
@@ -268,7 +287,7 @@ class AdjustmentCancelEvent:
 Event = (DepositEvent | OpeningPositionEvent | ExecutionEvent | SettlementEvent | CostCorrectionEvent | RevaluationEvent | NavEvent
          | LateExecutionEvent | DayClosedEvent | DividendAccrualEvent | DividendPaymentEvent | DividendCancelEvent
          | WithdrawalEvent | TransferOutEvent | TransferInEvent | AdjustmentEvent | AdjustmentCancelEvent
-         | ShareChangeEvent)
+         | ShareChangeEvent | BookCashMoveEvent)
 
 
 def adjustment_ref(adjustment_id: int) -> str:
@@ -445,6 +464,7 @@ class _State:
     adjustments: dict[int, Adjustment] = field(default_factory=dict)   # adjustment id -> its state here (R-66)
     adjustment_entries: dict[int, JournalEntry] = field(default_factory=dict)   # the entry a cancel reverses
     share_changes: dict[int, ShareChangeEvent] = field(default_factory=dict)    # corporate action id -> R-126
+    book_cash_moves: dict[int, BookCashMoveEvent] = field(default_factory=dict) # move id -> R-120 v1.85
     # Running debit/credit per account over journal[:summed] (the journal only grows), so a balance
     # costs the entries since the last ask instead of the whole journal: NAV history asks per NAV.
     sums: dict = field(default_factory=dict)
@@ -682,6 +702,29 @@ class Ledger:
         ev = ShareChangeEvent(date, action_id, symbol, kind, effective, base_qty, qty_delta)
         self._record(ev)
         return ev
+
+    def move_book_cash(self, date: dt.date, move_id: int, from_book: str, to_book: str, amount: int,
+                       memo: str) -> BookCashMoveEvent:
+        """R-120 (v1.85): move cash between two books of this account. The account's journal, cash and NAV
+        stay as they are; the book ledger books it. Not behind the last entry, like any cash (R-56)."""
+        if move_id in self._s.book_cash_moves:
+            raise BookCashMoveError(f"book cash move {move_id} is already booked")
+        if amount <= 0:
+            raise BookCashMoveError("the amount must be positive")
+        if not from_book or not to_book or from_book == to_book:
+            raise BookCashMoveError(f"a move needs two different books, not {from_book!r} and {to_book!r}")
+        if not memo.strip():
+            raise BookCashMoveError("a move between books needs a memo that says why")
+        last = self.last_entry_date()
+        if last is not None and date < last:
+            raise BookCashMoveError(f"{date} is behind the books: the last entry is dated {last}")
+        ev = BookCashMoveEvent(date, move_id, from_book, to_book, amount, memo.strip())
+        self._record(ev)
+        return ev
+
+    def book_cash_moves(self) -> dict[int, BookCashMoveEvent]:
+        """Every move of cash between books of this account, by move id, in booking order (R-120 v1.85)."""
+        return dict(self._s.book_cash_moves)
 
     def close_blocker(self, date: dt.date) -> str | None:
         """Why `date` cannot be closed now (one of CLOSE_BLOCKERS), or None when it can."""
@@ -964,6 +1007,8 @@ class Ledger:
                 pos = self.position(ev.symbol)
                 self._s.positions[ev.symbol] = Position(pos.qty + ev.qty_delta, pos.book_cost, pos.exact)
                 self._s.share_changes[ev.action_id] = ev
+            case BookCashMoveEvent():   # R-120 v1.85: the books move, the account does not
+                self._s.book_cash_moves[ev.move_id] = ev
             case DayClosedEvent():
                 self._s.closed_through = ev.date
                 self._s.closed_days[ev.date] = self._s.last_nav_row

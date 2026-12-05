@@ -163,3 +163,33 @@ def transfer(src: Books, dst: Books, day: dt.date, amount: int, memo: str = "",
                      detail=_detail(day, sent, memo, to=dst.account_id, units_issued=got.units,
                                     from_book=from_book, to_book=to_book))
     return Transfer(tid, day, src.account_id, dst.account_id, amount), sent, got
+
+
+def move_between_books(books: Books, day: dt.date, from_book: str, to_book: str, amount: int, memo: str,
+                       today: dt.date | None = None):
+    """`book cash-move`: cash moved from one book of the account to another (R-120 v1.85). Nothing moves at the
+    broker: the account's cash, journal and NAV stay, and the book ledger books the pair. No more than the
+    sending book holds (장부별 예치금) may leave it."""
+    from .allocation import book_cash, book_ledger
+    conn, acct = books.conn, books.account_id
+    if amount <= 0:
+        raise OpsError("금액은 0보다 커야 해요.")
+    if not memo.strip():
+        raise OpsError("왜 옮기는지 메모가 있어야 해요 (--memo).")
+    src, dst = cash_book(books, from_book), cash_book(books, to_book)
+    if not src or not dst:
+        raise OpsError("보내는 장부(--from)와 받는 장부(--to)를 모두 적어 주세요.")
+    if src == dst:
+        raise OpsError("보내는 장부와 받는 장부가 같아요.")
+    check_bookable(books, day, today)
+    have = book_cash(books.ledger, book_ledger(conn, books.ledger, acct)).books.get(src, 0)
+    if amount > have:
+        raise OpsError(f"{src} 장부의 예치금은 {have:,}원이에요. {amount:,}원은 옮길 수 없어요 (book cash로 확인).")
+    with conn.transaction():   # the event and its audit row together
+        move_id = conn.execute("select coalesce(max((payload ->> 'move_id')::bigint), 0) + 1 from ledger_events"
+                               " where event_type = 'BookCashMoveEvent'").fetchone()[0]
+        ev = books.ledger.move_book_cash(day, move_id, src, dst, amount, memo)
+        _verified(books)
+        audit.record(conn, "BOOK_CASH_MOVE", account_id=acct, target=f"BM-{move_id}",
+                     detail={"date": day, "from_book": src, "to_book": dst, "amount": amount, "memo": memo.strip()})
+    return ev

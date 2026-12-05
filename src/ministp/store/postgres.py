@@ -16,7 +16,7 @@ from importlib.resources import files
 import psycopg
 
 from ..accounting import Account
-from ..ledger import (AdjustmentCancelEvent, AdjustmentEvent, CostCorrectionEvent, DayClosedEvent, DepositEvent, DividendAccrualEvent,
+from ..ledger import (AdjustmentCancelEvent, AdjustmentEvent, BookCashMoveEvent, CostCorrectionEvent, DayClosedEvent, DepositEvent, DividendAccrualEvent,
                       DividendCancelEvent, DividendPaymentEvent, ExecutionEvent, LateExecutionEvent, Ledger, NavEvent,
                       OpeningPositionEvent, RevaluationEvent, SettlementEvent, ShareChangeEvent, Side, TransferInEvent,
                       TransferOutEvent, WithdrawalEvent)
@@ -25,7 +25,7 @@ EVENT_TYPES = {cls.__name__: cls for cls in
                (DepositEvent, OpeningPositionEvent, ExecutionEvent, SettlementEvent, RevaluationEvent,
                 NavEvent, LateExecutionEvent, DayClosedEvent, DividendAccrualEvent, DividendPaymentEvent,
                 DividendCancelEvent, WithdrawalEvent, TransferOutEvent, TransferInEvent, AdjustmentEvent,
-                AdjustmentCancelEvent, CostCorrectionEvent, ShareChangeEvent)}
+                AdjustmentCancelEvent, CostCorrectionEvent, ShareChangeEvent, BookCashMoveEvent)}
 DATE_FIELDS = {"date", "trade_date", "booked_on", "effective"}
 DEFAULT_ACCOUNT = "A0001"    # the account every pre-v2.0 row belongs to
 DEFAULT_COMPANY = "C0001"

@@ -206,3 +206,97 @@ def test_book_cash_command(team, broker, capsys):
     assert "장부가 아니에요" in io.out + io.err
     assert cli.run(["adjust", "add", "OTHER", "500", "--memo", "잡이익", "--book", "B0002"], **kw) == 0
     assert rows(team)[-1] == ("AdjustmentEvent", "B0002", 500, True)
+
+
+# ---------- 장부 간 자금 대체 (v1.85, ERD v2.30) ----------
+
+def test_cash_moves_between_books_and_the_account_does_not_change(team):
+    from ministp.ledger import BookCashMoveEvent
+    _three_books(team)
+    led = books(team).ledger
+    opening, journal, nav = led.cash_balance(), len(led.journal), led.units
+    ev = cash.move_between_books(books(team), DAY, "b0001", "B0003", 2_000_000, "단기 운용 자금 배정", DAY)
+    assert (ev.move_id, ev.from_book, ev.to_book, ev.amount) == (1, "B0001", "B0003", 2_000_000)
+    led = books(team).ledger
+    assert isinstance(led.events[-1], BookCashMoveEvent)
+    assert (led.cash_balance(), len(led.journal), led.units) == (opening, journal, nav)   # 계좌는 그대로
+    assert team.execute("select count(*) from journal_entries j join ledger_events e on e.seq = j.event_seq"
+                        " where e.event_type = 'BookCashMoveEvent'").fetchone() == (0,)
+    bl = allocation.book_ledger(team, led, "A0001")
+    c = allocation.book_cash(led, bl)
+    assert c.books == {"B0001": opening - 2_000_000, "B0002": 0, "B0003": 2_000_000} and c.ok
+    v = [x for x in allocation.book_vouchers(team, led, "A0001") if x.entry.kind == "BOOK_CASH_MOVE"]
+    assert [(x.k, x.entry.book_id, x.entry.source_id, [(ln.code, ln.debit, ln.credit) for ln in x.entry.lines])
+            for x in v] == [(1, "B0001", "BM-1", [("3010", 2_000_000, 0), ("1010", 0, 2_000_000)]),
+                            (2, "B0003", "BM-1", [("1010", 2_000_000, 0), ("3010", 0, 2_000_000)])]
+    from ministp import journal_templates as jt
+    assert [jt.fitting("BOOK_CASH_MOVE", [(ln.code, ln.debit) for ln in x.entry.lines])[0].code for x in v] == [
+        "JT-42", "JT-43"]
+    d = team.execute("select target, detail from audit_log where action = 'BOOK_CASH_MOVE'").fetchone()
+    assert d[0] == "BM-1" and d[1]["from_book"] == "B0001" and d[1]["amount"] == 2_000_000
+    assert integrity.check_ties(team, led, "A0001").ok
+    assert allocation.close_blocker(team, led, "A0001", DAY) is None
+
+    # 보낸 장부의 예치금보다 많이는 못 옮기고, 같은 장부·남의 장부·메모 없음도 거절 (아무것도 남지 않아요)
+    for args, said in (((DAY, "B0003", "B0002", 2_000_001, "x"), "B0003 장부의 예치금은 2,000,000원"),
+                       ((DAY, "B0003", "B0003", 1, "x"), "같아요"),
+                       ((DAY, "B0003", "B0009", 1, "x"), "B0009는 계좌 A0001의 장부가 아니에요"),
+                       ((DAY, "B0003", "B0002", 1, " "), "메모"),
+                       ((DAY, "B0003", "B0002", 0, "x"), "0보다 커야")):
+        with pytest.raises(OpsError, match=said):
+            cash.move_between_books(books(team), *args, today=DAY)
+    assert len(books(team).ledger.book_cash_moves()) == 1
+
+
+def test_a_move_is_stored_with_the_day_close_and_goes_to_the_erp(team):
+    _three_books(team)
+    cash.move_between_books(books(team), DAY, "B0001", "B0002", 1_000_000, "전략 투자 자금", DAY)
+    _close(team, DAY, {"069500": 80_540})
+    led = books(team).ledger
+    stored = allocation.stored_book_journal(team, "A0001")
+    assert stored == {v.key: v.content for v in allocation.book_vouchers(team, led, "A0001")}
+    assert sorted(c[0] for c in stored.values() if c[2] == "BOOK_CASH_MOVE") == ["B0001", "B0002"]
+    r = erp.export(team, None, DAY, DAY, "entry", "A0001", ledger_of=lambda a: books(team).ledger)
+    team.rollback()
+    assert r.debit == r.credit
+    moved = [(ln.book_id, ln.ministp_accounts, ln.debit, ln.credit) for ln in r.lines if ln.debit == 1_000_000
+             or ln.credit == 1_000_000]
+    assert sorted(moved) == [("B0001", "1010", 0, 1_000_000), ("B0001", "3010", 1_000_000, 0),
+                             ("B0002", "1010", 1_000_000, 0), ("B0002", "3010", 0, 1_000_000)]
+    with pytest.raises(OpsError, match="마감한 날"):                     # 마감한 날로는 못 옮겨요
+        cash.move_between_books(books(team), DAY, "B0002", "B0001", 1, "x", DAY)
+
+
+def test_the_database_keeps_moves_between_books_of_one_account(team):
+    import json
+    _three_books(team)
+    accounts.add_account(team, "A0002", "C0001", "둘째", credential_ref="KIS_2", opened_on=DAY)   # B0004
+    cash.move_between_books(books(team), DAY, "B0001", "B0003", 10, "x", DAY)
+
+    def put(payload):
+        team.execute("insert into ledger_events (seq, event_type, payload, account_id) select max(seq) + 1,"
+                     " 'BookCashMoveEvent', %s, 'A0001' from ledger_events", (json.dumps(payload),))
+    base = {"date": DAY.isoformat(), "move_id": 9, "from_book": "B0001", "to_book": "B0003", "amount": 5, "memo": "x"}
+    for bad in ({"to_book": "B0004"}, {"to_book": "B0001"}, {"amount": 0}):
+        with pytest.raises(psycopg.errors.CheckViolation, match="two different books"):
+            put({**base, **bad})
+    with pytest.raises(psycopg.errors.UniqueViolation):                 # 대체 번호 하나에 이벤트 하나
+        put({**base, "move_id": 1})
+
+
+def test_book_cash_move_command(team, broker, capsys):
+    from db.test_ops import URL
+    from ministp import __main__ as cli
+    ENV = {"MINISTP_DATABASE_URL": URL, "MINISTP_KIS_APP_KEY": "k", "MINISTP_KIS_APP_SECRET": "s",
+           "MINISTP_KIS_ACCOUNT": "12345678-01"}
+    _three_books(team)
+    kw = dict(environ=ENV, client_factory=lambda cfg: broker, sleep=lambda s: None,
+              now=lambda: dt.datetime(DAY.year, DAY.month, DAY.day, 10, 0))
+    assert cli.run(["book", "cash-move", "300000", "--from", "B0001", "--to", "B0003", "--memo", "배정"], **kw) == 0
+    assert "BM-1: B0001 → B0003 300,000원" in capsys.readouterr().out
+    assert cli.run(["book", "cash"], **kw) == 0
+    out = capsys.readouterr().out
+    assert "B0003 단기 운용: 예치금 300,000원" in out and "BM-1 B0001 → B0003 300,000원 (배정)" in out
+    assert cli.run(["book", "cash-move", "999999999999", "--from", "B0003", "--to", "B0001", "--memo", "x"], **kw) == 1
+    assert team.execute("select outcome from audit_log where action = 'BOOK_CASH_MOVE' order by id").fetchall() == [
+        ("DONE",), ("REFUSED",)]

@@ -376,6 +376,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp cash transfer 3000000 --to A0002   :: --account가 보내는 계좌 (기본 A0001)
 .venv\Scripts\python -m ministp cash deposit 3000000 --book B0003   :: 어느 장부의 돈인지 (안 적으면 기본 장부, 대체는 --from-book --to-book, 조정은 adjust add --book)
 .venv\Scripts\python -m ministp book cash                        :: 장부별 예치금 (합계 + 장부 미지정 = 계좌 예치금, ERD v2.29부터)
+.venv\Scripts\python -m ministp book cash-move 2000000 --from B0001 --to B0003 --memo "단기 운용 자금 배정"   :: 장부 간 자금 대체 (ERD v2.30부터, 증권사에서는 움직이지 않아요)
 ```
 
 MiniSTP는 돈을 옮기지 않습니다. 증권사 앱에서 넣거나 뺀 돈을 여기에 기록하면 다음 `daily`의 대사가 증권사 잔고와 맞춰 봅니다. 기록하지 않은 입출금은 대사에서 예수금 불일치로 나타납니다. 입금은 전날 기준가로 좌수를 발행하고 출금은 좌수를 줄여서, 돈이 드나들어도 기준가(수익률)는 움직이지 않습니다(R-61). 출금과 대체 출금은 출금가능금액(결제를 기다리는 매수 대금을 뺀 예수금, R-64) 안에서만 기록됩니다. 대체는 같은 법인의 계좌 사이에서만 하고, 보낸 쪽과 받은 쪽 기록이 함께 들어가거나 함께 들어가지 않습니다(R-65).
