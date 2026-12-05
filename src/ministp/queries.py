@@ -1359,7 +1359,7 @@ def instrument_master(books) -> Dataset:
     fees = books.ledger.fees
     rows = []
     for sym, inst in sorted(books.instruments.items()):
-        tx, rural = fees.sell_tax_rates[(inst.market, inst.asset_type)]
+        tx, rural = fees.sell_tax_on(None)[(inst.market, inst.asset_type)]      # 지금 세율 (R-21 이력의 가장 최근)
         rows.append((sym, inst.name, inst.market.value, inst.asset_type.value, _pct(tx + rural)))
     return Dataset(("symbol", "instrument_name", "market", "asset_type", "sell_tax"), tuple(rows))
 
@@ -1538,7 +1538,7 @@ def sell_tax_text(fees) -> str:
     def pct(x):
         return f"{float(x) * 100:.2f}".rstrip("0").rstrip(".") + "%"
     parts = []
-    for (market, asset), (tx, rural) in fees.sell_tax_rates.items():
+    for (market, asset), (tx, rural) in fees.sell_tax_on(None).items():
         what = f"{MARKET_NAMES.get(market.value, market.value)} {ASSET_NAMES.get(asset.value, asset.value)}"
         parts.append(f"{what} 없음(줄 빠짐)" if not tx and not rural
                      else f"{what} 거래세 {pct(tx)}" + (f" + 농특세 {pct(rural)}" if rural else ""))
