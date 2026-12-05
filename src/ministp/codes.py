@@ -49,6 +49,7 @@ class CodeGroup:
 # 0016 the investment limit measures and the guide actions (v2.16), 0017 one more measure (v2.17),
 # 0023 the institution groups and actions (v2.23).
 # 0026 the disclosure groups and actions (v2.26).
+# 0027 two mapping actions (v2.27).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -486,7 +487,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("RELATED_HOLDING_SET", "특별관계자 보유 입력", "법인의 특별관계자 보유 수량에 새 행을 더함"),
         ("DISCLOSE_SCAN", "공시 사건 찾기", "체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김"),
         ("DISCLOSE_FILE", "공시 보고 기록", "찾은 사건에 보고함(DART 접수번호)을 적음"),
-        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"))),
+        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"),
+        ("ACCOUNT_COMPANY", "계좌 법인 매핑", "거래 전 계좌를 법인에 매핑하거나 뺌 (장부 매핑도 함께 바뀜)"),
+        ("BOOK_MAP", "장부 계좌 매핑", "법인 장부를 같은 법인 계좌에 매핑하거나 뺌"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -735,7 +738,7 @@ def add_code(conn: psycopg.Connection, group_id: str, code: str, name: str, desc
                      detail={"name": name.strip(), "description": description.strip() or None})
 
 
-# ---------- 쓰임 (STP-4600, 12/4 사용자): 코드를 더하면 무엇이 달라지나 ----------
+# ---------- 목적·활용 (STP-4600, 12/4 사용자, 12/5 두 열로): 코드를 더하면 무엇이 달라지나 ----------
 # 공통코드는 이름표예요. 코드를 더해도 프로그램이 그 값을 다르게 계산하지는 않아요. 그래서 그룹마다 코드를 더한 뒤
 # 무엇이 되고 무엇은 개발이 따로 있어야 하는지를 화면에 적어요.
 
@@ -749,21 +752,18 @@ TERM_GROUP = "TERM"   # 용어 사전 (terms.py, STP-4610)
 
 
 def usage(group_id: str, used_by: str | None, fixed: bool) -> tuple[str, str]:
-    """(쓰임, 코드를 더하면) 한 그룹의."""
+    """(목적, 활용) 한 그룹의. 12/5 사용자: 목적(개발 필요 · 바로 사용 · 정보성 · 용어 사전)과 활용을 나눠 짧게."""
     if fixed:
-        return ("프로그램 코드", "화면에서 더할 수 없어요. 새 코드는 프로그램이 그 값을 알아야 해서 개발"
-                                  "(로직·스키마 제약·마이그레이션)로 더해요. 코드명은 바꿔도 돼요.")
+        return ("개발 필요", "코드명만 바꿔요. 새 코드는 개발로 더해요.")
     if group_id == TERM_GROUP:
-        return ("용어 사전", "단어는 용어 사전(STP-4610)에서 더해요. 앞으로 만드는 영어 코드에 써요.")
+        return ("용어 사전", "영어 코드를 만드는 단어예요. 용어 사전(STP-4610)에서 더해요.")
     if used_by:
-        return ("운영 코드", f"더하면 {USED_ON.get(used_by, used_by)}에서 바로 골라요. 값은 구분·묶음에만 쓰고,"
-                             " 코드마다 계산이 달라지게 하려면 개발이 따로 있어야 해요.")
-    return ("연결 안 됨", "더해도 이 목록에만 있어요. 화면에서 고르거나 계산에 쓰려면 개발 요청이 따로 있어야 해요"
-                          " (저장할 컬럼, 고를 화면, 값마다 다른 처리).")
+        return ("바로 사용", f"{USED_ON.get(used_by, used_by)}에서 골라요.")
+    return ("정보성", "목록에만 있어요. 쓰려면 개발 요청이 필요해요.")
 
 
 def effect(conn: psycopg.Connection, group_id: str) -> str:
-    """코드를 더한 뒤 화면에 보이는 한 문장."""
+    """코드를 더한 뒤 화면에 보이는 한 문장 (활용)."""
     row = conn.execute("select used_by, fixed from code_groups where group_id = %s", (group_id,)).fetchone()
     return usage(group_id, row[0], row[1])[1] if row else ""
 

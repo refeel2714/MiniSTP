@@ -9,6 +9,8 @@ The database holds an alias, the broker, the environment and a *name* for the
 credentials (`credential_ref`). The account number and the keys themselves stay
 on the owner's PC, in environment variables that start with `MINISTP_<credential_ref>_`.
 Rows are never changed: a status change is a new row in `account_status_history`.
+The one exception (v2.27, R-125): an account's company may change until its first trade (or be left empty), each
+change a row in `account_company_history`; the database refuses it once the account has events or orders.
 """
 import datetime as dt
 import os
@@ -32,7 +34,7 @@ CREDENTIAL_REF_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,30}$")
 @dataclass(frozen=True)
 class AccountInfo:
     account_id: str
-    company_id: str
+    company_id: str | None   # None: 법인 미지정 (v2.27, 매핑 관리에서 법인에 매핑하기 전)
     alias: str
     broker: str
     env: str               # PAPER / LIVE
@@ -219,10 +221,11 @@ def set_profile(conn: psycopg.Connection, company_id: str, effective_from: dt.da
     return new
 
 
-def add_account(conn: psycopg.Connection, account_id: str | None, company_id: str, alias: str, *,
+def add_account(conn: psycopg.Connection, account_id: str | None, company_id: str | None, alias: str, *,
                 credential_ref: str, opened_on: dt.date, env: str = "PAPER") -> AccountInfo:
     """Register an account with its first status row (OPEN) and its first guide row (G00, 지침 없음) together.
-    `account_id` None: the next number (A + 순번, 화면의 추가, 12/4)."""
+    `account_id` None: the next number (A + 순번, 화면의 추가, 12/4). `company_id` None: 법인 미지정 계좌(기본 장부 없음,
+    매핑 관리 STP-4420에서 법인에 매핑하면 생김, v2.27)."""
     if account_id is None:
         with conn.transaction():
             from .terms import next_id
@@ -237,7 +240,8 @@ def add_account(conn: psycopg.Connection, account_id: str | None, company_id: st
                        "계좌번호나 키를 넣는 자리가 아니에요.")
     if env != "PAPER":
         raise OpsError("Phase 4 전까지는 모의투자(PAPER) 계좌만 등록해요.")
-    if conn.execute("select 1 from companies where company_id = %s", (company_id,)).fetchone() is None:
+    if company_id is not None and conn.execute("select 1 from companies where company_id = %s",
+                                               (company_id,)).fetchone() is None:
         raise OpsError(f"등록되지 않은 법인이에요: {company_id}. 먼저 company add로 등록해 주세요.")
     if conn.execute("select 1 from trading_accounts where account_id = %s", (account_id,)).fetchone():
         raise OpsError(f"이미 있는 계좌예요: {account_id}")
@@ -253,15 +257,64 @@ def add_account(conn: psycopg.Connection, account_id: str | None, company_id: st
             (account_id, company_id, alias.strip(), env, credential_ref, opened_on))
         conn.execute("insert into account_status_history (account_id, status, effective_from, reason)"
                      " values (%s, 'OPEN', %s, '계좌 등록')", (account_id, opened_on))
+        conn.execute("insert into account_company_history (account_id, company_id, reason, actor)"
+                     " values (%s, %s, '계좌 등록', %s)", (account_id, company_id, audit.origin()[1]))
         # 투자 지침(R-107): 새 계좌는 지침 없음(G00)으로 시작해요. 지침은 STP-5300·guide assign으로 붙여요.
         conn.execute("insert into account_guides (account_id, guide_id, effective_from, reason, set_by)"
                      " values (%s, 'G00', %s, '계좌 등록', %s)", (account_id, opened_on, audit.origin()[1]))
         # 배분 장부(R-120): 새 계좌는 기본 장부(FVPL) 하나로 시작해요. 장부 배분 없는 요청은 이 장부 몫이에요.
+        # 법인이 없으면 기본 장부도 없고, 법인에 매핑할 때 생겨요(R-125).
         from .allocation import add_default_book
         add_default_book(conn, account_id, opened_on, audit.origin()[1])
         audit.record(conn, "ACCOUNT_ADD", account_id=account_id, target=account_id,
                      detail={"company_id": company_id, "alias": alias.strip(), "env": env,
                              "credential_ref": credential_ref, "opened_on": opened_on})
+    return get_account(conn, account_id)
+
+
+def traded(conn: psycopg.Connection, account_id: str) -> bool:
+    """원장 이벤트·주문 요청·주문 가운데 하나라도 있으면 거래가 있는 계좌예요(법인을 바꾸지 못함)."""
+    return conn.execute("select ministp_account_traded(%s)", (account_id,)).fetchone()[0]
+
+
+def set_company(conn: psycopg.Connection, account_id: str, company_id: str | None, *, reason: str | None = None,
+                today: dt.date | None = None) -> AccountInfo:
+    """계좌를 법인에 매핑하거나(company_id) 빼요(None). 거래 전에만 돼요(R-125, 12/5 사용자 결정).
+    전 법인의 장부는 계좌에서 빠지고(거래가 없어 기록도 없음, 사용 중인 비율표는 사용 중지), 새 법인의 기본 장부가
+    매핑돼요(전에 이 계좌로 그 법인 기본 장부를 만든 적이 있으면 그것을 다시)."""
+    from . import allocation
+    acct = get_account(conn, account_id)
+    if company_id is not None:
+        company_id = company_id.strip().upper()
+        if conn.execute("select 1 from companies where company_id = %s", (company_id,)).fetchone() is None:
+            raise OpsError(f"등록되지 않은 법인이에요: {company_id}")
+    if acct.company_id == company_id:
+        raise OpsError(f"계좌 {account_id}는 이미 " + (f"법인 {company_id}에 매핑돼 있어요." if company_id
+                                                       else "법인이 없어요."))
+    if traded(conn, account_id):
+        raise OpsError(f"계좌 {account_id}는 거래(원장 기록·주문)가 있어 법인을 바꿀 수 없어요. 계좌의 법인은 거래 전까지만 바꿔요.")
+    if acct.status == "CLOSED":
+        raise OpsError(f"해지된 계좌예요: {account_id}")
+    actor = audit.origin()[1]
+    reason = (reason or "").strip() or None
+    with conn.transaction():
+        conn.execute("update trading_accounts set company_id = %s where account_id = %s", (company_id, account_id))
+        conn.execute("insert into account_company_history (account_id, company_id, reason, actor) values (%s, %s, %s, %s)",
+                     (account_id, company_id, reason, actor))
+        left = allocation.books(conn, account_id=account_id)
+        for (rid,) in conn.execute(
+                "select r.ratio_id from allocation_ratios r where r.account_id = %s and not exists"
+                " (select 1 from allocation_ratio_events e where e.ratio_id = r.ratio_id and e.event = 'STOP')"
+                " order by r.ratio_id", (account_id,)).fetchall():
+            conn.execute("insert into allocation_ratio_events (account_id, ratio_id, event, actor) values (%s, %s, 'STOP', %s)",
+                         (account_id, rid, actor))
+        for b in left:
+            conn.execute("insert into account_book_maps (account_id, book_id, mapped, reason, actor)"
+                         " values (%s, %s, false, '계좌 법인 변경', %s)", (account_id, b.book_id, actor))
+        book = allocation.add_default_book(conn, account_id, today or dt.date.today(), actor)
+        audit.record(conn, "ACCOUNT_COMPANY", account_id=account_id, target=account_id,
+                     detail={"before": acct.company_id, "after": company_id, "reason": reason,
+                             "unmapped": [b.book_id for b in left], "default_book": book})
     return get_account(conn, account_id)
 
 

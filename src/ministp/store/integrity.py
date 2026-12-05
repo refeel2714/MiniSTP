@@ -27,7 +27,7 @@ from .postgres import DEFAULT_ACCOUNT, cash_rows, close_row, from_payload, posit
 # tests/unit/test_integrity_tables.py keeps the two in step.
 APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "position_ledger", "cash_ledger",
                       "instruments", "oms_orders", "oms_order_acks", "broker_snapshots", "recon_results",
-                      "companies", "trading_accounts", "account_status_history", "day_closes", "audit_log",
+                      "companies", "account_status_history", "day_closes", "audit_log",
                       "corporate_actions", "master_loads", "instrument_master",
                       "app_users", "user_rights", "order_requests", "order_request_lines", "order_approvals",
                       "order_sends", "erp_exports", "erp_export_docs", "erp_export_voids",
@@ -44,7 +44,8 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "account_allocation_history", "allocation_fixes", "allocation_fix_decisions", "book_guides",
                       "instrument_asset_classes", "allocation_target_sets", "allocation_targets",
                       "disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
-                      "related_holdings", "disclosure_events", "disclosure_filings")
+                      "related_holdings", "disclosure_events", "disclosure_filings", "account_company_history",
+                      "account_book_maps")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced")
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
 CLOSED_DAY_TRIGGERS = ("journal_entries_closed_day", "cash_ledger_closed_day", "day_closes_closed_day")
@@ -53,7 +54,9 @@ APPROVAL_FLOW_TRIGGER = "order_approvals_flow"   # 결재 순서와 셀프 승�
 APPROVAL_TRIGGERS = (APPROVAL_FLOW_TRIGGER, "order_request_lines_fixed", "order_sends_flow")
 # 같은 전표 두 번 막기 (v2.11), 단계 기준 보호 (v2.12), 사용 중지 계정 막기 (v2.13), 한도 종류 보호와 한도 단위 (v2.16).
 LATER_TRIGGERS = ("erp_export_docs_once", "close_steps_guard", "journal_lines_account_in_use",
-                  "limit_kinds_guard", "guide_limits_unit")
+                  "limit_kinds_guard", "guide_limits_unit",
+                  # 계좌는 거래 전에 법인 칸만 바뀜, 장부 매핑 규칙 (v2.27, R-125)
+                  "trading_accounts_guard", "trading_accounts_no_truncate", "account_book_maps_check")
 SHOWN = 3   # how many differing items a detail line names
 
 

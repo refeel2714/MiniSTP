@@ -172,16 +172,11 @@ def test_the_account_list_shows_little_and_its_detail_is_on_the_right(client, co
 
 def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):
     """STP-1400 보유 명세 (12/4 사용자: 1400 법인별 보유와 1410 장부별 보유를 합쳐 법인 > 계좌 > 장부).
-    명세 탭은 집계 단위(법인·계좌·장부) 조건과 위 단위 소계, 구조 탭은 법인 | 계좌 | 장부 가로 세 칸(12/4 사용자)."""
+    집계 단위(법인·계좌·장부) 조건과 위 단위 소계. 구조 탭은 12/5 매핑 관리(STP-4420)로 옮겼어요."""
     screen = load_screens()["STP-1400"]
-    assert screen.layout == "split" and [(t["id"], t.get("layout")) for t in screen.tabs] == [
-        ("detail", None), ("structure", "row")]
-    assert [(g.id, g.tab, g.load, g.master) for g in screen.grids] == [
-        ("units", "detail", "open", None), ("positions", "detail", "master", "units"),
-        ("companies", "structure", "open", None), ("accounts", "structure", "master", "companies"),
-        ("books", "structure", "master", "accounts")]
-    assert [(c.name, c.tab) for c in screen.conditions] == [
-        ("level", "detail"), ("company_id", "detail"), ("account_id", "detail"), ("book_id", "detail")]
+    assert screen.layout == "split" and not screen.tabs
+    assert [(g.id, g.load, g.master) for g in screen.grids] == [("units", "open", None), ("positions", "master", "units")]
+    assert [c.name for c in screen.conditions] == ["level", "company_id", "account_id", "book_id"]
     # 집계 단위마다: 법인 = 법인의 계좌를 더한 보유, 계좌 = 계좌 보유, 장부 = 장부별 원장
     by_company, meta = rows(client, "STP1400R06", params={"level": "법인"})
     assert meta["meta"]["level"] == "법인별" and [r["company_id"] for r in by_company] == ["C0001", "C0002"]
@@ -221,7 +216,7 @@ def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):
     assert "하나 골라" in client.post("/api/tx/STP1400R07", json={"params": {"level": "법인"}}).text
     mapped, meta = rows(client, "STP1400R05", params={"company_id": "C0001"})
     assert {r["company_id"] for r in mapped} == {"C0001"} and meta["meta"]["count"].startswith("계좌 2개")
-    one, _ = rows(client, "STP1400R05", params={"account_id": "A0002"})            # 구조 탭 장부 칸: 고른 계좌의 장부
+    one, _ = rows(client, "STP1400R05", params={"account_id": "A0002"})            # 장부 찾기: 고른 계좌의 장부
     assert {r["account_id"] for r in one} == {"A0002"} and all(r["book_id"] for r in one)
 
     companies, _ = rows(client, "STP1400R01", "A0003")            # the same from any account
@@ -230,18 +225,18 @@ def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):
     from ministp.ui.transactions import TRANSACTIONS
     assert "STP1400R04" not in TRANSACTIONS                         # ERP 회사코드 이력 표는 뺐어요(12/4, 법인 칸에 지금 코드)
     for c in companies:
-        mine, _ = rows(client, "STP1400R03", params={"company_id": c["company_id"]})
+        mine, _ = rows(client, "STP4420R03", params={"company_id": c["company_id"]})    # 매핑 관리의 매핑 계좌
         want = [r[0] for r in conn.execute("select account_id from trading_accounts where company_id = %s"
                                            " order by account_id", (c["company_id"],))]
         assert [a["account_id"] for a in mine] == want
-        assert all(a["uses_books"] in ("Y", "N") and a["books"] >= 1 for a in mine)   # 구조 탭 계좌 칸
-        assert sum(a["cash_d0"] for a in mine) == c["cash_d0"] and sum(a["book_cost"] for a in mine) == c["book_cost"]
+        assert all(a["uses_books"] in ("Y", "N") and a["books"] >= 1 and a["traded"] in ("Y", "N") for a in mine)
         totals, _ = rows(client, "STP1400R02", params={"company_id": c["company_id"]})
         assert totals and {t["company_id"] for t in totals} == {c["company_id"]}
         kinds = dict(conn.execute("select symbol, asset_type from instruments").fetchall())
         assert all(t["asset_type"] == kinds[t["symbol"]] for t in totals)      # 배지 모양이 되는 자산 유형
         assert sum(t["book_cost"] for t in totals) == c["book_cost"]
-    assert client.post("/api/tx/STP1400R03", json={"params": {}}).status_code == 400
+    assert client.post("/api/tx/STP4420R03", json={"params": {}}).status_code == 400
+    assert "STP1400R03" not in TRANSACTIONS
 
     totals, _ = rows(client, "STP1400R02")                        # no company named: everyone
     want = conn.execute("select company_id, symbol, qty, book_cost from company_positions_v").fetchall()
