@@ -598,8 +598,9 @@ class Ledger:
 
     def pay_dividend(self, date: dt.date, action_id: int, symbol: str | None = None, gross: int | None = None,
                      tax: int | None = None) -> Dividend:
-        """R-57: the dividend is paid (차 예수금, 법인세등 / 대 미수배당금). Without numbers it is the
-        accrued gross and the R-23 withholding; the actual numbers can be given when they differ.
+        """R-57: the dividend is paid (차 예수금, 선납세금 / 대 미수배당금). Without numbers it is the
+        accrued gross and the R-23 withholding (법인 기준: 주식 배당 0, ETF 분배금 14% + 1.4%); the actual
+        numbers can be given when they differ.
         A payment that was never accrued (a holding from before the ledger) needs its symbol and gross."""
         d = self._s.dividends.get(action_id)
         if d is not None and d.status != "ACCRUED":
@@ -612,7 +613,7 @@ class Ledger:
         if symbol not in self.instruments:
             raise ValueError(f"unknown instrument {symbol}")
         gross = d.accrued if gross is None else gross
-        tax = dividend_withholding(gross) if tax is None else tax
+        tax = dividend_withholding(gross, self.instruments[symbol].asset_type) if tax is None else tax
         if gross <= 0 or not 0 <= tax < gross:
             raise ValueError("gross must be positive and the tax smaller than it")
         self._record(DividendPaymentEvent(date, action_id, symbol, gross, tax))

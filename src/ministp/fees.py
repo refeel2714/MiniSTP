@@ -22,8 +22,19 @@ class TradeCosts:
 DIVIDEND_INCOME_TAX, DIVIDEND_LOCAL_TAX = Decimal("0.14"), Decimal("0.014")
 
 
-def dividend_withholding(gross: int) -> int:
-    """R-23: 배당소득세 14% + 지방소득세 1.4%, each truncated to the won on its own."""
+# R-23 v2 (v1.80, 2026-12-05 리뷰 결함 8): 계좌의 주인은 법인이에요(D9). 내국법인에게 지급할 때 법인세를 원천징수하는
+# 소득은 이자소득과 투자신탁의 이익뿐이라(법인세법 73조 1항), 주식 현금배당은 떼지 않고 ETF 분배금(투자신탁의 이익)만
+# 법인세 14% + 지방소득세 1.4%(법인세분의 10% 특별징수)를 떼요. 개인 기준 15.4%를 모든 배당에 떼던 v1을 대신해요.
+# 세액은 입금 이벤트에 금액으로 남으므로 이 규칙을 바꿔도 이미 기록한 입금은 재생할 때 달라지지 않아요.
+WITHHELD_ASSET_TYPES = frozenset({AssetType.ETF})
+
+
+def dividend_withholding(gross: int, asset_type: AssetType) -> int:
+    """R-23 v2: 법인이 받는 현금배당·분배금에서 지급할 때 떼는 세금의 기본값. 주식 배당은 0, ETF 분배금은
+    법인세 14% + 지방소득세 1.4%를 각각 원 미만 절사. 실제로 뗀 금액이 다르면 `dividend pay --tax`로 적어요
+    (분배금 중 과세 대상이 아닌 부분이 있으면 실제 세액이 더 적어요)."""
+    if asset_type not in WITHHELD_ASSET_TYPES:
+        return 0
     return truncate_won(gross * DIVIDEND_INCOME_TAX) + truncate_won(gross * DIVIDEND_LOCAL_TAX)
 
 

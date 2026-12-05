@@ -152,7 +152,8 @@ def apply_due(books: Books, day: dt.date) -> list[str]:
                             f"{_won(a.amount_per_share)}원 = {gross:,}원 (지급일 {a.pay_date})")
         if have is not None and have.status == "ACCRUED" and a.pay_date <= day:
             paid = ledger.pay_dividend(day, a.action_id)
-            said.append(f"배당 입금 {a.ref} {a.symbol}: {paid.paid_gross:,}원에서 세금 {paid.tax:,}원을 떼고 "
+            taxed = f"세금 {paid.tax:,}원을 떼고" if paid.tax else "원천징수 없이(법인이 받는 주식 배당)"
+            said.append(f"배당 입금 {a.ref} {a.symbol}: {paid.paid_gross:,}원에서 {taxed} "
                         f"{paid.paid_gross - paid.tax:,}원")
     return said
 
