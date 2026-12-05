@@ -1880,7 +1880,8 @@ def fvpl_subledger(ledger: Ledger, conn: psycopg.Connection, day: dt.date,
     events = [ev for ev in ledger.events if _event_day(ev) <= day]
 
     def replay(evs):
-        return Ledger.replay(evs, ledger.calendar, ledger.fees, ledger.instruments, ledger.settlement_cycle).positions()
+        return Ledger.replay(evs, ledger.calendar, ledger.fees, ledger.instruments, ledger.settlement_cycle,
+                             ledger.sell_cost_v2_from).positions()
 
     last = max((n for n, ev in enumerate(events) if isinstance(ev, RevaluationEvent)), default=None)
     at_val: dict[str, tuple[int, int, int]] = {}

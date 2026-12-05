@@ -749,7 +749,7 @@ class Ledger:
         for n, ev in enumerate(self._events, 1):
             if isinstance(ev, DayClosedEvent) and ev.date == date:
                 return Ledger.replay(self._events[:n], self.calendar, self.fees, self.instruments,
-                                     self.settlement_cycle)
+                                     self.settlement_cycle, self.sell_cost_v2_from)   # the same R-32 rule date
         return None
 
     @property
