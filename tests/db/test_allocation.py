@@ -1168,6 +1168,47 @@ def test_the_evidence_shows_the_split_was_fixed_before_the_first_fill(team, brok
     assert empty.datasets["head"].rows == ()
 
 
+def test_the_book_budget_is_checked_again_when_approving_and_when_sending(team, broker):
+    """v1.86: 요청한 뒤 다른 주문·가격·한도가 바뀌어 장부 예산을 넘으면 승인하지 않고, 승인 뒤 넘으면 보내기 직전에 그 요청의
+    남은 줄을 보내지 않아요(전송 실패, 감사 REFUSED). 장부를 정하지 않은 매수 줄은 기본 장부 몫으로 검사해요."""
+    from ministp import limits
+    from ministp.ops import session_for
+    _three_books(team)
+    with as_("kim"):
+        limits.add_guide(team, "G05", "신사업 예산", DAY)
+        limits.set_limit(team, "G05", "TOTAL_STOCK", "500000", DAY, "50만 원", DAY)
+        allocation.assign_book_guide(team, "B0003", "G05", DAY, "예산 배정", DAY)
+        (k1,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 3, 80_000)], now=NOW,
+                                   allocations=[{"B0003": 3}])                       # 24만 원
+        (k2,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 2, 80_000)], now=NOW,
+                                   allocations=[{"B0003": 2}])                       # 합 40만 원: 통과
+        approval.approve(books(team), DAY, [k1], now=NOW)                          # 자기 몫을 빼고 다시 더해 그대로 통과
+        limits.set_limit(team, "G05", "TOTAL_STOCK", "300000", DAY, "예산 축소", DAY)
+        with pytest.raises(ApprovalError, match="승인하지 않았어요: 요청 2-1 069500 장부 B0003: 투자 합계가 장부 예산을 넘어요"
+                                                r" \(주문 후 400,000원, 한도 300,000원"):
+            approval.approve(books(team), DAY, [k2], now=NOW)
+    assert approval.requests(team, keys=[k2])[0].status == "PENDING"
+
+    session = session_for(books(team), broker, DAY)                          # 승인한 k1(24만)은 한도 30만 안이라 나가요
+    (sent,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    assert sent.client_id and sent.key == k1
+
+    with as_("kim"):                                                       # 승인 뒤 한도가 더 줄면 보내기 직전에 멈춰요
+        approval.reject(team, "A0001", DAY, [k2], "예산 축소")
+        (k3,), _ = approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 1, 50_000)], self_approve=True, now=NOW,
+                                   allocations=[{"B0003": 1}])
+        limits.set_limit(team, "G05", "TOTAL_STOCK", "250000", DAY, "또 축소", DAY)
+    (failed,) = approval.send_approved(books(team), session, DAY, now=NOW)
+    assert failed.client_id is None and failed.detail.startswith("보내기 직전 장부 예산: 요청 3-1 069500 장부 B0003")
+    assert team.execute("select outcome, message from audit_log where action = 'ORDER' order by id desc limit 1"
+                        ).fetchone()[0] == "REFUSED"
+
+    with as_("kim"):                                                       # 장부를 정하지 않은 매수 줄은 기본 장부 몫
+        allocation.assign_book_guide(team, "B0001", "G05", DAY, "기본 장부도", DAY)
+        with pytest.raises(ApprovalError, match="요청하지 않았어요: 1번 줄 069500 장부 B0001"):
+            approval.submit(books(team), DAY, DAY, [Line("069500", BUY, 4, 80_000)], now=NOW, ratio="NONE")
+
+
 def test_a_book_budget_limits_what_a_request_puts_into_that_book(team, broker, capsys, monkeypatch):
     """12/2 '7번' 장부 예산: 투자 지침을 장부에 매핑하면 결재 요청 때 장부 몫마다 투자 합계(보유 평가 + 결재 중·미체결 매수 +
     이 몫)와 하루 매수를 그 지침 한도로 검사해요. 계좌 지침과 따로, 매핑은 이력(새 행)이고 권한 관리자만."""

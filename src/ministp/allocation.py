@@ -839,8 +839,12 @@ class BookBudget:
 
 
 def book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: dt.date,
-                 prices: dict[str, int] | None = None, bl: "BookLedger | None" = None) -> dict[str, BookBudget]:
-    """계좌의 장부마다 그날 지침과 예산 사용. 지침이 없는 장부(G00)도 사용 금액은 보여요."""
+                 prices: dict[str, int] | None = None, bl: "BookLedger | None" = None,
+                 exclude: frozenset = frozenset(), statuses: tuple = ("PENDING", "APPROVED")) -> dict[str, BookBudget]:
+    """계좌의 장부마다 그날 지침과 예산 사용. 지침이 없는 장부(G00)도 사용 금액은 보여요.
+    `exclude`: 결재 중 매수에서 뺄 요청 (주문일, 요청 번호). 승인·전송 때 그 요청을 다시 검사하려고 빼고 더해요(v1.86).
+    `statuses`: 결재 중 매수로 셀 요청 상태. 요청 때는 대기·승인 둘 다, 승인·전송 때는 승인된 것만(아직 대기인 남의 요청은
+    그 요청을 승인할 때 검사해요)."""
     from .limits import guide_of
     bl = bl or book_ledger(conn, ledger, account_id)
     prices = prices or {}
@@ -849,7 +853,9 @@ def book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: dt.date
             "select v.book_id, l.symbol, v.qty, l.limit_price from order_line_books_v v"
             " join order_request_lines l using (trade_date, request_no, line_no)"
             " join order_requests_v q using (trade_date, request_no)"
-            " where q.account_id = %s and l.side = 'BUY' and q.status in ('PENDING', 'APPROVED')", (account_id,)):
+            " where q.account_id = %s and l.side = 'BUY' and q.status = any(%s)"
+            " and (v.trade_date, v.request_no) not in (select * from unnest(%s::date[], %s::int[]))",
+            (account_id, list(statuses), [k.trade_date for k in exclude], [k.request_no for k in exclude])):
         pending[book] = pending.get(book, 0) + q * (price or prices.get(sym) or bl.closes.get(sym) or 0)
     got = {(td, rno, lno, b): int(q) for td, rno, lno, b, q in conn.execute(
         "select trade_date, request_no, line_no, book_id, sum(qty) from execution_allocations where account_id = %s"
@@ -880,23 +886,29 @@ def book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: dt.date
     return out
 
 
-def check_book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: dt.date, lines, allocs,
-                       prices: dict[str, int] | None = None) -> list[str]:
-    """결재 요청 때 장부 예산 검사 (12/2 '7번'): 매수 줄의 장부 몫마다 (장부 보유 평가 + 결재 중·미체결 매수 + 앞 줄 + 이 몫)이
+def budget_overs(conn: psycopg.Connection, ledger, account_id: str, day: dt.date, lines, allocs,
+                 prices: dict[str, int] | None = None, *, exclude: frozenset = frozenset(),
+                 labels: list[str] | None = None, statuses: tuple = ("PENDING", "APPROVED")) -> list[tuple[int, str]]:
+    """장부 예산 검사 (12/2 '7번', v1.86): 매수 줄의 장부 몫마다 (장부 보유 평가 + 결재 중·미체결 매수 + 앞 줄 + 이 몫)이
     장부 지침의 투자 합계 한도를, (오늘 체결된 매수 + 결재 중·미체결 매수 + 앞 줄 + 이 몫)이 하루 매수 한도를 넘으면 걸러요.
-    계좌 지침 검사(묶음 검증)와 따로, 둘 다 통과해야 해요. 걸린 몫마다 한 줄씩 돌려줘요 (없으면 빈 목록)."""
+    장부를 정하지 않은 매수 줄(`allocs`의 None)은 기본 장부 몫이에요. 결재 요청·승인·전송 때 같은 검사를 해요: 승인·전송은
+    고른 요청을 결재 중 매수에서 빼고(`exclude`) 줄로 다시 더하며, 결재 중 매수는 승인된 요청만 세요(`statuses`).
+    걸린 몫마다 (줄 차례, 설명)을 돌려줘요."""
     from .ledger import Side
-    if not any(al and ln.side is Side.BUY for ln, al in zip(lines, allocs)):
+    if not any(ln.side is Side.BUY for ln in lines):
         return []
-    budgets = book_budgets(conn, ledger, account_id, day, prices)
+    budgets = book_budgets(conn, ledger, account_id, day, prices, exclude=frozenset(exclude), statuses=statuses)
     if not any(x.total_limit is not None or x.daily_limit is not None for x in budgets.values()):
         return []
+    default = next((b for b in books(conn, account_id=account_id) if b.is_default), None)
     prices = prices or {}
     added: dict[str, int] = {}
     out = []
     for i, (ln, al) in enumerate(zip(lines, allocs), 1):
-        if ln.side is not Side.BUY or not al:
+        if ln.side is not Side.BUY:
             continue
+        al = al or ({default.book_id: ln.qty} if default else {})
+        name = labels[i - 1] if labels else f"{i}번 줄"
         unit = ln.limit_price or prices.get(ln.symbol) or 0
         for b, q in al.items():
             x = budgets.get(b)
@@ -904,12 +916,18 @@ def check_book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: d
                 continue
             added[b] = added.get(b, 0) + q * unit
             if x.total_limit is not None and x.used + added[b] > x.total_limit:
-                out.append(f"{i}번 줄 {ln.symbol} 장부 {b}: 투자 합계가 장부 예산을 넘어요 (주문 후 {x.used + added[b]:,}원,"
-                           f" 한도 {x.total_limit:,}원, 지침 {x.guide_id})")
+                out.append((i, f"{name} {ln.symbol} 장부 {b}: 투자 합계가 장부 예산을 넘어요 (주문 후 {x.used + added[b]:,}원,"
+                               f" 한도 {x.total_limit:,}원, 지침 {x.guide_id})"))
             if x.daily_limit is not None and x.bought_today + x.pending_buy + added[b] > x.daily_limit:
-                out.append(f"{i}번 줄 {ln.symbol} 장부 {b}: 오늘 매수가 장부 하루 매수 한도를 넘어요 "
-                           f"(주문 후 {x.bought_today + x.pending_buy + added[b]:,}원, 한도 {x.daily_limit:,}원, 지침 {x.guide_id})")
+                out.append((i, f"{name} {ln.symbol} 장부 {b}: 오늘 매수가 장부 하루 매수 한도를 넘어요 "
+                               f"(주문 후 {x.bought_today + x.pending_buy + added[b]:,}원, 한도 {x.daily_limit:,}원, 지침 {x.guide_id})"))
     return out
+
+
+def check_book_budgets(conn: psycopg.Connection, ledger, account_id: str, day: dt.date, lines, allocs,
+                       prices: dict[str, int] | None = None, **kw) -> list[str]:
+    """결재 요청·승인 때의 장부 예산 검사 (`budget_overs`): 걸린 몫의 설명만 (없으면 빈 목록)."""
+    return [why for _, why in budget_overs(conn, ledger, account_id, day, lines, allocs, prices, **kw)]
 
 
 # ---------- 장부별 원장 (R-120): 계좌 원장 이벤트 + 체결 배분에서 다시 계산해요 ----------
