@@ -232,7 +232,8 @@ TEMPLATES += (
 
 
 # FVOCI 장부(R-120, 12/2): 장부 배분 계좌의 FVOCI 장부 분개. 계좌 원장은 쓰지 않고 장부별 원장과 ERP 전표(장부 단위)만 써요.
-# 수수료는 취득원가에 넣고, 처분 대가(순액)와 장부금액의 차이는 기타포괄손익에 잡았다가 같은 전표에서 이익잉여금으로 옮겨요.
+# 매수 수수료는 취득원가에 넣고, 체결금액(공정가치)과 장부금액의 차이는 기타포괄손익에 잡았다가 같은 전표에서 이익잉여금으로
+# 옮겨요. 매도 수수료·거래세는 공정가치 변동이 아니라서 FVPL 장부와 같이 당기손익(5030·5040)이에요 (2026-12-05).
 TEMPLATES += (
     JournalTemplate("JT-29", "ExecutionEvent", "EXECUTION", "FVOCI 장부 매수 체결", (
         D(A.FVOCI_STOCK, "체결금액 + 수수료 (수수료는 원가)", "R-120"),
@@ -240,18 +241,22 @@ TEMPLATES += (
         "장부 배분 계좌의 FVOCI 장부 몫. 결제는 JT-06"),
     JournalTemplate("JT-30", "ExecutionEvent", "EXECUTION", "FVOCI 장부 매도 체결, 처분이익", (
         D(A.SELL_RECEIVABLE, "체결금액 − 수수료 − 세금", "R-14"),
+        D(A.COMMISSION, "수수료"),
+        D(A.TAXES, "거래세 + 농특세"),
         C(A.FVOCI_STOCK, "매도원가 (이동평균)", "R-32·33"),
-        C(A.FVOCI_OCI, "처분 대가 − 매도원가", "R-120"),
-        D(A.FVOCI_OCI, "처분 대가 − 매도원가 (이익잉여금으로)", "R-120"),
-        C(A.FVOCI_RETAINED, "처분 대가 − 매도원가", "R-120")),
-        "재순환 없음: 처분손익은 당기손익이 아니라 이익잉여금으로 가요"),
+        C(A.FVOCI_OCI, "체결금액 − 매도원가", "R-120"),
+        D(A.FVOCI_OCI, "체결금액 − 매도원가 (이익잉여금으로)", "R-120"),
+        C(A.FVOCI_RETAINED, "체결금액 − 매도원가", "R-120")),
+        "재순환 없음: 처분손익은 당기손익이 아니라 이익잉여금으로 가요. 매도 수수료·세금만 당기손익이에요"),
     JournalTemplate("JT-31", "ExecutionEvent", "EXECUTION", "FVOCI 장부 매도 체결, 처분손실", (
         D(A.SELL_RECEIVABLE, "체결금액 − 수수료 − 세금", "R-14"),
-        D(A.FVOCI_OCI, "매도원가 − 처분 대가", "R-120"),
+        D(A.COMMISSION, "수수료"),
+        D(A.TAXES, "거래세 + 농특세"),
+        D(A.FVOCI_OCI, "매도원가 − 체결금액", "R-120"),
         C(A.FVOCI_STOCK, "매도원가 (이동평균)", "R-32·33"),
-        C(A.FVOCI_OCI, "매도원가 − 처분 대가 (이익잉여금으로)", "R-120"),
-        D(A.FVOCI_RETAINED, "매도원가 − 처분 대가", "R-120")),
-        "재순환 없음: 처분손익은 당기손익이 아니라 이익잉여금으로 가요"),
+        C(A.FVOCI_OCI, "매도원가 − 체결금액 (이익잉여금으로)", "R-120"),
+        D(A.FVOCI_RETAINED, "매도원가 − 체결금액", "R-120")),
+        "재순환 없음: 처분손익은 당기손익이 아니라 이익잉여금으로 가요. 매도 수수료·세금만 당기손익이에요"),
     JournalTemplate("JT-32", "RevaluationEvent", "VALUATION", "FVOCI 장부 평가이익", (
         D(A.FVOCI_VALUATION, "Σ(보유수량 × 종가 − 장부금액)", "R-120"),
         C(A.FVOCI_OCI, "Σ(보유수량 × 종가 − 장부금액)", "R-120")),

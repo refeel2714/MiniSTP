@@ -1787,7 +1787,8 @@ LINE_BOOK_COLUMNS = ("book_id", "book_name", "purpose", "fund_source", "qty", "r
 def _line_books(c: TxContext, p) -> TxResult:
     """STP-1210 장부 배분: 고른 주문 줄이 어느 장부에 몇 주씩 들어가는지. 비워 둔 줄은 매수면 기본 장부,
     매도면 기본 매도 규칙(FVOCI 아닌 장부의 팔 수 있는 수량 비율, 12/2 '9번')이에요 (R-120)."""
-    from ..allocation import AllocationError, book_ledger, books as list_books, parse_allocation, pending_sells, sell_rule
+    from ..allocation import (FVOCI_ASSET_TYPES, AllocationError, book_ledger, books as list_books, parse_allocation,
+                              pending_sells, sell_rule)
     qty = p.get("qty") or 0
     bks = {b.book_id: b for b in list_books(c.conn, account_id=c.account_id)}
     try:
@@ -1812,11 +1813,20 @@ def _line_books(c: TxContext, p) -> TxResult:
             d = next((b for b in bks.values() if b.is_default), None)
             alloc, note = ({d.book_id: qty}, "비워 둠: 계좌 기본 장부") if d else ({}, "")
     total = sum(alloc.values())
+    # FVOCI 장부에는 주식만 살 수 있어요(R-120). 요청 전에 이 표에서 먼저 보이게 해요(막는 건 결재 요청).
+    kind = None                # 원장에 등록된 종목만 알아요(원장을 다 읽지 않게 종목 표에서). 새 종목은 요청 때 걸러요
+    if (p.get("side") or "").upper() != "SELL" and any(b in bks and bks[b].purpose == "FVOCI" for b in alloc):
+        found = c.conn.execute("select asset_type from instruments where symbol = %s", (p.get("symbol") or "",)).fetchone()
+        kind = found[0] if found else None
+    bad = [b for b in alloc if kind and kind not in FVOCI_ASSET_TYPES and b in bks and bks[b].purpose == "FVOCI"]
     rows = tuple((b, bks[b].name if b in bks else "", bks[b].purpose if b in bks else None,
                   bks[b].fund_source if b in bks else None, q, Decimal(q) * 100 / total if total else None,
-                  note if b in bks else "이 계좌의 장부가 아니에요") for b, q in alloc.items())
+                  "이 계좌의 장부가 아니에요" if b not in bks
+                  else f"{kind}는 FVOCI 장부에 살 수 없어요 (주식만)" if b in bad else note)
+                 for b, q in alloc.items())
     return TxResult({"main": Dataset(LINE_BOOK_COLUMNS, rows)},
-                    {"total": f"{total:,}주 / 주문 {qty:,}주" + ("" if total == qty else " (합계가 달라요)")})
+                    {"total": f"{total:,}주 / 주문 {qty:,}주" + ("" if total == qty else " (합계가 달라요)")
+                     + (" · FVOCI 장부에 살 수 없는 종목" if bad else "")})
 
 
 PICK_BOOK_COLUMNS = ("book_id", "name", "purpose", "fund_source", "held", "is_default")
