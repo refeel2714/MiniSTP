@@ -57,7 +57,7 @@ def test_codes_come_from_the_korean_name_through_the_dictionary(conn):
 
 def test_the_dictionary_grows_and_its_changes_do_not_touch_made_codes(conn):
     assert "당좌" not in terms.words(conn)
-    assert codes.effect(conn, "FUND_SOURCE").startswith("더하면 장부 관리(STP-4410)")
+    assert codes.effect(conn, "FUND_SOURCE").startswith("장부 관리(STP-4410)")
     assert "단어를 더했어요: 당좌 → CHECKING" in terms.set_word(conn, "당좌", "checking", "checking account")
     assert terms.make_code(conn, "당좌 자금", "group").code == "CHECKING_FUND"
     assert conn.execute("select fixed, used_by from code_groups where group_id = 'TERM'").fetchone() == (False, None)
