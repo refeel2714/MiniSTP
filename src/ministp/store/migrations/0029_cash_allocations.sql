@@ -5,8 +5,10 @@
 -- 장부별 원장은 입금·출금·계좌 간 대체·수동 조정을 계좌 공통으로 두어(12/2 결정) 장부별 시산표에 예치금이 체결 결제와
 -- 배당만으로 잡혔다. 이제 그 이벤트를 원장이 기록하는 같은 트랜잭션에서 장부 하나를 cash_allocations에 남긴다:
 -- 고른 장부, 고르지 않으면 계좌의 기본 장부, 조정 취소는 그 조정의 장부. 행이 있는 이벤트는 장부별 원장에 계좌 전표와
--- 같은 분개의 장부 전표를 만든다. 기존 행은 바뀌지 않고, 이 표가 생기기 전의 입출금·대체·조정은 행이 없어 전처럼
--- 계좌 공통(장부 미지정)으로 남는다: 이미 확정 저장한 장부 전표(v2.27)는 달라지지 않는다.
+-- 같은 분개의 장부 전표를 만든다.
+-- 이미 기록된 입출금·대체·조정은 고르지 않은 것과 같게 계좌의 기본 장부로 채운다(chosen = false). 기존 행은 바뀌지
+-- 않는다. 그 이벤트에는 장부 전표가 없었으므로 이미 확정 저장한 장부 전표(v2.27)의 번호·내용은 그대로이고, 마감한 날의
+-- 새 장부 전표는 다음 마감 때 저장된다.
 
 create table cash_allocations (
     event_seq   bigint primary key references ledger_events (seq),
@@ -37,6 +39,17 @@ end $$;
 
 create trigger cash_allocations_book before insert on cash_allocations
     for each row execute function ministp_cash_allocation();
+-- 이미 기록된 입출금·대체·조정: 계좌의 기본 장부로, 금액은 그 이벤트의 계좌 전표가 움직인 증권예치금(1010).
+insert into cash_allocations (event_seq, account_id, book_id, amount, chosen)
+select e.seq, e.account_id, b.book_id,
+       (select coalesce(sum(l.debit - l.credit), 0) from journal_entries j join journal_lines l using (entry_id)
+         where j.event_seq = e.seq and l.account_code = '1010'), false
+  from ledger_events e
+  join ledger_books b on b.account_id = e.account_id and b.is_default
+ where e.event_type in ('DepositEvent', 'WithdrawalEvent', 'TransferInEvent', 'TransferOutEvent', 'AdjustmentEvent',
+                        'AdjustmentCancelEvent')
+ order by e.seq;
+
 create trigger cash_allocations_append_only before update or delete on cash_allocations
     for each row execute function ministp_forbid_change();
 create trigger cash_allocations_no_truncate before truncate on cash_allocations

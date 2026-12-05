@@ -713,7 +713,7 @@ create index if not exists execution_allocations_line_idx on execution_allocatio
 -- 입출금 장부 지정 (R-120 v1.84, ERD v2.29, 12/5 사용자 결정 '입출금에 장부 지정'): 입금·출금·계좌 간 대체·수동 조정과
 -- 그 취소가 어느 장부의 돈인지. 원장이 그 이벤트를 기록하는 같은 트랜잭션에서 한 행을 남긴다(이벤트 하나 = 장부 하나,
 -- 나누지 않음). 장부를 고르지 않으면 계좌의 기본 장부, 조정 취소는 그 조정의 장부. 이 행이 있는 이벤트는 장부별 원장에
--- 계좌 전표와 같은 분개의 장부 전표를 만들고, 없는 이벤트(이 표가 생기기 전 기록)는 전처럼 계좌 공통으로 남는다.
+-- 계좌 전표와 같은 분개의 장부 전표를 만든다(0029가 이미 있던 기록을 기본 장부로 채움). 행이 없으면 계좌 공통.
 create table if not exists cash_allocations (
     event_seq   bigint primary key references ledger_events (seq),
     account_id  text not null references trading_accounts (account_id),

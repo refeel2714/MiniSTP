@@ -114,7 +114,8 @@ def test_a_transfer_names_a_book_on_each_side(team, broker):
 
 
 def test_cash_recorded_before_books_were_named_stays_common_to_the_account(team, monkeypatch):
-    """이 표가 생기기 전의 입출금은 행이 없어요: 장부 전표를 만들지 않고 '장부 미지정'으로 남아 계좌 예치금과 맞아요."""
+    """장부를 남기지 않은 입출금(0029 적용 때 기존 기록은 기본 장부로 채우므로 보통은 없어요)은 장부 전표를 만들지 않고
+    '장부 미지정'으로 남아 계좌 예치금과 맞아요."""
     _three_books(team)
     opening = books(team).ledger.cash_balance()
     with monkeypatch.context() as m:
