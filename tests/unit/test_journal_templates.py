@@ -14,7 +14,10 @@ def test_every_journal_kind_the_ledger_makes_has_a_template():
     # entry(날짜, "EXECUTION" 또는 "LATE_EXECUTION" if late else …), 그리고 입출금은 _apply_cash_in(ev, "DEPOSIT", …)
     kind_args = re.findall(r'(?:entry\([^,]+|_apply_cash_(?:in|out)\(ev), ([^,]+),', source)
     made = {k for arg in kind_args for k in re.findall(r'"([A-Z_]+)"', arg)}
-    assert made and made == {t.kind for t in TEMPLATES}
+    # 장부별 원장만 만드는 전표 유형 (계좌 원장에는 없음): BookEntry(장부, 날짜, "유형", …)
+    books = files("ministp").joinpath("allocation.py").read_text(encoding="utf-8")
+    made |= set(re.findall(r'BookEntry\([^,]+, [^,]+, "([A-Z_]+)"', books)) - {"OPENING", "EXECUTION", "SETTLEMENT"}
+    assert "BOOK_CASH_MOVE" in made and made == {t.kind for t in TEMPLATES}
 
 
 def test_templates_are_numbered_once_and_have_both_sides():

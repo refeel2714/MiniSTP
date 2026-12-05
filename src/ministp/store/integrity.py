@@ -44,8 +44,10 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "account_allocation_history", "allocation_fixes", "allocation_fix_decisions", "book_guides",
                       "instrument_asset_classes", "allocation_target_sets", "allocation_targets",
                       "disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
-                      "related_holdings", "disclosure_events", "disclosure_filings")
-BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced")
+                      "related_holdings", "disclosure_events", "disclosure_filings",
+                      "book_journal_entries", "book_journal_lines", "cash_allocations")
+BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
+                    "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
 CLOSED_DAY_TRIGGERS = ("journal_entries_closed_day", "cash_ledger_closed_day", "day_closes_closed_day")
 AUDIT_CHAIN_TRIGGER = "audit_log_chain"   # numbers, stamps and links each audit row (ERD v2.3)
@@ -53,7 +55,8 @@ APPROVAL_FLOW_TRIGGER = "order_approvals_flow"   # 결재 순서와 셀프 승�
 APPROVAL_TRIGGERS = (APPROVAL_FLOW_TRIGGER, "order_request_lines_fixed", "order_sends_flow")
 # 같은 전표 두 번 막기 (v2.11), 단계 기준 보호 (v2.12), 사용 중지 계정 막기 (v2.13), 한도 종류 보호와 한도 단위 (v2.16).
 LATER_TRIGGERS = ("erp_export_docs_once", "close_steps_guard", "journal_lines_account_in_use",
-                  "limit_kinds_guard", "guide_limits_unit")
+                  "limit_kinds_guard", "guide_limits_unit", "book_journal_entries_book",
+                  "cash_allocations_book", "ledger_events_book_cash_move")   # 입출금 장부 지정 (v2.29), 장부 간 자금 대체 (v2.30)
 SHOWN = 3   # how many differing items a detail line names
 
 
@@ -130,9 +133,27 @@ def check_rights(conn: psycopg.Connection) -> Check:
         " from dividends_v d left join corporate_actions_v a using (action_id)").fetchone()
     if bad:
         return Check("rights", "권리", False, f"권리 원장과 다른 배당: {_some(bad)}")
+    # R-126: every share change in the books comes from a split or bonus issue of the register, not cancelled,
+    # for the number of shares its ratio gives (× first, then ÷, so a whole result is exact)
+    changed, off = conn.execute(
+        "select count(*), array_remove(array_agg(case"
+        "   when a.action_id is null or a.action_type not in ('SPLIT', 'BONUS')"
+        "     then c.account_id || ' CA-' || c.action_id || ' 권리 원장에 없음'"
+        "   when a.symbol <> c.symbol or a.action_type <> c.kind then c.account_id || ' CA-' || c.action_id || ' 종목·유형이 다름'"
+        "   when a.canceled_at is not null then c.account_id || ' CA-' || c.action_id || ' 취소된 권리인데 수량에 반영됨'"
+        "   when c.effective <> a.pay_date or c.booked_on < a.pay_date"
+        "     then c.account_id || ' CA-' || c.action_id || ' 효력일이 다름'"
+        "   when c.qty_delta <> trunc(c.base_qty * a.shares_to / a.shares_from)"
+        "        - case when a.action_type = 'SPLIT' then c.base_qty else 0 end"
+        "     then c.account_id || ' CA-' || c.action_id || ' 수량 증감이 대상 수량 × 비율과 다름'"
+        " end order by c.action_id, c.account_id), null)"
+        " from share_changes_v c left join corporate_actions_v a using (action_id)").fetchone()
+    if off:
+        return Check("rights", "권리", False, f"권리 원장과 다른 수량 변경: {_some(off)}")
     if not actions:
         return Check("rights", "권리", True, "등록된 권리가 아직 없어요")
-    return Check("rights", "권리", True, f"권리 {actions:,}건, 계좌별 배당 {booked:,}건이 권리 원장과 맞음")
+    return Check("rights", "권리", True, f"권리 {actions:,}건, 계좌별 배당 {booked:,}건"
+                 + (f"·수량 변경 {changed:,}건" if changed else "") + "이 권리 원장과 맞음")
 
 
 def transfer_halves(conn: psycopg.Connection) -> tuple[dict, list[str]]:
@@ -338,7 +359,30 @@ def tie_rows(conn: psycopg.Connection, ledger: Ledger,
             (f"{a.SELL_RECEIVABLE.code} {a.SELL_RECEIVABLE.value[1]}", acct.get(a.SELL_RECEIVABLE.code, 0), sells,
              f"결제 전 매도 {sum(s.side is Side.SELL for s in pending)}건의 정산금액 합계"),
             (f"{a.FVPL_VALUATION.code} {a.FVPL_VALUATION.value[1]}", acct.get(a.FVPL_VALUATION.code, 0), valuation,
-             "마지막 평가 전표 금액 (앞 평가는 모두 되돌렸어야 함)")]
+             "마지막 평가 전표 금액 (앞 평가는 모두 되돌렸어야 함)")] + _book_cash_rows(conn, ledger, account_id, acct.get(a.CASH.code, 0))
+
+
+def _book_cash_rows(conn: psycopg.Connection, ledger: Ledger, account_id: str, cash: int) -> list[tuple]:
+    """R-120 (v1.84): 입출금·대체·조정에 장부를 남긴 계좌는 계좌 예치금 = 장부별 예치금 합 + 장부 미지정이어야 해요.
+    그리고 남긴 금액은 그 이벤트가 움직인 예수금과 같아야 해요. 남긴 행이 없는 계좌는 보지 않아요."""
+    from .. import allocation
+    rows = conn.execute("select event_seq, amount from cash_allocations where account_id = %s order by event_seq",
+                        (account_id,)).fetchall()
+    if not rows:
+        return []
+    c = allocation.book_cash(ledger, allocation.book_ledger(conn, ledger, account_id))
+    name = f"{Account.CASH.code} {Account.CASH.value[1]}"
+    seqs = [q for (q,) in conn.execute("select seq from ledger_events where account_id = %s order by seq",
+                                       (account_id,))]
+    moved = {}
+    common = iter([e for e in ledger.journal if e.kind in allocation.CASH_KINDS])
+    for q, ev in zip(seqs, ledger.events):
+        if type(ev).__name__ in allocation.CASH_EVENTS:
+            moved[q] = sum(ln.debit - ln.credit for ln in next(common).lines if ln.account.code == Account.CASH.code)
+    return [(f"{name} (장부별)", cash, sum(c.books.values()) + c.unassigned,
+             f"장부 {len(c.books)}개의 예치금 합계 + 장부 미지정 {c.unassigned:,}"),
+            (f"{name} 장부 지정 {len(rows):,}건", sum(int(amt) for _, amt in rows),
+             sum(moved.get(q, 0) for q, _ in rows), "그 입출금·대체·조정 이벤트가 움직인 예수금 합계")]
 
 
 def check_ties(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
@@ -347,7 +391,7 @@ def check_ties(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAU
     if diff:
         return Check("ties", "계정과 원장 맞물림", False, f"맞지 않는 계정: {_some(diff)}")
     return Check("ties", "계정과 원장 맞물림", True,
-                 f"계정 {len(rows)}개가 보유·현금·미결제·평가 원장과 맞물려요")
+                 f"계정 {len({item.split()[0] for item, *_ in rows})}개가 보유·현금·미결제·평가 원장과 맞물려요")
 
 
 def check_cost_rule(ledger: Ledger) -> Check:
@@ -367,8 +411,35 @@ def check_cost_rule(ledger: Ledger) -> Check:
                  f"장부금액이 새 규칙 결과와 달라요: {said}. `python -m ministp cost-fix`로 확인 뒤 정정하세요")
 
 
+def check_book_journal(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
+    """R-120 (v1.79): 일 마감 때 확정 저장한 장부 전표(`book_journal_entries`)가 지금 다시 계산한 값과 같은지.
+    장부 전표는 계좌 원장 이벤트와 체결 배분에서 나오는 값이라, 저장한 뒤에 달라졌다면 배분 기록이나 장부 규칙이 바뀐
+    거예요. 명령을 막지는 않고(계좌 원장은 그대로 맞아요) 다음 마감과 ERP 장부 전표 내보내기가 멈춰요."""
+    from .. import allocation
+    title = "장부 전표 확정"
+    stored = allocation.stored_book_journal(conn, account_id)
+    books = allocation._has_books(conn, account_id)
+    if not stored and not books:
+        return Check("book_journal", title, True, "장부 배분 계좌가 아니라 계좌 전표가 공식 전표예요")
+    try:
+        vouchers = allocation.book_vouchers(conn, ledger, account_id)
+    except allocation.AllocationError as e:
+        return Check("book_journal", title, False, str(e))
+    drift = allocation.book_journal_drift(conn, ledger, account_id, vouchers, stored)
+    if drift:
+        return Check("book_journal", title, False,
+                     f"저장한 장부 전표 {len(drift):,}건이 다시 계산한 값과 달라요: {_some(drift)}")
+    through = ledger.closed_through
+    waiting = [v for v in vouchers if v.key not in stored and through and v.entry.date <= through]
+    note = f", 마감한 날의 전표 {len(waiting):,}건은 다음 마감 때 저장" if waiting else ""
+    last = allocation.book_journal_stored_through(conn, account_id)
+    return Check("book_journal", title, True,
+                 f"저장한 장부 전표 {len(stored):,}건({last or '없음'}까지 확정)이 다시 계산한 값과 같아요{note}")
+
+
 def rule_checks(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Check]:
-    return [replace(c, account=account_id) for c in (check_ties(conn, ledger, account_id), check_cost_rule(ledger))]
+    return [replace(c, account=account_id) for c in (check_ties(conn, ledger, account_id), check_cost_rule(ledger),
+                                                     check_book_journal(conn, ledger, account_id))]
 
 
 def check_dividends(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:

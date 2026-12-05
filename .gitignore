@@ -36,3 +36,4 @@ erp-export/
 
 # 운영 적용 리허설 (python -m ministp db-rehearse): 운영 DB 덤프와 보고서, 실제 데이터가 들어 있어요
 rehearsal/
+backup/
