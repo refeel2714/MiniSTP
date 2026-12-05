@@ -1174,24 +1174,27 @@ def company_profiles(conn: psycopg.Connection, company_id: str) -> Dataset:
 
 def mapping_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
     """전체 계좌: 모든 계좌와 지금 매핑된 법인, 거래 여부(거래가 있으면 법인을 바꾸지 못해요). 고른 법인에 이미 매핑된 계좌는
-    매핑 여부 Y예요."""
+    매핑 여부 Y예요. can_pick: 화살표(→)로 고른 법인에 넣을 수 있는 계좌 (거래 없음, 해지 아님, 아직 이 법인 아님)."""
     return _q(conn, """
         select t.account_id, t.alias, s.status, t.company_id as now_company_id,
                coalesce(c.alias, '없음') as now_company_alias,
                case when t.company_id = %s then 'Y' else 'N' end as here,
-               case when ministp_account_traded(t.account_id) then 'Y' else 'N' end as traded
+               case when ministp_account_traded(t.account_id) then 'Y' else 'N' end as traded,
+               not ministp_account_traded(t.account_id) and s.status <> 'CLOSED'
+                   and t.company_id is distinct from %s as can_pick
           from trading_accounts t join account_status_v s using (account_id)
           left join companies c on c.company_id = t.company_id
-         order by t.account_id""", (company_id,))
+         order by t.account_id""", (company_id, company_id))
 
 
 def mapped_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
-    """매핑 계좌: 법인 하나에 매핑된 계좌와 배분 여부, 매핑된 장부 수, 거래 여부."""
+    """매핑 계좌: 법인 하나에 매핑된 계좌와 배분 여부, 매핑된 장부 수, 거래 여부. can_pick: 화살표(←)로 뺄 수 있는 계좌."""
     return _q(conn, """
         select t.account_id, t.alias, s.status,
                case when ministp_account_uses_books(t.account_id) then 'Y' else 'N' end as uses_books,
                (select count(*) from ledger_books_v b where b.account_id = t.account_id) as books,
-               case when ministp_account_traded(t.account_id) then 'Y' else 'N' end as traded
+               case when ministp_account_traded(t.account_id) then 'Y' else 'N' end as traded,
+               not ministp_account_traded(t.account_id) and s.status <> 'CLOSED' as can_pick
           from trading_accounts t join account_status_v s using (account_id)
          where t.company_id = %s
          order by t.account_id""", (company_id,))
@@ -1217,7 +1220,8 @@ def company_books(conn: psycopg.Connection, account_id: str) -> Dataset:
                case when b.account_id = %(a)s then '이 계좌'
                     when b.account_id is not null then '다른 계좌'
                     when b.is_default then '다른 계좌 기본 장부'
-                    else '매핑 가능' end as state
+                    else '매핑 가능' end as state,
+               b.account_id is null and not b.is_default as can_pick
           from ledger_books_v b
           left join trading_accounts a on a.account_id = b.account_id
          where b.company_id = (select company_id from trading_accounts where account_id = %(a)s)
@@ -1226,8 +1230,9 @@ def company_books(conn: psycopg.Connection, account_id: str) -> Dataset:
 
 def account_books(conn: psycopg.Connection, account_id: str) -> Dataset:
     """매핑 장부: 계좌에 지금 매핑된 장부, 매핑한 때, 빼지 못하게 하는 기록이 있는지 (주문 요청 배분·체결 배분·배분 정정·
-    사용 중인 비율표)."""
+    사용 중인 비율표). can_pick: 화살표(←)로 뺄 수 있는 장부 (기록 N)."""
     return _q(conn, """
+        select x.*, x.fixed = 'N' as can_pick from (
         select b.book_id, b.account_id, b.name, b.purpose, b.fund_source, b.is_default, b.map_at, b.map_by,
                case when b.is_default
                       or exists (select 1 from order_request_allocations x join order_requests q
@@ -1242,8 +1247,8 @@ def account_books(conn: psycopg.Connection, account_id: str) -> Dataset:
                                                      where e.ratio_id = r.ratio_id and e.event = 'STOP'))
                     then 'Y' else 'N' end as fixed
           from ledger_books_v b
-         where b.account_id = %s
-         order by b.is_default desc, b.book_id""", (account_id,))
+         where b.account_id = %s) x
+         order by x.is_default desc, x.book_id""", (account_id,))
 
 
 # ---------- STP-4700 기관 정보, STP-4701 기관 외부 적재 (R-113, R-114) ----------
@@ -1371,11 +1376,11 @@ CHART_GROUP = "accounts_chart"
 
 
 def code_group_list(conn: psycopg.Connection) -> Dataset:
-    """코드 그룹: 계정과목(전용 테이블)과 공통코드 그룹, 그리고 그룹마다 코드를 더하면 무엇이 되나(쓰임, 12/4)."""
+    """코드 그룹: 계정과목(전용 테이블)과 공통코드 그룹, 그리고 그룹마다 목적과 활용(12/4, 12/5 두 열로)."""
     from .codes import usage
     chart = conn.execute("select count(*) from accounts_chart").fetchone()[0]
-    rows = [(CHART_GROUP, "계정과목", "전용 테이블", chart, "journal_lines.account_code", "계정과목",
-             "원장 분개가 직접 참조해서 화면에서 늘리지 않아요. 계정을 늘리는 건 분개 모형과 함께 개발로 해요.")]
+    rows = [(CHART_GROUP, "계정과목", "전용 테이블", chart, "journal_lines.account_code", "개발 필요",
+             "원장 분개가 참조해요. 분개 모형과 함께 개발로 늘려요.")]
     for gid, name, used_by, fixed, n in conn.execute(
             "select g.group_id, g.name, g.used_by, g.fixed, count(c.code) from code_groups g"
             " left join common_codes c using (group_id) group by g.group_id order by g.group_id").fetchall():

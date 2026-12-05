@@ -800,3 +800,33 @@ def test_a_cell_opens_the_screen_of_what_it_holds():
     assert link("STP-1400", "units", "cost") is None                       # 금액은 그리드의 drill
     assert link("STP-4400", "accounts", "account_id") is None              # 자기 화면: 그리드의 drill(계좌정보)
     assert link("STP-3100", "events", "seq")["screen"] == "STP-3200" and link("STP-3200", "events", "seq") is None
+
+
+def test_an_arrow_moves_checked_rows_between_neighbouring_grids_of_a_row_tab():
+    """화살표 (12/5 사용자 STP-4420): 가로 칸에서 바로 왼쪽 그리드와 이 그리드 사이 → ←. 두 그리드 다 체크박스가 있고,
+    처리는 체크한 행과 그리드가 열린 값만 받아요 (입력 창이 없어요)."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _transfer_problems, transfer_actions
+    s = load_screens()["STP-4420"]
+    g = {x.id: x for x in s.grids}
+    assert _transfer_problems(g["mapped_accounts"], s, "w") == [] and _transfer_problems(g["mapped_books"], s, "w") == []
+    assert transfer_actions(s, g["all_accounts"]) == ["STP4420U04"] and transfer_actions(s, g["mapped_accounts"]) == ["STP4420U05"]
+
+    def problems(grid_id, **change):
+        changed = replace(g[grid_id], **change)
+        return _transfer_problems(changed, replace(s, grids=[changed if x.id == grid_id else x for x in s.grids]), "w")
+
+    t = g["mapped_accounts"].transfer
+    assert "from(바로 왼쪽 그리드)" in problems("mapped_accounts", transfer={"from": "all_accounts", "add": "STP4420U04"})[0]
+    assert "바로 왼쪽 그리드여야" in problems("mapped_accounts", transfer={**t, "from": "companies"})[0]
+    assert "pick이 있어야" in problems("mapped_accounts", pick=None)[0]
+    assert any("다른 화면 것" in e for e in problems("mapped_accounts", transfer={**t, "add": "STP4400U01"}))
+    # 매핑 삭제가 받는 건 매핑 계좌에서 체크한 행이에요
+    assert any("체크한 행(map_accounts)을 받지 않아요" in e
+               for e in problems("mapped_accounts", transfer={**t, "add": "STP4420U05"}))
+    # 입력 창이 없으니 법인 장부 추가처럼 칸을 채워야 하는 처리는 화살표가 못 불러요
+    assert any("필수 입력 purpose" in e for e in problems("mapped_accounts", transfer={**t, "add": "STP4420U06"}))
+    assert "맨 왼쪽" in problems("companies", transfer=t)[0]
+    stacked = replace(s, tabs=[{**x, "layout": "stack"} for x in s.tabs])
+    assert "가로 칸 탭" in _transfer_problems(g["mapped_accounts"], stacked, "w")[0]

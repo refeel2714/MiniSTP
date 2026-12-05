@@ -163,9 +163,12 @@ def test_management_screens_put_their_buttons_on_the_grid_they_act_on(conn):
     assert buttons("STP-1400") == {}                                  # 보유 명세는 보기만 (12/5: 매핑은 STP-4420)
     assert buttons("STP-4420") == {
         "companies": [("추가", "STP4420U01", False), ("수정", "STP4420U03", True), ("ERP 코드 수정", "STP4420U02", True)],
-        "all_accounts": [("매핑 추가", "STP4420U04", True)], "mapped_accounts": [("매핑 삭제", "STP4420U05", True)],
-        "all_books": [("장부 추가", "STP4420U06", False), ("매핑 추가", "STP4420U07", True)],
-        "mapped_books": [("매핑 삭제", "STP4420U08", True)]}
+        "all_books": [("장부 추가", "STP4420U06", False)]}
+    # 매핑은 버튼·입력 창 대신 두 그리드 사이 화살표 (12/5 사용자): → 왼쪽에서 체크한 행을 넣고, ← 이 그리드에서 체크한 행을 빼요
+    arrows = {g["id"]: (g["transfer"]["from"], g["transfer"]["add_title"], g["transfer"]["remove_title"], g["pick"]["param"])
+              for g in resolve(screens["STP-4420"], catalog, lookups)["grids"] if g["transfer"]}
+    assert arrows == {"mapped_accounts": ("all_accounts", "계좌 법인 매핑", "계좌 법인 매핑 삭제", "unmap_accounts"),
+                      "mapped_books": ("all_books", "장부 계좌 매핑", "장부 계좌 매핑 삭제", "unmap_books")}
 
     r = resolve(screens["STP-4400"], catalog, lookups)
     status = next(f for b in r["grids"][0]["actions"] if b["id"] == "status" for f in b["fields"] if f["name"] == "status")
@@ -199,7 +202,8 @@ def test_the_page_carries_code_names_and_a_renamed_code_shows_on_the_next_open(p
 
 
 def test_mapping_buttons_move_accounts_and_books_between_companies(press, conn):
-    """STP-4420 매핑 관리 (R-125, 12/5 사용자): 법인 | 전체 계좌 | 매핑 계좌, 계좌 | 전체 장부 | 매핑 장부."""
+    """STP-4420 매핑 관리 (R-125, 12/5 사용자): 법인 | 전체 계좌 | 매핑 계좌, 계좌 | 전체 장부 | 매핑 장부.
+    두 그리드 사이 화살표가 체크한 행을 입력 창 없이 넣고(→) 빼요(←). 여러 행은 한 트랜잭션이에요."""
     client = press.client
 
     def rows(tx, **params):
@@ -210,39 +214,53 @@ def test_mapping_buttons_move_accounts_and_books_between_companies(press, conn):
 
     assert press("STP4420U01", alias="계열사")[0] == 200                     # C0002
     assert press("STP4400U01", company_id="C0001", alias="연금", credential_ref="KIS_2")[0] == 200   # A0002
+    assert press("STP4400U01", company_id="C0001", alias="신탁", credential_ref="KIS_3")[0] == 200   # A0003
+    conn.execute("insert into instruments (symbol, name, market, asset_type) values ('MAP01', '테스트', 'KOSPI', 'ETF')")
+    conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty, account_id)"
+                 " values ('x1', current_date, 'MAP01', 'BUY', 1, 'A0001')")                        # A0001은 거래가 있어요
     every, _ = rows("STP4420R02", company_id="C0002")
-    assert [(a["account_id"], a["now_company_alias"], a["here"], a["traded"]) for a in every] == [
-        ("A0001", "기본 법인", "N", "N"), ("A0002", "기본 법인", "N", "N")]
-    status, said = press("STP4420U04", company_id="C0002", account_id="A0002", reason="계열사 몫")
-    assert status == 200 and "법인 C0002에 매핑" in said
+    assert [(a["account_id"], a["now_company_alias"], a["here"], a["traded"], a["can_pick"]) for a in every] == [
+        ("A0001", "기본 법인", "N", "Y", False), ("A0002", "기본 법인", "N", "N", True), ("A0003", "기본 법인", "N", "N", True)]
+    status, said = press("STP4420U04", company_id="C0002", map_accounts="A0001,A0002")
+    assert status == 400 and said.startswith("계좌 A0001는 거래") and said.endswith("아무것도 바꾸지 않았어요.")
+    assert rows("STP4420R03", company_id="C0002")[0] == []                                     # 둘 다 그대로
+    status, said = press("STP4420U04", company_id="C0002", map_accounts="A0002,A0003")
+    assert status == 200 and said.startswith("계좌 2개(A0002, A0003)를 법인 C0002에 매핑")
     mine, _ = rows("STP4420R03", company_id="C0002")
-    assert [(a["account_id"], a["books"], a["traded"]) for a in mine] == [("A0002", 1, "N")]   # 새 법인의 기본 장부
-    assert press("STP4420U05", company_id="C0001", account_id="A0002")[1].startswith("계좌 A0002는 법인 C0001에 매핑돼 있지 않아요")
+    assert [(a["account_id"], a["books"], a["can_pick"]) for a in mine] == [("A0002", 1, True), ("A0003", 1, True)]   # 기본 장부
+    assert not next(a for a in rows("STP4420R02", company_id="C0002")[0] if a["account_id"] == "A0002")["can_pick"]
+    assert press("STP4420U05", company_id="C0001", unmap_accounts="A0002")[1].startswith(
+        "계좌 A0002는 법인 C0001에 매핑돼 있지 않아요")
+    assert press("STP4420U05", company_id="C0002", unmap_accounts="A0003")[0] == 200
 
     books, meta = rows("STP4420R05", account_id="A0002")
-    assert [(b["is_default"], b["now_account_id"], b["state"]) for b in books] == [(True, "A0002", "이 계좌")]
+    assert [(b["is_default"], b["now_account_id"], b["state"]) for b in books] == [
+        (True, "A0002", "이 계좌"), (True, None, "다른 계좌 기본 장부")]                   # A0003이 C0002에 있다 빠지며 남긴 장부
     assert not meta["note"]
     status, said = press("STP4420U06", account_id="A0002", purpose="FVOCI", name="전략 지분")
     assert status == 200 and "법인 C0002 아래 장부를 만들었어요" in said
     new = next(b for b in rows("STP4420R05", account_id="A0002")[0] if not b["is_default"])
     assert (new["now_account_alias"], new["state"]) == ("없음", "매핑 가능")
-    status, said = press("STP4420U07", account_id="A0002", book_id=new["book_id"])
+    assert new["can_pick"] and not any(b["can_pick"] for b in rows("STP4420R05", account_id="A0002")[0] if b["is_default"])
+    status, said = press("STP4420U07", account_id="A0002", map_books=new["book_id"])
     assert status == 400 and "배분 여부가 N" in said
     assert press("STP4400U03", account_id="A0002", uses_books="Y", reason="전략 투자")[0] == 200
-    assert press("STP4420U07", account_id="A0002", book_id=new["book_id"])[0] == 200
+    assert press("STP4420U07", account_id="A0002", map_books=new["book_id"])[0] == 200
     mapped, _ = rows("STP4420R06", account_id="A0002")
-    assert [(b["book_id"], b["fixed"]) for b in mapped] == [(mapped[0]["book_id"], "Y"), (new["book_id"], "N")]
-    assert press("STP4420U08", account_id="A0002", book_id=mapped[0]["book_id"])[1].endswith(
+    assert [(b["book_id"], b["fixed"], b["can_pick"]) for b in mapped] == [(mapped[0]["book_id"], "Y", False),
+                                                                           (new["book_id"], "N", True)]
+    assert press("STP4420U08", account_id="A0002", unmap_books=mapped[0]["book_id"])[1].endswith(
         "장부 배분이 없는 주문 줄이 여기에 담겨요.")                                 # 기본 장부는 빼지 않아요
-    assert press("STP4420U08", account_id="A0002", book_id=new["book_id"])[0] == 200
+    assert press("STP4420U08", account_id="A0002", unmap_books=new["book_id"])[0] == 200
 
-    status, said = press("STP4420U05", company_id="C0002", account_id="A0002", reason="잘못 매핑")
+    status, said = press("STP4420U05", company_id="C0002", unmap_accounts="A0002")
     assert status == 200 and "법인 C0002에서 뺐어요" in said
     assert rows("STP4420R05", account_id="A0002")[1]["note"].startswith("이 계좌는 법인이 없어요")
     acct, _ = rows("STP4420R04")
-    assert [(a["account_id"], a["company_alias"], a["books"]) for a in acct] == [("A0001", "기본 법인", 1), ("A0002", "없음", 0)]
-    assert [a["account_id"] for a in page_data(client)["accounts"]] == ["A0001", "A0002"]     # 법인 없는 계좌도 계좌 선택에
+    assert [(a["account_id"], a["company_alias"], a["books"]) for a in acct] == [
+        ("A0001", "기본 법인", 1), ("A0002", "없음", 0), ("A0003", "없음", 0)]
+    assert [a["account_id"] for a in page_data(client)["accounts"]] == ["A0001", "A0002", "A0003"]   # 법인 없는 계좌도 계좌 선택에
     acts = [r for r in conn.execute("select action, target from audit_log where action in ('ACCOUNT_COMPANY', 'BOOK_MAP')"
                                     " and outcome = 'DONE' order by id")]
-    assert acts == [("ACCOUNT_COMPANY", "A0002"), ("BOOK_MAP", new["book_id"]), ("BOOK_MAP", new["book_id"]),
-                    ("ACCOUNT_COMPANY", "A0002")]
+    assert acts == [("ACCOUNT_COMPANY", "A0002"), ("ACCOUNT_COMPANY", "A0003"), ("ACCOUNT_COMPANY", "A0003"),
+                    ("BOOK_MAP", new["book_id"]), ("BOOK_MAP", new["book_id"]), ("ACCOUNT_COMPANY", "A0002")]

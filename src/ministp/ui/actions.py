@@ -172,20 +172,51 @@ def _company_profile(c: ActionContext, p) -> str:
 
 # ---------- 매핑 관리 (STP-4420, R-125): 법인 | 전체 계좌 | 매핑 계좌, 계좌 | 전체 장부 | 매핑 장부 ----------
 
-def _account_map(c: ActionContext, p) -> str:
-    a = accounts.set_company(c.conn, p["account_id"], p["company_id"], reason=p.get("reason"), today=c.today)
+def _moved(param: str, p, kind: str) -> list[str]:
+    """화살표로 옮길 행: 체크한 행의 키 (쉼표로 이음)."""
+    keys = picked_keys(p.get(param))
+    if not keys:
+        raise ActionError(f"옮길 {kind}를 체크하세요.")
+    return keys
+
+
+def _each(keys: list[str], do) -> list:
+    """Every checked row in the one transaction of the request: one refused leaves all of them as they were."""
+    done = []
+    for k in keys:
+        try:
+            done.append(do(k))
+        except (OpsError, ActionError) as e:
+            said = str(e) if k in str(e) else f"{k}: {e}"      # 어느 행에서 막혔는지
+            raise ActionError(said + (" 아무것도 바꾸지 않았어요." if len(keys) > 1 else "")) from None
+    return done
+
+
+def _accounts_map(c: ActionContext, p) -> str:
+    """→ 전체 계좌에서 체크한 계좌를 고른 법인에 매핑 (R-125). 다른 법인에 있던 계좌는 그 법인의 장부가 빠져요."""
     from .. import allocation
-    d = allocation.default_book(c.conn, a.account_id)
-    return (f"계좌 {a.account_id} {a.alias}를 법인 {a.company_id}에 매핑했어요"
-            + (f" (기본 장부 {d.book_id})" if d else "") + ". 거래가 생기면 법인은 그대로예요.")
+    done = _each(_moved("map_accounts", p, "계좌"),
+                 lambda a: accounts.set_company(c.conn, a, p["company_id"], today=c.today))
+    company = done[0].company_id
+    if len(done) == 1:
+        d = allocation.default_book(c.conn, done[0].account_id)
+        return (f"계좌 {done[0].account_id} {done[0].alias}를 법인 {company}에 매핑했어요"
+                + (f" (기본 장부 {d.book_id})" if d else "") + ". 거래가 생기면 법인은 그대로예요.")
+    return (f"계좌 {len(done)}개({', '.join(a.account_id for a in done)})를 법인 {company}에 매핑했어요."
+            " 계좌마다 기본 장부도 매핑했고, 거래가 생기면 법인은 그대로예요.")
 
 
-def _account_unmap(c: ActionContext, p) -> str:
-    a = accounts.get_account(c.conn, p["account_id"])
-    if p.get("company_id") and a.company_id != p["company_id"]:
-        raise ActionError(f"계좌 {a.account_id}는 법인 {p['company_id']}에 매핑돼 있지 않아요.")
-    accounts.set_company(c.conn, a.account_id, None, reason=p.get("reason"), today=c.today)
-    return (f"계좌 {a.account_id} {a.alias}를 법인 {a.company_id}에서 뺐어요. 그 법인의 장부도 계좌에서 빠졌어요."
+def _accounts_unmap(c: ActionContext, p) -> str:
+    """← 매핑 계좌에서 체크한 계좌를 법인에서 빼요. 그 법인의 장부도 계좌에서 빠지고, 다시 매핑하기 전까지 주문을 받지 않아요."""
+    def out(acct: str):
+        a = accounts.get_account(c.conn, acct)
+        if a.company_id != p["company_id"]:
+            raise ActionError(f"계좌 {acct}는 법인 {p['company_id']}에 매핑돼 있지 않아요.")
+        return accounts.set_company(c.conn, acct, None, today=c.today)
+    done = _each(_moved("unmap_accounts", p, "계좌"), out)
+    names = (f"계좌 {done[0].account_id} {done[0].alias}" if len(done) == 1
+             else f"계좌 {len(done)}개({', '.join(a.account_id for a in done)})")
+    return (f"{names}를 법인 {p['company_id']}에서 뺐어요. 그 법인의 장부도 계좌에서 빠졌고,"
             " 다른 법인에 매핑하기 전까지 주문을 받지 않아요.")
 
 
@@ -197,19 +228,25 @@ def _mapping_book_add(c: ActionContext, p) -> str:
     b = allocation.create_book(c.conn, a.company_id, p["purpose"], p["name"], opened_on=c.today,
                                fund_source=p.get("fund_source") or allocation.DEFAULT_SOURCE)
     return (f"법인 {a.company_id} 아래 장부를 만들었어요: {b.book_id} {b.name} ({b.purpose}). 아직 어느 계좌에도 매핑되지 않았어요."
-            " 전체 장부에서 고르고 매핑 추가로 계좌에 붙여요.")
+            " 전체 장부에서 체크하고 → 로 계좌에 매핑해요.")
 
 
-def _book_map(c: ActionContext, p) -> str:
+def _books_map(c: ActionContext, p) -> str:
+    """→ 전체 장부에서 체크한 장부를 고른 계좌에 매핑 (같은 법인, 배분 여부 Y 계좌, 한 번에 계좌 하나)."""
     from .. import allocation
-    b = allocation.map_book(c.conn, p["account_id"], p["book_id"], p.get("reason"))
-    return f"장부 {b.book_id} {b.name}를 계좌 {b.account_id}에 매핑했어요. 이 계좌 주문의 장부 배분에 쓸 수 있어요."
+    done = _each(_moved("map_books", p, "장부"), lambda b: allocation.map_book(c.conn, p["account_id"], b))
+    names = (f"장부 {done[0].book_id} {done[0].name}" if len(done) == 1
+             else f"장부 {len(done)}개({', '.join(b.book_id for b in done)})")
+    return f"{names}를 계좌 {p['account_id']}에 매핑했어요. 이 계좌 주문의 장부 배분에 쓸 수 있어요."
 
 
-def _book_unmap(c: ActionContext, p) -> str:
+def _books_unmap(c: ActionContext, p) -> str:
+    """← 매핑 장부에서 체크한 장부를 계좌에서 빼요. 장부는 법인 아래 그대로 있어요."""
     from .. import allocation
-    b = allocation.unmap_book(c.conn, p["account_id"], p["book_id"], p.get("reason"))
-    return f"장부 {b.book_id} {b.name}를 계좌 {p['account_id']}에서 뺐어요. 장부는 법인 {b.company_id} 아래 그대로 있어요."
+    done = _each(_moved("unmap_books", p, "장부"), lambda b: allocation.unmap_book(c.conn, p["account_id"], b))
+    names = (f"장부 {done[0].book_id} {done[0].name}" if len(done) == 1
+             else f"장부 {len(done)}개({', '.join(b.book_id for b in done)})")
+    return f"{names}를 계좌 {p['account_id']}에서 뺐어요. 장부는 법인 {done[0].company_id} 아래 그대로 있어요."
 
 
 # ---------- 기관 정보 (STP-4700), 기관 외부 적재 (STP-4701): the `inst` command ----------
@@ -663,17 +700,16 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                        "fiscal_end_month": "int", "effective_from": "date", "reason": "text"},
            _company_profile, optional=("legal_name", "biz_reg_no", "fiscal_end_month", "effective_from"),
            audit="COMPANY_PROFILE", target=("company_id",)),
-    Action("STP4420U04", "계좌 법인 매핑", {"company_id": "text", "account_id": "text", "reason": "text"}, _account_map,
-           optional=("reason",), audit="ACCOUNT_COMPANY", target=("account_id",), account="account_id"),
-    Action("STP4420U05", "계좌 법인 매핑 삭제", {"company_id": "text", "account_id": "text", "reason": "text"},
-           _account_unmap, optional=("company_id", "reason"), audit="ACCOUNT_COMPANY", target=("account_id",),
-           account="account_id"),
+    Action("STP4420U04", "계좌 법인 매핑", {"company_id": "text", "map_accounts": "text"}, _accounts_map,
+           audit="ACCOUNT_COMPANY", target=("map_accounts",)),
+    Action("STP4420U05", "계좌 법인 매핑 삭제", {"company_id": "text", "unmap_accounts": "text"}, _accounts_unmap,
+           audit="ACCOUNT_COMPANY", target=("unmap_accounts",)),
     Action("STP4420U06", "법인 장부 추가", {"account_id": "text", "purpose": "text", "name": "text", "fund_source": "text"},
            _mapping_book_add, optional=("fund_source",), audit="BOOK_ADD", target=("name",), writer=False),
-    Action("STP4420U07", "장부 계좌 매핑", {"account_id": "text", "book_id": "text", "reason": "text"}, _book_map,
-           optional=("reason",), audit="BOOK_MAP", target=("book_id",), account="account_id", writer=False),
-    Action("STP4420U08", "장부 계좌 매핑 삭제", {"account_id": "text", "book_id": "text", "reason": "text"}, _book_unmap,
-           optional=("reason",), audit="BOOK_MAP", target=("book_id",), account="account_id", writer=False),
+    Action("STP4420U07", "장부 계좌 매핑", {"account_id": "text", "map_books": "text"}, _books_map,
+           audit="BOOK_MAP", target=("map_books",), account="account_id", writer=False),
+    Action("STP4420U08", "장부 계좌 매핑 삭제", {"account_id": "text", "unmap_books": "text"}, _books_unmap,
+           audit="BOOK_MAP", target=("unmap_books",), account="account_id", writer=False),
     Action("STP4700U01", "기관 등록", {"inst_type": "text", "inst_class": "text", "name": "text", "role": "text",
                                    "effective_from": "date"},
            _inst_add, optional=("effective_from",), audit="INST_ADD", target=("name",), writer=False),

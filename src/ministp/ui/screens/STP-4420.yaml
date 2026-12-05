@@ -5,7 +5,7 @@ left: 40
 tabs:
   - {id: accounts, title: 법인·계좌, layout: row}
   - {id: books, title: 계좌·장부, layout: row}
-purpose: 법인·계좌·장부를 서로 매핑하는 기준정보 화면이에요(R-125, 12/5 사용자 요청으로 보유 명세 STP-1400의 구조 탭을 이 화면으로 옮김). 탭 둘 다 세 칸이 가로로 놓여요. 법인·계좌 탭은 법인 | 전체 계좌 | 매핑 계좌예요. 왼쪽에서 법인을 고르면 가운데에 모든 계좌와 지금 매핑된 법인이, 오른쪽에 그 법인에 매핑된 계좌가 나와요. 가운데에서 계좌를 고르고 매핑 추가를 누르면 그 법인에 매핑되고, 오른쪽에서 고르고 매핑 삭제를 누르면 법인에서 빠져요. 계좌의 법인은 거래(원장 기록·주문 요청·주문)가 생기기 전까지만 바꿔요. 법인이 바뀌면 전 법인의 장부는 계좌에서 빠지고 새 법인의 기본 장부가 매핑돼요. 법인이 없는 계좌는 주문을 받지 않아요. 계좌·장부 탭은 계좌 | 전체 장부 | 매핑 장부예요. 장부는 법인 아래 만들고(장부 추가) 같은 법인 계좌 하나에 매핑해요. 가운데에는 고른 계좌의 법인에 속한 모든 장부와 지금 매핑된 계좌가 나와요. 기본 장부는 계좌의 것이라 빼지 못하고, 다른 장부는 그 계좌에서 주문 요청 배분·체결 배분·배분 정정이 생기거나 사용 중인 배분 비율표에 들어 있으면 빼지 못해요(그 장부의 원장이 그 계좌에 있어서). 기본 장부가 아닌 장부는 배분 여부 Y 계좌(계좌 관리 STP-4400)에만 매핑해요. 매핑과 해제는 고치지 않고 이력에 한 줄씩 쌓여요. 법인 추가·수정·ERP 코드 수정도 이 화면의 법인 그리드에서 해요. 계좌 등록은 계좌 관리(STP-4400), 배분 비율표와 장부 지침은 장부 관리(STP-4410)·투자 지침(STP-5300), 보유는 보유 명세(STP-1400)에 있어요.
+purpose: 법인·계좌·장부를 서로 매핑하는 기준정보 화면이에요(R-125, 12/5 사용자 요청으로 보유 명세 STP-1400의 구조 탭을 이 화면으로 옮김). 탭 둘 다 세 칸이 가로로 놓여요. 법인·계좌 탭은 법인 | 전체 계좌 | 매핑 계좌예요. 왼쪽에서 법인을 고르면 가운데에 모든 계좌와 지금 매핑된 법인이, 오른쪽에 그 법인에 매핑된 계좌가 나와요. 가운데에서 계좌를 체크하고 두 그리드 사이의 → 를 누르면 그 법인에 매핑되고, 오른쪽에서 체크하고 ← 를 누르면 법인에서 빠져요(12/5 사용자 요청으로 입력 창 없이 화살표로 넣고 빼기). 체크하지 않았으면 고른 행 하나를 옮겨요. 여러 행은 한 번에 처리하고, 하나라도 안 되면 아무것도 바꾸지 않아요. 계좌의 법인은 거래(원장 기록·주문 요청·주문)가 생기기 전까지만 바꿔요. 법인이 바뀌면 전 법인의 장부는 계좌에서 빠지고 새 법인의 기본 장부가 매핑돼요. 법인이 없는 계좌는 주문을 받지 않아요. 계좌·장부 탭은 계좌 | 전체 장부 | 매핑 장부예요. 장부는 법인 아래 만들고(장부 추가) 같은 법인 계좌 하나에 매핑해요(→ 매핑, ← 해제). 가운데에는 고른 계좌의 법인에 속한 모든 장부와 지금 매핑된 계좌가 나와요. 기본 장부는 계좌의 것이라 빼지 못하고, 다른 장부는 그 계좌에서 주문 요청 배분·체결 배분·배분 정정이 생기거나 사용 중인 배분 비율표에 들어 있으면 빼지 못해요(그 장부의 원장이 그 계좌에 있어서). 기본 장부가 아닌 장부는 배분 여부 Y 계좌(계좌 관리 STP-4400)에만 매핑해요. 매핑과 해제는 고치지 않고 이력에 한 줄씩 쌓여요. 법인 추가·수정·ERP 코드 수정도 이 화면의 법인 그리드에서 해요. 계좌 등록은 계좌 관리(STP-4400), 배분 비율표와 장부 지침은 장부 관리(STP-4410)·투자 지침(STP-5300), 보유는 보유 명세(STP-1400)에 있어요.
 summary: 법인 | 전체 계좌 | 매핑 계좌, 계좌 | 전체 장부 | 매핑 장부로 법인·계좌·장부를 매핑하고, 법인과 장부를 만들어요.
 guide:
   - target: grid.companies
@@ -13,22 +13,22 @@ guide:
     text: 법인(장부를 가진 회사)을 고르면 가운데에 전체 계좌, 오른쪽에 이 법인에 매핑된 계좌가 나와요. 두 번 누르면 법인 정보 이력(STP-4421)이 열려요. 법인 추가·수정·ERP 코드 수정은 이 그리드 오른쪽 위 버튼으로 해요.
   - target: grid.all_accounts
     title: 전체 계좌
-    text: 등록된 모든 계좌와 지금 매핑된 법인이에요. 계좌를 고르고 **매핑 추가**를 누르면 왼쪽에서 고른 법인에 매핑돼요. 다른 법인에 매핑된 계좌도 거래가 없으면 옮길 수 있고, 거래가 Y인 계좌는 법인을 바꾸지 못해요.
+    text: 등록된 모든 계좌와 지금 매핑된 법인이에요. 계좌를 체크하고 오른쪽 **→** 를 누르면 왼쪽에서 고른 법인에 매핑돼요(체크하지 않았으면 고른 행 하나). 다른 법인에 매핑된 계좌도 거래가 없으면 옮길 수 있어요. 거래가 Y이거나 이미 이 법인인 계좌는 체크박스가 없어요.
     rule: R-125
   - target: grid.mapped_accounts
     title: 매핑 계좌
-    text: 고른 법인에 매핑된 계좌예요. 고르고 **매핑 삭제**를 누르면 법인에서 빠져요(거래 전 계좌만). 빠진 계좌는 다른 법인에 매핑하기 전까지 주문을 받지 않아요.
+    text: 고른 법인에 매핑된 계좌예요. 체크하고 왼쪽 **←** 를 누르면 법인에서 빠져요(거래 전 계좌만 체크할 수 있어요). 빠진 계좌는 다른 법인에 매핑하기 전까지 주문을 받지 않아요.
     rule: R-125
   - target: grid.accounts
     title: 계좌
     text: 모든 계좌와 법인, 배분 여부, 매핑된 장부 수예요. 고르면 가운데에 그 법인의 전체 장부, 오른쪽에 이 계좌에 매핑된 장부가 나와요.
   - target: grid.all_books
     title: 전체 장부
-    text: 고른 계좌의 법인에 속한 모든 장부와 지금 매핑된 계좌예요. **장부 추가**로 법인 아래 장부를 만들고(보유 목적은 만든 뒤 바꾸지 못해요), 매핑되지 않은 장부를 고르고 **매핑 추가**를 누르면 고른 계좌에 매핑돼요. 장부는 한 번에 계좌 하나예요.
+    text: 고른 계좌의 법인에 속한 모든 장부와 지금 매핑된 계좌예요. **장부 추가**로 법인 아래 장부를 만들고(보유 목적은 만든 뒤 바꾸지 못해요), 상태가 '매핑 가능'인 장부를 체크하고 오른쪽 **→** 를 누르면 고른 계좌에 매핑돼요. 장부는 한 번에 계좌 하나예요.
     rule: R-125
   - target: grid.mapped_books
     title: 매핑 장부
-    text: 고른 계좌에 매핑된 장부예요. **매핑 삭제**로 빼요. 기록 Y(기본 장부, 이 계좌에 배분·정정 기록이 있거나 사용 중인 비율표에 든 장부)는 빼지 못해요.
+    text: 고른 계좌에 매핑된 장부예요. 체크하고 왼쪽 **←** 로 빼요. 기록 Y(기본 장부, 이 계좌에 배분·정정 기록이 있거나 사용 중인 비율표에 든 장부)는 체크박스가 없어요.
     rule: R-125
 grids:
   - id: companies
@@ -92,6 +92,7 @@ grids:
     about: [alias]
     key: account_id
     weight: 4
+    pick: {param: map_accounts, when: can_pick}
     columns:
       - {name: account_id, source: trading_accounts.account_id, format: code}
       - {name: alias, label: 계좌}
@@ -100,18 +101,7 @@ grids:
       - {name: now_company_alias, label: 매핑 법인}
       - {name: here, label: 매핑됨, help: "왼쪽에서 고른 법인에 이미 매핑된 계좌면 Y"}
       - {name: traded, label: 거래, help: "원장 기록·주문 요청·주문이 하나라도 있으면 Y. 거래가 있는 계좌는 법인을 바꾸지 못해요"}
-    actions:
-      - id: map
-        label: 매핑 추가
-        tx: STP4420U04
-        needs_row: true
-        when: {traded: [N], here: [N]}
-        shows: [account_id, alias, now_company_alias]
-        note: 이 계좌를 왼쪽에서 고른 법인에 매핑해요. 다른 법인에 매핑돼 있었으면 그 법인의 장부는 빠지고 새 법인의 기본 장부가 매핑돼요. 거래가 생긴 뒤에는 법인을 바꾸지 못해요.
-        fields:
-          - {name: company_id, source: companies.company_id, column: company_id, readonly: true}
-          - {name: account_id, source: trading_accounts.account_id, column: account_id, readonly: true}
-          - {name: reason, source: account_company_history.reason}
+      - {name: can_pick, label: 옮길 수 있음, hidden: true}
   - id: mapped_accounts
     title: 매핑 계좌
     tab: accounts
@@ -122,6 +112,8 @@ grids:
     about: [alias]
     key: account_id
     weight: 3
+    pick: {param: unmap_accounts, when: can_pick}
+    transfer: {from: all_accounts, add: STP4420U04, remove: STP4420U05}
     drill: {screen: STP-4400, account: account_id}
     columns:
       - {name: account_id, source: trading_accounts.account_id, format: code}
@@ -130,18 +122,7 @@ grids:
       - {name: uses_books, label: 배분 여부, help: "Y면 장부를 여럿 두고 주문 줄마다 장부에 배분해요(계좌 관리 STP-4400). N이면 기본 장부 하나예요."}
       - {name: books, label: 장부 수, format: number}
       - {name: traded, label: 거래, help: "원장 기록·주문 요청·주문이 하나라도 있으면 Y. 거래가 있는 계좌는 법인에서 빼지 못해요"}
-    actions:
-      - id: unmap
-        label: 매핑 삭제
-        tx: STP4420U05
-        needs_row: true
-        when: {traded: [N]}
-        shows: [account_id, alias]
-        note: 이 계좌를 법인에서 빼요. 그 법인의 장부도 계좌에서 빠지고, 다른 법인에 매핑하기 전까지 주문을 받지 않아요. 이력에 한 줄이 남아요.
-        fields:
-          - {name: company_id, source: companies.company_id, column: company_id, readonly: true}
-          - {name: account_id, source: trading_accounts.account_id, column: account_id, readonly: true}
-          - {name: reason, source: account_company_history.reason}
+      - {name: can_pick, label: 뺄 수 있음, hidden: true}
   - id: accounts
     title: 계좌
     tab: books
@@ -169,11 +150,13 @@ grids:
     about: [company_alias]
     key: book_id
     weight: 4
+    pick: {param: map_books, when: can_pick}
     meta: {note: 안내}
     columns:
       - {name: book_id, source: ledger_books.book_id, format: code}
       - {name: name, source: ledger_books.name}
       - {name: state, label: 상태, help: "이 계좌(왼쪽에서 고른 계좌에 매핑됨), 다른 계좌(그 계좌에서 먼저 빼요), 다른 계좌 기본 장부(처음 붙은 계좌에만 매핑해요), 매핑 가능"}
+      - {name: can_pick, label: 매핑할 수 있음, hidden: true}
       - {name: now_account_id, source: trading_accounts.account_id, format: code, hidden: true}
       - {name: now_account_alias, label: 매핑 계좌}
       - {name: purpose, source: ledger_books.purpose, format: code}
@@ -190,17 +173,6 @@ grids:
           - {name: purpose, source: ledger_books.purpose, type: select, options: [FVPL, FVOCI]}
           - {name: name, source: ledger_books.name}
           - {name: fund_source, source: ledger_books.fund_source, lookup: code, lookup_params: {group_id: FUND_SOURCE}, default: GENERAL}
-      - id: map
-        label: 매핑 추가
-        tx: STP4420U07
-        needs_row: true
-        when: {state: [매핑 가능]}
-        shows: [book_id, name, purpose]
-        note: 이 장부를 왼쪽에서 고른 계좌에 매핑해요. 기본 장부가 아닌 장부는 배분 여부 Y 계좌에만 매핑해요. 장부는 한 번에 계좌 하나예요.
-        fields:
-          - {name: account_id, source: trading_accounts.account_id, column: account_id, readonly: true}
-          - {name: book_id, source: ledger_books.book_id, column: book_id, readonly: true}
-          - {name: reason, source: account_book_maps.reason}
   - id: mapped_books
     title: 매핑 장부
     tab: books
@@ -211,6 +183,8 @@ grids:
     about: [alias]
     key: book_id
     weight: 3
+    pick: {param: unmap_books, when: can_pick}
+    transfer: {from: all_books, add: STP4420U07, remove: STP4420U08}
     drill: {screen: STP-4410, account: account_id}
     columns:
       - {name: book_id, source: ledger_books.book_id, format: code}
@@ -221,16 +195,5 @@ grids:
       - {name: is_default, source: ledger_books.is_default}
       - {name: map_at, source: ledger_books_v.map_at, format: datetime, hidden: true}
       - {name: map_by, source: ledger_books_v.map_by, hidden: true}
+      - {name: can_pick, label: 뺄 수 있음, hidden: true}
       - {name: fixed, label: 기록, help: "Y면 빼지 못해요: 기본 장부이거나, 이 계좌에 주문 요청 배분·체결 배분·배분 정정이 있거나, 사용 중인 배분 비율표에 들어 있어요"}
-    actions:
-      - id: unmap
-        label: 매핑 삭제
-        tx: STP4420U08
-        needs_row: true
-        when: {fixed: [N]}
-        shows: [book_id, name, purpose]
-        note: 이 장부를 계좌에서 빼요. 장부는 법인 아래 그대로 있고, 다른 계좌에 다시 매핑할 수 있어요. 이력에 한 줄이 남아요.
-        fields:
-          - {name: account_id, source: trading_accounts.account_id, column: account_id, readonly: true}
-          - {name: book_id, source: ledger_books.book_id, column: book_id, readonly: true}
-          - {name: reason, source: account_book_maps.reason}

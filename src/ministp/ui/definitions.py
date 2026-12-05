@@ -49,6 +49,11 @@ LOADS = {"search", "open", "master", "input"}
 #   param 체크한 행의 키(쉼표로 이음)를 받는 조건이자 처리 트랜잭션의 입력 · when 체크할 수 있는 행인지(참·거짓 열)
 #   · group 같은 값의 행을 함께 체크·해제하는 열(묶음은 전부 아니면 전무)
 PICK_KEYS = {"param", "when", "group"}
+# 화살표(transfer, 12/5 사용자 STP-4420): 가로 칸(탭 layout: row)에서 바로 왼쪽 그리드와 이 그리드 사이에 → ← 를 둬요.
+#   {from, add, remove}  from 바로 왼쪽 그리드 · add → 왼쪽에서 체크한 행을 이 그리드로 넣는 처리 · remove ← 이 그리드에서
+#   체크한 행을 빼는 처리. 입력 창 없이 바로 처리하고, 두 그리드 다 체크박스(pick)가 있어야 해요. 처리는 체크한 행(그 그리드의
+#   pick param)과 그리드가 열린 값(link)만 받아요.
+TRANSFER_KEYS = {"from", "add", "remove"}
 # 화면에서 쓰는 줄(draft): 입력 창으로 한 줄씩 더하는 행. 저장하지 않고, 줄들이 `줄번호:값:값,…`로 param 조건이 돼요.
 #   {param, fields}  fields 입력 창 항목(순서대로 값이 이어져요). 버튼은 공통 버튼 셋(추가·삭제·초기화)이라 적지 않아요.
 DRAFT_NEEDS = {"param", "fields"}
@@ -302,6 +307,7 @@ class Grid:
     #   (`행키:값,행키:값`) · add 행을 더할 때 여는 찾기 팝업
     edit: dict | None = None
     pick: dict | None = None      # 체크박스 (PICK_KEYS)
+    transfer: dict | None = None  # 화살표 → ← (TRANSFER_KEYS): 가로 칸에서 바로 왼쪽 그리드와 이 그리드 사이
     draft: dict | None = None     # 화면에서 쓰는 줄 (DRAFT_KEYS); fields는 Field 목록
     handoff: dict | None = None   # 다른 화면으로 넘기기 (HANDOFF_KEYS)
     # 묶음 머리: a row over the column headers, [{label, span}] covering the visible columns left to right
@@ -990,6 +996,48 @@ def _auto_problems(f: Field, names: list[str], action, fw: str) -> list[str]:
     return errs
 
 
+def transfer_actions(s: Screen, g: Grid) -> list[str]:
+    """The 처리 transactions an arrow sends this grid's checked rows to: → from the grid on its left, ← its own."""
+    out = [x.transfer.get("add") for x in s.grids if isinstance(x.transfer, dict) and x.transfer.get("from") == g.id]
+    if isinstance(g.transfer, dict):
+        out.append(g.transfer.get("remove"))
+    return [tx for tx in out if tx]
+
+
+def _transfer_problems(g: Grid, s: Screen, gw: str) -> list[str]:
+    t = g.transfer
+    if t is None:
+        return []
+    if not isinstance(t, dict) or set(t) != TRANSFER_KEYS:
+        return [f"{gw}: 화살표는 transfer에 from(바로 왼쪽 그리드), add(→ 처리), remove(← 처리)를 적어요"]
+    tab = next((x for x in s.tabs if x.get("id") == g.tab), None)
+    if not tab or tab.get("layout") != "row":
+        return [f"{gw}: 화살표는 가로 칸 탭(layout: row)의 그리드 사이에만 둬요"]
+    row = next(grids for x, grids in tab_groups(s) if x is tab)
+    at = row.index(g)
+    src = row[at - 1] if at > 0 else None
+    if src is None or src.id != t["from"]:
+        return [f"{gw}: 화살표의 from은 바로 왼쪽 그리드여야 해요" + (f" ({src.id})" if src else " (이 그리드가 맨 왼쪽이에요)")]
+    errs = []
+    if not g.pick or not src.pick:
+        errs.append(f"{gw}: 화살표로 옮길 행은 체크박스로 골라요. {src.id}와 {g.id} 둘 다 pick이 있어야 해요")
+    for role, grid in (("add", src), ("remove", g)):
+        tx = t[role]
+        action = ACTIONS.get(tx)
+        if action is None:
+            errs.append(f"{gw}: 화살표 {role}의 처리 트랜잭션 {tx}가 없어요")
+            continue
+        if not tx.startswith(s.id.replace("-", "")):
+            errs.append(f"{gw}: 화살표 {role}의 처리 트랜잭션 {tx}는 다른 화면 것")
+        pick = (grid.pick or {}).get("param")
+        if pick and pick not in action.params:
+            errs.append(f"{gw}: 화살표 {role}의 {tx}가 {grid.id}에서 체크한 행({pick})을 받지 않아요")
+        given = {pick} | set(src.link) | set(g.link)
+        for missing in [p for p in action.params if action.required(p) and p not in given]:
+            errs.append(f"{gw}: 화살표 {role}의 {tx} 필수 입력 {missing}은 체크한 행이나 그리드가 열린 값이어야 해요 (입력 창이 없어요)")
+    return errs
+
+
 def _pick_problems(g: Grid, s: Screen, gw: str) -> list[str]:
     if not g.pick:
         return []
@@ -1004,6 +1052,7 @@ def _pick_problems(g: Grid, s: Screen, gw: str) -> list[str]:
         errs.append(f"{gw}: {g.pick['param']}는 조회조건이 아니라 체크박스가 채우는 값이에요")
     users = [x for x in s.grids if x.tx in TRANSACTIONS and g.pick["param"] in TRANSACTIONS[x.tx].params]
     users += [b for b in g.actions if b.tx in ACTIONS and g.pick["param"] in ACTIONS[b.tx].params]
+    users += [tx for tx in transfer_actions(s, g) if tx in ACTIONS and g.pick["param"] in ACTIONS[tx].params]
     if not users:
         errs.append(f"{gw}: 체크한 행({g.pick['param']})을 받는 트랜잭션이나 처리 버튼이 없어요")
     if g.view != "grid":
@@ -1139,6 +1188,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             errs += _button_problems(g, s, gw, catalog, lookups)
             errs += _edit_problems(g, s, gw, lookups)
             errs += _pick_problems(g, s, gw)
+            errs += _transfer_problems(g, s, gw)
             errs += _draft_problems(g, s, gw, catalog, lookups)
             errs += _handoff_problems(g, screens, gw)
             if not isinstance(g.weight, int) or not 1 <= g.weight <= 5:
@@ -1234,6 +1284,9 @@ def resolve(screen: Screen, catalog: dict, lookups: dict[str, Lookup] | None = N
                 fd["required"] = not f.auto and ACTIONS[b.tx].required(f.name)
                 if f.auto:
                     fd["readonly"] = True      # 보이기만 하는 칸: 입력 차례에서도 빠져요
+        if g.transfer:
+            for role in ("add", "remove"):
+                gd["transfer"][role + "_title"] = ACTIONS[g.transfer[role]].title
         if g.draft:
             for f, fd in zip(g.draft["fields"], gd["draft"]["fields"]):
                 fd["label"] = label(f)

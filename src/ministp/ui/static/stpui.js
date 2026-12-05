@@ -1413,6 +1413,7 @@
       }));
       const when = new Date().toLocaleTimeString("sv-SE");
       status.textContent = `${opts.live ? "실시간 갱신 " + when + " · " : ""}${done.join(" · ")} · 화면 ${Math.round(performance.now() - started)}ms`;
+      syncArrows();
     }
 
     function searchParams(g) {
@@ -1453,9 +1454,12 @@
     }
 
     function onSelect(master, row) {
+      syncArrows();
       const details = def.grids.filter(g => g.load === "master" && g.master === master.id);
       if (!details.length || !row) return;
       const linked = g => Object.fromEntries(Object.entries(g.link).map(([p, col]) => [p, row[col]]));
+      // 화살표 짝 그리드: 다른 법인·계좌를 고르면 체크를 비워요 (앞에서 체크한 행이 엉뚱한 곳으로 가지 않게)
+      details.filter(g => g.pick && JSON.stringify(grids[g.id].params || {}) !== JSON.stringify(linked(g))).forEach(g => grids[g.id].unpick());
       const said = col => codeName(master.columns.find(c => c.name === col), row[col]) ?? row[col];   // a code by its name
       const aboutCols = g => g.about && g.about.length ? g.about : Object.values(g.link);
       details.forEach(g => grids[g.id].about([...new Set(aboutCols(g).map(said).filter(v => v != null && v !== ""))]
@@ -1557,9 +1561,10 @@
         h("button", { type: "button", class: "reset", title: "조회조건과 화면에서 쓴 값을 처음으로 되돌려요", onclick: resetScreen }, "초기화"),
         h("button", { type: "submit", class: "primary", title: "Ctrl+Enter" }, "조회"))) : null;
 
+    const arrowSyncs = [];   // 화살표 버튼 상태 (rowView가 채워요)
     const panels = def.grids.map(g => {
       const grid = Grid(g, { onSelect: row => onSelect(g, row), onDrill: row => drill(g, row),
-        onAction: (b, row) => onAction(g, b, row), onEdit: () => recalc(), lookups: def.lookups,
+        onAction: (b, row) => onAction(g, b, row), onEdit: () => { recalc(); syncArrows(); }, lookups: def.lookups,
         onDraft: add => onDraft(g, add),
         onInsert: (b, values) => act(b.tx, Object.assign(insertExtra(g, b), values)),
         onInserted: done => inserted(g, done),
@@ -1607,7 +1612,7 @@
       bar.addEventListener("pointermove", move); bar.addEventListener("pointerup", up); bar.addEventListener("pointercancel", up);
     }
     // 좌우: sides를 막대로 이어 box에 넣고, 끌면 이웃한 두 칸의 너비를 주고받아요(합은 그대로)
-    function colGutters(box, sides, start, key, apply) {
+    function colGutters(box, sides, start, key, apply, decorate) {
       let fr = savedSizes(key, sides.length) || start.slice();
       apply(fr);
       const MIN = 220;
@@ -1625,6 +1630,7 @@
             }, () => { const sum = fr.reduce((a, b) => a + b, 0); prefs.set(sizeKey(key), fr.map(x => (x / sum * 100).toFixed(1)).join(",")); });
           },
           ondblclick: () => { fr = start.slice(); apply(fr); prefs.set(sizeKey(key), ""); } }));
+        if (decorate) decorate(i, box.lastChild);
       });
     }
     // 위아래: 한 칸에 쌓인 패널 사이에 막대를 두고, 끌면 이웃한 두 패널의 높이를 주고받아요(카드는 제 높이 그대로)
@@ -1670,9 +1676,62 @@
     // like a split (법인 | 계좌 | 장부, each following the one on its left)
     function rowView(list) {
       const row = h("div", { class: "split row" });
+      const gaps = list.slice(1).map(g => g.transfer ? 48 : 12);   // 화살표가 있는 사이는 버튼이 들어갈 만큼 넓게
       colGutters(row, list.map(g => h("div", { class: "side" }, grids[g.id].el)), list.map(g => g.weight), (list[0].tab || "") + ".cols",
-        fr => row.style.setProperty("--cols", fr.map(x => `minmax(0, ${x}fr)`).join(" 12px ")));
+        fr => row.style.setProperty("--cols", fr.map((x, i) => `minmax(0, ${x}fr)` + (i < gaps.length ? ` ${gaps[i]}px` : "")).join(" ")),
+        (i, bar) => { if (list[i + 1].transfer) { bar.classList.add("xgap"); bar.append(arrowBox(list[i], list[i + 1])); } });
       return [row];
+    }
+    // 화살표 (transfer, 12/5 사용자 STP-4420): 가로 칸의 두 그리드 사이 → ←. 체크한 행(없으면 고른 행 하나)을 입력 창 없이
+    // 바로 넣고 빼요. 처리는 체크한 행과 두 그리드가 열린 값(고른 법인·계좌)만 받고, 여러 행은 한 트랜잭션이에요.
+    function syncArrows() { arrowSyncs.forEach(f => f()); }
+    function arrowBox(src, dst) {
+      const t = dst.transfer;
+      const icon = d => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true");
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", d === "right" ? "M3 8h9M8.5 4.5 12 8l-3.5 3.5" : "M13 8H4M7.5 4.5 4 8l3.5 3.5");
+        svg.append(path); return svg; };
+      let busyNow = false;
+      async function go(from, tx, param, title) {
+        const keys = grids[from.id].moving();
+        if (!keys.length || busyNow) return;
+        busyNow = true; sync();
+        try {
+          const params = Object.assign({}, grids[src.id].params || {}, grids[dst.id].params || {}, { [param]: keys.join(",") });
+          const res = await act(tx, params);
+          grids[src.id].unpick(); grids[dst.id].unpick();
+          toast(res.message);
+          await refresh();
+          status.textContent = `${tx} ${res.elapsed_ms}ms · ${res.message}`;
+        } catch (e) {
+          toast(e.message);
+          status.textContent = `${tx} · ${title}: ${e.message}`;
+        } finally { busyNow = false; sync(); }
+      }
+      const stop = e => e.stopPropagation();   // 막대(너비 조정)로 가지 않게
+      const btn = (dir, label) => h("button", { type: "button", class: "xbtn", "aria-label": label, onpointerdown: stop, ondblclick: stop },
+        icon(dir), h("span", { class: "xn" }));
+      const right = btn("right", `${t.add_title} (→)`), left = btn("left", `${t.remove_title} (←)`);
+      right.onclick = () => go(src, t.add, src.pick.param, t.add_title);
+      left.onclick = () => go(dst, t.remove, dst.pick.param, t.remove_title);
+      function put(b, n, why, said) {
+        b.disabled = !!why || busyNow;
+        b.querySelector(".xn").textContent = n > 1 ? String(n) : "";
+        b.title = why || said;
+      }
+      function sync() {
+        const open = grids[dst.id].params !== undefined && grids[src.id].params !== undefined;
+        const ro = !DATA.writable && "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
+        const a = grids[src.id].moving(), r = grids[dst.id].moving();
+        put(right, a.length, ro || (!open ? "목록에서 행을 먼저 고르세요" : !a.length ? `${src.title}에서 넣을 행을 체크하세요` : ""),
+          `${t.add_title}: ${src.title}에서 ${a.length}건을 ${dst.title}에 넣어요 (${a.join(", ")})`);
+        put(left, r.length, ro || (!open ? "목록에서 행을 먼저 고르세요" : !r.length ? `${dst.title}에서 뺄 행을 체크하세요` : ""),
+          `${t.remove_title}: ${dst.title}에서 ${r.length}건을 빼요 (${r.join(", ")})`);
+      }
+      arrowSyncs.push(sync);
+      setTimeout(sync, 0);
+      return h("div", { class: "xfer", role: "group", "aria-label": `${src.title} ↔ ${dst.title}` }, right, left);
     }
     // 탭: each tab is laid out on its own (split: its list left, its details right). Every grid stays loaded
     // while its tab is hidden, so switching shows the rows and the picked row as they were.
@@ -3259,6 +3318,9 @@
       return out;
     }
     const api = { el, fill, clear, busy, fail, skeleton, about, given, dropPicked, pickedKeys: () => [...picked],
+      // 화살표가 옮길 행: 체크한 행, 없으면 고른 행 하나 (체크할 수 있는 행일 때)
+      moving: () => picked.size ? [...picked] : pk && loaded && view[sel] && pickable(view[sel]) ? [rowKey(view[sel])] : [],
+      unpick: () => { if (picked.size) { picked = new Set(); pickChanged(); } },
       editValue: () => (ed ? editValue() : undefined), forget: () => { edits = new Map(); added = []; },
       // 화면 초기화: 쓴 줄·고친 값·더한 행·체크를 비워요 (그리드 내용은 화면이 다시 읽거나 비워요)
       reset: () => { edits = new Map(); added = []; drafts = []; picked = new Set(); fresh = []; sel = -1; syncActions(); } };

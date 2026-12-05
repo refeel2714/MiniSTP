@@ -63,7 +63,7 @@
 | [STP-4310](STP-4310.md) | 자산군 분류 | 4 | `STP4310R02`, `STP4310R03`, `STP4310R01`, `STP4310R04`, `STP4310U01`, `STP4310U02` |
 | [STP-4400](STP-4400.md) | 계좌 관리 | 3 | `STP4400R01`, `STP4400R02`, `STP4400R03`, `STP4400U01`, `STP4400U02`, `STP4400U03` |
 | [STP-4410](STP-4410.md) | 장부 관리 | 2 | `STP4410R01`, `STP4410R02`, `STP4410U01`, `STP4410U02`, `STP4410U05`, `STP4410U03`, `STP4410U04` |
-| [STP-4420](STP-4420.md) | 매핑 관리 | 6 | `STP4420R01`, `STP4420R02`, `STP4420R03`, `STP4420R04`, `STP4420R05`, `STP4420R06`, `STP4420U01`, `STP4420U03`, `STP4420U02`, `STP4420U04`, `STP4420U05`, `STP4420U06`, `STP4420U07`, `STP4420U08` |
+| [STP-4420](STP-4420.md) | 매핑 관리 | 6 | `STP4420R01`, `STP4420R02`, `STP4420R03`, `STP4420R04`, `STP4420R05`, `STP4420R06`, `STP4420U01`, `STP4420U03`, `STP4420U02`, `STP4420U06`, `STP4420U04`, `STP4420U05`, `STP4420U07`, `STP4420U08` |
 | [STP-4421](STP-4421.md) | 법인 정보 이력 | 1 | `STP4421R01` |
 | [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
 | [STP-4600](STP-4600.md) | 코드 관리 | 2 | `STP4600R01`, `STP4600R02`, `STP4600U01`, `STP4600U02`, `STP4600U03`, `STP4600U04` |
@@ -101,8 +101,6 @@
 | `account_allocation_history.reason` | 사유 | STP-4400 accounts 버튼 allocation, STP-4400 allocation_history |
 | `account_allocation_history.uses_books` | 장부 배분 여부 | STP-4400 allocation_history |
 | `account_allocation_v.uses_books` | 장부 배분 여부 | STP-4400 accounts |
-| `account_book_maps.reason` | 사유 | STP-4420 all_books 버튼 map, STP-4420 mapped_books 버튼 unmap |
-| `account_company_history.reason` | 사유 | STP-4420 all_accounts 버튼 map, STP-4420 mapped_accounts 버튼 unmap |
 | `account_guides.account_id` | 계좌 ID | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign, STP-5300 mapping 버튼 unassign |
 | `account_guides.effective_from` | 적용 시작일 | STP-5300 accounts, STP-5300 mapping, STP-5300 mapping 버튼 assign, STP-5300 mapping 버튼 unassign |
 | `account_guides.guide_id` | 지침 ID | STP-5300 mapping, STP-5300 mapping 버튼 assign, STP-5300 mapping 버튼 unassign |
@@ -170,7 +168,7 @@
 | `common_codes.in_use` | 사용 여부 | STP-4600 codes, STP-4600 codes 버튼 delete, STP-4600 codes 버튼 restore |
 | `common_codes.name` | 코드명 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename |
 | `companies.alias` | 법인 별칭 | STP-4400 accounts, STP-4410 books, STP-4420 companies, STP-4420 companies 버튼 add |
-| `companies.company_id` | 법인 ID | STP-1400 units, STP-4410 books, STP-4420 companies, STP-4420 companies 버튼 add, STP-4420 companies 버튼 profile, STP-4420 companies 버튼 erp_code, STP-4420 all_accounts 버튼 map, STP-4420 mapped_accounts 버튼 unmap, STP-4420 accounts, STP-4421 조회조건 |
+| `companies.company_id` | 법인 ID | STP-1400 units, STP-4410 books, STP-4420 companies, STP-4420 companies 버튼 add, STP-4420 companies 버튼 profile, STP-4420 companies 버튼 erp_code, STP-4420 accounts, STP-4421 조회조건 |
 | `company_accounts.code` | 법인 계정코드 | STP-3200 journal |
 | `company_accounts.name` | 법인 계정명 | STP-3200 journal |
 | `company_erp_codes.effective_from` | 적용 시작일 | STP-4420 companies 버튼 erp_code |
@@ -302,7 +300,7 @@
 | `journal_lines.account_code` | 계정코드 | STP-3200 journal |
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
-| `ledger_books.book_id` | 장부 ID | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1400 units, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves, STP-4410 books, STP-4420 all_books, STP-4420 all_books 버튼 map, STP-4420 mapped_books, STP-4420 mapped_books 버튼 unmap, STP-5100 books, STP-5300 budgets |
+| `ledger_books.book_id` | 장부 ID | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1400 units, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves, STP-4410 books, STP-4420 all_books, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.fund_source` | 자금 출처·사업부 | STP-1220 progress, STP-1220 fills, STP-1230 books, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.is_default` | 기본 장부 여부 | STP-4410 books, STP-4420 all_books, STP-4420 mapped_books |
 | `ledger_books.name` | 장부명 | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
@@ -383,7 +381,7 @@
 | `related_holdings.reason` | 사유 | STP-5400 related, STP-5400 related 버튼 related |
 | `related_holdings.set_by` | 입력한 사람 | STP-5400 related |
 | `related_holdings.symbol` | 종목코드 | STP-5400 related, STP-5400 related 버튼 related |
-| `trading_accounts.account_id` | 계좌 ID | STP-1400 units, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 allocation, STP-4400 accounts 버튼 close, STP-4410 books, STP-4420 all_accounts, STP-4420 all_accounts 버튼 map, STP-4420 mapped_accounts, STP-4420 mapped_accounts 버튼 unmap, STP-4420 accounts, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 all_books 버튼 map, STP-4420 mapped_books, STP-4420 mapped_books 버튼 unmap |
+| `trading_accounts.account_id` | 계좌 ID | STP-1400 units, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 allocation, STP-4400 accounts 버튼 close, STP-4410 books, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books |
 | `trading_accounts.account_type` | 계좌 유형 | STP-4400 accounts |
 | `trading_accounts.alias` | 계좌 별칭 | STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4410 books, STP-5300 accounts, STP-5300 mapping |
 | `trading_accounts.broker` | 증권사 | STP-4400 accounts |
