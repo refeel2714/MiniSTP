@@ -207,10 +207,12 @@ GROUPS = [
      "체결은 원장이 기록하는 순간 누적 목표 방식으로 장부에 나뉘어 체결 배분에 남아요. 배분 계좌에서 결재 요청 없이 낸 주문의 체결은 미배분 체결로 남고, 승인 권한자가 사유와 함께 장부를 지정하기 전엔 그날 마감이 막혀요. "
      "계좌 마스터에서 배분 여부를 Y로 정한 계좌만 장부를 더하고 비율표를 둬요. 배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어 수량이 고정돼요. "
      "배분이 틀렸으면 마감 전에 배분 정정(체결의 장부 몫을 다른 장부로)을 사유와 함께 요청하고, 요청한 사람이 아닌 승인 권한자가 승인해야 장부에 반영돼요. FVOCI 장부로는 옮기지 못해요. "
-     "장부에도 투자 지침을 매핑하면(장부 예산) 투자 합계·하루 매수 한도를 장부별로 검사해요.",
+     "장부에도 투자 지침을 매핑하면(장부 예산) 투자 합계·하루 매수 한도를 장부별로 검사해요. "
+     "장부별 분개(장부 전표)는 마감 전에는 다시 계산하는 값이고, 일 마감 때 그날까지의 전표를 장부 전표 표에 확정해 남겨요. "
+     "입금·출금·대체·조정은 기록할 때 장부 하나를 정해(고르지 않으면 기본 장부) 입출금 장부 지정에 남기고, 장부별 예치금이 거기서 나와요.",
      ["account_allocation_history", "ledger_books", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
       "order_request_allocations", "execution_allocations", "unallocated_executions", "allocation_fixes",
-      "allocation_fix_decisions", "book_guides"]),
+      "allocation_fix_decisions", "book_guides", "book_journal_entries", "book_journal_lines", "cash_allocations"]),
     ("목표 자산배분", "장부 배분과 다른 포트폴리오 층(R-122). 자산군·상세분류는 법인이 정하는 공통코드이고, 종목마다 자산군을 "
      "적용 시작일과 함께 쌓아요(정하지 않은 주권은 국내주식). 목표는 계좌에 매핑된 투자 지침에 자산군별 목표·하한·상한과 대표 종목을 "
      "한 벌로 쌓아요(목표 합계 100). 현황은 보유 평가 + 예수금을 자산군으로 나눠 목표와 비교하고, 범위 밖 자산군의 목표까지 금액을 "
@@ -253,7 +255,7 @@ LAYOUT = [
     ("배분 장부", [["trading_accounts", "account_allocation_history"], ["ledger_books", "allocation_ratios", "book_guides"],
                ["order_request_allocations", "execution_allocations", "allocation_ratio_books"],
                ["order_request_lines", "allocation_ratio_events", "unallocated_executions", "allocation_fixes",
-                "allocation_fix_decisions"]]),
+                "allocation_fix_decisions"], ["book_journal_entries", "book_journal_lines", "cash_allocations"]]),
     ("목표 자산배분", [["investment_guides"], ["allocation_target_sets"], ["allocation_targets"],
                  ["instrument_asset_classes"]]),
     ("공시 보고", [["disclosure_rules"], ["disclosure_rule_versions", "disclosure_dues"],

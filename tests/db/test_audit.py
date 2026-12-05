@@ -271,12 +271,12 @@ def test_applying_a_migration_is_the_first_row_of_a_migrated_database(capsys):
     assert cli.run(["db-migrate", "--dry-run"], environ=env) == 0
     with psycopg.connect(URL, autocommit=True) as old:
         assert not audit.has_log(old)                                 # a rehearsal leaves nothing, not even the table
-    assert cli.run(["db-migrate", "--apply"], environ=env) == 0
+    assert cli.run(["db-migrate", "--apply", "--no-backup"], environ=env) == 0
     capsys.readouterr()
     with psycopg.connect(URL, autocommit=True) as c:
-        assert list(mg.applied(c)) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
-        assert log(c) == [("DB_MIGRATE", "DONE", None, "ERD v2.26")]
-        assert len(last(c).detail["applied"]) == 26 and last(c).channel == "CLI"
+        assert list(mg.applied(c)) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+        assert log(c) == [("DB_MIGRATE", "DONE", None, "ERD v2.31")]
+        assert len(last(c).detail["applied"]) == 31 and last(c).channel == "CLI"
         assert codes.check(c) == [] and audit.chain_problems(c)[2] == []
 
 

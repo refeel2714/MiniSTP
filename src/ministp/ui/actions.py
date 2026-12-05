@@ -367,6 +367,24 @@ def _fix_decide(approve: bool):
     return run
 
 
+def _book_move_request(c: ActionContext, p) -> str:
+    from .. import cash
+    r = cash.request_book_move(_books(c), c.today, p["from_book"], p["to_book"], p["amount"], p["memo"], c.today)
+    return (f"장부 간 대체 {r.label}을 요청했어요: {r.from_book} → {r.to_book} {r.amount:,}원. 요청한 사람이 아닌 승인 "
+            "권한자가 승인해야 장부에 반영되고, 결정 전에는 오늘 마감이 막혀요.")
+
+
+def _book_move_decide(approve: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import cash
+        r = cash.decide_book_move(_books(c), p["move_date"], p["move_no"], approve, p.get("reason"), c.today)
+        if approve:
+            return (f"장부 간 대체 {r.label}을 승인했어요. {r.from_book} → {r.to_book} {r.amount:,}원이 원장에 "
+                    f"BM-{r.move_id}로 기록됐어요. 계좌 예수금·기준가는 그대로예요.")
+        return f"장부 간 대체 {r.label}을 반려했어요. 장부는 그대로예요."
+    return run
+
+
 def _picked_lines(p) -> tuple[list, bool]:
     drafts = {d.key: d for d in parse_lines(p["lines"])}
     keys = picked_keys(p["picked"])
@@ -607,6 +625,12 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("reason",), audit="FIX_APPROVE", target=("fix_date", "fix_no"), writer=False),
     Action("STP1220U04", "배분 정정 반려", {"fix_date": "date", "fix_no": "int", "reason": "text"}, _fix_decide(False),
            audit="FIX_REJECT", target=("fix_date", "fix_no"), writer=False),
+    Action("STP3400U01", "장부 간 대체 요청", {"from_book": "text", "to_book": "text", "amount": "int", "memo": "text"},
+           _book_move_request, audit="BOOK_CASH_MOVE_REQUEST", target=("from_book", "to_book"), writer=False),
+    Action("STP3400U02", "장부 간 대체 승인", {"move_date": "date", "move_no": "int", "reason": "text"},
+           _book_move_decide(True), optional=("reason",), audit="BOOK_CASH_MOVE", target=("move_date", "move_no")),
+    Action("STP3400U03", "장부 간 대체 반려", {"move_date": "date", "move_no": "int", "reason": "text"},
+           _book_move_decide(False), audit="BOOK_CASH_MOVE_REJECT", target=("move_date", "move_no"), writer=False),
     Action("STP5300U06", "장부 지침 매핑", {"book_id": "text", "guide_id": "text", "effective_from": "date",
                                        "reason": "text"}, _book_guide, optional=("guide_id", "effective_from"),
            audit="BOOK_GUIDE", target=("book_id",), writer=False),

@@ -1,7 +1,13 @@
 id: STP-3400
 title: 예수금·결제 현황
-purpose: 원장 기준 예수금 요약과 결제일별 예수금(D+n), 결제 예정 체결을 보여줘요. 계좌번호와 인증키는 DB에 없고 이 화면에도 나오지 않아요(사용자 PC 환경에만 있어요). 증권사 잔고와의 일치 여부는 마지막 대사 결과로 보여줘요.
-summary: 원장 기준 예수금과 결제일별 예수금(D+n), 결제 예정 체결을 봐요.
+purpose: 원장 기준 예수금 요약과 결제일별 예수금(D+n), 결제 예정 체결을 보여줘요. 계좌번호와 인증키는 DB에 없고 이 화면에도 나오지 않아요(사용자 PC 환경에만 있어요). 증권사 잔고와의 일치 여부는 마지막 대사 결과로 보여줘요. 배분 계좌는 장부별 예치금 탭에서 장부마다 예치금과 그 내역을, 장부 간 대체 탭에서 한 장부의 예치금을 다른 장부로 옮기는 요청과 결정을 봐요(R-120). 장부 간 대체는 증권사에서 아무것도 움직이지 않아 계좌 예수금·기준가는 그대로이고, 요청한 사람이 아닌 승인 권한자가 승인해야 장부에 반영돼요(12/5 사용자 결정). 결정 전에는 그날 마감이 막혀요.
+summary: 원장 기준 예수금과 결제일별 예수금(D+n), 장부별 예치금과 장부 간 대체를 탭으로 봐요.
+layout: split
+left: 50
+tabs:
+  - {id: account, title: 계좌 예수금, layout: stack}
+  - {id: books, title: 장부별 예치금}
+  - {id: moves, title: 장부 간 대체, layout: stack}
 guide:
   - target: grid.account
     title: 계좌 요약
@@ -12,8 +18,25 @@ guide:
   - target: grid.settlements
     title: 결제 예정 체결
     text: 아직 결제되지 않은 체결과 결제일, 결제금액(+받음/−냄)이에요.
+  - target: grid.book_cash
+    title: 장부 예치금
+    text: 장부마다 '까지' 날짜의 예치금(장부 전표의 증권예치금 1010)이에요. 장부가 산 만큼 빠지고 판 만큼·배당만큼 늘며, 그 장부로 기록한 입출금·조정과 장부 간 대체가 더해져요. 머리의 계좌 예수금과 장부 합계가 다르면 그날 마감이 막혀요. 고르면 오른쪽에 그 장부의 내역이 나와요.
+    rule: R-120
+  - target: grid.book_cash_lines
+    title: 예치금 내역
+    text: 고른 장부의 예치금이 움직인 장부 전표예요. 맨 위 이월은 기간 전 잔액이에요. 번호는 체결이면 체결번호, 장부 간 대체면 대체 요청 번호예요.
+  - target: grid.moves
+    title: 장부 간 대체
+    text: 한 장부의 예치금을 같은 계좌의 다른 장부로 옮기는 요청과 결정이에요. **추가**로 새 줄을 넣어 보내는 장부·받는 장부·금액·적요를 적고 저장하면 요청이 돼요. 요청한 사람이 아닌 승인 권한자가 **승인**하면 원장에 대체(BM 번호)로 기록되고 장부 전표 한 쌍이 생겨요. 고치거나 지우지 못하니 잘못 넣었으면 반대 방향으로 다시 대체해요. 결정을 기다리는 요청은 기간과 상관없이 맨 위에 보이고, 결정 전에는 그날 마감이 막혀요.
+    rule: R-120
+conditions:
+  - {name: date_from, type: date, label: 기간(부터), default: today, tab: books}
+  - {name: date_to, type: date, label: 기간(까지), default: today, tab: books}
+  - {name: move_from, type: date, label: 대체일(부터), default: today, tab: moves}
+  - {name: move_to, type: date, label: 대체일(까지), default: today, tab: moves}
 grids:
   - id: account
+    tab: account
     title: 계좌 요약
     live: true
     tx: STP3400R01
@@ -37,6 +60,7 @@ grids:
       - {name: open_breaks, label: 마지막 대사 불일치, format: number}
       - {name: clean_streak, label: 무오류 연속 영업일, format: number}
   - id: ladder
+    tab: account
     title: 결제일별 예수금
     live: true
     tx: STP3400R02
@@ -49,6 +73,7 @@ grids:
       - {name: cash_out, label: 나갈 돈, format: money}
       - {name: cash_after, label: 그날 예수금, format: money}
   - id: settlements
+    tab: account
     title: 결제 예정 체결
     live: true
     tx: STP3400R03
@@ -64,3 +89,95 @@ grids:
       - {name: side, source: oms_orders.side, format: code, color: side, display: pill}
       - {name: qty, label: 수량, format: number}
       - {name: amount, label: 결제금액, format: money, color: sign, help: "+는 받을 돈, −는 낼 돈"}
+  - id: book_cash
+    title: 장부 예치금
+    tab: books
+    feature: allocation
+    tx: STP3400R04
+    load: open
+    key: book_id
+    totals: [cash, change, before]
+    meta: {account: 계좌 예수금}
+    columns:
+      - {name: book_id, source: ledger_books.book_id, format: code, hidden: true}
+      - {name: book_name, source: ledger_books.name}
+      - {name: purpose, source: ledger_books.purpose, format: code}
+      - {name: fund_source, source: ledger_books.fund_source, format: code}
+      - {name: cash, label: 예치금, format: money, help: "'까지' 날짜의 장부 예치금"}
+      - {name: change, label: 기간 증감, format: money, color: sign}
+      - {name: before, label: 기간 전 예치금, format: money}
+      - {name: period_from, label: 기간(부터), format: date, hidden: true}
+      - {name: period_to, label: 기간(까지), format: date, hidden: true}
+  - id: book_cash_lines
+    title: 예치금 내역
+    tab: books
+    feature: allocation
+    tx: STP3400R05
+    load: master
+    master: book_cash
+    link: {book_id: book_id, date_from: period_from, date_to: period_to}
+    about: [book_name]
+    columns:
+      - {name: date, label: 일자, format: date}
+      - {name: kind, label: 구분}
+      - {name: ref, label: 번호, format: code}
+      - {name: amount, label: 금액, format: money, color: sign}
+      - {name: balance, label: 잔액, format: money}
+      - {name: memo, label: 적요}
+  - id: moves
+    title: 장부 간 대체
+    tab: moves
+    feature: allocation
+    tx: STP3400R06
+    load: open
+    totals: [amount]
+    meta: {waiting: 결정 대기}
+    columns:
+      - {name: move_date, source: book_cash_move_requests.move_date, format: date}
+      - {name: move_label, label: 대체 번호, format: code}
+      - {name: move_no, source: book_cash_move_requests.move_no, format: number, hidden: true}
+      - {name: status, source: book_cash_move_requests_v.status, format: code, color: status}
+      - {name: from_book, source: book_cash_move_requests.from_book, format: code, hidden: true}
+      - {name: from_name, label: 보내는 장부}
+      - {name: from_cash, label: 보내는 장부 예치금, format: money, help: "결정을 기다리는 요청만, 지금 예치금"}
+      - {name: to_book, source: book_cash_move_requests.to_book, format: code, hidden: true}
+      - {name: to_name, label: 받는 장부}
+      - {name: amount, source: book_cash_move_requests.amount, format: money}
+      - {name: memo, source: book_cash_move_requests.memo}
+      - {name: requested_by, source: book_cash_move_requests.requested_by}
+      - {name: requested_at, source: book_cash_move_requests.requested_at, format: datetime}
+      - {name: decided_by, source: book_cash_move_requests_v.decided_by}
+      - {name: decision_reason, source: book_cash_move_requests_v.decision_reason}
+      - {name: ledger_no, label: 원장 번호, format: code}
+    actions:
+      - id: add
+        label: 추가
+        tx: STP3400U01
+        note: 오늘 날짜로 요청해요. 보내는 장부 예치금(승인을 기다리는 다른 요청 제외)보다 많이는 못 옮겨요. 요청한 사람이 아닌 승인 권한자가 승인해야 반영돼요.
+        fields:
+          - {name: from_book, label: 보내는 장부, lookup: ledger_book, at: from_name}
+          - {name: to_book, label: 받는 장부, lookup: ledger_book, at: to_name}
+          - {name: amount, source: book_cash_move_requests.amount, type: number}
+          - {name: memo, source: book_cash_move_requests.memo}
+      - id: approve
+        label: 승인
+        tx: STP3400U02
+        needs_row: true
+        when: {status: [PENDING]}
+        shows: [move_label, from_name, to_name, amount, memo, requested_by]
+        note: 요청한 사람이 아닌 승인 권한자만 승인해요. 승인하면 원장에 대체로 기록되고 되돌리지 못해요. 되돌리려면 반대 방향으로 다시 대체해요.
+        fields:
+          - {name: move_date, source: book_cash_move_requests.move_date, type: date, column: move_date, readonly: true}
+          - {name: move_no, source: book_cash_move_requests.move_no, type: number, column: move_no, readonly: true}
+          - {name: reason, label: 승인 메모}
+      - id: reject
+        label: 반려
+        tx: STP3400U03
+        needs_row: true
+        when: {status: [PENDING]}
+        shows: [move_label, from_name, to_name, amount, memo, requested_by]
+        note: 반영하지 않고 끝내요. 사유가 남아요.
+        fields:
+          - {name: move_date, source: book_cash_move_requests.move_date, type: date, column: move_date, readonly: true}
+          - {name: move_no, source: book_cash_move_requests.move_no, type: number, column: move_no, readonly: true}
+          - {name: reason, label: 반려 사유}
