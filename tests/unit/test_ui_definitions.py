@@ -777,3 +777,25 @@ def test_a_fixed_condition_must_be_one_the_transaction_takes():
     bad = copy.deepcopy(shipped["STP-7100"])
     next(g for g in bad.grids if g.id == "etf").fixed = {"asset": "ETF"}
     assert any("고정 조건 asset은 STP7100R03에 없는 조회조건" in e for e in validate({"STP-7100": bad}, CATALOG))
+
+
+def test_a_cell_opens_the_screen_of_what_it_holds():
+    """셀 두 번 누르기 (12/5 사용자): 열의 성격에 맞는 화면. 종목 → 종목정보, 계좌 → 계좌 관리, 장부 → 장부 관리(그 계좌로),
+    이름 열은 같은 그리드의 ID 열 값으로, 자기 화면이면 없음(그리드의 drill로)."""
+    from ministp.ui.definitions import cell_link, cell_link_problems
+    screens = load_screens()
+    assert cell_link_problems(screens) == []
+
+    def link(sid, grid, col):
+        g = next(x for x in screens[sid].grids if x.id == grid)
+        return cell_link(next(c for c in g.columns if c.name == col), g, sid)
+    assert link("STP-1100", "holdings", "instrument_name") == {"kind": "종목", "screen": "STP-7100", "by": "keyword",
+                                                                "from": "symbol"}
+    assert link("STP-1400", "units", "account_alias") == {"kind": "계좌", "screen": "STP-4400", "by": "account",
+                                                         "from": "account_id"}
+    assert link("STP-1400", "units", "book_name") == {"kind": "장부", "screen": "STP-4410", "by": "row", "from": "book_id",
+                                                     "account": "account_id"}
+    assert link("STP-1400", "units", "company_alias")["screen"] == "STP-1401"
+    assert link("STP-1400", "units", "cost") is None                       # 금액은 그리드의 drill
+    assert link("STP-4400", "accounts", "account_id") is None              # 자기 화면: 그리드의 drill(계좌정보)
+    assert link("STP-3100", "events", "seq")["screen"] == "STP-3200" and link("STP-3200", "events", "seq") is None

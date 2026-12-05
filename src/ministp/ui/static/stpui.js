@@ -1002,8 +1002,29 @@
       Notices.button());     // 알림: at the right end of the bar
   }
 
-  // 메뉴트리: 대분류 > (중분류) > 화면. A 중분류 holding one screen is not drawn as a branch of its own:
-  // the screen sits right under the 대분류, and the branch appears when a second screen joins it.
+  // 셀 두 번 누르기 (definitions.CELL_LINKS): 열의 성격에 맞는 화면 (종목 → 종목정보, 계좌 ID → 계좌 관리 …)
+  function screenTitle(id) {
+    for (const a of DATA.tree) for (const g of a.groups) for (const m of g.screens) {
+      if (m.id === id) return m.title;
+      const sub = (m.subs || []).find(x => x.id === id);
+      if (sub) return sub.title;
+    }
+    return id;
+  }
+  function linkUrl(link, r) {
+    const v = link && r ? r[link.from] : null;
+    if (v == null || v === "") return null;
+    const q = new URLSearchParams();
+    if (link.by === "account") q.set("account", v);
+    else if (link.by === "row") { q.set("row", v); if (link.account && r[link.account]) q.set("account", r[link.account]); }
+    else q.set(link.by, v);
+    return "/screen/" + link.screen + "?" + q.toString();
+  }
+  const linkName = link => `${screenTitle(link.screen)}(${link.screen})`;
+
+  // 메뉴트리: 대분류 > (중분류) > 화면. A 중분류 holding one screen is not drawn as a branch of its own when no
+  // 중분류 of that 대분류 is (the screens sit right under the 대분류). Once one is a branch, every 중분류 there is,
+  // so a lone screen is not read as the last of the branch above it (12/5 사용자: 1400이 주문·체결 밑으로 보임 → '명세').
   function leaf(m, screen) {
     const on = screen && (m.id === screen.id || (DATA.parent && m.id === DATA.parent.id));   // a 딸린 화면 lights its parent
     return h("li", {}, h("a", { href: "/screen/" + m.id, class: on ? "on" : null, "aria-current": on ? "page" : null, title: m.id + " " + m.title },
@@ -1013,7 +1034,8 @@
     const folded = new Set((prefs.get("folded") || "").split(",").filter(Boolean));
     const here = screen ? screen.id.slice(4, 5) : null;
     const areas = DATA.tree.map(a => {
-      const kids = a.groups.flatMap(g => g.screens.length > 1
+      const branched = a.groups.some(g => g.screens.length > 1);
+      const kids = a.groups.flatMap(g => branched
         ? [h("li", { class: "grp" }, h("span", { class: "gname", text: g.name }), h("ul", {}, g.screens.map(m => leaf(m, screen))))]
         : g.screens.map(m => leaf(m, screen)));
       const d = h("details", { class: "area", open: a.id === here || !folded.has(a.id) },   // the branch you are in is never shut
@@ -1304,6 +1326,9 @@
     const condEls = {};
     const status = h("div", { class: "status", role: "status", "aria-live": "polite" });
     const urlParams = new URLSearchParams(location.search);
+    // 다른 화면에서 값을 받아 열면(셀 연결·drill) 받지 않은 조회기간은 비워요: 오늘~오늘이면 그날이 아닌 것을 못 찾아요
+    const drilled = def.conditions.some(c => urlParams.has(c.name));
+    const RANGE = new Set(["date_from", "date_to"]);
 
     function condValues() {
       const out = {};
@@ -1327,7 +1352,8 @@
         return [h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el),
           def.conditions.length > 1 ? h("div", { class: "cond-break", "aria-hidden": "true" }) : null];   // 나머지 조건은 아래 줄
       }
-      let def0 = urlParams.get(c.name) ?? (c.default === "today" ? DATA.today : c.default);
+      let def0 = urlParams.get(c.name) ?? (drilled && RANGE.has(c.name) && !c.required ? ""
+        : c.default === "today" ? DATA.today : c.default);
       let el;
       if (c.type === "select") {
         el = h("select", { id }, c.required ? null : h("option", { value: "", text: "전체" }),
@@ -1552,17 +1578,100 @@
       const pick = test => list.filter(test).map(g => grids[g.id].el);
       list.filter(g => (leads(g) || detail(g)) && g.view !== "cards")
         .forEach(g => { grids[g.id].el.style.flexGrow = g.weight; });   // share of the height (cards take what they need)
-      const split = h("div", { class: "split" },
-        h("div", { class: "side" }, pick(leads)), h("div", { class: "side" }, pick(detail)));
-      split.style.setProperty("--left", def.left + "fr");
-      split.style.setProperty("--right", (100 - def.left) + "fr");
+      const tab = list[0] && list[0].tab ? list[0].tab : "";
+      const sides = [h("div", { class: "side" }, pick(leads)), h("div", { class: "side" }, pick(detail))];
+      sides.forEach((side, i) => rowGutters(side, `${tab}.${i ? "right" : "left"}`));
+      const split = h("div", { class: "split" });
+      colGutters(split, sides, [def.left, 100 - def.left], tab + ".cols",
+        fr => { split.style.setProperty("--left", fr[0] + "fr"); split.style.setProperty("--right", fr[1] + "fr"); });
       return [split, ...pick(g => !leads(g) && !detail(g))];
+    }
+    // 그리드 크기 (12/5 사용자): 칸 사이 막대를 끌면 좌우 너비, 패널 사이 막대를 끌면 위아래 높이가 바뀌어요.
+    // 두 번 누르면 처음 크기로. 화면마다 이 브라우저에 기억해요.
+    const sizeKey = key => "size." + def.id + "." + key;
+    const savedSizes = (key, n) => {
+      const v = (prefs.get(sizeKey(key)) || "").split(",").map(Number);
+      return v.length === n && v.every(x => x > 0) ? v : null;
+    };
+    function drag(e, axis, onMove, onEnd) {
+      e.preventDefault();
+      const at = axis === "x" ? e.clientX : e.clientY, bar = e.currentTarget;
+      bar.setPointerCapture(e.pointerId);
+      bar.classList.add("on"); document.body.classList.add(axis === "x" ? "sizing-x" : "sizing-y");
+      const move = ev => onMove((axis === "x" ? ev.clientX : ev.clientY) - at);
+      const up = () => {
+        bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); bar.removeEventListener("pointercancel", up);
+        bar.classList.remove("on"); document.body.classList.remove("sizing-x", "sizing-y");
+        onEnd();
+      };
+      bar.addEventListener("pointermove", move); bar.addEventListener("pointerup", up); bar.addEventListener("pointercancel", up);
+    }
+    // 좌우: sides를 막대로 이어 box에 넣고, 끌면 이웃한 두 칸의 너비를 주고받아요(합은 그대로)
+    function colGutters(box, sides, start, key, apply) {
+      let fr = savedSizes(key, sides.length) || start.slice();
+      apply(fr);
+      const MIN = 220;
+      sides.forEach((side, i) => {
+        box.append(side);
+        if (i === sides.length - 1) return;
+        box.append(h("div", { class: "gutter col", role: "separator", "aria-orientation": "vertical", title: "끌어서 너비 조정 · 두 번 누르면 처음 크기",
+          onpointerdown: e => {
+            const px = sides.map(x => x.getBoundingClientRect().width);
+            if (!px[i] || !px[i + 1]) return;
+            drag(e, "x", dx => {
+              const d = Math.max(MIN - px[i], Math.min(px[i + 1] - MIN, dx));
+              fr = px.map((w, k) => k === i ? w + d : k === i + 1 ? w - d : w);
+              apply(fr);
+            }, () => { const sum = fr.reduce((a, b) => a + b, 0); prefs.set(sizeKey(key), fr.map(x => (x / sum * 100).toFixed(1)).join(",")); });
+          },
+          ondblclick: () => { fr = start.slice(); apply(fr); prefs.set(sizeKey(key), ""); } }));
+      });
+    }
+    // 위아래: 한 칸에 쌓인 패널 사이에 막대를 두고, 끌면 이웃한 두 패널의 높이를 주고받아요(카드는 제 높이 그대로)
+    function rowGutters(side, key) {
+      const panels = [...side.children].filter(el => el.style.flexGrow);
+      if (panels.length < 2) return;
+      const start = panels.map(el => Number(el.style.flexGrow));
+      const set = grow => panels.forEach((el, k) => { el.style.flexGrow = grow[k]; });
+      let grow = savedSizes(key, panels.length) || start.slice();
+      set(grow);
+      panels.slice(0, -1).forEach((el, i) => el.after(h("div", { class: "gutter row", role: "separator", "aria-orientation": "horizontal",
+        title: "끌어서 높이 조정 · 두 번 누르면 처음 크기",
+        onpointerdown: e => {
+          const px = panels.map(x => x.getBoundingClientRect().height);
+          drag(e, "y", dy => {
+            const d = Math.max(90 - px[i], Math.min(px[i + 1] - 90, dy));
+            grow = px.map((v, k) => k === i ? v + d : k === i + 1 ? v - d : v);
+            set(grow);
+          }, () => prefs.set(sizeKey(key), grow.map(x => Math.round(x)).join(",")));
+        },
+        ondblclick: () => { grow = start.slice(); set(grow); prefs.set(sizeKey(key), ""); } })));
+    }
+    // 위아래 구성의 패널: 아래 모서리 막대를 끌면 그 목록의 높이가 바뀌어요(맨 아래 목록이 창 끝까지 늘던 것도 멈춰요)
+    function bottomGrips(root) {
+      root.querySelectorAll(".panel").forEach(panel => {
+        if (panel.closest(".split") || panel.classList.contains("cards-panel")) return;
+        const body = panel.querySelector(".gbody"), key = "g." + panel.dataset.g;
+        if (!body) return;
+        const put = px => { panel.dataset.sized = px ? "1" : "";
+          body.style.height = px ? px + "px" : ""; body.style.maxHeight = px ? "none" : ""; body.style.minHeight = ""; };
+        const was = savedSizes(key, 1);
+        if (was) put(was[0]);
+        panel.append(h("div", { class: "gutter grip", role: "separator", "aria-orientation": "horizontal", title: "끌어서 높이 조정 · 두 번 누르면 처음 크기",
+          onpointerdown: e => {
+            const top = body.getBoundingClientRect().height;
+            let now = top;
+            drag(e, "y", dy => { now = Math.max(Math.min(120, top), Math.round(top + dy)); put(now); }, () => prefs.set(sizeKey(key), String(now)));
+          },
+          ondblclick: () => { put(null); prefs.set(sizeKey(key), ""); fitLast(); } }));
+      });
     }
     // 가로 칸 (탭 layout: row): the grids side by side, each as wide as its weight, filling the window's height
     // like a split (법인 | 계좌 | 장부, each following the one on its left)
     function rowView(list) {
-      const row = h("div", { class: "split row" }, list.map(g => h("div", { class: "side" }, grids[g.id].el)));
-      row.style.setProperty("--cols", list.map(g => `minmax(0, ${g.weight}fr)`).join(" "));
+      const row = h("div", { class: "split row" });
+      colGutters(row, list.map(g => h("div", { class: "side" }, grids[g.id].el)), list.map(g => g.weight), (list[0].tab || "") + ".cols",
+        fr => row.style.setProperty("--cols", fr.map(x => `minmax(0, ${x}fr)`).join(" 12px ")));
       return [row];
     }
     // 탭: each tab is laid out on its own (split: its list left, its details right). Every grid stays loaded
@@ -1627,6 +1736,7 @@
     };
     function fitLast() {
       const last = stacked(), body = last && last.querySelector(".gbody");
+      if (last && last.dataset.sized) return;   // 사람이 막대로 높이를 정한 목록은 그대로
       if (!body || window.innerWidth <= 900) { if (body) body.style.maxHeight = body.style.minHeight = ""; return; }
       const below = last.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;   // a legend under the list
       const room = Math.max(360, Math.round(window.innerHeight - body.getBoundingClientRect().top - window.scrollY - below - 56));
@@ -1771,7 +1881,8 @@
       def.summary ? h("p", { class: "purpose oneline" }, h("span", { text: def.summary }), guideButton())
         : h("p", { class: "purpose", text: def.purpose }),
       conds,
-      h("div", { class: "grids" }, def.tabs && def.tabs.length ? tabbed() : def.layout === "split" ? splitView() : panels),
+      (gridBox => (bottomGrips(gridBox), gridBox))(
+        h("div", { class: "grids" }, def.tabs && def.tabs.length ? tabbed() : def.layout === "split" ? splitView() : panels)),
       status));
     fitSplit();
     window.addEventListener("resize", fitSplit);
@@ -1793,8 +1904,7 @@
       def.grids.filter(g => g.load === "master").forEach(g => grids[g.id].clear("목록에서 행을 고르세요"));
       if (first.length) load(first, searchParams);
     }
-    const hasDrill = def.conditions.some(c => urlParams.has(c.name));
-    if (hasDrill) search(); else opening();
+    if (drilled) search(); else opening();
 
     // 실시간: the server says when the DB head moves; live grids reload with their last conditions.
     const liveGrids = def.grids.filter(g => g.live);
@@ -2348,6 +2458,8 @@
       if (keep) mark(false);
       // 기초 정보 → 상세: a grid with details under it opens with a row already picked
       // (the one the transaction names in meta.selected, else the first), so the details are never empty.
+      const asked = !live && !leads && WANT.row != null ? view.findIndex(r => rowKey(r) === WANT.row) : -1;
+      if (asked >= 0) { WANT.row = null; sel = asked; mark(true); onSelect(view[sel]); }   // 셀 연결(?row=)로 연 화면의 그 행
       if (!live && leads && view.length) {
         // an 알림 link names its row (?row=), once: the first fill of the list that has it
         const wanted = WANT.row != null ? view.findIndex(r => rowKey(r) === WANT.row) : -1;
@@ -2793,7 +2905,11 @@
         class: [i === sel ? "sel" : "", changed.get(rowKey(r))?.has("*") ? "new" : "",
           g.emphasis && LEVELS.has(r[g.emphasis]) ? "lv-" + r[g.emphasis] : ""].join(" ").trim() || null,
         "aria-selected": i === sel ? "true" : "false",
-        onclick: () => select(i), ondblclick: () => onDrill(view[i]),
+        onclick: () => select(i), ondblclick: e => {
+          const td = e.target.closest("td"), ci = td ? [...td.parentNode.children].indexOf(td) - (pk ? 2 : 1) : -1;
+          const url = cols[ci] && linkUrl(cols[ci].link, view[i]);   // 그 열의 성격에 맞는 화면, 없으면 그리드의 drill
+          if (url) location.href = url; else onDrill(view[i]);
+        },
         oncontextmenu: e => { const td = e.target.closest("td"); const ci = td ? [...td.parentNode.children].indexOf(td) - (pk ? 2 : 1) : -1;
           e.preventDefault(); if (sel !== i) { sel = i; mark(false); onSelect(view[i]); } cellMenu(view[i], cols[ci], e.clientX, e.clientY); },
       }, h("td", { class: "rn", text: i + 1 }), pk ? h("td", { class: "pk" }, pickable(r)
@@ -2806,7 +2922,8 @@
         const text = named ?? fmt(v, c.format);
         const drawn = c.display && c.display !== "bar";   // the cell holds an element, not just text
         const td = h("td", { class: [c.align === "right" ? "r" : "", drawn ? "" : tone(v, c.color, r), c.format === "json" ? "js" : "",
-          c.display ? "d-" + c.display : "", flashed(r, c.name) ? "flash" : "", edges.has(ci) ? "edge" : ""].filter(Boolean).join(" ") || null,
+          c.display ? "d-" + c.display : "", flashed(r, c.name) ? "flash" : "", edges.has(ci) ? "edge" : "",
+          linkUrl(c.link, r) ? "clink" : ""].filter(Boolean).join(" ") || null,
           title: c.format === "json" ? text : named !== null ? String(v) : null, text: drawn ? null : text });
         if (c.sub) {   // a second, smaller line under the value: its time, its rate
           const sc = g.columns.find(x => x.name === c.sub), sv = fmt(r[c.sub], sc ? sc.format : "text");
@@ -2889,6 +3006,7 @@
       const said = c.help || (c.comment && c.comment !== c.label ? c.comment : "");
       return [h("b", { text: c.label }), said ? h("p", { text: said }) : null,
         c.display === "meter" && !c.of && peakValue ? h("p", { text: `막대 끝은 이 목록에서 가장 큰 값(${pf.format(peakValue)})이에요.` }) : null,
+        c.link ? h("p", { text: `셀을 두 번 누르면 ${linkName(c.link)}로 가요.` }) : null,
         h("hr", {}), h("span", { class: "k", text: c.source || "화면 계산 값" }),
         tools ? h("span", { class: "hint", text: "누르면 정렬 · ⋯ 또는 우클릭은 열 메뉴" }) : null];
     }
@@ -2979,6 +3097,7 @@
         can ? { label: `‘${short}’만 보기`, icon: "⏷", on: only } : null,
         can ? { label: `‘${short}’ 빼고 보기`, icon: "⊖", on: without } : null,
         can ? "sep" : null,
+        c && linkUrl(c.link, r) ? { label: `${linkName(c.link)} 열기`, icon: "↗", hint: "두 번 누르기", on: () => { location.href = linkUrl(c.link, r); } } : null,
         c ? { label: "셀 복사", icon: "⧉", on: () => copyText(fmt(r[c.name], c.format)) } : null,
         { label: "행 복사", icon: "≡", hint: "머리 포함", on: () => copyText(cols.map(x => x.label).join("\t") + "\n" + cols.map(x => fmt(r[x.name], x.format)).join("\t")) },
         "sep",
