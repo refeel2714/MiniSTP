@@ -7,6 +7,7 @@
 - 장부 배분은 요청 줄마다 장부별 수량이고 합계가 줄 수량과 같아야 결재를 올릴 수 있어요. 결재 요청 뒤에는 바꾸지 못해요
   (체결 뒤 몰아주기 금지, DB 트리거).
 - 보유 목적은 장부를 만들 때 정하고 바꾸지 않아요(FVOCI 최초 지정은 취소 불가). 장부는 지우거나 고치지 않아요.
+- FVOCI 장부에는 주식(지분상품)만 사요. ETF 같은 수익증권은 FVOCI로 지정할 수 없어 결재 요청에서 막아요(`check_fvoci_eligible`).
 - 배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면, 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어
   수량이 고정돼요. 줄마다 장부를 고르면 그 줄은 비율표 대신 고른 대로예요. 비율표도 고치지 않고 새로 만들어요.
 """
@@ -173,6 +174,39 @@ def check_allocations(conn: psycopg.Connection, account_id: str, lines, allocati
         total = sum(alloc.values())
         if total != ln.qty:
             raise AllocationError(f"{i}번 줄 {ln.symbol}: 배분 합계 {total:,}주가 주문 수량 {ln.qty:,}주와 달라요.")
+
+
+FVOCI_ASSET_TYPES = frozenset({"STOCK"})   # FVOCI로 지정할 수 있는 자산 유형: 지분상품(주권)뿐
+
+
+def check_fvoci_eligible(conn: psycopg.Connection, account_id: str, lines, allocations, instruments,
+                         by_ratio=None) -> None:
+    """FVOCI 장부에는 지분상품(주식)만 살 수 있어요 (R-120, K-IFRS 1109 4.1.4·5.7.5).
+
+    ETF 같은 수익증권은 환매(풋) 가능 상품이라 지분상품의 정의를 충족하지 않고, 그래서 보유자가 FVOCI로 지정할 수
+    없어요(당기손익-공정가치). 장부를 직접 적은 줄, 비율표로 나눈 줄, 바스켓 줄 모두 배분이 고정되기 직전에 한 번에
+    걸러요. 매도 줄은 보지 않아요(이미 가진 것을 파는 건 막지 않아요). 자산 유형을 모르는 종목도 받지 않아요."""
+    from .ledger import Side
+    if not allocations:
+        return
+    mine = {b.book_id: b for b in books(conn, account_id=account_id)}
+    ratios_used = list(by_ratio) if by_ratio is not None else [None] * len(lines)
+    for i, (ln, alloc, rid) in enumerate(zip(lines, allocations, ratios_used), 1):
+        if ln.side is not Side.BUY or not alloc:
+            continue
+        fvoci = sorted(b for b in alloc if b in mine and mine[b].purpose == "FVOCI")
+        if not fvoci:
+            continue
+        inst = instruments.get(ln.symbol)
+        kind = getattr(getattr(inst, "asset_type", None), "value", None)
+        if kind in FVOCI_ASSET_TYPES:
+            continue
+        what = f"{ln.symbol}({inst.name})" if inst is not None else ln.symbol
+        why = f"{kind}는" if kind else "자산 유형을 알 수 없는 종목은"
+        how = (f"비율표 {rid}에 FVOCI 장부가 있어요. 이 줄은 장부를 직접 적거나 비율표를 {NO_RATIO}으로 해 주세요."
+               if rid else "FVPL 장부를 골라 주세요.")
+        raise AllocationError(f"{i}번 줄 {what}: {why} FVOCI 장부({', '.join(fvoci)})에 살 수 없어요. FVOCI 지정은 "
+                              f"주식(지분상품)만 돼요(ETF 같은 수익증권은 당기손익-공정가치). {how}")
 
 
 def pending_sells(conn: psycopg.Connection, account_id: str) -> dict[tuple[str, str], int]:
@@ -982,8 +1016,9 @@ def _lines(*ls):
 def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.date | None = None,
                 extra_fixes: tuple = ()) -> BookLedger:
     """계좌 원장(`ledger`)의 이벤트를 차례로 읽어 장부별 보유·평단·실현손익·분개를 만들어요.
-    기초 보유와 배분 기록이 없는 체결은 기본 장부 몫이에요. FVPL은 수수료를 비용으로, FVOCI는 원가에 넣고
-    처분손익을 기타포괄손익에서 이익잉여금으로 옮겨요(재순환 없음). upto를 주면 그날까지의 이벤트만(기준일 보기)."""
+    기초 보유와 배분 기록이 없는 체결은 기본 장부 몫이에요. FVPL은 수수료를 비용으로, FVOCI는 매수 수수료를 원가에 넣고
+    처분손익(체결금액 − 장부금액)을 기타포괄손익에서 이익잉여금으로 옮겨요(재순환 없음). 매도 수수료·거래세는 어느 장부나
+    당기손익이에요. upto를 주면 그날까지의 이벤트만(기준일 보기)."""
     import dataclasses
     bks = {b.book_id: b for b in books(conn, account_id=account_id)}
     default = next((b.book_id for b in bks.values() if b.is_default), None)
@@ -1076,13 +1111,15 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
                 else:
                     cos = p.sell(q, ev.trade_date, ledger.sell_cost_v2_from)
                 net = gross - comm - tax
-                if fvoci:   # 처분 대가(순액)와 장부금액의 차이는 기타포괄손익, 곧바로 이익잉여금으로
-                    real = net - cos
-                    lines = _lines(_dr("1020", net), _cr(asset, cos), _cr("3110", max(real, 0)),
-                                   _dr("3110", max(-real, 0)), _dr("3110", max(real, 0)),
+                real = gross - cos
+                if fvoci:
+                    # 체결금액(공정가치)과 장부금액의 차이만 기타포괄손익에 잡고 곧바로 이익잉여금으로 옮겨요. 처분 수수료·
+                    # 거래세는 공정가치 변동이 아니라 FVPL 장부와 같이 당기손익(5030·5040)이에요 (K-IFRS 1109 5.7.5,
+                    # 1113 25: 공정가치는 거래원가를 빼지 않아요). 2026-12-05 전에는 순액으로 3110→3120에 넣었어요.
+                    lines = _lines(_dr("1020", net), _dr("5030", comm), _dr("5040", tax), _cr(asset, cos),
+                                   _cr("3110", max(real, 0)), _dr("3110", max(-real, 0)), _dr("3110", max(real, 0)),
                                    _cr("3110", max(-real, 0)), _cr("3120", max(real, 0)), _dr("3120", max(-real, 0)))
                 else:
-                    real = gross - cos
                     lines = _lines(_dr("1020", net), _dr("5030", comm), _dr("5040", tax), _cr(asset, cos),
                                    _cr("4010", max(real, 0)), _dr("5010", max(-real, 0)))
                 bl.realized[book] = bl.realized.get(book, 0) + real
