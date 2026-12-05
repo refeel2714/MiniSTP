@@ -45,7 +45,7 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "instrument_asset_classes", "allocation_target_sets", "allocation_targets",
                       "disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
                       "related_holdings", "disclosure_events", "disclosure_filings",
-                      "book_journal_entries", "book_journal_lines")
+                      "book_journal_entries", "book_journal_lines", "cash_allocations")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
                     "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
@@ -358,7 +358,30 @@ def tie_rows(conn: psycopg.Connection, ledger: Ledger,
             (f"{a.SELL_RECEIVABLE.code} {a.SELL_RECEIVABLE.value[1]}", acct.get(a.SELL_RECEIVABLE.code, 0), sells,
              f"결제 전 매도 {sum(s.side is Side.SELL for s in pending)}건의 정산금액 합계"),
             (f"{a.FVPL_VALUATION.code} {a.FVPL_VALUATION.value[1]}", acct.get(a.FVPL_VALUATION.code, 0), valuation,
-             "마지막 평가 전표 금액 (앞 평가는 모두 되돌렸어야 함)")]
+             "마지막 평가 전표 금액 (앞 평가는 모두 되돌렸어야 함)")] + _book_cash_rows(conn, ledger, account_id, acct.get(a.CASH.code, 0))
+
+
+def _book_cash_rows(conn: psycopg.Connection, ledger: Ledger, account_id: str, cash: int) -> list[tuple]:
+    """R-120 (v1.84): 입출금·대체·조정에 장부를 남긴 계좌는 계좌 예치금 = 장부별 예치금 합 + 장부 미지정이어야 해요.
+    그리고 남긴 금액은 그 이벤트가 움직인 예수금과 같아야 해요. 남긴 행이 없는 계좌는 보지 않아요."""
+    from .. import allocation
+    rows = conn.execute("select event_seq, amount from cash_allocations where account_id = %s order by event_seq",
+                        (account_id,)).fetchall()
+    if not rows:
+        return []
+    c = allocation.book_cash(ledger, allocation.book_ledger(conn, ledger, account_id))
+    name = f"{Account.CASH.code} {Account.CASH.value[1]}"
+    seqs = [q for (q,) in conn.execute("select seq from ledger_events where account_id = %s order by seq",
+                                       (account_id,))]
+    moved = {}
+    common = iter([e for e in ledger.journal if e.kind in allocation.CASH_KINDS])
+    for q, ev in zip(seqs, ledger.events):
+        if type(ev).__name__ in allocation.CASH_EVENTS:
+            moved[q] = sum(ln.debit - ln.credit for ln in next(common).lines if ln.account.code == Account.CASH.code)
+    return [(f"{name} (장부별)", cash, sum(c.books.values()) + c.unassigned,
+             f"장부 {len(c.books)}개의 예치금 합계 + 장부 미지정 {c.unassigned:,}"),
+            (f"{name} 장부 지정 {len(rows):,}건", sum(int(amt) for _, amt in rows),
+             sum(moved.get(q, 0) for q, _ in rows), "그 입출금·대체·조정 이벤트가 움직인 예수금 합계")]
 
 
 def check_ties(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
@@ -367,7 +390,7 @@ def check_ties(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAU
     if diff:
         return Check("ties", "계정과 원장 맞물림", False, f"맞지 않는 계정: {_some(diff)}")
     return Check("ties", "계정과 원장 맞물림", True,
-                 f"계정 {len(rows)}개가 보유·현금·미결제·평가 원장과 맞물려요")
+                 f"계정 {len({item.split()[0] for item, *_ in rows})}개가 보유·현금·미결제·평가 원장과 맞물려요")
 
 
 def check_cost_rule(ledger: Ledger) -> Check:

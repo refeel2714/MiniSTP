@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.28 · 스키마 해시: `9b4ae75d2cb9`
+ERD 버전: v2.29 · 스키마 해시: `39b5f9aeaa66`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -509,6 +509,14 @@ erDiagram
         text assigned_by "장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움)"
         text assign_reason "지정 사유"
     }
+    cash_allocations {
+        bigint event_seq PK,FK "원장 이벤트 순번"
+        text account_id FK "계좌 ID"
+        text book_id FK "장부 ID"
+        bigint amount "예수금 증감 (들어오면 +, 나가면 −, 세금 뗀 뒤)"
+        boolean chosen "장부를 사람이 골랐는지 (false = 기본 장부나 조정의 장부로 자동)"
+        timestamptz recorded_at "기록 시각"
+    }
     unallocated_executions {
         bigint event_seq FK "원장 이벤트 순번"
         text account_id PK,FK "계좌 ID"
@@ -902,6 +910,10 @@ erDiagram
     trading_accounts ||--o{ execution_allocations : "account_id"
     ledger_books ||--o{ execution_allocations : "book_id"
     order_request_lines ||--o{ execution_allocations : "trade_date, request_no, line_no"
+    ledger_events ||--o{ cash_allocations : "event_seq, account_id"
+    ledger_events ||--o{ cash_allocations : "event_seq"
+    trading_accounts ||--o{ cash_allocations : "account_id"
+    ledger_books ||--o{ cash_allocations : "book_id"
     ledger_events ||--o{ unallocated_executions : "event_seq, account_id"
     ledger_events ||--o{ unallocated_executions : "event_seq"
     trading_accounts ||--o{ unallocated_executions : "account_id"
@@ -1607,6 +1619,17 @@ erDiagram
 | `line_no` | 줄 번호 | integer |  | FK → order_request_lines.line_no |
 | `assigned_by` | 장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움) | text |  |  |
 | `assign_reason` | 지정 사유 | text |  |  |
+
+### cash_allocations — 입출금 장부 지정 (입금·출금·대체·조정 이벤트마다 어느 장부의 돈인지, 원장이 기록할 때 함께, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `event_seq` | 원장 이벤트 순번 | bigint | Y | PK, FK → ledger_events.seq |
+| `account_id` | 계좌 ID | text | Y | FK → ledger_events.account_id |
+| `book_id` | 장부 ID | text | Y | FK → ledger_books.book_id |
+| `amount` | 예수금 증감 (들어오면 +, 나가면 −, 세금 뗀 뒤) | bigint | Y |  |
+| `chosen` | 장부를 사람이 골랐는지 (false = 기본 장부나 조정의 장부로 자동) | boolean | Y |  |
+| `recorded_at` | 기록 시각 | timestamp with time zone | Y |  |
 
 ### unallocated_executions — 미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가) (테이블)
 
@@ -2437,3 +2460,4 @@ erDiagram
 | v2.26 | 2026-12-01 | 공시 기준선과 보고 일정(R-123, 12/1 제도·컴플라이언스 C-2·C-3, 초안). 지분율 공시 기준선은 사용자가 만들고 바꾼다: `disclosure_rules`(기준선 코드, 계산 방식: 넘음·내려감 + 변동폭 / 넘음·내려감 + 수량 변동 / 넘을 때만), `disclosure_rule_versions`(적용시작일마다 이름·기준선 %·변동폭 %p·근거·사용·사유), `disclosure_dues`(기준선·보유 목적마다 기한 방식 N영업일·N일·다음 달 N일과 N). 법인 보유 목적 `company_hold_purposes`(법인 전체 또는 법인·종목)와 MiniSTP 밖 특별관계자 보유 `related_holdings`도 적용시작일 이력. 일 마감이 체결일 기준으로 찾은 보고 사건 `disclosure_events`(전후 수량·지분율, 상장주식수, 계산한 기준선·기한 행, 보고 기한, 같은 날을 다시 찾으면 앞 행을 대체)와 처리 기록 `disclosure_filings`(보고함 + DART 접수번호 14자리·제출일, 또는 보고 불필요 + 까닭). 일곱 다 수정·삭제 금지. 변동폭은 넘음·내려감 + 변동폭 기준선에만(트리거). 처음 기준선 셋(대량보유 5%·1%p, 주요주주 10%, 기업결합 15% 꺼 둠), 공통코드 그룹 다섯과 감사 행위 여덟. 주문은 막지 않는다(막는 한도는 R-107). 기존 행은 그대로. 마이그레이션 `0026_disclosures`. |
 | v2.27 | 2026-12-05 | 장부 전표 확정 저장(스펙 R-120 v1.79, 12/5 전체 리뷰 결함 3, 12/5 사용자 결정 '일 마감 때 확정 저장', 초안). 장부 배분 계좌의 공식 전표인 장부 전표는 저장하지 않고 볼 때마다 다시 계산해서 수정 금지와 저장 = 재생 대조의 밖이었다. 장부 전표 `book_journal_entries`(계좌 + 원장 이벤트 순번 + 전표 차례가 키이고 ERP 증빙번호 MSTP-<이벤트>-<차례>와 같음, 장부, 회계일, 전표 유형, 원천 참조, 종목, 되돌리는 전표, 확정한 마감일)와 명세 `book_journal_lines`(계정코드, 차변, 대변) 신설, 둘 다 수정·삭제·비우기 금지. 일 마감 이벤트를 기록하는 트랜잭션에서 그날까지의 장부 전표 가운데 아직 저장하지 않은 것을 넣는다(마감 전에는 지금처럼 다시 계산해 배분 정정·미배분 확정이 반영됨). 대차는 커밋 때 확인(`ministp_check_book_entry_balance`), 장부는 그 계좌의 장부이고 확정한 마감일은 그 계좌가 실제로 마감한 날(`ministp_book_entry_book`). 같이: 요청 줄 장부 배분 트리거 `ministp_allocation_book`이 FVOCI 장부로 사는 ETF 줄을 거부한다(FVOCI 지정은 주식만, 프로그램 검사는 v1.75). 적용 직후에는 표가 비어 있고 이미 마감한 날의 장부 전표는 다음 마감이나 ERP 내보내기 때 저장된다. 기존 행은 그대로. 마이그레이션 `0027_book_journal`. |
 | v2.28 | 2026-12-05 | 수량이 바뀌는 권리(스펙 R-126 v1.82, 12/5 전체 리뷰 결함 9, 12/5 사용자 결정 '수량만 바뀌는 권리 먼저', 초안). 권리 원장 `corporate_actions`의 권리 유형에 `SPLIT`(분할·병합)과 `BONUS`(무상증자·주식배당)를 더하고 비율 열 `shares_from`(기존 주식 수)·`shares_to`(새 주식 수)를 더함. 유형마다 채울 열은 CHECK 셋(비율은 두 유형에만, 분할·병합은 효력일만, 무상증자·주식배당은 기준일과 신주 상장일). 계좌의 반영은 원장 이벤트 `ShareChangeEvent`로 남고 분개가 없어 `position_ledger`에 수량 증감 한 행(`CA-권리번호`)만 는다. `ledger_events`에 부분 유일 인덱스(계좌마다 권리 하나에 한 번). 뷰 `corporate_actions_v`에 비율 열 둘, 새 뷰 `share_changes_v`(계좌별 반영 내역). 공통코드: 권리 유형 둘, 이벤트 유형 하나. 기존 행은 그대로(빈 열 둘이 늘 뿐). 마이그레이션 `0028_share_actions` |
+| v2.29 | 2026-12-05 | 입출금 장부 지정(스펙 R-120 v1.84, 12/5 전체 리뷰 결함 5, 12/5 사용자 결정 '입출금에 장부 지정', 마이그레이션 `0029_cash_allocations`). `cash_allocations` 신설: 입금·출금·계좌 간 대체·수동 조정과 그 취소 이벤트마다 어느 장부의 돈인지 한 행(event_seq, account_id, book_id, amount 예수금 증감, chosen 사람이 골랐는지). 원장이 그 이벤트를 기록하는 같은 트랜잭션에서 남기고 고치지 못한다. 고르지 않으면 계좌의 기본 장부, 조정 취소는 그 조정의 장부. 트리거 `cash_allocations_book`이 장부가 그 계좌의 장부인지, 이벤트가 입출금·대체·조정인지 본다. 행이 있는 이벤트는 장부별 원장에 계좌 전표와 같은 분개의 장부 전표를 만들어 장부별 시산표에 예치금·투자원금이 잡히고, 이 표가 생기기 전 기록은 행이 없어 계좌 공통(장부 미지정)으로 남는다. 기존 행은 바뀌지 않는다. |

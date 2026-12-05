@@ -1025,7 +1025,7 @@ def test_the_basket_splits_each_book_amount_and_hands_the_books_to_the_book_orde
 
 def test_a_dividend_is_split_by_each_book_settled_holding_on_the_record_date(team, broker):
     """12/2 '6번': 배당은 배당기준일에 장부마다 결제된 보유(R-58) 비율로 나눠요. 세전 금액·원천징수도 같은 비율, FVOCI 장부도
-    배당은 당기손익(주식이라 배당금수익 4030, ETF면 분배금수익 4050). 장부 전표 합이 계좌 전표와 같고, ERP 공식 전표에서 입출금은 장부 칸이 빈 계좌 공통 줄."""
+    배당은 당기손익(주식이라 배당금수익 4030, ETF면 분배금수익 4050). 장부 전표 합이 계좌 전표와 같고, ERP 공식 전표에서 입출금은 기록할 때 남긴 장부(고르지 않으면 기본 장부, v1.84)의 줄."""
     add_instrument(team, SAMSUNG)                 # FVOCI 장부에는 주식만 살 수 있어요
     import datetime as dt
     from ministp import erp, rights
@@ -1072,7 +1072,7 @@ def test_a_dividend_is_split_by_each_book_settled_holding_on_the_record_date(tea
     team.rollback()
     assert result.debit == result.credit
     dep = [ln for ln in result.lines if ln.debit == 1_000_000]
-    assert dep and all(ln.book_id == "" for ln in dep)                  # 입금은 계좌 공통
+    assert dep and all(ln.book_id == "B0001" for ln in dep)             # 입금은 장부를 고르지 않아 기본 장부 (v1.84)
     assert {ln.book_id for ln in result.lines if ln.ministp_accounts == "4030"} == {"B0001", "B0002"}
 
 
@@ -1271,7 +1271,7 @@ def test_book_vouchers_are_stored_when_the_day_closes_and_must_equal_a_recompute
     assert stored() == now                                # 저장 = 다시 계산
     bought = {c[0]: c[6] for c in now.values() if c[2] == "EXECUTION"}
     assert bought["B0003"][0] == ("1100", 6 * 80_000, 0) and bought["B0001"][0] == ("1100", 4 * 80_000, 0)   # 정정 뒤 몫
-    assert {c[2] for c in now.values()} == {"OPENING", "EXECUTION", "VALUATION"}
+    assert {c[2] for c in now.values()} == {"DEPOSIT", "OPENING", "EXECUTION", "VALUATION"}   # 입금도 기본 장부 전표 (v1.84)
     assert team.execute("select distinct closed_on from book_journal_entries").fetchall() == [(DAY,)]
     c = check_book_journal(team, led(), "A0001")
     assert c.ok and f"저장한 장부 전표 {len(now)}건(2026-11-20까지 확정)" in c.detail

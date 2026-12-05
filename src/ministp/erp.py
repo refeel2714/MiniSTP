@@ -231,8 +231,9 @@ def _book_rows(conn, account_id: str, ledger, date_from: dt.date, date_to: dt.da
 
 
 ACCOUNT_COMMON = frozenset({"DEPOSIT", "WITHDRAWAL", "TRANSFER_OUT", "TRANSFER_IN", "ADJUSTMENT", "ADJUSTMENT_CANCEL"})
-# 장부 배분 계좌에서도 장부로 나누지 않는 계좌 원장 전표 (12/2 '6번'): 투자원금이 들고 나는 것과 수동 조정(예탁금 이용료,
-# 증권사와의 차이)은 계좌 전체의 일이라 장부 칸을 비워 공식 전표 그대로 내보내요. 장부별 원장은 이 이벤트로 전표를 만들지 않아요.
+# 입출금·대체·조정의 계좌 원장 전표. 12/2 '6번'에는 장부로 나누지 않았어요(장부 칸 빈칸, 계좌 공통). v1.84(12/5)부터는
+# 기록할 때 장부 하나를 `cash_allocations`에 남기고, 그런 이벤트는 장부별 원장이 같은 분개의 장부 전표를 만들어요.
+# 장부를 남기지 않은 예전 기록만 계좌 공통으로 장부 칸을 비워 그대로 내보내요.
 
 
 def _journal_rows(conn, date_from: dt.date, date_to: dt.date, account_id: str | None, openings: bool, ledger_of,
@@ -247,7 +248,10 @@ def _journal_rows(conn, date_from: dt.date, date_to: dt.date, account_id: str | 
         return rows, {}, {}
     if ledger_of is None:
         raise ErpError(f"장부 배분 계좌({', '.join(sorted(by_book))})는 장부 단위로 내보내는데 원장을 불러오지 못했어요.")
-    rows = [r for r in rows if r[11] not in by_book or r[4] in ACCOUNT_COMMON]   # 입출금·대체·조정은 계좌 공통
+    booked = {q for (q,) in conn.execute("select event_seq from cash_allocations where account_id = any(%s)",
+                                         (sorted(by_book),))}
+    # 입출금·대체·조정은 장부를 남긴 것(v1.84, `cash_allocations`)이면 그 장부의 전표로, 아니면 계좌 공통으로
+    rows = [r for r in rows if r[11] not in by_book or (r[4] in ACCOUNT_COMMON and r[1] not in booked)]
     entries, books = {}, {}
     for a in sorted(by_book):
         brows, bents, bks = _book_rows(conn, a, ledger_of(a), date_from, date_to, openings, closed_only)

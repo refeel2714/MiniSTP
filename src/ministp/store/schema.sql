@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.28  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.29  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -710,6 +710,45 @@ create table if not exists execution_allocations (
 );
 create index if not exists execution_allocations_line_idx on execution_allocations (trade_date, request_no, line_no);
 
+-- 입출금 장부 지정 (R-120 v1.84, ERD v2.29, 12/5 사용자 결정 '입출금에 장부 지정'): 입금·출금·계좌 간 대체·수동 조정과
+-- 그 취소가 어느 장부의 돈인지. 원장이 그 이벤트를 기록하는 같은 트랜잭션에서 한 행을 남긴다(이벤트 하나 = 장부 하나,
+-- 나누지 않음). 장부를 고르지 않으면 계좌의 기본 장부, 조정 취소는 그 조정의 장부. 이 행이 있는 이벤트는 장부별 원장에
+-- 계좌 전표와 같은 분개의 장부 전표를 만들고, 없는 이벤트(이 표가 생기기 전 기록)는 전처럼 계좌 공통으로 남는다.
+create table if not exists cash_allocations (
+    event_seq   bigint primary key references ledger_events (seq),
+    account_id  text not null references trading_accounts (account_id),
+    book_id     text not null references ledger_books (book_id),
+    amount      bigint not null check (amount <> 0),
+    chosen      boolean not null,
+    recorded_at timestamptz not null default now(),
+    foreign key (event_seq, account_id) references ledger_events (seq, account_id)
+);
+create index if not exists cash_allocations_book_idx on cash_allocations (book_id);
+
+-- 장부는 그 계좌의 장부, 이벤트는 그 계좌의 입출금·대체·조정 이벤트여야 한다.
+create or replace function ministp_cash_allocation() returns trigger language plpgsql as $$
+begin
+    if not exists (select 1 from ledger_books b where b.book_id = new.book_id and b.account_id = new.account_id) then
+        raise exception 'cash allocation %: book % is not a book of account %', new.event_seq, new.book_id,
+            new.account_id using errcode = 'check_violation';
+    end if;
+    if not exists (select 1 from ledger_events e where e.seq = new.event_seq and e.event_type in
+                   ('DepositEvent', 'WithdrawalEvent', 'TransferInEvent', 'TransferOutEvent', 'AdjustmentEvent',
+                    'AdjustmentCancelEvent')) then
+        raise exception 'cash allocation %: the event is not a deposit, withdrawal, transfer or adjustment',
+            new.event_seq using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'cash_allocations_book') then
+        create trigger cash_allocations_book before insert on cash_allocations
+            for each row execute function ministp_cash_allocation();
+    end if;
+end $$;
+
 -- 미배분 체결 (ERD v2.24, 12/2 사용자 결정): 배분 여부 Y 계좌에서 결재 요청 없이 낸 주문의 체결은 장부에 넣지 않고
 -- 여기 남긴다. 승인 권한자가 사유와 함께 장부를 지정하면(`execution_allocations.assigned_by`) 지정된 것이고,
 -- 지정 전에는 그날 마감이 막힌다. 수정·삭제 금지.
@@ -1337,7 +1376,7 @@ begin
                              'allocation_target_sets', 'allocation_targets',
                              'disclosure_rules', 'disclosure_rule_versions', 'disclosure_dues',
                              'company_hold_purposes', 'related_holdings', 'disclosure_events',
-                             'disclosure_filings', 'book_journal_entries', 'book_journal_lines'] loop
+                             'disclosure_filings', 'book_journal_entries', 'book_journal_lines', 'cash_allocations'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2940,6 +2979,13 @@ comment on column execution_allocations.request_no is '요청 번호';
 comment on column execution_allocations.line_no is '줄 번호';
 comment on column execution_allocations.assigned_by is '장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움)';
 comment on column execution_allocations.assign_reason is '지정 사유';
+comment on table cash_allocations is '입출금 장부 지정 (입금·출금·대체·조정 이벤트마다 어느 장부의 돈인지, 원장이 기록할 때 함께, 수정·삭제 불가)';
+comment on column cash_allocations.event_seq is '원장 이벤트 순번';
+comment on column cash_allocations.account_id is '계좌 ID';
+comment on column cash_allocations.book_id is '장부 ID';
+comment on column cash_allocations.amount is '예수금 증감 (들어오면 +, 나가면 −, 세금 뗀 뒤)';
+comment on column cash_allocations.chosen is '장부를 사람이 골랐는지 (false = 기본 장부나 조정의 장부로 자동)';
+comment on column cash_allocations.recorded_at is '기록 시각';
 comment on table unallocated_executions is '미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가)';
 comment on column unallocated_executions.event_seq is '원장 이벤트 순번';
 comment on column unallocated_executions.account_id is '계좌 ID';

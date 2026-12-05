@@ -216,12 +216,15 @@ def audited(args, today: dt.date):
                                                                       "date": args.date or today}
     if cmd == "cash" and what in CASH_ACTIONS:
         return CASH_ACTIONS[what], args.account, None, {"date": args.date or today, "amount": args.amount,
-                                                       "to": getattr(args, "to", None), "memo": args.memo or None}
+                                                       "to": getattr(args, "to", None), "memo": args.memo or None,
+                                                       "book": getattr(args, "book", None),
+                                                       "from_book": getattr(args, "from_book", None),
+                                                       "to_book": getattr(args, "to_book", None)}
     if cmd == "adjust" and what == "add":
         return "ADJUSTMENT_ADD", args.account, None, {"date": args.date or today, "reason": args.reason,
                                                       "amount": args.amount, "tax": args.tax or None,
                                                       "recon_result_id": args.result_id, "memo": args.memo,
-                                                      "confirmed": args.confirm or None}
+                                                      "confirmed": args.confirm or None, "book": args.book}
     if cmd == "adjust" and what == "cancel":
         return "ADJUSTMENT_CANCEL", args.account, f"ADJ-{args.adjustment_id}", {"date": args.date or today,
                                                                                 "why": args.reason}
@@ -1182,6 +1185,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list")
     q.add_argument("--account", help="이 계좌의 장부만 (기본: 모든 계좌)")
+    what.add_parser("cash", parents=[by_account],
+                    help="장부별 예치금: 그 장부로 기록한 입출금·대체·조정, 결제, 배당 (합계 + 장부 미지정 = 계좌 예치금)")
     q = what.add_parser("add", parents=[by_account])
     q.add_argument("purpose", choices=["FVPL", "FVOCI", "fvpl", "fvoci"], metavar="보유목적",
                    help="FVPL 또는 FVOCI. 정한 뒤에는 바꾸지 못해요 (FVOCI 최초 지정은 취소 불가)")
@@ -1389,6 +1394,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         q.add_argument("amount", type=int, metavar="금액")
         if name == "transfer":
             q.add_argument("--to", required=True, metavar="받는계좌")
+            q.add_argument("--from-book", metavar="장부", help="보내는 계좌의 어느 장부 돈인지 (기본: 기본 장부)")
+            q.add_argument("--to-book", metavar="장부", help="받는 계좌의 어느 장부로 들어가는지 (기본: 기본 장부)")
+        else:
+            q.add_argument("--book", metavar="장부", help="어느 장부의 돈인지 (기본: 계좌의 기본 장부, book cash로 장부별 예치금)")
         q.add_argument("--date", type=dt.date.fromisoformat, help="돈이 실제로 움직인 날짜 (기본: 오늘)")
         q.add_argument("--memo", default="", metavar="메모")
     p = sub.add_parser("adjust", help="수동 조정: 예탁금 이용료, 증권사와의 수수료·세금·배당 차이를 사유와 함께 기록")
@@ -1403,6 +1412,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--confirm", action="store_true",
                    help=f"차이 사유로 {adjustments.CONFIRM_ABOVE:,}원을 넘는 금액일 때: 증권사 거래내역과 같은 금액임을 확인했다는 뜻")
     q.add_argument("--date", type=dt.date.fromisoformat, help="기록할 날짜 (기본: 오늘)")
+    q.add_argument("--book", metavar="장부", help="어느 장부의 조정인지 (기본: 계좌의 기본 장부. 취소는 그 조정의 장부를 따라가요)")
     q = what.add_parser("cancel", parents=[by_account], help="조정을 반대 전표로 되돌림 (지우지 않아요)")
     q.add_argument("adjustment_id", type=int, metavar="조정번호"), q.add_argument("reason", metavar="사유")
     q.add_argument("--date", type=dt.date.fromisoformat, help="기록할 날짜 (기본: 오늘)")
@@ -2070,6 +2080,17 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
             print(f"{u.exec_id} {u.trade_date} {u.symbol} {'매수' if u.side == 'BUY' else '매도'} {u.qty:,}주"
                   " · 결재 요청 없이 낸 주문 (book assign으로 규칙대로 확정)")
         return 0
+    if args.what == "cash":
+        books = load_books(conn, calendar, fees, args.account)
+        bl = allocation.book_ledger(conn, books.ledger, args.account)
+        c = allocation.book_cash(books.ledger, bl)
+        for b, amt in sorted(c.books.items()):
+            print(f"{b} {bl.books[b].name}: 예치금 {amt:,}원")
+        if c.unassigned:
+            print(f"장부 미지정: {c.unassigned:,}원 (장부를 남기기 전에 기록한 입출금·대체·조정)")
+        print(f"계좌 {args.account} 예치금 {c.account:,}원" + ("" if c.ok else
+              f" · 장부 합계 {sum(c.books.values()) + c.unassigned:,}원과 달라요. verify로 확인해 주세요."))
+        return 0 if c.ok else 1
     if args.what == "guide":
         allocation.assign_book_guide(conn, args.book_id, args.guide_id, args.effective_from or today, args.reason, today)
         gid, since = allocation.book_guide_on(conn, args.book_id, args.effective_from or today)
@@ -2277,15 +2298,15 @@ def _cash(conn, args, books, calendar, fees, today: dt.date) -> int:
     day = args.date or today
     if args.what == "transfer":
         to = load_books(conn, calendar, fees, args.to)
-        t, sent, got = cash.transfer(books, to, day, args.amount, args.memo, today)
+        t, sent, got = cash.transfer(books, to, day, args.amount, args.memo, today, args.from_book, args.to_book)
         print(f"[{day}] 대체 {t.ref}: {t.from_account} → {t.to_account} {t.amount:,}원")
         print(f"  {t.from_account}: 예수금 {led.cash_balance():,}원, {units(sent)}")
         print(f"  {t.to_account}: 예수금 {to.ledger.cash_balance():,}원, {units(got)}")
     elif args.what == "deposit":
-        m = cash.deposit(books, day, args.amount, args.memo, today)
+        m = cash.deposit(books, day, args.amount, args.memo, today, args.book)
         print(f"[{day}] 입금 {args.amount:,}원 ({acct}): 예수금 {led.cash_balance():,}원, {units(m)}")
     else:
-        m = cash.withdraw(books, day, args.amount, args.memo, today)
+        m = cash.withdraw(books, day, args.amount, args.memo, today, args.book)
         print(f"[{day}] 출금 {args.amount:,}원 ({acct}): 예수금 {led.cash_balance():,}원, "
               f"출금가능 {led.withdrawable():,}원, {units(m)}")
     print("증권사 잔고와는 다음 daily의 대사에서 맞춰 봐요. 오늘 기준가를 이미 산출했다면 daily가 다시 산출해요.")
@@ -2313,7 +2334,7 @@ def _adjust(conn, args, books, today: dt.date) -> int:
     day = args.date or today
     if args.what == "add":
         a = adjustments.add(books, day, args.reason, args.amount, args.tax, args.memo, args.result_id, today,
-                            confirmed=args.confirm)
+                            confirmed=args.confirm, book=args.book)
         print(f"[{day}] 조정 {said(a)} ({books.account_id})")
     else:
         a = adjustments.cancel(books, args.adjustment_id, day, args.reason, today)

@@ -96,11 +96,16 @@ def cash_rows(entry) -> list[tuple]:
             for ln in entry.lines if ln.account is Account.CASH]
 
 
+CASH_EVENTS = ("DepositEvent", "WithdrawalEvent", "TransferInEvent", "TransferOutEvent", "AdjustmentEvent",
+               "AdjustmentCancelEvent")   # allocation.CASH_EVENTS와 같음 (store는 allocation을 늦게 불러와요)
+
+
 class PostgresLedgerStore:
     def __init__(self, conn: psycopg.Connection, account_id: str = DEFAULT_ACCOUNT):
         self.conn = conn
         self.account_id = account_id
         self._entry_ids: list[int] = []  # index in ledger.journal -> entry_id
+        self.cash_book: str | None = None   # 다음 입출금·대체·조정 이벤트에 고른 장부 (R-120 v1.84, cash.booked_to가 정함)
 
     # ----- schema -----
 
@@ -229,6 +234,10 @@ class PostgresLedgerStore:
                 r = ledger.execution_result(ev.exec_id)
                 allocate_execution(self.conn, acct, seq, ev.exec_id, ev.qty, r.commission, r.tx_tax + r.rural_tax,
                                    symbol=ev.symbol, side=ev.side.value, trade_date=ev.trade_date)
+            if type(ev).__name__ in CASH_EVENTS:   # ERD v2.29 (R-120): 입출금·대체·조정이 어느 장부의 돈인지도 같은 트랜잭션에서
+                from ..allocation import allocate_cash
+                moved = sum(ln.debit - ln.credit for e in entries for ln in e.lines if ln.account.code == "1010")
+                allocate_cash(self.conn, acct, seq, ev, moved, self.cash_book)
             if isinstance(ev, DayClosedEvent):   # ERD v2.2: from here the database itself refuses entries on that day
                 self.conn.execute(
                     "insert into day_closes (account_id, date, event_seq, net_assets, units, nav_per_1000)"

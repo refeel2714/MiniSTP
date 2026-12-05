@@ -626,6 +626,48 @@ def allocate_execution(conn: psycopg.Connection, account_id: str, seq: int, exec
     return shares
 
 
+CASH_EVENTS = ("DepositEvent", "WithdrawalEvent", "TransferInEvent", "TransferOutEvent", "AdjustmentEvent",
+               "AdjustmentCancelEvent")
+CASH_KINDS = frozenset({"DEPOSIT", "WITHDRAWAL", "TRANSFER_IN", "TRANSFER_OUT", "ADJUSTMENT", "ADJUSTMENT_CANCEL"})
+# 입출금·대체·조정과 그 취소: 계좌 원장이 이벤트 하나에 전표 하나를 만들어요. 12/2에는 장부로 나누지 않았고(계좌 공통),
+# v1.84(12/5 사용자 결정 '입출금에 장부 지정')부터 기록할 때 장부 하나를 `cash_allocations`에 남겨요.
+
+
+def check_cash_book(conn: psycopg.Connection, account_id: str, book_id: str | None) -> str | None:
+    """입출금·대체·조정에 고른 장부가 그 계좌의 장부인지 (기록 전에, 사용자 말로 거절)."""
+    if book_id is None:
+        return None
+    mine = {b.book_id for b in books(conn, account_id=account_id)}
+    if book_id not in mine:
+        raise AllocationError(f"{book_id}는 계좌 {account_id}의 장부가 아니에요. 이 계좌의 장부: "
+                              f"{', '.join(sorted(mine)) or '없음'} (book list로 확인).")
+    return book_id
+
+
+def allocate_cash(conn: psycopg.Connection, account_id: str, seq: int, ev, amount: int,
+                  book_id: str | None = None) -> str | None:
+    """입금·출금·대체·조정 이벤트 하나가 어느 장부의 돈인지 `cash_allocations`에 남겨요(원장이 그 이벤트를 기록하는
+    트랜잭션 안에서). 고른 장부, 고르지 않으면 계좌의 기본 장부예요. 조정 취소는 고를 수 없고 그 조정의 장부를 따라가요
+    (조정에 장부가 없으면 취소도 계좌 공통). 장부가 없는 계좌는 남기지 않아요. `amount`는 예수금 증감(+ 들어옴)."""
+    chosen = book_id is not None
+    if type(ev).__name__ == "AdjustmentCancelEvent":
+        row = conn.execute(
+            "select c.book_id from cash_allocations c join ledger_events e on e.seq = c.event_seq"
+            " where c.account_id = %s and e.event_type = 'AdjustmentEvent' and e.payload ->> 'adjustment_id' = %s",
+            (account_id, str(ev.adjustment_id))).fetchone()
+        if row is None:
+            return None
+        book_id, chosen = row[0], False
+    elif book_id is None:
+        book = default_book(conn, account_id)
+        if book is None:
+            return None
+        book_id = book.book_id
+    conn.execute("insert into cash_allocations (event_seq, account_id, book_id, amount, chosen)"
+                 " values (%s, %s, %s, %s, %s)", (seq, account_id, book_id, amount, chosen))
+    return book_id
+
+
 def _has_books(conn: psycopg.Connection, account_id: str) -> bool:
     """배분 여부 Y이고 기본 장부 말고 장부가 있는 계좌: 요청 없는 체결을 어느 장부에 둘지 사람이 정해야 해요."""
     return uses_allocation(conn, account_id) and any(not b.is_default for b in books(conn, account_id=account_id))
@@ -978,6 +1020,7 @@ class BookLedger:
     record_dates: dict[int, dt.date] = field(default_factory=dict)       # 권리 ID -> 배당기준일
     div_shares: dict[int, dict[str, int]] = field(default_factory=dict)  # 권리 ID -> 장부 -> 기준일 결제 보유
     div_accrued: dict[int, dict[str, int]] = field(default_factory=dict) # 권리 ID -> 장부 -> 잡은 미수배당금
+    cash_common: int = 0     # 장부를 정하지 않은 입출금·대체·조정(v1.84 전 기록)의 예수금 증감 합: 장부 미지정 예치금
 
     def settled(self, book_id: str, symbol: str, as_of: dt.date) -> int:
         """장부의 종목 보유 중 `as_of`까지 결제된 수량 (계좌 원장 settled_qty와 같은 셈: 매수는 결제일부터, 매도는 매매일부터 빠져요)."""
@@ -1043,18 +1086,58 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.d
     bl = BookLedger(bks, {}, {}, [], [], {}, fixed=fixed,
                     record_dates=dict(conn.execute("select action_id, record_date from corporate_actions")))
     pay: dict[str, list[tuple[str, int, bool]]] = {}  # exec_id -> [(book, net, 매수인지)]
+    cash_books = dict(conn.execute("select event_seq, book_id from cash_allocations where account_id = %s",
+                                   (account_id,)))
+    seqs = [q for (q,) in conn.execute("select seq from ledger_events where account_id = %s order by seq",
+                                       (account_id,))] if cash_books else []
+    common = iter([e for e in ledger.journal if e.kind in CASH_KINDS])   # 입출금·대체·조정 이벤트 하나 = 전표 하나
 
     def pos(book, sym):
         return bl.positions.setdefault(book, {}).setdefault(sym, BookPosition())
 
     for n, ev in enumerate(ledger.events):
+        je = next(common) if type(ev).__name__ in CASH_EVENTS else None
         if upto and (getattr(ev, "trade_date", None) or ev.date) > upto:
             continue
         e0, m0 = len(bl.entries), len(bl.moves)
+        if je is not None:
+            _book_cash(bl, je, cash_books.get(seqs[n]) if n < len(seqs) else None)
         _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos)
         bl.entries[e0:] = [dataclasses.replace(e, event=n) for e in bl.entries[e0:]]
         bl.moves[m0:] = [dataclasses.replace(m, event=n) for m in bl.moves[m0:]]
     return bl
+
+
+def _book_cash(bl: "BookLedger", je, book: str | None) -> None:
+    """입출금·대체·조정(과 그 취소)의 계좌 전표 `je`를 지정된 장부의 전표로 그대로 옮겨요 (v1.84). 장부를 남기지 않은
+    이벤트는 전표를 만들지 않고(계좌 공통) 그 예수금 증감만 '장부 미지정'으로 모아요: 계좌 예치금 = 장부 예치금 합 + 장부 미지정."""
+    if book is None:
+        bl.cash_common += sum(ln.debit - ln.credit for ln in je.lines if ln.account.code == "1010")
+        return
+    bl.entries.append(BookEntry(book, je.date, je.kind, je.source_id, "",
+                                tuple(BookLine(ln.account.code, ln.debit, ln.credit) for ln in je.lines)))
+
+
+@dataclass(frozen=True)
+class BookCash:
+    """계좌 예치금(1010)을 장부별로: 장부마다의 예치금, 장부를 정하지 않은 입출금·대체·조정의 몫, 계좌 원장의 예치금."""
+    books: dict[str, int]
+    unassigned: int
+    account: int
+
+    @property
+    def ok(self) -> bool:
+        return sum(self.books.values()) + self.unassigned == self.account
+
+
+def book_cash(ledger, bl: "BookLedger") -> BookCash:
+    """장부별 예치금 (STP-3300 장부 보기의 1010과 같은 값). 장부가 산 만큼 빠지고 판 만큼·배당만큼 늘며, v1.84부터는
+    그 장부로 기록한 입출금·대체·조정이 더해져요. 합계에 '장부 미지정'을 더하면 계좌 예치금이에요."""
+    per = {b: 0 for b in bl.books}
+    for (b, code), amt in bl.balances().items():
+        if code == "1010":
+            per[b] = per.get(b, 0) + amt
+    return BookCash(per, bl.cash_common, ledger.cash_balance())
 
 
 def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) -> None:
@@ -1377,6 +1460,7 @@ def book_vouchers(conn: psycopg.Connection, ledger, account_id: str, bl: "BookLe
         raise AllocationError(f"계좌 {account_id}의 원장 이벤트 수가 DB와 달라요. verify로 확인해 주세요.")
     k_of: dict[int, int] = {}
     last_val: dict[str, tuple[int, int]] = {}
+    adjusted: dict[str, tuple[int, int]] = {}
     out = []
     for e in bl.entries:
         seq = seqs[e.event]
@@ -1384,6 +1468,10 @@ def book_vouchers(conn: psycopg.Connection, ledger, account_id: str, bl: "BookLe
         rev = last_val.get(e.book_id) if e.kind == "VALUATION_REVERSAL" else None
         if e.kind == "VALUATION":
             last_val[e.book_id] = (seq, k)
+        elif e.kind == "ADJUSTMENT":            # 조정 취소는 같은 장부의 그 조정 전표를 되돌려요 (v1.84)
+            adjusted[e.source_id] = (seq, k)
+        elif e.kind == "ADJUSTMENT_CANCEL":
+            rev = adjusted.get(e.source_id)
         out.append(BookVoucher(seq, k, e, rev))
     return out
 
@@ -1459,7 +1547,8 @@ def close_blocker(conn: psycopg.Connection, ledger, account_id: str, day: dt.dat
     if not stored and not uses_allocation(conn, account_id):
         return None
     bl = book_ledger(conn, ledger, account_id)
-    if uses_allocation(conn, account_id) and any(not t.ok for t in book_tie(ledger, bl)):
+    if uses_allocation(conn, account_id) and (any(not t.ok for t in book_tie(ledger, bl))
+                                              or not book_cash(ledger, bl).ok):
         return "BOOK_TIE"
     if stored and book_journal_drift(conn, ledger, account_id, book_vouchers(conn, ledger, account_id, bl), stored):
         return "BOOK_JOURNAL"
