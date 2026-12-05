@@ -183,8 +183,12 @@ def audited(args, today: dt.date):
         return "FIX_REQUEST", args.account, args.exec_id, {"from": args.from_book, "to": args.to_book, "qty": args.qty,
                                                            "reason": args.reason}
     if cmd == "book" and what == "cash-move":
-        return "BOOK_CASH_MOVE", args.account, None, {"date": args.date or today, "from_book": args.from_book,
-                                                      "to_book": args.to_book, "amount": args.amount, "memo": args.memo}
+        return "BOOK_CASH_MOVE_REQUEST", args.account, None, {"date": args.date or today, "from_book": args.from_book,
+                                                              "to_book": args.to_book, "amount": args.amount,
+                                                              "memo": args.memo}
+    if cmd == "book" and what in ("cash-move-approve", "cash-move-reject"):
+        return ("BOOK_CASH_MOVE" if what == "cash-move-approve" else "BOOK_CASH_MOVE_REJECT"), args.account, \
+            f"{args.move_date:%Y%m%d}-{args.move_no}", {"reason": args.reason}
     if cmd == "book" and what == "guide":
         return "BOOK_GUIDE", args.account, args.book_id, {"guide_id": args.guide_id, "effective_from": args.effective_from,
                                                          "reason": args.reason}
@@ -1191,12 +1195,20 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     what.add_parser("cash", parents=[by_account],
                     help="장부별 예치금: 그 장부로 기록한 입출금·대체·조정, 결제, 배당 (합계 + 장부 미지정 = 계좌 예치금)")
     q = what.add_parser("cash-move", parents=[by_account],
-                        help="장부 간 자금 대체: 한 장부의 예치금을 같은 계좌의 다른 장부로 (증권사에서는 움직이지 않아요)")
+                        help="장부 간 자금 대체 요청: 한 장부의 예치금을 같은 계좌의 다른 장부로 (증권사에서는 움직이지 않아요)."
+                             " 요청한 사람이 아닌 승인 권한자가 승인해야 기록돼요")
     q.add_argument("amount", type=int, metavar="금액")
     q.add_argument("--from", dest="from_book", required=True, metavar="장부", help="보내는 장부")
     q.add_argument("--to", dest="to_book", required=True, metavar="장부", help="받는 장부")
     q.add_argument("--memo", required=True, metavar="메모", help="왜 옮기는지")
-    q.add_argument("--date", type=dt.date.fromisoformat, help="기록할 날짜 (기본: 오늘)")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="대체일 (기본: 오늘)")
+    what.add_parser("cash-moves", parents=[by_account], help="장부 간 자금 대체 요청과 결정 (승인을 기다리는 것이 먼저)")
+    for name, said in (("cash-move-approve", "장부 간 자금 대체 승인 (요청한 사람이 아닌 승인 권한자, 승인하면 원장에 기록)"),
+                       ("cash-move-reject", "장부 간 자금 대체 반려 (사유 필수)")):
+        q = what.add_parser(name, parents=[by_account], help=said)
+        q.add_argument("move_date", metavar="대체일", type=dt.date.fromisoformat)
+        q.add_argument("move_no", metavar="대체요청번호", help="M0001 또는 1")
+        q.add_argument("--reason", required=name == "cash-move-reject", metavar="사유")
     q = what.add_parser("add", parents=[by_account])
     q.add_argument("purpose", choices=["FVPL", "FVOCI", "fvpl", "fvoci"], metavar="보유목적",
                    help="FVPL 또는 FVOCI. 정한 뒤에는 바꾸지 못해요 (FVOCI 최초 지정은 취소 불가)")
@@ -1635,7 +1647,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _guides(conn, args, today)
 
-            if args.cmd == "book" and args.what != "cash-move":
+            if args.cmd == "book" and args.what not in ("cash-move-approve", "cash-move-reject"):
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _books(conn, args, today, calendar, fees)
 
@@ -1649,7 +1661,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd in ("open", "order", "cancel", "confirm", "daily", "close", "run", "resolve", "cost-fix") or (
                     args.cmd in ("dividend", "share-change", "cash", "adjust") and args.what != "list") or (
-                    args.cmd == "book" and args.what == "cash-move") or (
+                    args.cmd == "book" and args.what in ("cash-move-approve", "cash-move-reject")) or (
                     args.cmd in ("account", "company") and args.what != "list") or (
                     args.cmd == "code" and args.what not in ("list", "check")) or (
                     args.cmd == "close-step" and args.what == "set"):
@@ -1720,11 +1732,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "adjust":
                 return _adjust(conn, args, books, today)
 
-            if args.cmd == "book":       # cash-move: 장부별 원장에 쓰는 원장 이벤트라 쓰기 잠금 뒤에서
-                day = args.date or today
-                ev = cash.move_between_books(books, day, args.from_book, args.to_book, args.amount, args.memo, today)
-                print(f"[{day}] 장부 간 자금 대체 BM-{ev.move_id}: {ev.from_book} → {ev.to_book} {ev.amount:,}원 "
-                      f"({books.account_id}). 계좌 예수금·기준가는 그대로예요.")
+            if args.cmd == "book":       # cash-move-approve/reject: 승인하면 원장 이벤트를 쓰니 쓰기 잠금 뒤에서
+                no = int(str(args.move_no).upper().lstrip("M") or 0)
+                r = cash.decide_book_move(books, args.move_date, no, args.what == "cash-move-approve", args.reason,
+                                          today)
+                print(f"장부 간 자금 대체 {r.move_date} {r.label} {cash.MOVE_STATUSES[r.status]}: {r.from_book} → "
+                      f"{r.to_book} {r.amount:,}원" + (f". 원장에 BM-{r.move_id}로 기록했어요. 계좌 예수금·기준가는 그대로예요."
+                                                     if r.status == "APPROVED" else ". 장부는 그대로예요."))
                 return 0
 
             if args.cmd == "dividend":   # pay: one account's books
@@ -2088,7 +2102,8 @@ def _alloc_account(conn, books, args, calendar, started: dt.datetime) -> int:
 
 
 def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
-    """`book list | add | ratio-* | unassigned | assign | fixes | fix | fix-approve | fix-reject | guide | budgets` (R-120)."""
+    """`book list | add | ratio-* | unassigned | assign | fixes | fix | fix-approve | fix-reject | guide | budgets |
+    cash | cash-move | cash-moves` (R-120)."""
     from . import allocation
     if args.what == "unassigned":
         rows = allocation.unallocated(conn, args.account)
@@ -2122,6 +2137,25 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
             lim = (f"투자 합계 {x.used:,} / {x.total_limit:,}원" if x.total_limit is not None else f"투자 합계 {x.used:,}원 (한도 없음)")
             day = (f" · 오늘 매수 {x.bought_today + x.pending_buy:,} / {x.daily_limit:,}원" if x.daily_limit is not None else "")
             print(f"{x.book_id} 지침 {x.guide_id} {x.guide_name} · {lim}{day}")
+        return 0
+    if args.what == "cash-move":
+        from . import cash
+        books = load_books(conn, calendar, fees, args.account)
+        r = cash.request_book_move(books, args.date or today, args.from_book, args.to_book, args.amount, args.memo,
+                                   today)
+        print(f"장부 간 자금 대체 요청: {r.move_date} {r.label} {r.from_book} → {r.to_book} {r.amount:,}원. "
+              "요청한 사람이 아닌 승인 권한자가 승인해야 기록되고, 결정 전에는 그날 마감이 막혀요.")
+        return 0
+    if args.what == "cash-moves":
+        from . import cash
+        rows = cash.book_move_requests(conn, args.account)
+        if not rows:
+            print(f"계좌 {args.account}에 장부 간 자금 대체 요청이 없어요.")
+        for r in sorted(rows, key=lambda r: (r.status != "PENDING", r.move_date, r.move_no)):
+            tail = f" · {r.decided_by} {r.decision_reason or ''}".rstrip() if r.decided_by else ""
+            done = f" · BM-{r.move_id}" if r.move_id else ""
+            print(f"{r.move_date} {r.label} {cash.MOVE_STATUSES[r.status]} · {r.from_book} → {r.to_book} {r.amount:,}원"
+                  f" · {r.requested_by}: {r.memo}{tail}{done}")
         return 0
     if args.what == "fixes":
         rows = allocation.fixes(conn, args.account)

@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "78개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "80개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -311,6 +311,11 @@ def _an_allocation_flow(conn, tmp):
         allocation.request_fix(conn, t.books(conn).ledger, "A0001", x, "B0001", "B0003", 2, "자금 출처 정정", DAY)
     with as_("kim"):
         allocation.decide_fix(conn, t.books(conn).ledger, "A0001", DAY, 1, True, "확인함", DAY)
+    from ministp import cash                                          # 장부 간 자금 대체 요청·승인 (v2.31)
+    with as_("park"):
+        cash.request_book_move(t.books(conn), DAY, "B0001", "B0003", 1_000, "예산 배정", DAY)
+    with as_("kim"):
+        cash.decide_book_move(t.books(conn), DAY, 1, True, None, DAY)
 
 
 def _a_book_journal(conn, tmp):
@@ -355,7 +360,8 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
                        **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
-                                        "unallocated_executions", "allocation_fixes", "allocation_fix_decisions"),
+                                        "unallocated_executions", "allocation_fixes", "allocation_fix_decisions",
+                                        "book_cash_move_requests", "book_cash_move_decisions"),
                                        _an_allocation_flow),
                        **dict.fromkeys(("book_journal_entries", "book_journal_lines"), _a_book_journal),
                        **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),

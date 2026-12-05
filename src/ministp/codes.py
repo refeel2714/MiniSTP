@@ -372,6 +372,12 @@ SEED: tuple[CodeGroup, ...] = (
         ("PENDING", "요청", "승인을 기다림. 그날 마감이 막혀요"),
         ("APPROVED", "승인", "장부별 원장에 반영됨"),
         ("REJECTED", "반려", "반영하지 않음"))),
+    CodeGroup("BOOK_MOVE_STATUS", "장부 간 대체 상태",
+              "장부 간 자금 대체 요청의 진행 (R-120). 요청한 사람이 아닌 승인 권한자가 마감 전에 승인하거나 반려해요.",
+              "book_cash_move_requests_v.status", (
+        ("PENDING", "요청", "승인을 기다림. 그날 마감이 막혀요"),
+        ("APPROVED", "승인", "원장에 장부 간 대체로 기록됨"),
+        ("REJECTED", "반려", "기록하지 않음"))),
     CodeGroup("ASSET_CLASS", "자산군", "목표 자산배분의 자산군 (R-122, D10). 법인이 정하는 값이라 코드 관리(STP-4600)에서"
               " 더하고 이름을 바꿔요. 예수금은 늘 현금성(CASH)이고, 정하지 않은 주권은 국내주식(KR_EQ)으로 세요.",
               "instrument_asset_classes.class_code", (
@@ -492,7 +498,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("DISCLOSE_SCAN", "공시 사건 찾기", "체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김"),
         ("DISCLOSE_FILE", "공시 보고 기록", "찾은 사건에 보고함(DART 접수번호)을 적음"),
         ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"),
-        ("BOOK_CASH_MOVE", "장부 간 자금 대체", "같은 계좌의 한 장부에서 다른 장부로 예치금을 옮김"))),
+        ("BOOK_CASH_MOVE", "장부 간 자금 대체", "같은 계좌의 한 장부에서 다른 장부로 예치금을 옮김"),
+        ("BOOK_CASH_MOVE_REQUEST", "장부 간 자금 대체 요청", "장부 사이에 예치금을 옮기자고 요청함 (승인 전에는 장부 그대로)"),
+        ("BOOK_CASH_MOVE_REJECT", "장부 간 자금 대체 반려", "장부 간 자금 대체 요청을 사유와 함께 반려함"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -585,7 +593,7 @@ def program_codes() -> dict[str, set[str]]:
     from .accounts import STATUSES
     from .instruments import AssetType, Market
     from .ledger import ADJUSTMENT_ACCOUNTS, DIVIDEND_STATUSES, Side
-    from . import closeboard, erp
+    from . import cash, closeboard, erp
     from .master_db import MATCH_STATUSES
     from .rights import ACTION_TYPES
     from .oms import OrderStatus
@@ -628,6 +636,7 @@ def program_codes() -> dict[str, set[str]]:
         "BOOK_PURPOSE": set(allocation.PURPOSES),
         "RATIO_EVENT": set(allocation.RATIO_EVENTS),
         "ALLOC_FIX_STATUS": set(allocation.FIX_STATUSES),
+        "BOOK_MOVE_STATUS": set(cash.MOVE_STATUSES),
         "TARGET_OVER_BUY": set(asset_allocation.OVER_BUY),
         "DISCLOSE_METHOD": set(disclosures.METHODS),
         "DUE_KIND": set(disclosures.DUE_KINDS),

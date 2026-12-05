@@ -210,12 +210,21 @@ def test_book_cash_command(team, broker, capsys):
 
 # ---------- 장부 간 자금 대체 (v1.85, ERD v2.30) ----------
 
+def move(team, day, src, dst, amount, memo):
+    """장부 간 대체: lee가 요청하고 kim이 승인 (R-120 v1.87). 원장에 기록한 이벤트를 돌려줘요."""
+    with as_("lee"):
+        r = cash.request_book_move(books(team), day, src, dst, amount, memo, DAY)
+    with as_("kim"):
+        done = cash.decide_book_move(books(team), r.move_date, r.move_no, True, None, DAY)
+    return books(team).ledger.book_cash_moves()[done.move_id]
+
+
 def test_cash_moves_between_books_and_the_account_does_not_change(team):
     from ministp.ledger import BookCashMoveEvent
     _three_books(team)
     led = books(team).ledger
     opening, journal, nav = led.cash_balance(), len(led.journal), led.units
-    ev = cash.move_between_books(books(team), DAY, "b0001", "B0003", 2_000_000, "단기 운용 자금 배정", DAY)
+    ev = move(team, DAY, "b0001", "B0003", 2_000_000, "단기 운용 자금 배정")
     assert (ev.move_id, ev.from_book, ev.to_book, ev.amount) == (1, "B0001", "B0003", 2_000_000)
     led = books(team).ledger
     assert isinstance(led.events[-1], BookCashMoveEvent)
@@ -232,25 +241,72 @@ def test_cash_moves_between_books_and_the_account_does_not_change(team):
     from ministp import journal_templates as jt
     assert [jt.fitting("BOOK_CASH_MOVE", [(ln.code, ln.debit) for ln in x.entry.lines])[0].code for x in v] == [
         "JT-42", "JT-43"]
-    d = team.execute("select target, detail from audit_log where action = 'BOOK_CASH_MOVE'").fetchone()
-    assert d[0] == "BM-1" and d[1]["from_book"] == "B0001" and d[1]["amount"] == 2_000_000
+    d = team.execute("select target, detail, actor from audit_log where action = 'BOOK_CASH_MOVE'").fetchone()
+    assert d[0] == f"{DAY:%Y%m%d}-M0001" and d[1]["from_book"] == "B0001" and d[1]["move_id"] == 1 and d[2] == "kim"
     assert integrity.check_ties(team, led, "A0001").ok
     assert allocation.close_blocker(team, led, "A0001", DAY) is None
 
-    # 보낸 장부의 예치금보다 많이는 못 옮기고, 같은 장부·남의 장부·메모 없음도 거절 (아무것도 남지 않아요)
+    # 보낸 장부의 예치금보다 많이는 못 옮기고, 같은 장부·남의 장부·적요 없음도 거절 (아무것도 남지 않아요)
     for args, said in (((DAY, "B0003", "B0002", 2_000_001, "x"), "B0003 장부의 예치금은 2,000,000원"),
                        ((DAY, "B0003", "B0003", 1, "x"), "같아요"),
                        ((DAY, "B0003", "B0009", 1, "x"), "B0009는 계좌 A0001의 장부가 아니에요"),
-                       ((DAY, "B0003", "B0002", 1, " "), "메모"),
+                       ((DAY, "B0003", "B0002", 1, " "), "적요"),
                        ((DAY, "B0003", "B0002", 0, "x"), "0보다 커야")):
-        with pytest.raises(OpsError, match=said):
-            cash.move_between_books(books(team), *args, today=DAY)
-    assert len(books(team).ledger.book_cash_moves()) == 1
+        with as_("lee"), pytest.raises(OpsError, match=said):
+            cash.request_book_move(books(team), *args, today=DAY)
+    assert len(books(team).ledger.book_cash_moves()) == 1 and len(cash.book_move_requests(team, "A0001")) == 1
+
+
+def test_a_move_between_books_is_recorded_only_after_someone_else_approves_it(team):
+    """R-120 v1.87 (12/5 사용자 결정 '승인 거치기'): 요청만으로는 장부가 그대로이고 그날 마감이 막혀요. 요청한 사람이 아닌
+    승인 권한자가 승인해야 원장에 기록되고, 반려는 사유가 필요해요."""
+    from ministp import ops
+    from ministp.approval import ApprovalError
+    _three_books(team)
+    led = lambda: books(team).ledger      # noqa: E731
+    opening = led().cash_balance()
+    with as_("lee"):
+        r = cash.request_book_move(books(team), DAY, "B0001", "B0002", 3_000_000, "12월 사업부 예산", DAY)
+    assert (r.label, r.status, r.requested_by, r.move_id) == ("M0001", "PENDING", "lee", None)
+    assert not led().book_cash_moves()                                              # 승인 전에는 그대로
+    assert allocation.close_blocker(team, led(), "A0001", DAY) == "MOVE_PENDING"
+    assert "STP-3400" in ops.CLOSE_BLOCKER_TEXT["MOVE_PENDING"]
+    with as_("lee"):                                                                # 기다리는 3백만 원을 빼고
+        with pytest.raises(OpsError, match="승인을 기다리는 대체 3,000,000원 제외"):
+            cash.request_book_move(books(team), DAY, "B0001", "B0003", opening - 2_999_999, "x", DAY)
+        with pytest.raises(ApprovalError, match="승인 권한이 없어요"):
+            cash.decide_book_move(books(team), DAY, 1, True, None, DAY)
+    with as_("kim"):
+        r2 = cash.request_book_move(books(team), DAY, "B0001", "B0003", 1_000, "자기 요청", DAY)
+        with pytest.raises(OpsError, match="요청한 사람이 아닌"):
+            cash.decide_book_move(books(team), DAY, r2.move_no, True, None, DAY)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):                       # DB도 막아요
+        with team.transaction():
+            team.execute("insert into book_cash_move_decisions (move_date, move_no, decision, decided_by, move_id)"
+                         " values (%s, %s, 'APPROVED', 'kim', 99)", (DAY, r2.move_no))
+    with as_("park"):
+        with pytest.raises(OpsError, match="반려 사유"):
+            cash.decide_book_move(books(team), DAY, r2.move_no, False, " ", DAY)
+        assert cash.decide_book_move(books(team), DAY, r2.move_no, False, "필요 없음", DAY).status == "REJECTED"
+        with pytest.raises(OpsError, match="이미 반려"):
+            cash.decide_book_move(books(team), DAY, r2.move_no, True, None, DAY)
+        done = cash.decide_book_move(books(team), DAY, 1, True, "확인", DAY)
+    assert (done.status, done.decided_by, done.move_id) == ("APPROVED", "park", 1)
+    c = allocation.book_cash(led(), allocation.book_ledger(team, led(), "A0001"))
+    assert (c.books["B0001"], c.books["B0002"], c.books["B0003"]) == (opening - 3_000_000, 3_000_000, 0)
+    assert allocation.close_blocker(team, led(), "A0001", DAY) is None
+    assert [a for (a,) in team.execute("select action from audit_log where action like 'BOOK_CASH_MOVE%%'"
+                                       " order by id")] == ["BOOK_CASH_MOVE_REQUEST", "BOOK_CASH_MOVE_REQUEST",
+                                                           "BOOK_CASH_MOVE_REJECT", "BOOK_CASH_MOVE"]
+    for sql in ("update book_cash_move_requests set amount = 1", "delete from book_cash_move_decisions"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):                   # 수정·삭제 금지
+            with team.transaction():
+                team.execute(sql)
 
 
 def test_a_move_is_stored_with_the_day_close_and_goes_to_the_erp(team):
     _three_books(team)
-    cash.move_between_books(books(team), DAY, "B0001", "B0002", 1_000_000, "전략 투자 자금", DAY)
+    move(team, DAY, "B0001", "B0002", 1_000_000, "전략 투자 자금")
     _close(team, DAY, {"069500": 80_540})
     led = books(team).ledger
     stored = allocation.stored_book_journal(team, "A0001")
@@ -263,15 +319,15 @@ def test_a_move_is_stored_with_the_day_close_and_goes_to_the_erp(team):
              or ln.credit == 1_000_000]
     assert sorted(moved) == [("B0001", "1010", 0, 1_000_000), ("B0001", "3010", 1_000_000, 0),
                              ("B0002", "1010", 1_000_000, 0), ("B0002", "3010", 0, 1_000_000)]
-    with pytest.raises(OpsError, match="마감한 날"):                     # 마감한 날로는 못 옮겨요
-        cash.move_between_books(books(team), DAY, "B0002", "B0001", 1, "x", DAY)
+    with as_("lee"), pytest.raises(OpsError, match="마감한 날"):                     # 마감한 날로는 못 옮겨요
+        cash.request_book_move(books(team), DAY, "B0002", "B0001", 1, "x", DAY)
 
 
 def test_the_database_keeps_moves_between_books_of_one_account(team):
     import json
     _three_books(team)
     accounts.add_account(team, "A0002", "C0001", "둘째", credential_ref="KIS_2", opened_on=DAY)   # B0004
-    cash.move_between_books(books(team), DAY, "B0001", "B0003", 10, "x", DAY)
+    move(team, DAY, "B0001", "B0003", 10, "x")
 
     def put(payload):
         team.execute("insert into ledger_events (seq, event_type, payload, account_id) select max(seq) + 1,"
@@ -282,21 +338,34 @@ def test_the_database_keeps_moves_between_books_of_one_account(team):
             put({**base, **bad})
     with pytest.raises(psycopg.errors.UniqueViolation):                 # 대체 번호 하나에 이벤트 하나
         put({**base, "move_id": 1})
+    with pytest.raises(psycopg.errors.CheckViolation, match="two books of account"):   # 요청도 그 계좌의 장부만
+        with team.transaction():
+            team.execute("insert into book_cash_move_requests (move_date, move_no, account_id, from_book, to_book,"
+                         " amount, memo, requested_by) values (%s, 99, 'A0001', 'B0001', 'B0004', 1, 'x', 'lee')", (DAY,))
 
 
-def test_book_cash_move_command(team, broker, capsys):
+def test_book_cash_move_command(team, broker, capsys, monkeypatch):
     from db.test_ops import URL
     from ministp import __main__ as cli
+    from ministp import audit
     ENV = {"MINISTP_DATABASE_URL": URL, "MINISTP_KIS_APP_KEY": "k", "MINISTP_KIS_APP_SECRET": "s",
            "MINISTP_KIS_ACCOUNT": "12345678-01"}
     _three_books(team)
     kw = dict(environ=ENV, client_factory=lambda cfg: broker, sleep=lambda s: None,
               now=lambda: dt.datetime(DAY.year, DAY.month, DAY.day, 10, 0))
+    monkeypatch.setattr(audit, "os_user", lambda: "lee")
     assert cli.run(["book", "cash-move", "300000", "--from", "B0001", "--to", "B0003", "--memo", "배정"], **kw) == 0
-    assert "BM-1: B0001 → B0003 300,000원" in capsys.readouterr().out
+    assert "M0001 B0001 → B0003 300,000원" in capsys.readouterr().out
+    assert cli.run(["book", "cash-move-approve", DAY.isoformat(), "M0001"], **kw) == 1      # 요청한 사람은 못 해요
+    monkeypatch.setattr(audit, "os_user", lambda: "kim")
+    assert cli.run(["book", "cash-move-approve", DAY.isoformat(), "M0001"], **kw) == 0
+    assert "원장에 BM-1로 기록했어요" in capsys.readouterr().out
     assert cli.run(["book", "cash"], **kw) == 0
     out = capsys.readouterr().out
     assert "B0003 단기 운용: 예치금 300,000원" in out and "BM-1 B0001 → B0003 300,000원 (배정)" in out
+    assert cli.run(["book", "cash-moves"], **kw) == 0
+    assert "M0001 승인 · B0001 → B0003 300,000원 · lee: 배정 · kim" in capsys.readouterr().out
     assert cli.run(["book", "cash-move", "999999999999", "--from", "B0003", "--to", "B0001", "--memo", "x"], **kw) == 1
-    assert team.execute("select outcome from audit_log where action = 'BOOK_CASH_MOVE' order by id").fetchall() == [
-        ("DONE",), ("REFUSED",)]
+    assert team.execute("select action, outcome from audit_log where action like 'BOOK_CASH_MOVE%%' order by id"
+                        ).fetchall() == [("BOOK_CASH_MOVE_REQUEST", "DONE"), ("BOOK_CASH_MOVE", "REFUSED"),
+                                         ("BOOK_CASH_MOVE", "DONE"), ("BOOK_CASH_MOVE_REQUEST", "REFUSED")]

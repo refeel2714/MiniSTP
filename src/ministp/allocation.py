@@ -1563,12 +1563,15 @@ def book_journal_stored_through(conn: psycopg.Connection, account_id: str) -> dt
 
 def close_blocker(conn: psycopg.Connection, ledger, account_id: str, day: dt.date) -> str | None:
     """배분 계좌의 일 마감 조건 (R-120, 12/2): 그날까지 미배분 체결 0건(UNALLOCATED), 결정하지 않은 배분 정정 0건
-    (FIX_PENDING), 계좌 보유 = 장부 보유 합(BOOK_TIE), 앞서 확정 저장한 장부 전표 = 다시 계산한 값(BOOK_JOURNAL, v1.79).
+    (FIX_PENDING), 결정하지 않은 장부 간 자금 대체 0건(MOVE_PENDING, v1.87), 계좌 보유 = 장부 보유 합(BOOK_TIE), 앞서 확정 저장한 장부 전표 = 다시 계산한 값(BOOK_JOURNAL, v1.79).
     마감은 그날 기준가 바로 뒤에만 하므로(NAV_NOT_LAST) 지금 원장이 곧 그날의 원장이에요."""
     if unallocated(conn, account_id, upto=day):
         return "UNALLOCATED"
     if fixes(conn, account_id, status="PENDING", upto=day):
         return "FIX_PENDING"
+    from .cash import book_move_requests
+    if book_move_requests(conn, account_id, status="PENDING", upto=day):
+        return "MOVE_PENDING"
     stored = stored_book_journal(conn, account_id)
     if not stored and not uses_allocation(conn, account_id):
         return None

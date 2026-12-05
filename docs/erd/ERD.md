@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.30 · 스키마 해시: `ab215a36cb9f`
+ERD 버전: v2.31 · 스키마 해시: `4b43d7f2fd64`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -517,6 +517,26 @@ erDiagram
         boolean chosen "장부를 사람이 골랐는지 (false = 기본 장부나 조정의 장부로 자동)"
         timestamptz recorded_at "기록 시각"
     }
+    book_cash_move_requests {
+        date move_date PK "대체일"
+        integer move_no PK "대체 요청 번호 (대체일마다 1부터)"
+        text account_id FK "계좌 ID"
+        text from_book FK "보내는 장부"
+        text to_book FK "받는 장부"
+        bigint amount "금액"
+        text memo "적요"
+        text requested_by "요청한 사람"
+        timestamptz requested_at "요청 시각"
+    }
+    book_cash_move_decisions {
+        date move_date PK,FK "대체일"
+        integer move_no PK,FK "대체 요청 번호"
+        text decision "결정 (승인·반려)"
+        text decided_by "결정한 사람"
+        text reason "결정 사유 (반려는 필수)"
+        bigint move_id UK "원장 대체 번호 (승인하면 기록한 BookCashMoveEvent)"
+        timestamptz decided_at "결정 시각"
+    }
     unallocated_executions {
         bigint event_seq FK "원장 이벤트 순번"
         text account_id PK,FK "계좌 ID"
@@ -914,6 +934,10 @@ erDiagram
     ledger_events ||--o{ cash_allocations : "event_seq"
     trading_accounts ||--o{ cash_allocations : "account_id"
     ledger_books ||--o{ cash_allocations : "book_id"
+    trading_accounts ||--o{ book_cash_move_requests : "account_id"
+    ledger_books ||--o{ book_cash_move_requests : "from_book"
+    ledger_books ||--o{ book_cash_move_requests : "to_book"
+    book_cash_move_requests ||--o{ book_cash_move_decisions : "move_date, move_no"
     ledger_events ||--o{ unallocated_executions : "event_seq, account_id"
     ledger_events ||--o{ unallocated_executions : "event_seq"
     trading_accounts ||--o{ unallocated_executions : "account_id"
@@ -1631,6 +1655,32 @@ erDiagram
 | `chosen` | 장부를 사람이 골랐는지 (false = 기본 장부나 조정의 장부로 자동) | boolean | Y |  |
 | `recorded_at` | 기록 시각 | timestamp with time zone | Y |  |
 
+### book_cash_move_requests — 장부 간 자금 대체 요청 (같은 계좌의 장부 사이에 예치금을 옮기자는 요청, 승인돼야 원장에 기록, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `move_date` | 대체일 | date | Y | PK |
+| `move_no` | 대체 요청 번호 (대체일마다 1부터) | integer | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `from_book` | 보내는 장부 | text | Y | FK → ledger_books.book_id |
+| `to_book` | 받는 장부 | text | Y | FK → ledger_books.book_id |
+| `amount` | 금액 | bigint | Y |  |
+| `memo` | 적요 | text | Y |  |
+| `requested_by` | 요청한 사람 | text | Y |  |
+| `requested_at` | 요청 시각 | timestamp with time zone | Y |  |
+
+### book_cash_move_decisions — 장부 간 자금 대체 결정 (승인은 요청한 사람이 아닌 승인 권한자, 요청마다 한 번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `move_date` | 대체일 | date | Y | PK, FK → book_cash_move_requests.move_date |
+| `move_no` | 대체 요청 번호 | integer | Y | PK, FK → book_cash_move_requests.move_no |
+| `decision` | 결정 (승인·반려) | text | Y |  |
+| `decided_by` | 결정한 사람 | text | Y |  |
+| `reason` | 결정 사유 (반려는 필수) | text |  |  |
+| `move_id` | 원장 대체 번호 (승인하면 기록한 BookCashMoveEvent) | bigint |  | UK |
+| `decided_at` | 결정 시각 | timestamp with time zone | Y |  |
+
 ### unallocated_executions — 미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -2043,6 +2093,25 @@ erDiagram
 | `erd_version` | 적용 후 ERD 버전 | text |  |  |
 | `checksum` | 적용한 파일의 해시 | text | Y |  |
 | `applied_at` | 적용 시각 | timestamp with time zone | Y |  |
+
+### book_cash_move_requests_v — 장부 간 자금 대체 요청의 지금 상태 (결정이 없으면 요청) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `move_date` | 대체일 | date |  |  |
+| `move_no` | 대체 요청 번호 | integer |  |  |
+| `account_id` | 계좌 ID | text |  |  |
+| `from_book` | 보내는 장부 | text |  |  |
+| `to_book` | 받는 장부 | text |  |  |
+| `amount` | 금액 | bigint |  |  |
+| `memo` | 적요 | text |  |  |
+| `requested_by` | 요청한 사람 | text |  |  |
+| `requested_at` | 요청 시각 | timestamp with time zone |  |  |
+| `status` | 상태 (요청·승인·반려) | text |  |  |
+| `decided_by` | 결정한 사람 | text |  |  |
+| `decision_reason` | 결정 사유 | text |  |  |
+| `decided_at` | 결정 시각 | timestamp with time zone |  |  |
+| `move_id` | 원장 대체 번호 | bigint |  |  |
 
 ### allocation_fixes_v — 배분 정정의 지금 상태 (결정이 없으면 요청) (뷰)
 
@@ -2462,3 +2531,4 @@ erDiagram
 | v2.28 | 2026-12-05 | 수량이 바뀌는 권리(스펙 R-126 v1.82, 12/5 전체 리뷰 결함 9, 12/5 사용자 결정 '수량만 바뀌는 권리 먼저', 초안). 권리 원장 `corporate_actions`의 권리 유형에 `SPLIT`(분할·병합)과 `BONUS`(무상증자·주식배당)를 더하고 비율 열 `shares_from`(기존 주식 수)·`shares_to`(새 주식 수)를 더함. 유형마다 채울 열은 CHECK 셋(비율은 두 유형에만, 분할·병합은 효력일만, 무상증자·주식배당은 기준일과 신주 상장일). 계좌의 반영은 원장 이벤트 `ShareChangeEvent`로 남고 분개가 없어 `position_ledger`에 수량 증감 한 행(`CA-권리번호`)만 는다. `ledger_events`에 부분 유일 인덱스(계좌마다 권리 하나에 한 번). 뷰 `corporate_actions_v`에 비율 열 둘, 새 뷰 `share_changes_v`(계좌별 반영 내역). 공통코드: 권리 유형 둘, 이벤트 유형 하나. 기존 행은 그대로(빈 열 둘이 늘 뿐). 마이그레이션 `0028_share_actions` |
 | v2.29 | 2026-12-05 | 입출금 장부 지정(스펙 R-120 v1.84, 12/5 전체 리뷰 결함 5, 12/5 사용자 결정 '입출금에 장부 지정', 마이그레이션 `0029_cash_allocations`). `cash_allocations` 신설: 입금·출금·계좌 간 대체·수동 조정과 그 취소 이벤트마다 어느 장부의 돈인지 한 행(event_seq, account_id, book_id, amount 예수금 증감, chosen 사람이 골랐는지). 원장이 그 이벤트를 기록하는 같은 트랜잭션에서 남기고 고치지 못한다. 고르지 않으면 계좌의 기본 장부, 조정 취소는 그 조정의 장부. 트리거 `cash_allocations_book`이 장부가 그 계좌의 장부인지, 이벤트가 입출금·대체·조정인지 본다. 행이 있는 이벤트는 장부별 원장에 계좌 전표와 같은 분개의 장부 전표를 만들어 장부별 시산표에 예치금·투자원금이 잡히고, 이미 기록된 입출금·대체·조정은 적용 때 기본 장부로 채운다(그 이벤트들에는 장부 전표가 없었으므로 확정 저장한 장부 전표는 그대로). 기존 행은 바뀌지 않는다. |
 | v2.30 | 2026-12-05 | 장부 간 자금 대체(스펙 R-120 v1.85, 결함 5의 다음 단계, 마이그레이션 `0030_book_cash_moves`). 원장 이벤트 `BookCashMoveEvent`(대체 번호 move_id, 보내는 장부, 받는 장부, 금액, 메모): 같은 계좌의 한 장부 예치금을 다른 장부로 옮긴다. 증권사에서는 움직이지 않아 계좌 전표·예수금·기준가는 그대로이고, 장부별 원장에 보내는 장부(차 3010 / 대 1010)와 받는 장부(차 1010 / 대 3010) 전표 한 쌍(분개 모형 JT-42·JT-43). 부분 유일 인덱스 `ledger_events_book_cash_move_key`(대체 번호 하나에 이벤트 하나), 트리거 `ledger_events_book_cash_move`(그 계좌의 서로 다른 두 장부, 금액 > 0). 공통코드 셋(EVENT_TYPE `BookCashMoveEvent`, JOURNAL_KIND `BOOK_CASH_MOVE`, AUDIT_ACTION `BOOK_CASH_MOVE`). 테이블 변경 없음. |
+| v2.31 | 2026-12-05 | 장부 간 자금 대체 승인(스펙 R-120 v1.87, 12/5 사용자 결정 '승인 거치기', 마이그레이션 `0031_book_cash_move_requests`). v2.30의 대체는 명령 한 번으로 원장에 바로 기록됐다. 이제 요청 `book_cash_move_requests`(대체일·대체 요청 번호(대체일마다 1부터, 화면 M0001), 계좌, 보내는 장부·받는 장부, 금액, 적요, 요청한 사람: 두 장부는 그 계좌의 서로 다른 장부(`ministp_book_cash_move_request`))와 결정 `book_cash_move_decisions`(승인·반려, 결정한 사람, 사유(반려는 필수), 승인이면 기록한 원장 대체 번호 `move_id`(유일): 승인은 요청한 사람이 아닌 사람만(`ministp_book_cash_move_decider`)) 신설, 둘 다 수정·삭제 금지(테이블 86개). 뷰 `book_cash_move_requests_v`(결정이 없으면 요청). 승인하는 트랜잭션에서 `BookCashMoveEvent`가 대체일 그대로 기록되고, 결정 전에는 그날 마감이 막힌다(MOVE_PENDING). 공통코드 그룹 BOOK_MOVE_STATUS와 감사 행위 `BOOK_CASH_MOVE_REQUEST`·`BOOK_CASH_MOVE_REJECT`(`BOOK_CASH_MOVE`는 이제 승인). 기존 행은 그대로. |
