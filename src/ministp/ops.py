@@ -199,6 +199,12 @@ def session_for(books: Books, broker: BrokerGateway, day: dt.date) -> TradingSes
             # R-103: intent stored but no answer recorded (the answer was lost, or the process died around
             # the broker call). Tracked again so its cash stays reserved and a sync can find it.
             session.restore_unacked(day, cid, sym, Side(side), qty, limit)
+    # fill notices an earlier process of today already took (R-76): a resent one is not booked again
+    for (n,) in books.conn.execute("select payload -> 'notice' from broker_snapshots"
+                                   " where kind = 'FILL_NOTICE' and date = %s and account_id = %s",
+                                   (day, books.account_id)):
+        if n and n.get("is_fill"):
+            session._seen_notices.add((n["order_no"], n["time"], n["qty"], n["price"]))
     # 다음 번호는 보낼 때마다 DB에서 그날 모든 계좌의 최댓값 + 1 (seq_source). 주문 검증에 걸려 DB에 남지 않은
     # 시도의 번호는 다음 주문이 다시 써요. 행 수를 세면 이미 쓴 번호를 또 줄 수 있어서 최댓값을 봐요.
 
@@ -352,6 +358,7 @@ class DailyReport:
     run_id: int
     notes: list[str] = field(default_factory=list)
     closed: bool = False        # R-77: this run closed the day
+    needs_closes: tuple[str, ...] = ()   # R-55 (v1.78): 지난 날짜라 종가를 받지 못해 기준가를 내지 않은 종목들
 
     @property
     def clean(self) -> bool:
@@ -368,6 +375,7 @@ CLOSE_BLOCKER_TEXT = {
     "UNALLOCATED": "장부를 정하지 않은 미배분 체결이 있어요. 체결 배분(STP-1220)이나 `book assign`으로 장부를 지정해 주세요",
     "FIX_PENDING": "승인하거나 반려하지 않은 배분 정정이 있어요. 체결 배분(STP-1220)에서 결정해 주세요",
     "BOOK_TIE": "계좌 보유와 장부 보유 합이 맞지 않아요. 장부 대사(STP-2120)에서 차이 난 종목을 확인해 주세요",
+    "BOOK_JOURNAL": "앞서 마감하며 확정 저장한 장부 전표가 지금 다시 계산한 값과 달라요. verify로 어느 전표인지 확인해 주세요",
 }
 
 
@@ -410,11 +418,34 @@ def close_books(books: Books, day: dt.date) -> NavRow:
     return nav
 
 
-def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyReport:
+NEXT_SESSION_FROM = dt.time(9, 0)    # 다음 영업일 정규장 시작: 이때부터 증권사 현재가는 전날 종가가 아니에요
+
+
+def price_is_past_close(calendar, day: dt.date, now: dt.datetime) -> bool:
+    """`day` 뒤로 장이 다시 열렸는지 (R-55, v1.78). 열렸으면 증권사 현재가는 `day`의 종가가 아니라 그 뒤 장의 가격이라
+    `day`를 그 값으로 평가하면 안 돼요. 다음 영업일 09:00 전까지는 현재가가 곧 `day`의 종가예요."""
+    d = day + dt.timedelta(days=1)
+    while d <= now.date():
+        if calendar.is_business_day(d):
+            return now >= dt.datetime.combine(d, NEXT_SESSION_FROM)
+        d += dt.timedelta(days=1)
+    return False
+
+
+def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.datetime | None = None,
+                closes: dict[str, int] | None = None) -> DailyReport:
+    """`now`: 실행 시각. 주면 지난 날짜(`daily --date`)를 그 뒤 장의 현재가로 평가하지 않아요(R-55, v1.78): `day` 뒤로
+    장이 다시 열렸으면 사람이 준 종가(`closes`: 종목 -> 그날 종가)로만 평가하고, 없으면 기준가를 내지 않고 알려요."""
     ledger = books.ledger
     if not is_opened(books):
         raise OpsError("원장 시작값이 없어요. 먼저 open 명령을 실행해 주세요.")
     notes = []
+    given = dict(closes or {})
+    stale = now is not None and price_is_past_close(ledger.calendar, day, now)
+    if given and not stale:
+        raise OpsError("종가를 직접 넣는 건 그 뒤로 장이 다시 열린 지난 날짜에만 돼요. 그 전에는 증권사 현재가가 그날 종가예요.")
+    if any(not isinstance(v, int) or v <= 0 for v in given.values()):
+        raise OpsError("종가는 0보다 큰 정수(원)예요.")
 
     # 1. settlements due, each on its own settlement date (R-12)
     settled = []
@@ -437,18 +468,27 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyRepor
         dividends = []
 
     # 3. valuation and NAV at the close (R-55, R-60). Until the day is closed it can be struck again (R-75).
-    nav = None
+    nav, needs = None, ()
     has_nav = any(isinstance(e, NavEvent) and e.date == day for e in ledger.events)
     if ledger.is_closed(day):
         notes.append(f"{day}은 이미 마감한 날이라 대사만 다시 실행했어요.")
     elif has_nav and not _nav_outdated(ledger, day):
         notes.append("오늘 NAV는 이미 기록돼 있어 대사만 다시 실행했어요.")
+    elif stale and (missing := [s for s in sorted(ledger.positions()) if s not in given]):
+        # 지난 날짜인데 그 뒤로 장이 열렸어요: 지금 현재가로 평가하면 그날 기준가가 조용히 틀려요
+        notes.append(f"{day} 종가를 지금은 증권사에서 받을 수 없어요({day} 뒤로 장이 다시 열려, 현재가는 그날 종가가 아니에요). "
+                     "기준가를 산출하지 않았고 장부도 마감하지 않아요. 그날 종가를 넣어 다시 실행해 주세요: "
+                     f"daily --date {day} " + " ".join(f"--close {s}=종가" for s in missing))
+        needs = tuple(missing)
     else:
         if has_nav:
             notes.append("기준가를 산출한 뒤에 반영된 거래가 있어, 마감 전이라 기준가를 다시 산출했어요.")
-        closes = {sym: broker.get_price(sym) for sym in sorted(ledger.positions())}
-        ledger.revalue(day, closes)
-        nav = ledger.nav(day, closes)
+        held = sorted(ledger.positions())
+        prices = {sym: given[sym] if stale else broker.get_price(sym) for sym in held}
+        if stale and held:
+            notes.append("직접 넣은 종가로 평가했어요: " + ", ".join(f"{s} {prices[s]:,}" for s in held))
+        ledger.revalue(day, prices)
+        nav = ledger.nav(day, prices)
 
     # 4. reconciliation, broker answers stored first (R-70)
     results = session.reconcile(day)
@@ -489,8 +529,9 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date) -> DailyRepor
                  detail={"run_id": run_id, "settled": len(settled), "booked": len(booked), "breaks": breaks,
                          "dividends": len(dividends) or None,
                          "disclosures": [e.no for e in disclosed] or None,
-                         "closed": closed, "nav_per_1000": nav.nav_per_1000 if nav else None})
-    return DailyReport(day, settled, booked, nav, results, session.anomalies, run_id, notes, closed)
+                         "closed": closed, "nav_per_1000": nav.nav_per_1000 if nav else None,
+                         "manual_closes": ({s: p for s, p in given.items() if s in prices} or None) if stale and nav else None})
+    return DailyReport(day, settled, booked, nav, results, session.anomalies, run_id, notes, closed, needs)
 
 
 GATE_DAYS = 10   # R-74 (v1.40): this many clean business days in a row, with a sell traded and settled in them
@@ -690,7 +731,8 @@ class IntradayRunner:
             self.out(f"[{received_at:%H:%M:%S}] 접수 {n.side} {n.symbol} x{n.qty} (주문 {n.order_no})")
             return
         t0 = self.monotonic()
-        booked = self.session.sync(self.day)
+        # R-76 (v1.76): the notice's own quantity and price, once the broker's query shows it
+        booked = self.session.sync(self.day, notices=[n] if n.is_fill else (), gap="hold")
         ms = int((self.monotonic() - t0) * 1000)
         self.stats.fills_booked += len(booked)
         if booked:
@@ -724,9 +766,11 @@ class IntradayRunner:
             self.out(f"결제 {len(settled)}건 반영, 예수금 D+0 {self.books.ledger.cash_balance():,}")
         return settled
 
-    def poll(self, why: str = "") -> list[str]:
+    def poll(self, why: str = "", gap: str | None = None) -> list[str]:
+        """While the feed is up a fill nobody announced is booked only if it is still unannounced at the
+        next poll (its notice may be on the way); without the feed it is booked at once."""
         self.settle()
-        booked = self.session.sync(self.day)
+        booked = self.session.sync(self.day, gap=gap or ("grace" if self.feed_up else "now"))
         self._last_poll = self.monotonic()
         if booked:
             self.stats.polls_booked += len(booked)
@@ -1046,6 +1090,7 @@ class IntradayRunner:
         expired = approval.expire(self.books.conn, self.books.account_id, self.day, through_today=True) if closed else []
         if expired:
             self.out(f"오늘 나가지 않은 주문 요청 {len(expired)}건을 만료했어요: {', '.join(expired)}")
+        self.poll("종료 전 확인", gap="now")    # 통보를 더 기다리지 않아요: 남은 체결은 조회 값으로
         self.recon(verbose=True)
         self.print_status()
         self.out("장중 실행 종료. 15:40 이후 daily를 실행해 주세요.")
