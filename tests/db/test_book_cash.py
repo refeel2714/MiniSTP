@@ -369,3 +369,43 @@ def test_book_cash_move_command(team, broker, capsys, monkeypatch):
     assert team.execute("select action, outcome from audit_log where action like 'BOOK_CASH_MOVE%%' order by id"
                         ).fetchall() == [("BOOK_CASH_MOVE_REQUEST", "DONE"), ("BOOK_CASH_MOVE", "REFUSED"),
                                          ("BOOK_CASH_MOVE", "DONE"), ("BOOK_CASH_MOVE_REQUEST", "REFUSED")]
+
+
+def test_the_cash_screen_shows_book_cash_and_moves_between_books(team):
+    """STP-3400 장부별 예치금·장부 간 대체 탭 (R-120 v1.87): 장부마다 예치금과 내역, 대체 요청·승인·반려."""
+    from db.test_ops import CAL, FEES
+    from ministp.ui.actions import ActionContext, run_action
+    from ministp.ui.transactions import TxContext, run_tx
+    _three_books(team)
+    opening = books(team).ledger.cash_balance()
+    day = {"date_from": DAY.isoformat(), "date_to": DAY.isoformat()}
+
+    def tx(tx_id, p):
+        r = run_tx(tx_id, TxContext(team, CAL, FEES, DAY), p)
+        return r.datasets["main"].records(), r.meta
+
+    with as_("lee"):
+        msg = run_action("STP3400U01", ActionContext(team, CAL, FEES, DAY),
+                         {"from_book": "B0001", "to_book": "B0003", "amount": "2000000", "memo": "12월 예산"})
+    assert "M0001을 요청했어요" in msg
+    moves, meta = tx("STP3400R06", {})
+    assert [(m["move_label"], m["status"], m["from_name"], m["to_name"], m["amount"], m["from_cash"], m["ledger_no"])
+            for m in moves] == [("M0001", "PENDING", "기본 장부", "단기 운용", 2_000_000, opening, None)]
+    assert meta["waiting"] == "1건 · 마감 전에 결정"
+    with as_("kim"):
+        msg = run_action("STP3400U02", ActionContext(team, CAL, FEES, DAY),
+                         {"move_date": DAY.isoformat(), "move_no": "1"})
+    assert "BM-1로 기록됐어요" in msg
+    done = tx("STP3400R06", {})[0][0]
+    assert (done["ledger_no"], done["status"], done["from_cash"]) == ("BM-1", "APPROVED", None)
+
+    rows, meta = tx("STP3400R04", day)
+    by = {r["book_id"]: r for r in rows}
+    assert (by["B0001"]["cash"], by["B0003"]["cash"], by["B0003"]["change"], by["B0003"]["before"]) == (
+        opening - 2_000_000, 2_000_000, 2_000_000, 0)
+    assert meta["account"] == f"지금 계좌 예수금 {opening:,}원 · 장부 합계와 일치"
+    assert (by["B0003"]["period_from"], by["B0003"]["period_to"]) == (DAY, DAY)          # 내역이 같은 기간으로 열려요
+    lines, _ = tx("STP3400R05", {**day, "book_id": "B0003"})
+    assert [(r["kind"], r["ref"], r["amount"], r["balance"], r["memo"]) for r in lines] == [
+        ("이월", None, None, 0, None), ("장부 간 자금 대체", "M0001", 2_000_000, 2_000_000, "← 기본 장부 · 12월 예산")]
+    assert tx("STP3400R05", {**day, "book_id": "B0001"})[0][-1]["memo"] == "→ 단기 운용 · 12월 예산"

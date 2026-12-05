@@ -570,6 +570,110 @@ def _settlements(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.pending_settlements(c.books)})
 
 
+BOOK_CASH_COLUMNS = ("book_id", "book_name", "purpose", "fund_source", "cash", "change", "before", "period_from",
+                     "period_to")
+
+
+def _period(p, today: dt.date) -> tuple[dt.date, dt.date]:
+    to = p.get("date_to") or today
+    return (p.get("date_from") or to), to
+
+
+def _book_cash(c: TxContext, p) -> TxResult:
+    """STP-3400 장부별 예치금 (R-120 v1.84~): 장부마다 '까지' 날짜의 예치금(장부 전표의 1010), 기간 증감, 기간 전 예치금.
+    기간은 행마다 숨은 칸으로 실어서, 고른 장부의 내역(STP3400R05)이 같은 기간으로 열려요.
+    장부를 정하지 않은 입출금이 남아 있으면 '장부 미지정' 줄. meta는 지금 계좌 예수금과 장부 합계의 일치."""
+    from ..allocation import book_cash, book_ledger, books as list_books
+    frm, to = _period(p, c.today)
+    bl = book_ledger(c.conn, c.books.ledger, c.account_id)
+    cash, change = {}, {}
+    for e in bl.entries:
+        amt = sum(ln.debit - ln.credit for ln in e.lines if ln.code == "1010")
+        if not amt or e.date > to:
+            continue
+        cash[e.book_id] = cash.get(e.book_id, 0) + amt
+        if e.date >= frm:
+            change[e.book_id] = change.get(e.book_id, 0) + amt
+    rows = [(b.book_id, b.name, b.purpose, b.fund_source, cash.get(b.book_id, 0), change.get(b.book_id, 0),
+             cash.get(b.book_id, 0) - change.get(b.book_id, 0), frm, to)
+            for b in list_books(c.conn, account_id=c.account_id)]
+    now = book_cash(c.books.ledger, bl)
+    if now.unassigned:
+        rows.append((None, "장부 미지정", None, None, now.unassigned, None, None, frm, to))
+    said = (f"지금 계좌 예수금 {now.account:,}원 · " + ("장부 합계와 일치" if now.ok else
+            f"장부 합계 {sum(now.books.values()) + now.unassigned:,}원과 달라요 (마감이 막혀요)"))
+    return TxResult({"main": Dataset(BOOK_CASH_COLUMNS, tuple(rows))}, {"account": said})
+
+
+BOOK_CASH_LINE_COLUMNS = ("date", "kind", "ref", "amount", "balance", "memo")
+
+
+def _book_cash_lines(c: TxContext, p) -> TxResult:
+    """STP-3400 고른 장부의 예치금 내역: 기간 안에서 1010이 움직인 장부 전표, 맨 위는 기간 전 잔액(이월)."""
+    from ..allocation import book_ledger
+    from ..journal_templates import KIND_NAMES
+    from ..ledger import ExecutionEvent
+    from ..numbering import exec_numbers
+    from ..cash import book_move_requests
+    book = (p.get("book_id") or "").strip().upper()
+    if not book:
+        return TxResult({"main": Dataset(BOOK_CASH_LINE_COLUMNS, ())})
+    frm, to = _period(p, c.today)
+    led = c.books.ledger
+    bl = book_ledger(c.conn, led, c.account_id)
+    evs = [(e.trade_date, e.exec_id) for e in led.events if isinstance(e, ExecutionEvent)]
+    numbers = exec_numbers(evs, _order_seqs(_order_ids(c)))
+    moves = led.book_cash_moves()
+    labels = {f"BM-{r.move_id}": f"{r.label}" for r in book_move_requests(c.conn, c.account_id) if r.move_id}
+    names = {b: x.name for b, x in bl.books.items()}
+    before, rows = 0, []
+    for e in bl.entries:
+        if e.book_id != book:
+            continue
+        amt = sum(ln.debit - ln.credit for ln in e.lines if ln.code == "1010")
+        if not amt or e.date > to:
+            continue
+        if e.date < frm:
+            before += amt
+            continue
+        memo = _inst(c, e.symbol)[0] if e.symbol else ""
+        if e.kind == "BOOK_CASH_MOVE" and e.source_id.startswith("BM-"):
+            m = moves.get(int(e.source_id[3:]))
+            if m:
+                other = m.to_book if m.from_book == book else m.from_book
+                memo = f"{'→' if amt < 0 else '←'} {names.get(other, other)} · {m.memo}"
+        ref = numbers.get(e.source_id) or labels.get(e.source_id) or e.source_id
+        rows.append([e.date, KIND_NAMES.get(e.kind, e.kind), ref, amt, 0, memo])
+    bal = before
+    for r in rows:
+        bal += r[3]
+        r[4] = bal
+    head = [(frm, "이월", None, None, before, None)]
+    return TxResult({"main": Dataset(BOOK_CASH_LINE_COLUMNS, tuple(head + [tuple(r) for r in rows]))})
+
+
+BOOK_MOVE_COLUMNS = ("move_date", "move_label", "move_no", "status", "from_book", "from_name", "from_cash", "to_book",
+                     "to_name", "amount", "memo", "requested_by", "requested_at", "decided_by", "decision_reason",
+                     "ledger_no")
+
+
+def _book_moves(c: TxContext, p) -> TxResult:
+    """STP-3400 장부 간 대체 (R-120 v1.87): 기간 안의 요청과 결정, 그리고 기간과 상관없이 결정을 기다리는 요청.
+    기다리는 것이 먼저, 그다음 최근 것부터. 보내는 장부 예치금은 결정을 기다리는 요청에만, 지금 값으로."""
+    from ..allocation import book_cash, book_ledger, books as list_books
+    from ..cash import book_move_requests
+    frm, to = p.get("move_from") or c.today, p.get("move_to") or c.today
+    mine = [r for r in book_move_requests(c.conn, c.account_id) if r.status == "PENDING" or frm <= r.move_date <= to]
+    names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
+    have = book_cash(c.books.ledger, book_ledger(c.conn, c.books.ledger, c.account_id)).books if mine else {}
+    rows = tuple((r.move_date, r.label, r.move_no, r.status, r.from_book, names.get(r.from_book, r.from_book),
+                  have.get(r.from_book) if r.status == "PENDING" else None, r.to_book, names.get(r.to_book, r.to_book), r.amount, r.memo, r.requested_by,
+                  r.requested_at, r.decided_by, r.decision_reason, f"BM-{r.move_id}" if r.move_id else None)
+                 for r in sorted(mine, key=lambda r: (r.status != "PENDING", -r.move_date.toordinal(), -r.move_no)))
+    waiting = sum(r.status == "PENDING" for r in mine)
+    return TxResult({"main": Dataset(BOOK_MOVE_COLUMNS, rows)}, {"waiting": f"{waiting}건" + (" · 마감 전에 결정" if waiting else "")})
+
+
 def _fees(c: TxContext, p) -> TxResult:
     """The selected account's rate in force today (R-111), the system taxes."""
     from ..fee_rates import for_account
@@ -3057,6 +3161,9 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP3400R01", "계좌 요약", {}, _account),
     Tx("STP3400R02", "예수금 D+n", {}, _ladder),
     Tx("STP3400R03", "결제 예정", {}, _settlements),
+    Tx("STP3400R04", "장부별 예치금", {"date_from": "date", "date_to": "date"}, _book_cash),
+    Tx("STP3400R05", "장부 예치금 내역", {"book_id": "text", "date_from": "date", "date_to": "date"}, _book_cash_lines),
+    Tx("STP3400R06", "장부 간 대체", {"move_from": "date", "move_to": "date"}, _book_moves),
     Tx("STP7100R03", "종목 목록 (시장 전 종목과 등록 종목)", {"date": "date", "market": "text", "sec_group": "text",
                                                    "state": "text", "keyword": "text", "registered_only": "bool",
                                                    "asset_class": "text"},
