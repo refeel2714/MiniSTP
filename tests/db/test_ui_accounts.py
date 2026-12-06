@@ -54,7 +54,8 @@ def test_the_page_carries_the_accounts_to_pick_from_and_nothing_secret(client):
     assert data["default_account"] == "A0001"
     assert [(a["account_id"], a["company_id"], a["status"]) for a in data["accounts"]] == [
         ("A0001", "C0001", "OPEN"), ("A0002", "C0001", "OPEN"), ("A0003", "C0002", "OPEN")]
-    assert set(data["accounts"][0]) == {"account_id", "alias", "company_id", "status", "env", "company", "features"}   # company: 법인 별칭 (늘 보이는 계좌 표시)
+    assert set(data["accounts"][0]) == {"account_id", "alias", "company_id", "status", "env", "company", "features",
+                                       "rights"}   # company: 법인 별칭 (늘 보이는 계좌 표시), rights: 내 결재 권한(12/6)
     assert data["accounts"][0]["features"] == {"allocation": False}    # 기본 장부 하나뿐: 장부 칸·배분 표를 숨겨요
     # 실전 테두리: the page is told each account's environment, so picking a LIVE one frames the screens
     # even when the shell that started the server points at 모의. The sample's accounts are all 모의.
