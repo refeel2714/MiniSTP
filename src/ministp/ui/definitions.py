@@ -1200,8 +1200,11 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             if c.type not in CONDITION_TYPES:
                 errs.append(f"{where} 조회조건 {c.name}: 없는 형식 {c.type}")
             if c.type == "account":
-                if i != 0 or c.name != "account" or c.lookup or c.feature:
-                    errs.append(f"{where} 조회조건 {c.name}: 계좌 조건은 이름 account로 맨 앞에 하나, 찾기·기능 없이")
+                # 맨 앞에 하나. 앞에 날짜 조건만 올 수 있어요(12/6 사용자: 주문일을 왼쪽 위에, 조건을 한 줄로)
+                lead = all(x.type == "date" for x in s.conditions[:i])
+                if not lead or c.name != "account" or c.lookup or c.feature \
+                        or sum(x.type == "account" for x in s.conditions) > 1:
+                    errs.append(f"{where} 조회조건 {c.name}: 계좌 조건은 이름 account로 맨 앞(날짜 조건 뒤)에 하나, 찾기·기능 없이")
                 if c.accounts and c.accounts.lstrip("!") not in FEATURES:
                     errs.append(f"{where} 조회조건 {c.name}: accounts는 기능 이름이나 '!기능' ({', '.join(FEATURES)})")
                 if bool(c.accounts) != bool(c.other) or (c.other and (c.other not in screens or c.other == s.id)):

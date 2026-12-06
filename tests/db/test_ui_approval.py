@@ -128,7 +128,31 @@ def test_the_order_date_must_be_the_day_the_order_can_go_out(ctx):
     _, sym, price = cash_and_price(ctx)
     past = ctx.today - dt.timedelta(days=1)
     res = run_tx("STP1210R01", ctx, {"lines": f"N1:{sym}:BUY:1:{price}", "picked": "N1", "order_date": past})
-    assert "지났어요" in res.meta["request_lock"] and res.meta["send_lock"] == res.meta["request_lock"]
+    assert "조회만 해요" in res.meta["request_lock"] and res.meta["send_lock"] == res.meta["request_lock"]
+    assert res.meta["view_only"] and not any(r["key"] == "N1" for r in rows(res))    # 쓴 줄은 보지 않아요
+
+
+def test_another_order_date_shows_that_days_order_sheets_read_only(sample, conn, ctx, monkeypatch):
+    """12/6 사용자: 주문일이 지금 낼 수 있는 날이 아니면 이 화면은 그날 주문 내역 조회, 주문 작성은 잠겨요."""
+    import datetime as dt
+    client = writer(sample)
+    _, sym, price = cash_and_price(ctx)
+    r = client.post("/api/action/STP1210U01", json={"params": {"lines": f"N1:{sym}:BUY:1:{price}", "picked": "N1"}})
+    assert r.status_code == 200, r.json()
+    new = max(approval.requests(conn, account_id=DEFAULT_ACCOUNT), key=lambda x: x.key)
+    later = new.trade_date + dt.timedelta(days=1)
+    res = run_tx("STP1210R01", ctx, {"lines": f"N9:{sym}:BUY:2:{price}", "picked": "N9", "order_date": new.trade_date})
+    assert not res.meta["view_only"] and [r["key"] for r in rows(res)] == ["N9"]    # 낼 수 있는 날: 쓰는 화면
+    monkeypatch.setattr(approval, "order_day", lambda cal, at: later)     # 이제 그날은 지나간 주문일
+    res = run_tx("STP1210R01", ctx, {"lines": f"N9:{sym}:BUY:2:{price}", "picked": "N9", "order_date": new.trade_date})
+    got = rows(res)
+    assert got and all(not r["pickable"] for r in got) and not any(r["key"] == "N9" for r in got)
+    mine = next(r for r in got if r["request_key"] == str(new.key))
+    assert mine["request_label"] == f"R{new.request_no:04d}-01" and mine["symbol"] == sym and mine["status"]
+    assert res.meta["order_date"] == new.trade_date.isoformat() and "조회만 해요" in res.meta["request_lock"]
+    assert res.meta["view_only"].startswith("주문지 ") and f"{later:%Y%m%d}" in res.meta["request_lock"]
+    s = run_tx("STP1210R02", ctx, {"lines": f"N9:{sym}:BUY:2:{price}", "picked": "N9", "order_date": new.trade_date})
+    assert s.meta["picked"] == "0건" and "조회만 해요" in s.meta["verdict"]     # 묶음 검증도 체크한 줄 없이
 
 
 def test_price_conditions_fill_the_limit_price_from_the_market(ctx):
@@ -297,7 +321,7 @@ def test_the_order_account_combo_lists_only_accounts_the_user_may_order_on(sampl
     # 12/6 사용자: 주문 계좌 콤보는 본인이 주문 작성 권한이 있는 계좌만. 페이지가 계좌마다 내 권한을 받아요
     screens = load_screens()
     for sid in ("STP-1210", "STP-1230"):
-        assert screens[sid].conditions[0].right == "ORDER_WRITE"
+        assert next(c for c in screens[sid].conditions if c.type == "account").right == "ORDER_WRITE"
     def page_accounts():
         client = writer(sample)
         data = json.loads(re.search(r'<script id="stpui-data" type="application/json">(.*?)</script>',

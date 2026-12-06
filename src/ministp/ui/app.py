@@ -217,7 +217,10 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         return {"id": pid, "title": screens[pid].title} if pid in screens else None
 
     def shell_data(screen_id: str | None) -> str:
-        data = {"menu": menu, "jump": jump, "today": business_day().isoformat(), "db": db_name, "label": label,
+        from .. import approval
+        day = business_day()   # 주문일 기본값(12/6): 장 마감 전이면 오늘, 뒤면 다음 영업일
+        data = {"menu": menu, "jump": jump, "today": day.isoformat(), "db": db_name, "label": label,
+                "order_day": approval.order_day(calendar, dt.datetime.combine(day, dt.datetime.now().time())).isoformat(),
                 "accounts": accounts(), "default_account": DEFAULT_ACCOUNT, "codes": code_names(), "user": who(),
                 "logos": logos(),
                 "tree": tree, "path": menu_path(classes, screen_id) if screen_id else [],   # 화면 분류

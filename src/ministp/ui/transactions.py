@@ -1212,6 +1212,9 @@ def _order_ratio(c: TxContext, p):
 def _order_lines(c: TxContext, p) -> TxResult:
     """STP-1210 주문 작성: 화면에서 쓴 줄(저장 전)과 줄마다 단건·묶음 결과. 이미 잡힌 요청은 묶음 검증에만 더해요."""
     from .. import approval
+    day, viewing = _order_view(c, p)
+    if viewing:   # 지금 낼 수 있는 주문일이 아니면 그날 주문지의 줄을 보기만 해요. 쓴 줄은 화면에 남고 서버는 보지 않아요
+        p = {**p, "lines": "", "picked": ""}
     state, drafts, chosen, alone, together, _ = _drafts_checked(c, p)
     from ..allocation import books as list_books, ratio_split, uses_allocation
     from ..ledger import Side
@@ -1240,8 +1243,9 @@ def _order_lines(c: TxContext, p) -> TxResult:
                      "BASKET" if d.group else "SINGLE", None, None, d.group or None, *cells,
                      _mark_short(t.marks if t else a.marks), *price_now(d.line.symbol)))
     rows += mine
+    if viewing:
+        rows = _request_rows(c, state, viewing, book_names)
     user, rights = _who(c)
-    day = approval.order_day(c.calendar, dt.datetime.combine(c.today, dt.datetime.now().time()))
     lock = _write_lock(c, user, rights) or order_date_lock(p.get("order_date"), day)
     if not lock and not chosen:
         lock = "결재 요청할 줄을 체크하세요"
@@ -1263,10 +1267,50 @@ def _order_lines(c: TxContext, p) -> TxResult:
     acct = c.conn.execute("select a.account_id || ' ' || a.alias || coalesce(' · ' || co.alias, '') from trading_accounts a"
                           " left join companies co using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
     meta = {"account": acct[0] if acct else c.account_id, "order_date": day.isoformat(), "user": user,
-            "request_lock": lock, "send_lock": send, "ratio": None}     # 배분을 쓰지 않는 계좌는 비율표 표시도 없어요
+            "request_lock": lock, "send_lock": send, "ratio": None,     # 배분을 쓰지 않는 계좌는 비율표 표시도 없어요
+            "view_only": None}
+    if viewing:
+        meta.update(order_date=viewing.isoformat(), view_only=f"주문지 {len({r[13] for r in rows})}건",   # 새 주문일은 잠긴 버튼·묶음 판단에
+                    request_lock=view_lock(viewing, day), send_lock=view_lock(viewing, day))
     if uses_allocation(c.conn, c.account_id):
         meta["ratio"] = (f"{ratio.name} ({ratio.text(book_names)})" if ratio else "안 씀 (장부를 정하지 않은 매수 줄은 기본 장부)")
     return TxResult({"main": Dataset(ORDER_LINE_COLUMNS, tuple(rows))}, meta)
+
+
+def _order_view(c: TxContext, p) -> tuple[dt.date, dt.date | None]:
+    """(지금 낼 수 있는 주문일, 조회만 할 주문일). 12/6 사용자: 주문일이 낼 수 있는 날이 아니면 이 화면은 그날 주문 내역 조회예요."""
+    from .. import approval
+    day = approval.order_day(c.calendar, dt.datetime.combine(c.today, dt.datetime.now().time()))
+    want = p.get("order_date")
+    return day, (want if want is not None and want != day else None)
+
+
+def view_lock(want: dt.date, day: dt.date) -> str:
+    return f"주문일 {want:%Y%m%d}은 조회만 해요. 새 주문은 주문일을 {day:%Y%m%d}로 바꿔 쓰세요"
+
+
+def _request_rows(c: TxContext, state, trade_date: dt.date, book_names) -> list[tuple]:
+    """그 주문일에 이 계좌가 낸 주문지의 줄 (보기만, 체크 안 됨). 줄 번호는 주문지 번호 R0001-01로 보여요."""
+    from .. import approval
+    from ..allocation import line_books, ratios as list_ratios
+    all_ratios = {r.ratio_id: r for r in list_ratios(c.conn, c.account_id)}
+    basis = {(rno, lno): rid for rno, lno, rid in c.conn.execute(
+        "select distinct a.request_no, a.line_no, a.ratio_id from order_request_allocations a"
+        " join order_requests q using (trade_date, request_no) where q.account_id = %s and a.trade_date = %s"
+        " and a.ratio_id is not null", (c.account_id, trade_date))}
+    rows = []
+    for r in sorted(approval.requests(c.conn, account_id=c.account_id, trade_date=trade_date), key=lambda r: r.key):
+        split = line_books(c.conn, r.trade_date, r.request_no)
+        for ln in r.lines:
+            inst = state.instruments.get(ln.symbol)
+            price = ln.limit_price or state.prices.get(ln.symbol)
+            rows.append((f"{r.key}:{ln.line_no}", False, ln.symbol, inst.name if inst else "",
+                         inst.asset_type.value if inst else "", ln.side.value, "지정가" if ln.limit_price else "시장가",
+                         ln.qty, ln.limit_price, ln.qty * price if price else None, None, None,
+                         _line_status(r, ln), r.request_no, r.order_type, ln.line_no, str(r.key), None,
+                         *_alloc_cells(split.get(ln.line_no), book_names,
+                                       all_ratios.get(basis.get((r.request_no, ln.line_no)))), None, None, None))
+    return rows
 
 
 def _order_lines_simple(c: TxContext, p) -> TxResult:
@@ -1280,8 +1324,11 @@ def _order_lines_simple(c: TxContext, p) -> TxResult:
 
 
 def _order_set(c: TxContext, p) -> TxResult:
-    """STP-1210 선택 묶음 검증: 체크한 줄 + 이미 잡힌 요청(결재 대기·승인 후 미전송)."""
+    """STP-1210 선택 묶음 검증: 체크한 줄 + 이미 잡힌 요청(결재 대기·승인 후 미전송). 조회만 하는 주문일이면 체크한 줄 없이."""
     from .. import approval
+    day, viewing = _order_view(c, p)
+    if viewing:
+        p = {**p, "lines": "", "picked": ""}
     state, drafts, chosen, alone, together, _ = _drafts_checked(c, p)
     limits, weight = _limits_and_weight()
     rows = _set_rows(state, together, limits, weight, len(chosen))
@@ -1297,7 +1344,10 @@ def _order_set(c: TxContext, p) -> TxResult:
     basket = any(x.group for x in chosen)
     rows.append(("결재", f"{'바스켓 요청 1건' if basket else f'단건 요청 {len(chosen)}건'}, {sum(x.amount for x in chosen):,}원",
                  who[0], who[1] if chosen else NOT_PICKED, who[2]))
-    return _set_result(together, rows, len(chosen))
+    res = _set_result(together, rows, len(chosen))
+    if viewing:
+        res.meta["verdict"] = view_lock(viewing, day)
+    return res
 
 
 HISTORY_COLUMNS = ("at", "action", "actor", "self_approved", "line_no", "client_id", "reason")

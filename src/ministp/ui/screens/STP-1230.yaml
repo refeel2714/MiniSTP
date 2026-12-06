@@ -1,6 +1,6 @@
 id: STP-1230
 title: 장부 배분 주문
-purpose: 장부 배분을 쓰는 계좌의 주문 화면이에요(R-120). 주식 주문(STP-1210)과 같은 결재 요청·묶음 검증(R-98~102)에 더해, 이번 주문을 어느 배분 비율표로 나눌지 고르고, 줄마다 장부를 따로 정하고, 고른 줄이 장부에 몇 주씩 들어가는지 오른쪽 장부 배분 표에서 봐요. 장부를 정하지 않은 매수 줄은 이번 주문 배분의 비율표(비우면 계좌 기본 비율표)로 나뉘고, 결재 요청 때 수량이 고정돼요. 줄에서 고른 장부가 비율표보다 우선이에요. 비율표는 장부 관리(STP-4410)에서 만들고 기본으로 정해요. 새 주문만 쓰는 화면이라 결재 요청한 주문지는 주문·체결 블로터(STP-1200)에서 보고, 줄은 결재 요청을 눌러야 처리돼요. 주문일·수량·가격 조건은 주식 주문과 같아요(12/6 사용자). 배분 여부가 Y인 계좌(계좌 관리 STP-4400)만 이 화면에서 주문하고, N인 계좌를 고르면 주식 주문(STP-1210)으로 옮겨 가요.
+purpose: 장부 배분을 쓰는 계좌의 주문 화면이에요(R-120). 주식 주문(STP-1210)과 같은 결재 요청·묶음 검증(R-98~102)에 더해, 이번 주문을 어느 배분 비율표로 나눌지 고르고, 줄마다 장부를 따로 정하고, 고른 줄이 장부에 몇 주씩 들어가는지 오른쪽 장부 배분 표에서 봐요. 장부를 정하지 않은 매수 줄은 이번 주문 배분의 비율표(비우면 계좌 기본 비율표)로 나뉘고, 결재 요청 때 수량이 고정돼요. 줄에서 고른 장부가 비율표보다 우선이에요. 비율표는 장부 관리(STP-4410)에서 만들고 기본으로 정해요. 새 주문만 쓰는 화면이라 결재 요청한 주문지는 주문·체결 블로터(STP-1200)에서 보고, 줄은 결재 요청을 눌러야 처리돼요. 주문일·수량·가격 조건은 주식 주문과 같아요(12/6 사용자). 주문일을 지금 낼 수 없는 날로 고르면 그날 주문지의 줄을 보는 조회 화면이 되고 주문 작성은 잠겨요. 배분 여부가 Y인 계좌(계좌 관리 STP-4400)만 이 화면에서 주문하고, N인 계좌를 고르면 주식 주문(STP-1210)으로 옮겨 가요.
 summary: 이번 주문을 비율표로 나누거나 줄마다 장부를 정해 결재 요청해요. 장부별 수량은 오른쪽 표에서 봐요.
 guide:
   - target: grid.lines
@@ -36,8 +36,8 @@ guide:
 layout: split
 left: 64
 conditions:
+  - {name: order_date, type: date, label: 주문일, default: order_day}
   - {name: account, type: account, label: 주문 계좌, right: ORDER_WRITE, accounts: allocation, other: STP-1210}
-  - {name: order_date, type: date, label: 주문일, default: today}
   - {name: ratio, label: "이번 주문 배분 (비우면 계좌 기본 비율표)", lookup: ratio}
 grids:
   - id: lines
@@ -46,7 +46,7 @@ grids:
     load: input
     key: key
     weight: 3
-    meta: {account: 계좌, order_date: 주문일, ratio: 배분 비율표, user: 사용자}
+    meta: {account: 계좌, ratio: 배분 비율표, user: 사용자, view_only: 조회 전용}
     pick: {param: picked, when: pickable, group: group}
     refresh: 현재가 불러오기
     draft:
@@ -60,6 +60,7 @@ grids:
     columns:
       - {name: key, label: 줄, format: code, hidden: true}
       - {name: pickable, label: 체크 가능, hidden: true}
+      - {name: request_label, label: 주문지 번호, format: code, help: "지난 주문일을 고르면 그날 주문지의 줄이 보여요(조회 전용)"}
       - {name: symbol, source: order_request_lines.symbol, format: code}
       - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
       - {name: asset_type, source: instruments.asset_type, format: code}

@@ -16,6 +16,8 @@
 (function () {
   "use strict";
   const DATA = JSON.parse(document.getElementById("stpui-data").textContent);
+  // 날짜 기본값: today = 영업일, order_day = 지금 낼 수 있는 주문일(장 마감 전이면 오늘, 뒤면 다음 영업일, 12/6)
+  const dayDefault = v => v === "today" ? DATA.today : v === "order_day" ? (DATA.order_day || DATA.today) : v;
   const app = document.getElementById("app");
   const WANT = { row: new URLSearchParams(location.search).get("row") };   // the row an 알림 opened this screen for
   const NUMERIC = new Set(["number", "money", "rate"]);
@@ -792,7 +794,7 @@
   // ---------- 입력 칸 ----------
   // 처리 입력 창과 그리드의 새 행이 같은 칸을 써요: 선택값은 콤보, 여부는 체크, 나머지는 글자·날짜·숫자.
   function fieldStart(f, ctx) {
-    return f.column ? (ctx || {})[f.column] : f.default === "today" ? DATA.today : f.default;
+    return f.column ? (ctx || {})[f.column] : dayDefault(f.default);
   }
   function fieldInput(f, start, attrs = {}) {
     if (f.type === "select") {
@@ -1378,10 +1380,10 @@
         el.addEventListener("change", () => pickAccount(el.value));
         condEls[c.name] = el;
         return [h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el),
-          def.conditions.length > 1 ? h("div", { class: "cond-break", "aria-hidden": "true" }) : null];   // 나머지 조건은 아래 줄
+          def.conditions.length > 1 && def.conditions[0] === c ? h("div", { class: "cond-break", "aria-hidden": "true" }) : null];   // 맨 앞 계좌면 나머지 조건은 아래 줄, 날짜 뒤면 한 줄 (12/6)
       }
       let def0 = urlParams.get(c.name) ?? (drilled && RANGE.has(c.name) && !c.required ? ""
-        : c.default === "today" ? DATA.today : c.default);
+        : dayDefault(c.default));
       let el;
       if (c.type === "select") {
         el = h("select", { id }, c.required ? null : h("option", { value: "", text: "전체" }),
@@ -1569,7 +1571,7 @@
       for (const c of def.conditions) {
         const el = condEls[c.name];
         if (!el || c.type === "account") continue;
-        const v = c.default === "today" ? DATA.today : c.default;
+        const v = dayDefault(c.default);
         if (c.type === "bool") el.checked = v === "true" || v === true;
         else if (c.type === "select") el.value = v ?? (c.required && c.options.length ? c.options[0] : "");
         else el.value = v ?? "";
@@ -2398,6 +2400,7 @@
       return td;
     }
     function freshRows(cols) {
+      if (viewOnly) return [];   // 조회만 하는 주문일: 쓰던 새 행은 숨겨 두고(지우지 않아요) 주문일을 되돌리면 다시 보여요
       const span = cols.length + 1 + (pk ? 1 : 0);
       const drawn = new Set(cols.map(c => c.name));
       return fresh.flatMap((nr, i) => {
@@ -2445,6 +2448,17 @@
     // 12/6 사용자: 공통 버튼(오른쪽)과 떨어진 왼쪽 끝에, 파란 단추로
     const refreshBtn = g.refresh ? h("button", { type: "button", class: "act accent lead", title: "쓰던 줄은 그대로 두고 다시 읽어요",
       onclick: () => { onEdit(); toast(`${g.refresh}: 쓰던 줄은 그대로 두고 다시 읽어요`); } }, g.refresh) : null;
+    // 조회 전용 (12/6 사용자): 주문일이 지금 낼 수 있는 날이 아니면 그날 주문 내역만 보여 주고 주문 작성 칸은 잠가요
+    let viewOnly = false;
+    function setViewOnly(on) {
+      viewOnly = on;
+      for (const b of [...draftBtns, refreshBtn].filter(Boolean)) {
+        b.disabled = on;
+        b.dataset.t ??= b.title;
+        b.title = on ? "주문일이 지금 낼 수 있는 날이 아니라 조회만 해요" : b.dataset.t;
+      }
+      el.classList.toggle("viewonly", on);
+    }
     const toolbar = [...editBtns, ...draftBtns, ...acts.map(a => a.btn), freshReset, saveBtn].filter(Boolean)
       .map((btn, i) => [btnRank(btn), i, btn]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 
@@ -2511,6 +2525,7 @@
       busy(false);
       if (!ds) return fail(`데이터셋 ${g.dataset}이 없어요`);
       meta0 = meta || {};
+      setViewOnly(!!(dr && meta0.view_only));
       const fresh = ds.rows.map(r => Object.fromEntries(ds.columns.map((c, i) => [c, r[i]])));
       if (pk) {   // 체크는 아직 있고 체크할 수 있는 행에만 남아요. 빠진 것이 있으면 다른 그리드도 다시 계산해요
         const can = new Set(fresh.filter(pickable).map(rowKey));

@@ -847,3 +847,6 @@ input.autokey.bad { border-color: var(--bad); }
 .datebox .datebtn:hover { background: var(--head); color: var(--ink); }
 .datebox .datebtn::before { content: ""; width: 12px; height: 11px; border: 1.5px solid currentColor; border-top-width: 3px; border-radius: 2px; box-sizing: border-box; }
 .datebox .datepick { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* 조회 전용 주문 작성 그리드 (12/6): 지금 낼 수 없는 주문일이면 그날 주문지 줄만, 작성 버튼은 잠김 */
+.panel.viewonly .phead [data-meta="view_only"] { background: var(--warn-bg); color: var(--warn); }
