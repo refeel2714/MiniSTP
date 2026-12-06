@@ -27,8 +27,8 @@ guide:
 layout: split
 left: 60
 conditions:
-  - {name: status, type: select, source: order_requests_v.status, options: [PENDING, APPROVED, REJECTED, CANCELED, SENT, SEND_FAILED, EXPIRED], default: PENDING}
   - {name: trade_date, type: date, source: order_requests.trade_date}
+  - {name: status, type: select, source: order_requests_v.status, options: [PENDING, APPROVED, REJECTED, CANCELED, SENT, SEND_FAILED, EXPIRED], default: PENDING}
 grids:
   - id: requests
     title: 결재할 요청

@@ -38,7 +38,7 @@ left: 64
 conditions:
   - {name: order_date, type: date, label: 주문일, default: order_day}
   - {name: account, type: account, label: 주문 계좌, right: ORDER_WRITE, accounts: allocation, other: STP-1210}
-  - {name: ratio, label: "이번 주문 배분 (비우면 계좌 기본 비율표)", lookup: ratio}
+  - {name: ratio, label: 배분 비율표, lookup: ratio}
 grids:
   - id: lines
     title: 주문 작성

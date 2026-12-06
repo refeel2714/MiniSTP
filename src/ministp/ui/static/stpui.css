@@ -153,20 +153,25 @@ h1 .sid { font-size: 13px; color: var(--muted); }
 .tour-pop[data-side="right"] .arrow { left: -7px; border-right: 0; border-top: 0; }
 @media (prefers-reduced-motion: reduce) { .tour-hole { transition: none; } .guidebtn.fresh i { animation: none; } }
 
-.conds { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
-.conds .cond-break { flex-basis: 100%; height: 0; }   /* 계좌 조건 아래로 나머지 조건이 내려와요 */
+/* 조회조건 한 줄 (12/6 사용자, 전 화면): 이름은 칸 왼쪽에, 넘치면 다음 줄로 */
+.conds { display: flex; align-items: flex-start; gap: 8px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
 .conds .cond.account select { min-width: 260px; font-weight: 600; }
-.cond { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
-.cond.bool { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 6px; }
+.cond { display: flex; flex-direction: row; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.cond.bool { gap: 6px; }
+.conds .cond.to { margin-left: -10px; }   /* 조회기간의 ~ 종료일 */
 .cond input[type=text], .cond input[type=date], .cond input[type=number], .cond select {
   font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong);
   border-radius: 4px; padding: 4px 7px; height: 28px; min-width: 120px;
 }
+/* 한 줄에 들어가게 칸 너비를 줄여요 (12/6): 글자·숫자 칸 120px, 콤보는 긴 선택지도 220px까지 */
+.conds .cond input[type=text], .conds .cond input[type=number] { width: 120px; }
+.conds .cond select { max-width: 180px; }
+.conds .condlist { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; flex: 1 1 auto; min-width: 0; }
 .cond input:focus, .cond select:focus, button:focus-visible, .grid:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
 button.primary { font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 4px; height: 28px; padding: 0 18px; cursor: pointer; }
 button.primary:hover { filter: brightness(1.08); }
 /* 공통 버튼(12/4): 조회조건 줄 오른쪽 끝에 [초기화][조회], 그리드 삭제 버튼은 글자만 빨강 */
-.conds .condbtns { display: flex; gap: 6px; margin-left: auto; }
+.conds .condbtns { display: flex; gap: 6px; margin-left: auto; flex: none; white-space: nowrap; }
 .conds button.reset { font: inherit; font-weight: 600; height: 28px; padding: 0 14px; border-radius: 4px; cursor: pointer;
   color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); }
 .conds button.reset:hover { border-color: var(--sel-line); background: var(--hover); }

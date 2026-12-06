@@ -1379,8 +1379,7 @@
           : h("option", { value: "", text: `${RIGHT_NAMES[c.right] || c.right} 권한이 있는 계좌가 없어요` }));
         el.addEventListener("change", () => pickAccount(el.value));
         condEls[c.name] = el;
-        return [h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el),
-          def.conditions.length > 1 && def.conditions[0] === c ? h("div", { class: "cond-break", "aria-hidden": "true" }) : null];   // 맨 앞 계좌면 나머지 조건은 아래 줄, 날짜 뒤면 한 줄 (12/6)
+        return h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el);   // 다른 조건과 한 줄 (12/6)
       }
       let def0 = urlParams.get(c.name) ?? (drilled && RANGE.has(c.name) && !c.required ? ""
         : dayDefault(c.default));
@@ -1401,8 +1400,14 @@
       el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); search(); } });
       condEls[c.name] = el;
       const lk = c.lookup ? def.lookups[c.lookup] : null;
-      return h("label", { class: "cond" + (c.type === "bool" ? " bool" : ""), for: id, "data-cond": c.name },
-        h("span", {}, c.label, c.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
+      // 조회기간(12/6 사용자 '조회조건 한 줄'): 바로 이어지는 시작일·종료일은 "조회기간 [ ] ~ [ ]"로 붙여 그려요
+      const at = def.conditions.indexOf(c), prev = def.conditions[at - 1], next = def.conditions[at + 1];
+      const pairs = (a, b) => a && b && a.type === "date" && b.type === "date" && a.name.endsWith("_from") && b.name.endsWith("_to")
+        && a.name.slice(0, -5) === b.name.slice(0, -3) && (a.tab || null) === (b.tab || null);
+      const isTo = pairs(prev, c), isFrom = pairs(c, next);
+      const text = isTo ? "~" : isFrom ? (c.label === "시작일" ? "조회기간" : c.label.replace(/\s*\(부터\)$/, "")) : c.label;
+      return h("label", { class: "cond" + (c.type === "bool" ? " bool" : "") + (isTo ? " to" : ""), for: id, "data-cond": c.name, title: c.label },
+        h("span", isTo ? { "aria-label": c.label } : {}, text, c.required && !isTo ? h("b", { class: "req", title: "필수", text: " *" }) : null),
         lk ? withLookup(el, lk, c.lookup_params, condValues, condEls) : el.box || el);
     }
 
@@ -1582,7 +1587,7 @@
       toast("화면을 처음 상태로 되돌렸어요");
     }
     const conds = def.conditions.length ? h("form", { class: "conds", onsubmit: e => { e.preventDefault(); search(); } },
-      def.conditions.flatMap(condField),
+      h("div", { class: "condlist" }, def.conditions.flatMap(condField)),   // 조건이 넘치면 이 안에서만 두 줄, 버튼은 첫 줄 오른쪽
       h("div", { class: "condbtns" },
         h("button", { type: "button", class: "reset", title: "조회조건과 화면에서 쓴 값을 처음으로 되돌려요", onclick: resetScreen }, "초기화"),
         h("button", { type: "submit", class: "primary", title: "Ctrl+Enter" }, "조회"))) : null;
