@@ -226,6 +226,13 @@ class Field:
     # 용어 사전으로 바꾼 코드를 미리 보여 줘요 (terms.py, STP4610R02).
     auto: str | None = None
     auto_from: str | None = None
+    # 화면에서 쓰는 줄의 숫자 칸 (12/6 사용자 1210 피드백)
+    integer: bool = False       # 양의 정수만 (수량): 숫자 아닌 글자는 칸에 들어가지 않아요
+    # 가격 조건 콤보: 칸 앞에 고르는 목록을 두고, manual을 고를 때만 칸에 직접 써요. blank를 고르면 값을 비워 보내고(시장가),
+    # 그 밖의 항목은 그 이름을 보내 서버가 그때의 값으로 바꿔요(현재가·상한가·하한가).
+    presets: list[str] = field(default_factory=list)
+    manual: str | None = None
+    blank: str | None = None
 
 
 @dataclass
@@ -304,6 +311,8 @@ class Grid:
     pick: dict | None = None      # 체크박스 (PICK_KEYS)
     draft: dict | None = None     # 화면에서 쓰는 줄 (DRAFT_KEYS); fields는 Field 목록
     handoff: dict | None = None   # 다른 화면으로 넘기기 (HANDOFF_KEYS)
+    # 다시 읽기 버튼 (12/6 사용자 '현재가 불러오기'): 이 이름의 버튼이 그리드 머리에 붙어 쓰던 줄은 그대로 두고 그리드만 다시 읽어요
+    refresh: str | None = None
     # 묶음 머리: a row over the column headers, [{label, span}] covering the visible columns left to right
     #   (시산표의 차변 | 계정과목 | 대변). The table is then read in its own order and not sorted.
     bands: list[dict] = field(default_factory=list)
@@ -1022,6 +1031,8 @@ def _draft_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[st
         errs.append(f"{gw}: 이 그리드의 트랜잭션 {g.tx}가 줄({d['param']})을 받지 않아요")
     if g.load != "input":
         errs.append(f"{gw}: 화면에서 쓰는 줄 그리드는 load: input이어야 해요 (줄이 바뀌면 다시 계산)")
+    if g.refresh and g.load != "input":
+        errs.append(f"{gw}: 다시 읽기(refresh)는 load: input 그리드에만 붙어요")
     if not g.pick:
         errs.append(f"{gw}: 화면에서 쓰는 줄의 삭제는 체크한 줄을 빼요. 체크박스(pick)가 필요해요")
     if not d["fields"]:
@@ -1040,6 +1051,13 @@ def _draft_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[st
             errs.append(f"{fw}: 줄 항목은 행의 값에서 시작하지 않아요 (column·readonly 없음)")
         if f.type == "select" and f.optional:
             errs.append(f"{fw}: 선택 항목은 비워 둘 수 없어요")
+        if f.integer and f.type != "number":
+            errs.append(f"{fw}: integer는 숫자 칸(number)에만 써요")
+        if f.presets and (f.type != "number" or not f.manual or f.manual not in f.presets
+                          or (f.blank and f.blank not in f.presets)):
+            errs.append(f"{fw}: presets는 숫자 칸에 쓰고, manual(직접 쓰는 항목)과 blank는 presets 안에 있어야 해요")
+        if (f.manual or f.blank) and not f.presets:
+            errs.append(f"{fw}: manual·blank는 presets와 함께 써요")
         errs += _lookup_use_problems(f.lookup, f.lookup_params, fw, lookups)
     return errs
 

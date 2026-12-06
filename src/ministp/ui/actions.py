@@ -21,7 +21,7 @@ from ..ops import OpsError, load_books, resolve_break
 from ..queries import CHART_GROUP
 from ..recon import Cause
 from ..store import DEFAULT_ACCOUNT
-from .transactions import COERCE, parse_lines, picked_keys
+from .transactions import COERCE, order_date_lock, parse_lines, picked_keys, priced_lines
 
 
 class ActionError(ValueError):
@@ -367,8 +367,12 @@ def _fix_decide(approve: bool):
     return run
 
 
-def _picked_lines(p) -> tuple[list, bool]:
-    drafts = {d.key: d for d in parse_lines(p["lines"])}
+def _picked_lines(c: ActionContext, p) -> tuple[list, bool]:
+    from .transactions import TxError
+    try:
+        drafts = {d.key: d for d in priced_lines(_books(c), approval.account_state(_books(c), c.today), parse_lines(p["lines"]))}
+    except TxError as e:
+        raise ActionError(str(e)) from None
     keys = picked_keys(p["picked"])
     missing = [k for k in keys if k not in drafts]
     if missing:
@@ -389,9 +393,11 @@ def _numbers(keys) -> str:
 
 
 def _request(c: ActionContext, p, self_approve: bool) -> str:
-    lines, basket, allocs = _picked_lines(p)
     now = dt.datetime.combine(c.today, dt.datetime.now().time())
     day = approval.order_day(c.calendar, now)
+    if lock := order_date_lock(p.get("order_date"), day):
+        raise ActionError(lock)
+    lines, basket, allocs = _picked_lines(c, p)
     keys, result = approval.submit(_books(c), c.today, day, lines, basket=basket, self_approve=self_approve,
                                    now=now, allocations=allocs if any(allocs) else None, ratio=p.get("ratio"))
     warned = list(dict.fromkeys(w for ln in result.lines for w in ln.warnings))
@@ -658,14 +664,14 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("english",), audit="CODE_ADD", target=("word",)),
     Action("STP4610U02", "용어 사전 단어 사용 여부", {"word": "text", "in_use": "text"}, _word_use,
            audit="CODE_USE", target=("word",)),
-    Action("STP1210U01", "결재 요청", {"lines": "text", "picked": "text"}, _request_only,
-           audit="ORDER_REQUEST", target=("picked",), writer=False),
-    Action("STP1210U02", "결재 요청하고 셀프 승인", {"lines": "text", "picked": "text"}, _request_send,
-           audit="ORDER_REQUEST", target=("picked",), writer=False),
-    Action("STP1230U01", "결재 요청 (장부 배분)", {"lines": "text", "picked": "text", "ratio": "text"}, _request_only,
-           optional=("ratio",), audit="ORDER_REQUEST", target=("picked",), writer=False),
-    Action("STP1230U02", "결재 요청하고 셀프 승인 (장부 배분)", {"lines": "text", "picked": "text", "ratio": "text"},
-           _request_send, optional=("ratio",), audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1210U01", "결재 요청", {"order_date": "date", "lines": "text", "picked": "text"}, _request_only,
+           optional=("order_date",), audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1210U02", "결재 요청하고 셀프 승인", {"order_date": "date", "lines": "text", "picked": "text"}, _request_send,
+           optional=("order_date",), audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1230U01", "결재 요청 (장부 배분)", {"order_date": "date", "lines": "text", "picked": "text", "ratio": "text"}, _request_only,
+           optional=("ratio", "order_date"), audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1230U02", "결재 요청하고 셀프 승인 (장부 배분)", {"order_date": "date", "lines": "text", "picked": "text", "ratio": "text"},
+           _request_send, optional=("ratio", "order_date"), audit="ORDER_REQUEST", target=("picked",), writer=False),
     Action("STP5100U01", "승인", {"picked": "text"}, _approve, audit="ORDER_APPROVE", target=("picked",), writer=False),
     Action("STP5100U02", "반려", {"picked": "text", "reason": "text"}, _reject,
            audit="ORDER_REJECT", target=("picked",), writer=False),

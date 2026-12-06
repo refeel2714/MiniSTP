@@ -795,6 +795,11 @@ dialog.dlg.lookup.wide { width: min(860px, calc(100vw - 32px)); }
   box-sizing: border-box; padding: 0 6px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 4px; }
 .grid tbody tr input.nin[type="checkbox"] { width: 16px; min-width: 0; height: 16px; }
 .grid tbody tr .r input.nin { text-align: right; }
+/* 가격 조건 콤보 + 가격 칸 (12/6): 수기 입력일 때만 칸이 열려요 */
+.presetbox { display: flex; gap: 3px; align-items: center; }
+.grid tbody tr .presetbox select.npreset { width: auto; min-width: 78px; flex: 0 0 auto; }
+.grid tbody tr .presetbox input.nin { min-width: 104px; }
+.grid tbody tr input.nin:disabled { background: var(--bg); color: var(--muted); }
 .grid tbody tr input.nin:focus, .grid tbody tr select.nin:focus { outline: 2px solid var(--sel-line); outline-offset: -1px; border-color: var(--sel-line); }
 .grid tbody tr .ncell.req input.nin:placeholder-shown { border-color: var(--warn); }
 .grid tbody tr input.nin[readonly] { background: var(--head); color: var(--muted); }

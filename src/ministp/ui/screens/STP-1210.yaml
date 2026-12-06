@@ -1,6 +1,6 @@
 id: STP-1210
 title: 주식 주문
-purpose: 주문을 한 줄씩 쓰고, 체크한 줄을 한 번에 결재 요청해요(R-99~102). 오른쪽 "선택 묶음 검증"은 체크한 줄을 보낼 순서대로 쌓고 이미 잡힌 요청(결재 대기, 승인 후 미전송)과 미체결 주문까지 더해서 다시 본 결과예요(R-98). 한 줄씩은 통과해도 묶음으로 보면 예수금이나 비중이 모자랄 수 있어서, 줄마다 단건과 묶음 결과를 함께 보여 줘요. 묶음이 불합격이거나 작성 권한이 없으면 결재 요청이 잠기고, 셀프 승인 허용이 있는 승인 권한이 없으면 "승인하고 전송"이 잠겨요. **삭제**는 체크한 쓴 줄을, **초기화**는 쓴 줄을 모두 비워요. 쓴 줄은 저장하지 않아요. 추가한 줄은 표 맨 아래에 번호가 붙어 들어가고 보낸 요청은 그 위에 남아요. 요청한 줄은 승인되면 장중 `run`이 다시 검증한 뒤 보내요. 요청 번호는 주문일마다 1부터 매기는 순번이고, 단건은 줄마다 요청 1건, 바스켓(STP-1310)에서 가져온 줄(BK)은 함께 체크해서 요청 1건(주문 유형 바스켓)이 되고 그 안에 줄 번호가 붙어요. 바스켓은 전부 아니면 전무로 결재돼요. 이 화면은 배분 여부가 N인 계좌(계좌 관리 STP-4400)의 주문이에요. 주문 계좌 콤보에는 그 계좌만 나오고, 배분 여부가 Y인 계좌를 고르면 장부 배분 주문(STP-1230)으로 같은 줄을 들고 옮겨 가요(R-120).
+purpose: 주문을 한 줄씩 쓰고, 체크한 줄을 한 번에 결재 요청해요(R-99~102). 오른쪽 "선택 묶음 검증"은 체크한 줄을 보낼 순서대로 쌓고 이미 잡힌 요청(결재 대기, 승인 후 미전송)과 미체결 주문까지 더해서 다시 본 결과예요(R-98). 한 줄씩은 통과해도 묶음으로 보면 예수금이나 비중이 모자랄 수 있어서, 줄마다 단건과 묶음 결과를 함께 보여 줘요. 묶음이 불합격이거나 작성 권한이 없으면 결재 요청이 잠기고, 셀프 승인 허용이 있는 승인 권한이 없으면 "승인하고 전송"이 잠겨요. **삭제**는 체크한 쓴 줄을, **초기화**는 쓴 줄을 모두 비워요. 쓴 줄은 저장하지 않고, Enter를 치거나 다른 줄로 옮겨도 처리되지 않아요. 결재 요청을 눌러야 체크한 줄이 주문지가 돼요(12/6 사용자). 이 화면은 새 주문만 써요. 결재 요청한 주문지는 주문·체결 블로터(STP-1200)와 주문지의 줄(STP-5101)에서 봐요. 주문일은 지금 낼 수 있는 날(장 마감 전이면 오늘, 뒤면 다음 영업일)만 결재 요청돼요. 수량은 양의 정수만, 지정가는 가격 조건(수기 입력·시장가·현재가·상한가·하한가)에서 골라 수기 입력일 때만 직접 써요. 현재가·상한가·하한가는 그때의 가격(run이 받아 둔 현재가, 기준가 ±30%)으로 정해 지정가로 요청돼요. 현재가 불러오기는 쓰던 줄은 그대로 두고 현재가만 다시 읽어요. 요청한 줄은 승인되면 장중 `run`이 다시 검증한 뒤 보내요. 요청 번호는 주문일마다 1부터 매기는 순번이고, 단건은 줄마다 요청 1건, 바스켓(STP-1310)에서 가져온 줄(BK)은 함께 체크해서 요청 1건(주문 유형 바스켓)이 되고 그 안에 줄 번호가 붙어요. 바스켓은 전부 아니면 전무로 결재돼요. 이 화면은 배분 여부가 N인 계좌(계좌 관리 STP-4400)의 주문이에요. 주문 계좌 콤보에는 그 계좌만 나오고, 배분 여부가 Y인 계좌를 고르면 장부 배분 주문(STP-1230)으로 같은 줄을 들고 옮겨 가요(R-120).
 summary: 주문을 한 줄씩 쓰고, 체크한 줄을 묶음 검증한 뒤 한 번에 결재 요청해요.
 guide:
   - target: grid.lines
@@ -22,13 +22,11 @@ guide:
     title: 결재 요청·승인·전송
     text: "**결재 요청**은 체크한 줄을 결재 대기로 올리고, **승인하고 전송**은 셀프 승인 허용이 있는 승인 권한이 있을 때만 한 번에 승인까지 해요. 승인되면 장중 `run`이 다시 검증하고 보내요."
     rule: R-99~102
-  - target: grid.history
-    title: 결재·전송 이력
-    text: 고른 줄의 요청이 언제 누구에게 승인·반려되고 언제 나갔는지예요. 주문지 번호는 주문일마다 1부터 매기는 순번이에요(결재 요청 한 번이 주문지 하나).
 layout: split
 left: 64
 conditions:
   - {name: account, type: account, label: 주문 계좌, accounts: "!allocation", other: STP-1230}
+  - {name: order_date, type: date, label: 주문일, default: today}
 grids:
   - id: lines
     title: 주문 작성
@@ -38,13 +36,14 @@ grids:
     weight: 3
     meta: {account: 계좌, order_date: 주문일, ratio: 배분 비율표, user: 사용자}
     pick: {param: picked, when: pickable, group: group}
+    refresh: 현재가 불러오기
     draft:
       param: lines
       fields:
         - {name: symbol, source: order_request_lines.symbol, lookup: symbol}
         - {name: side, source: order_request_lines.side, type: select, options: [BUY, SELL]}
-        - {name: qty, source: order_request_lines.qty, type: number}
-        - {name: limit_price, label: 지정가 (비우면 시장가), type: number, optional: true}
+        - {name: qty, source: order_request_lines.qty, type: number, integer: true}
+        - {name: limit_price, label: 지정가, type: number, optional: true, presets: [수기 입력, 시장가, 현재가, 상한가, 하한가], manual: 수기 입력, blank: 시장가}
     columns:
       - {name: key, label: 줄, format: code, hidden: true}
       - {name: pickable, label: 체크 가능, hidden: true}
@@ -56,14 +55,13 @@ grids:
       - {name: qty, source: order_request_lines.qty, format: number}
       - {name: limit_price, source: order_request_lines.limit_price, format: money}
       - {name: amount, label: 주문금액, format: money}
+      - {name: price_now, label: 현재가, format: money, sub: price_at, help: "run이 받아 둔 현재가(없으면 최근 종가). 현재가 불러오기로 다시 읽어요"}
+      - {name: price_at, label: 가격 시각, hidden: true}
       - {name: alone, label: 단건, display: pill, color: check}
       - {name: together, label: 묶음, display: pill, color: check}
       - {name: disclose, label: 공시 보고 대상}
       - {name: status, source: order_requests_v.status, display: pill, color: status}
-      - {name: request_label, label: 주문지 번호, format: code}
-      - {name: line_no, source: order_request_lines.line_no, format: number, hidden: true}
       - {name: order_type, source: order_requests.order_type, format: code}
-      - {name: request_key, label: 주문지 키, format: code, hidden: true}
       - {name: group, label: 묶음, format: code, hidden: true}
     actions:
       - id: request
@@ -90,19 +88,3 @@ grids:
       - {name: result, label: 결과, display: pill, color: verdict}
       - {name: value, label: 묶음 합계, sub: detail, help: "체크한 줄 + 이미 잡힌 주문"}
       - {name: detail, label: 기준}
-  - id: history
-    title: 결재·전송 이력
-    tx: STP1210R03
-    load: master
-    master: lines
-    link: {request_key: request_key}
-    about: [request_label]
-    weight: 2
-    columns:
-      - {name: at, source: order_approvals.at, format: datetime}
-      - {name: action, label: 결재 행위}
-      - {name: actor, source: order_approvals.actor}
-      - {name: self_approved, source: order_approvals.self_approved}
-      - {name: line_no, source: order_sends.line_no, format: number}
-      - {name: order_seq, label: 주문 ID, format: code}
-      - {name: reason, source: order_approvals.reason}
