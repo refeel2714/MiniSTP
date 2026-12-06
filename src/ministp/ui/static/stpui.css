@@ -803,9 +803,12 @@ dialog.dlg.lookup.wide { width: min(860px, calc(100vw - 32px)); }
 .grid tbody tr input.nin:focus, .grid tbody tr select.nin:focus { outline: 2px solid var(--sel-line); outline-offset: -1px; border-color: var(--sel-line); }
 .grid tbody tr .ncell.req input.nin:placeholder-shown { border-color: var(--warn); }
 .grid tbody tr input.nin[readonly] { background: var(--head); color: var(--muted); }
-.grid tbody tr .lk { flex-wrap: wrap; gap: 3px; }
-.grid tbody tr .lk input.nin { flex: 1 1 40px; min-width: 40px; }
-.grid tbody tr .lk .lkname { flex-basis: 100%; max-width: none; font-size: 11px; }
+/* 새 행은 한 줄로 (12/6 사용자: 너비 때문에 칸이 줄바꿈되면 안 됨): 코드 칸 · 돋보기 · 찾은 이름을 옆으로, 긴 이름은 말줄임 */
+.grid tbody tr.newrow td { white-space: nowrap; }
+.grid tbody tr .lk { flex-wrap: nowrap; gap: 3px; }
+.grid tbody tr .lk input.nin { flex: 0 0 76px; min-width: 76px; }
+.grid tbody tr .lk button.find { flex: none; }
+.grid tbody tr .lk .lkname { flex: 0 1 auto; max-width: 9em; font-size: 11px; }
 button.ndrop { font: inherit; font-size: 14px; line-height: 1; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px;
   background: transparent; color: var(--muted); cursor: pointer; }
 button.ndrop:hover { background: var(--bad-bg); color: var(--bad); }

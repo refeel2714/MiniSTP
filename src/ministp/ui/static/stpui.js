@@ -1371,9 +1371,10 @@
     function condField(c) {
       const id = "c-" + c.name;
       if (c.type === "account") {    // 계좌 조건: 맨 위 계좌 선택과 같은 값, 바꾸면 그 계좌로 화면을 다시 열어요
-        const mine = ACCOUNTS.filter(a => fits(c.accounts, a));     // 이 화면에서 주문하는 계좌만
-        const el = h("select", { id, disabled: mine.length < 2 }, mine.map(a => h("option", {
-          value: a.account_id, selected: a.account_id === ACCOUNT, text: accountLabel(a) })));
+        const mine = ACCOUNTS.filter(a => allowed(c, a));     // 이 화면에서 주문하는 계좌 가운데 내 권한이 있는 계좌만 (12/6)
+        const el = h("select", { id, disabled: mine.length < 2 }, mine.length ? mine.map(a => h("option", {
+          value: a.account_id, selected: a.account_id === ACCOUNT, text: accountLabel(a) }))
+          : h("option", { value: "", text: `${RIGHT_NAMES[c.right] || c.right} 권한이 있는 계좌가 없어요` }));
         el.addEventListener("change", () => pickAccount(el.value));
         condEls[c.name] = el;
         return [h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el),
@@ -3363,7 +3364,11 @@
   // 같은 조회조건(쓴 줄 포함)을 들고 옮겨 가요.
   const fits = (want, a) => !want || (want.startsWith("!") ? !hasFeature(a, want.slice(1)) : hasFeature(a, want));
   function hasFeature(a, f) { return !!((a || {}).features || {})[f]; }
-  const acctCond = DATA.screen && (DATA.screen.conditions || []).find(c => c.type === "account" && c.accounts);
+  // 계좌 조건의 권한 (12/6 사용자): 화면을 연 사람이 그 권한을 가진 계좌만. 서버도 처리할 때 같은 권한을 다시 봐요.
+  const RIGHT_NAMES = { ORDER_WRITE: "주문 작성", ORDER_APPROVE: "주문 승인", RIGHTS_ADMIN: "권한 관리" };
+  const hasRight = (c, a) => !c.right || ((a || {}).rights || []).includes(c.right);
+  function allowed(c, a) { return fits(c.accounts, a) && hasRight(c, a) && (a || {}).status !== "CLOSED"; }
+  const acctCond = DATA.screen && (DATA.screen.conditions || []).find(c => c.type === "account" && (c.accounts || c.right));
   // 12/4 사용자 '장부 배분 메뉴가 안 들어가짐': 배분 계좌가 아닌 계좌로 메뉴에서 장부 배분 주문을 누르면 말없이 주식 주문으로
   // 옮겨 가서 화면이 안 열리는 것처럼 보였어요. 이제 메뉴·링크로 들어온 화면은 그 화면에서 주문하는 계좌가 있으면 그 계좌로
   // 바꿔 열고, 계좌 선택에서 고른 계좌가 맞지 않거나 맞는 계좌가 없을 때만 짝 화면으로 옮기며, 어느 쪽이든 까닭을 알려요.
@@ -3371,7 +3376,7 @@
   try { picked = sessionStorage.getItem(PICKED_KEY) === "1"; sessionStorage.removeItem(PICKED_KEY); } catch (e) { /* private mode */ }
   const here = ACCOUNTS.find(a => a.account_id === ACCOUNT);
   if (acctCond && !fits(acctCond.accounts, here) && acctCond.other) {
-    const mine = ACCOUNTS.filter(a => fits(acctCond.accounts, a) && a.status !== "CLOSED");
+    const mine = ACCOUNTS.filter(a => allowed(acctCond, a));
     const say = msg => { try { sessionStorage.setItem(TOAST_KEY, msg); } catch (e) { /* private mode */ } };
     const title = DATA.screen.title;
     if (!picked && mine.length) {
@@ -3382,6 +3387,18 @@
       say(`${title}은 ${ACCOUNT} 계좌에서 쓰지 않아서 ${acctCond.other}로 왔어요.`
         + (mine.length ? "" : " 이 화면을 쓰는 계좌가 아직 없어요. 계좌 관리(STP-4400)에서 배분 여부를 정해요."));
       location.replace("/screen/" + acctCond.other + location.search);
+    }
+  } else if (acctCond && !hasRight(acctCond, here)) {
+    // 지금 계좌에 이 화면의 권한이 없으면 권한 있는 계좌로 바꿔 열어요 (맨 위에서 직접 고른 계좌면 그대로 두고 까닭만)
+    const mine = ACCOUNTS.filter(a => allowed(acctCond, a));
+    const why = `${ACCOUNT} 계좌에는 ${RIGHT_NAMES[acctCond.right] || acctCond.right} 권한이 없어요`;
+    if (!picked && mine.length) {
+      try { sessionStorage.setItem(TOAST_KEY, `${why}. ${accountLabel(mine[0])} 계좌로 바꿔 열었어요.`); } catch (e) { /* private mode */ }
+      rememberAccount(mine[0].account_id);
+      location.reload();
+    } else {
+      try { sessionStorage.setItem(TOAST_KEY, `${why}. 권한은 결재 권한(STP-5200)에서 줘요.`); } catch (e) { /* private mode */ }
+      Screen(DATA.screen);
     }
   } else if (DATA.screen) Screen(DATA.screen); else home();
   try {

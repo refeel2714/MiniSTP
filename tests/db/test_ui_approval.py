@@ -293,6 +293,29 @@ def test_the_basket_hands_its_lines_to_the_order_screen(ctx):
     assert {d.group for d in parse_lines(keyed)} == {"BK"}
 
 
+def test_the_order_account_combo_lists_only_accounts_the_user_may_order_on(sample, conn):
+    # 12/6 사용자: 주문 계좌 콤보는 본인이 주문 작성 권한이 있는 계좌만. 페이지가 계좌마다 내 권한을 받아요
+    screens = load_screens()
+    for sid in ("STP-1210", "STP-1230"):
+        assert screens[sid].conditions[0].right == "ORDER_WRITE"
+    def page_accounts():
+        client = writer(sample)
+        data = json.loads(re.search(r'<script id="stpui-data" type="application/json">(.*?)</script>',
+                                    client.get("/screen/STP-1210").text, re.S).group(1))
+        return {a["account_id"]: a["rights"] for a in data["accounts"]}
+    before = page_accounts()
+    assert before and all("ORDER_WRITE" in r for r in before.values())
+    other = sorted(before)[-1]
+    with audit.acting_as("UI"):      # 화면을 띄운 사람(권한 관리자)이 자기 권한을 이 계좌에서만 거둬요
+        approval.grant(conn, ME, "ORDER_WRITE", sample.last_day, account_id=other, revoke=True, reason="시험: 회수")
+    try:
+        after = page_accounts()
+        assert "ORDER_WRITE" not in after[other] and all("ORDER_WRITE" in r for a, r in after.items() if a != other)
+    finally:
+        with audit.acting_as("UI"):
+            approval.grant(conn, ME, "ORDER_WRITE", sample.last_day, account_id=other, reason="시험: 되돌림")
+
+
 def test_the_top_bar_names_the_acting_user(sample):
     client = writer(sample)
     data = json.loads(re.search(r'<script id="stpui-data" type="application/json">(.*?)</script>',

@@ -339,6 +339,8 @@ class Condition:
     # 지금 계좌가 맞지 않으면 other 화면으로 같은 조회조건을 들고 옮겨 가요 (주식 주문 ↔ 장부 배분 주문).
     accounts: str | None = None
     other: str | None = None
+    # 계좌 조건만 (12/6 사용자): 이 화면을 연 사람이 이 권한(approval.RIGHTS)을 가진 계좌만 콤보에 나와요. 예: 주문 계좌는 ORDER_WRITE
+    right: str | None = None
     # 탭 화면만: 이 탭에서만 보이는 조건(12/3, 예 1220 체결의 장부별 몫 탭의 기간·종목·장부). 비우면 모든 탭에서 보여요.
     tab: str | None = None
 
@@ -1204,9 +1206,12 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                     errs.append(f"{where} 조회조건 {c.name}: accounts는 기능 이름이나 '!기능' ({', '.join(FEATURES)})")
                 if bool(c.accounts) != bool(c.other) or (c.other and (c.other not in screens or c.other == s.id)):
                     errs.append(f"{where} 조회조건 {c.name}: accounts를 쓰면 맞지 않는 계좌가 갈 다른 화면 other가 있어야 해요")
+                from ..approval import RIGHTS
+                if c.right and c.right not in RIGHTS:
+                    errs.append(f"{where} 조회조건 {c.name}: right는 권한 코드 ({', '.join(RIGHTS)})")
                 continue
-            if c.accounts or c.other:
-                errs.append(f"{where} 조회조건 {c.name}: accounts·other는 계좌 조건에만")
+            if c.accounts or c.other or c.right:
+                errs.append(f"{where} 조회조건 {c.name}: accounts·other·right는 계좌 조건에만")
             if c.name not in search_params:
                 errs.append(f"{where} 조회조건 {c.name}: 이 화면 트랜잭션 어디에도 없는 조건")
             if c.source and column_comment(catalog, c.source) is None:
