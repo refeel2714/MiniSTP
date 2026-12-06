@@ -823,7 +823,7 @@
       const manual = sel.value === f.manual;
       el.disabled = !manual;
       if (!manual) el.value = "";
-      el.placeholder = manual ? f.label + " (원)" : sel.value;
+      el.placeholder = manual ? f.label + " (원)" : "";
     };
     sel.addEventListener("change", () => { sync(); if (sel.value === f.manual) el.focus(); });
     sync();
@@ -2402,10 +2402,10 @@
       const drawn = new Set(cols.map(c => c.name));
       return fresh.flatMap((nr, i) => {
         const sr = nr.kind === "draft" ? freshRow(nr) : null;
-        for (const f of nr.fields) {   // 가격 조건으로 정한 지정가: 잠긴 칸에 서버가 정한 값을 흐리게 (현재가 86,290)
+        for (const f of nr.fields) {   // 가격 조건으로 정한 지정가: 잠긴 칸에 서버가 정한 가격만 흐리게 (86,290). 조건 이름은 콤보에 보여요
           const el = nr.inputs[f.name];
           if (el && el.preset && el.preset.value !== f.manual)
-            el.placeholder = sr && sr[f.name] != null ? `${el.preset.value} ${fmt(sr[f.name], "money")}` : el.preset.value;
+            el.placeholder = sr && sr[f.name] != null ? fmt(sr[f.name], "money") : "";
         }
         const inCell = new Map(), extra = [];
         for (const f of nr.fields) {
@@ -2442,9 +2442,10 @@
     const BTN_ORDER = [/(^| )추가$/, /(^| )수정$/, /^초기화$/, /^저장$/, /(^| )삭제$/];
     const btnRank = btn => { const i = BTN_ORDER.findIndex(re => re.test(btn.textContent.trim())); return i < 0 ? BTN_ORDER.length : i; };
     // 다시 읽기 (12/6 사용자 '현재가 불러오기'): 쓰던 줄·체크는 그대로 두고 그리드만 다시 읽어요 (현재가는 run이 받아 둔 값)
-    const refreshBtn = g.refresh ? h("button", { type: "button", class: "act", title: "쓰던 줄은 그대로 두고 다시 읽어요",
+    // 12/6 사용자: 공통 버튼(오른쪽)과 떨어진 왼쪽 끝에, 파란 단추로
+    const refreshBtn = g.refresh ? h("button", { type: "button", class: "act accent lead", title: "쓰던 줄은 그대로 두고 다시 읽어요",
       onclick: () => { onEdit(); toast(`${g.refresh}: 쓰던 줄은 그대로 두고 다시 읽어요`); } }, g.refresh) : null;
-    const toolbar = [refreshBtn, ...editBtns, ...draftBtns, ...acts.map(a => a.btn), freshReset, saveBtn].filter(Boolean)
+    const toolbar = [...editBtns, ...draftBtns, ...acts.map(a => a.btn), freshReset, saveBtn].filter(Boolean)
       .map((btn, i) => [btnRank(btn), i, btn]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 
     const chips = h("div", { class: "gchips", hidden: true });
@@ -2454,7 +2455,7 @@
         metaBox, count, finder,
         modes ? h("div", { class: "seg", role: "group", "aria-label": "보기" }, modes) : null,
         h("span", { class: "txid", title: "조회 트랜잭션", text: g.tx }),
-        toolbar.length || handBtn ? h("div", { class: "acts" }, toolbar, handBtn) : null),
+        toolbar.length || handBtn || refreshBtn ? h("div", { class: "acts" }, refreshBtn, toolbar, handBtn) : null),
       chips, chartBox, body);
 
     // A button is off, and says why, until it has what it works on.

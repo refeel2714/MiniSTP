@@ -584,6 +584,11 @@ button.act, button.ghost, button.find { font: inherit; color: var(--ink); backgr
   border-radius: 4px; cursor: pointer; white-space: nowrap;
   transition: border-color var(--t-fast) ease-out, background-color var(--t-fast) ease-out, transform var(--t-fast) var(--ease); }
 button.act { font-size: 12px; font-weight: 600; height: 24px; padding: 0 10px; }
+/* 다시 읽기 같은 화면 고유 단추 (12/6): 파란색, 버튼 줄 왼쪽 끝 (공통 버튼은 오른쪽) */
+button.act.accent { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button.act.accent:hover { filter: brightness(1.08); }
+.acts:has(> button.lead) { flex: 1 1 100%; }
+.acts > button.lead { margin-right: auto; }
 button.act:hover:not(:disabled), button.ghost:hover, button.find:hover { border-color: var(--sel-line); background: var(--hover); }
 button.act:active:not(:disabled) { transform: scale(.97); }
 button.act:disabled { color: var(--muted); opacity: .6; cursor: not-allowed; }
