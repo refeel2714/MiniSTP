@@ -911,7 +911,7 @@
         const m = r.meta || {};
         el.value = m.problem && !m.code ? "" : (m.code || "");
         el.classList.toggle("bad", !!m.problem);
-        el.title = m.problem || m.parts || "";
+        el.title = m.problem || m.parts || "저장할 때 정해요";
         hint.textContent = m.problem || (f.auto_from ? m.parts : "저장할 때 정해요");
         hint.classList.toggle("bad", !!m.problem);
       } catch (ex) { if (my === seq) { hint.textContent = ex.message; hint.classList.add("bad"); } }
@@ -2432,8 +2432,8 @@
             h("button", { type: "button", class: "ndrop", title: "이 새 행을 빼요 (Esc)", "aria-label": "새 행 빼기", onclick: () => dropFresh(nr) }, "×")),
           pk ? h("td", { class: "pk" }, h("input", { type: "checkbox", class: "pkbox", checked: nr.picked, "aria-label": "새 행 체크",
             onclick: e => { e.stopPropagation(); nr.picked = e.target.checked; if (nr.kind === "draft") revalidate(nr); } })) : null,
-          cols.map(c => inCell.has(c.name) ? h("td", { class: c.align === "right" ? "r" : null }, inCell.get(c.name).map(f =>
-            h("div", { class: "ncell" + (f.required && !f.readonly ? " req" : ""), title: f.label + (f.required && !f.readonly ? " (필수)" : "") }, nr.boxes[f.name])))
+          cols.map(c => inCell.has(c.name) ? h("td", { class: c.align === "right" ? "r" : null }, h("div", { class: "ncells" }, inCell.get(c.name).map(f =>   // 한 칸에 둘이면 옆으로 (12/7 새 행 한 줄)
+            h("div", { class: "ncell" + (f.required && !f.readonly ? " req" : ""), title: f.label + (f.required && !f.readonly ? " (필수)" : "") }, nr.boxes[f.name]))))
             : freshCell(c, nr.kind === "draft" ? freshRow(nr) : null)));
         const more = extra.length || nr.err ? h("tr", { class: "newextra", ...handlers }, h("td", { colspan: span },
           h("div", { class: "nmore" }, extra.map(f => h("label", { class: "nx" }, h("span", { class: "nl" }, f.label, f.required && !f.readonly ? h("b", { class: "req", text: " *" }) : null), nr.boxes[f.name])),
@@ -2678,11 +2678,11 @@
     }
 
     function renderMeta(meta) {
-      metaBox.replaceChildren(...Object.entries(g.meta || {}).filter(([k]) => k in meta && meta[k] != null).map(([k, label]) => {
+      metaBox.replaceChildren(...Object.entries(g.meta || {}).filter(([k]) => k in meta && meta[k] != null && meta[k] !== "").map(([k, label]) => {
         const v = meta[k];
         const cls = typeof v === "boolean" ? (v ? "badge ok" : "badge bad") : "badge";
         const text = typeof v === "boolean" ? (v ? "예" : "아니오") : typeof v === "string" ? v : fmt(v, "number");
-        return h("span", { class: cls, "data-meta": k }, label + " ", h("b", { text }));
+        return h("span", { class: cls, "data-meta": k, title: `${label} ${text}` }, label + " ", h("b", { text }));   // 배지 안은 줄바꿈 없이, 넘치면 말줄임 (12/7)
       }));
     }
 

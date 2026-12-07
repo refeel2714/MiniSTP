@@ -44,7 +44,7 @@ grids:
           - {name: account_id, source: trading_accounts.account_id, auto: account}
           - {name: company_id, source: trading_accounts.company_id, lookup: company, at: company_alias}
           - {name: alias, source: trading_accounts.alias}
-          - {name: credential_ref, source: trading_accounts.credential_ref}
+          - {name: credential_ref, source: trading_accounts.credential_ref, at: masked_no}   # 새 행 한 줄 (12/7): 계좌번호 칸에
       - id: status
         label: 상태 수정
         tx: STP4400U02

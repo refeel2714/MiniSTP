@@ -1346,7 +1346,7 @@ def _order_set(c: TxContext, p) -> TxResult:
                  who[0], who[1] if chosen else NOT_PICKED, who[2]))
     res = _set_result(together, rows, len(chosen))
     if viewing:
-        res.meta["verdict"] = view_lock(viewing, day)
+        res.meta["verdict"] = f"조회만 해요 (새 주문은 주문일 {day:%Y%m%d})"   # 표 머리 배지라 짧게 (12/7)
     return res
 
 

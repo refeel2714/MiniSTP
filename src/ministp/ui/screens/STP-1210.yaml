@@ -34,7 +34,7 @@ grids:
     load: input
     key: key
     weight: 3
-    meta: {account: 계좌, ratio: 배분 비율표, user: 사용자, view_only: 조회 전용}
+    meta: {ratio: 배분 비율표, user: 사용자, view_only: 조회 전용}
     pick: {param: picked, when: pickable, group: group}
     refresh: 현재가 불러오기
     draft:

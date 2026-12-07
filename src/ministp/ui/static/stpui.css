@@ -188,8 +188,9 @@ button.act.del:not(:disabled) { color: var(--bad); }
 .about { font: 600 12px ui-monospace, Consolas, monospace; color: var(--accent); }
 .about:empty { display: none; }
 .txid { margin-left: auto; font: 11px ui-monospace, Consolas, monospace; color: var(--muted); }
-.meta { display: flex; gap: 6px; }
-.badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--head); color: var(--muted); }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--head); color: var(--muted); white-space: nowrap; }
+.meta .badge { max-width: 42ch; overflow: hidden; text-overflow: ellipsis; }   /* 표 머리 배지: 줄바꿈 없이, 긴 값은 말줄임(전체는 마우스를 올리면) */
 .badge b { color: var(--ink); }
 .badge.ok { background: var(--ok-bg); color: var(--ok); } .badge.ok b { color: var(--ok); }
 .badge.bad { background: var(--bad-bg); color: var(--bad); } .badge.bad b { color: var(--bad); }
@@ -800,7 +801,10 @@ dialog.dlg.lookup.wide { width: min(860px, calc(100vw - 32px)); }
 .grid tbody tr.newrow td.rn:hover button.ndrop { display: block; }
 .grid tbody tr.newrow td.rn:hover .nno { visibility: hidden; }
 .grid tbody tr.newrow.bad td { box-shadow: inset 0 -2px 0 var(--bad); }
-.grid tbody tr.newrow .ncell + .ncell { margin-top: 3px; }
+.grid tbody tr.newrow .ncells { display: flex; gap: 4px; align-items: center; }   /* 한 칸에 둘이면 옆으로 (12/7) */
+.grid tbody tr.newrow .ncells > .ncell { flex: 1 1 96px; min-width: 0; }
+.grid tbody tr.newrow .ncells > .ncell:has(.lk) { flex: 0 0 auto; }   /* 찾기 칸(코드·돋보기)은 제 너비 그대로 */
+.grid tbody tr.newrow .autohint:not(.bad) { display: none; }   /* 자동 채번 안내는 칸의 title로 (새 행 한 줄) */
 .grid tbody tr input.nin, .grid tbody tr select.nin { font: inherit; font-size: 12px; height: 26px; width: 100%; min-width: 64px;
   box-sizing: border-box; padding: 0 6px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 4px; }
 .grid tbody tr input.nin[type="checkbox"] { width: 16px; min-width: 0; height: 16px; }

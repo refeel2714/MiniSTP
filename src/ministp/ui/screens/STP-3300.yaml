@@ -26,7 +26,7 @@ grids:
     tx: STP3300R01
     load: open
     key: code
-    meta: {view: 보기, day: 기준일, oci: 기타포괄손익 누계(3110), balanced: 차대 일치}
+    meta: {view: 보기, oci: 기타포괄손익 누계(3110), balanced: 차대 일치}
     bands:
       - {label: 차변, span: 3}
       - {label: 계정과목, span: 2}
