@@ -311,11 +311,12 @@ body.sizing-y, body.sizing-y * { cursor: row-resize !important; user-select: non
 .grid.banded tr.band th { text-align: center; color: var(--ink); border-bottom: 1px solid var(--grid-line); }
 .grid.banded tr.band th + th + th, .grid.banded .edge { border-left: 1px solid var(--line-strong); }
 .grid.banded thead tr:last-child th { top: 26px; }
-/* 강조 기준(emphasis): 분류 합계는 굵게 한 번 더 깔고, 총합계는 위에 두 줄 */
-.grid tbody tr.lv-class td { background: var(--head); font-weight: 650; }
-.grid tbody tr.lv-total td { font-weight: 700; border-top: 3px double var(--line-strong); background: var(--head); }
-/* 중간 소계(보유 명세의 계좌 소계): 분류 합계보다 옅게 */
-.grid tbody tr.lv-sub td { background: color-mix(in srgb, var(--head) 50%, transparent); font-weight: 600; }
+/* 강조 기준(emphasis), 12/7 사용자 '음영 대비를 더 크게': 단위 줄(흰 바탕) < 중간 소계 < 분류 합계(법인 소계) < 합계.
+   글자색(ink)을 바탕에 섞어 단계마다 진해져요(어두운 화면에서도 같은 차례). 소계는 제 무리 아래에 와서 위에 선을 그어요. */
+.grid tbody tr.lv-sub td { background: color-mix(in srgb, var(--ink) 9%, var(--panel)); font-weight: 600; border-top: 1px solid var(--line); }
+.grid tbody tr.lv-class td { background: color-mix(in srgb, var(--ink) 18%, var(--panel)); font-weight: 700; border-top: 1px solid var(--line-strong); }
+.grid tbody tr.lv-total td { font-weight: 700; border-top: 3px double var(--line-strong); background: color-mix(in srgb, var(--ink) 20%, var(--panel)); }
+.grid.emph tfoot td { background: color-mix(in srgb, var(--ink) 30%, var(--panel)); color: var(--ink); font-weight: 700; border-top: 2px solid var(--ink); }
 /* 셀 연결: 두 번 누르면 성격에 맞는 화면으로 가는 셀 (종목 → 종목정보 …), 마우스를 올리면 점선 밑줄 */
 .grid td.clink:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 .grid td.js { max-width: 360px; overflow: hidden; text-overflow: ellipsis; font: 11.5px ui-monospace, Consolas, monospace; color: var(--muted); }

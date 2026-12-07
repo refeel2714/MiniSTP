@@ -2097,7 +2097,7 @@
     let gone = new Set((readPref("hide") || []).filter(n => g.columns.some(c => c.name === n)));
     let frozen = g.columns.some(c => c.name === readPref("freeze")) ? readPref("freeze") : null;
     const tools = g.view === "grid" && !g.bands.length;   // 시산표처럼 묶음 머리가 있는 표는 제 순서대로 읽어요
-    const sortable = !g.bands.length && !g.emphasis;       // 소계 줄이 있는 표도 제 순서대로 (소계가 제 무리 위에 있어야 해요)
+    const sortable = !g.bands.length && !g.emphasis;       // 소계 줄이 있는 표도 제 순서대로 (소계가 제 무리 바로 곁에 있어야 해요)
     let changed = new Map();   // row key -> Set of changed columns ("*" = new row), shown once
     let previous = new Map();  // row key -> the row before this fill (numbers roll from here)
     let loaded = false;
@@ -3064,7 +3064,7 @@
                 .reduce((s, r) => s + (Number(r[c.name]) || 0), 0))
           : h("td", {})))) : null;
       const table = h("table", { tabindex: "0", role: "grid", "aria-rowcount": rows.length,
-        onkeydown: key, class: g.bands.length ? "grid banded" : "grid" },
+        onkeydown: key, class: ["grid", g.bands.length ? "banded" : "", g.emphasis ? "emph" : ""].filter(Boolean).join(" ") },
         h("thead", {}, g.bands.length ? h("tr", { class: "band" }, h("th", { class: "rn", "aria-hidden": "true" }),
           pk ? h("th", { class: "pk", "aria-hidden": "true" }) : null,
           g.bands.map(b => h("th", { scope: "colgroup", colspan: b.span, text: b.label }))) : null, head), tbody, foot);

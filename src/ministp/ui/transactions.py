@@ -2476,7 +2476,7 @@ def _scope(p) -> str:
 
 def _holding_unit_list(c: TxContext, p) -> TxResult:
     """명세 탭 왼쪽: 고른 집계 단위마다 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 처분손익, 배당수익.
-    단위가 계좌나 장부면 위 단위의 소계 줄이 먼저 와요(12/4 사용자): 법인 소계 > 계좌 소계 > 장부."""
+    단위가 계좌나 장부면 위 단위의 소계 줄이 그 무리 아래에 와요(12/7 사용자, 12/4엔 위였어요): 장부 > 계좌 소계 > 법인 소계."""
     level, books = _holding_books(c, p)
     depth = HOLDING_LEVELS.index(level) + 1
 
@@ -2501,15 +2501,15 @@ def _holding_unit_list(c: TxContext, p) -> TxResult:
     else:
         rows, accounts = [], _roll(books, 2)
         for co, u in _roll(books, 1).items():
-            rows.append(row(co, u, "class"))
             for ac, au in accounts.items():
                 if ac[:2] != co:
                     continue
+                rows += [row(who, lu, "") for who, lu in leaves.items() if who[:4] == ac]
                 if depth == 3:
                     rows.append(row(ac, au, "sub"))
-                rows += [row(who, lu, "") for who, lu in leaves.items() if who[:4] == ac]
+            rows.append(row(co, u, "class"))
     return TxResult({"main": Dataset(UNIT_COLUMNS, tuple(rows))},
-                    {"level": f"{level}별" + (" (위 단위 소계)" if depth > 1 else ""), "scope": _scope(p)})
+                    {"level": f"{level}별" + (" (소계 포함)" if depth > 1 else ""), "scope": _scope(p)})
 
 
 def _holding_detail(c: TxContext, p) -> TxResult:
