@@ -1112,6 +1112,27 @@ def logo_file(root: Path, inst_id: str) -> Path | None:
     return None
 
 
+SYMBOL_LOGO_RE = re.compile(r"^[0-9A-Z]{6}$")
+
+
+def symbol_logo_file(root: Path, symbol: str) -> Path | None:
+    """A logo kept under an instrument code in `symbols/` (`logos.fetch`, when no institution shows the
+    instrument), or None. Only well-formed codes are looked up."""
+    symbol = (symbol or "").strip().upper()
+    if not SYMBOL_LOGO_RE.match(symbol):
+        return None
+    for ext in LOGO_TYPES:
+        f = root / "symbols" / f"{symbol}{ext}"
+        if f.is_file():
+            return f
+    return None
+
+
+def any_logo_file(root: Path, key: str) -> Path | None:
+    """`/logo/<key>`: an institution's logo, or an instrument code's own."""
+    return logo_file(root, key) or symbol_logo_file(root, key)
+
+
 def set_logo(conn: psycopg.Connection, root: Path, inst_id: str, source: Path) -> Path:
     """Copy `source` into the logo folder as the institution's logo, replacing any earlier one."""
     inst_id = _known(conn, inst_id)
@@ -1138,7 +1159,8 @@ def logo_map(conn: psycopg.Connection, root: Path | None, day: dt.date) -> dict:
     if root is None or not root.is_dir():
         return {"inst": [], "symbol": {}}
     have = sorted(i for (i,) in conn.execute("select inst_id from institutions") if logo_file(root, i))
-    if not have:
+    own = {s: s for (s,) in conn.execute("select symbol from instruments") if symbol_logo_file(root, s)}
+    if not have and not own:
         return {"inst": [], "symbol": {}}
     symbol = dict(conn.execute("""
         select s.symbol, coalesce(
@@ -1149,4 +1171,5 @@ def logo_map(conn: psycopg.Connection, root: Path | None, day: dt.date) -> dict:
                                           order by inst_id, effective_from desc, id desc) l
                    where l.stock_code = s.symbol and l.event <> 'DELISTED' limit 1)) as inst_id
           from instruments s""", {"d": day}).fetchall())
-    return {"inst": have, "symbol": {k: v for k, v in symbol.items() if v in set(have)}}
+    linked = {k: v for k, v in symbol.items() if v in set(have)}
+    return {"inst": have, "symbol": own | linked}     # 기관 로고가 있으면 그것, 없으면 종목코드로 받아 둔 그림

@@ -411,3 +411,83 @@ def test_the_commands_end_to_end(conn, tmp_path, capsys):
     assert cli._run(["inst", "role", "BK00001", "NOPE", "on", "x"], environ=env, now=now) == 1
     refused = conn.execute("select action, outcome from audit_log order by id desc limit 1").fetchone()
     assert refused == ("INST_ROLE", "REFUSED")
+
+
+# ---------- 로고 한 번에 받기 (Logo.dev) ----------
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+
+
+class FakeLogoDev:
+    """Logo.dev's brand logo API and its signed download URLs: `known` maps a query value to an etag."""
+
+    def __init__(self, known):
+        self.known, self.asked, self.downloads = dict(known), [], 0
+
+    def __call__(self, url, headers):
+        from urllib.parse import parse_qsl, urlsplit
+        parts = urlsplit(url)
+        q = dict(parse_qsl(parts.query))
+        if parts.netloc == "api.logo.dev":
+            assert headers["Authorization"] == "Bearer sk_test"
+            value = q.get("ticker") or q.get("name")
+            self.asked.append(value)
+            if value not in self.known:
+                return 404, {}, b'{"data": {"status": "not_found"}}'
+            return 200, {}, json.dumps({"data": {"url": f"https://files.example/{value}.svg?sig=1",
+                                                 "etag": self.known[value]}}).encode()
+        assert (q["sig"], q["format"], q["size"]) == ("1", "png", "128")
+        self.downloads += 1
+        return 200, {}, PNG_BYTES
+
+
+def test_logos_come_by_ticker_then_name_into_the_institution_or_the_code(conn, tmp_path):
+    from ministp import logos
+    samsung = inst.add(conn, "BIZ", "BC", "삼성전자㈜", "ISSUER", DAY)
+    inst.set_listing(conn, samsung, "KOSPI", "005930", DAY, "상장")
+    am = inst.add(conn, "FIN", "FA", "삼성자산운용", "ASSET_MANAGER", DAY)
+    inst.link_issuer(conn, "069500", am, DAY, "운용사")
+    root = tmp_path / "logos"
+    api = FakeLogoDev({"005930.KS": "e1", "삼성자산운용": "e2", "000660.KS": "e3"})
+    out = logos.fetch(conn, root, DAY, "sk_test", http=api, wait=lambda s: None)
+    state = {o.target.key: (o.state, o.query) for o in out}
+    assert state == {samsung: ("GOT", "ticker=005930.KS"), am: ("GOT", "name=삼성자산운용"),
+                     "000660": ("GOT", "ticker=000660.KS"), "999990": ("MISS", "")}
+    assert (root / f"{samsung}.png").read_bytes() == PNG_BYTES
+    assert (root / "symbols" / "000660.png").is_file()
+    # 화면: 기관 로고는 발행사·상장으로, 기관 없는 종목은 종목코드 그림으로
+    assert inst.logo_map(conn, root, DAY) == {"inst": [samsung, am],
+                                              "symbol": {"000660": "000660", "005930": samsung, "069500": am}}
+    assert inst.any_logo_file(root, "000660") == root / "symbols" / "000660.png"
+    # 다시 돌리면 받아 둔 곳은 묻지 않아요 (크레딧), 못 찾은 곳만 다시
+    api.asked.clear()
+    again = {o.target.key: o.state for o in logos.fetch(conn, root, DAY, "sk_test", http=api, wait=lambda s: None)}
+    assert again[samsung] == "KEPT" and api.asked == ["999990.KQ"]
+    # --refresh: 그림이 같으면(etag) 받지 않고, 사람이 넣은 그림은 바꾸지 않아요
+    src = tmp_path / "hand.svg"
+    src.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+    (root / "symbols" / "000660.png").unlink()
+    hand = inst.add(conn, "BIZ", "BC", "SK하이닉스㈜", "ISSUER", DAY)
+    inst.set_listing(conn, hand, "KOSPI", "000660", DAY, "상장")
+    inst.set_logo(conn, root, hand, src)
+    n = api.downloads
+    again = {o.target.key: o.state for o in logos.fetch(conn, root, DAY, "sk_test", refresh=True, http=api,
+                                                         wait=lambda s: None)}
+    assert again[samsung] == "KEPT" and again[hand] == "SKIP" and api.downloads == n
+    assert (root / f"{hand}.svg").is_file()
+
+
+def test_logos_need_the_secret_key_and_say_when_it_is_wrong(conn, tmp_path):
+    from ministp import logos
+    with pytest.raises(OpsError, match="MINISTP_LOGO_DEV_KEY"):
+        logos.fetch(conn, tmp_path, DAY, "")
+    with pytest.raises(OpsError, match="비밀 키"):
+        logos.fetch(conn, tmp_path, DAY, "pk_x", http=lambda u, h: (401, {}, b""), symbols=["005930"])
+    with pytest.raises(OpsError, match="등록 종목이 아니에요"):
+        logos.fetch(conn, tmp_path, DAY, "sk_test", http=lambda u, h: (404, {}, b""), symbols=["123456"])
+    # 202 = 아직 색인 중: 기다렸다 다시 물어요
+    answers = iter([(202, {"Retry-After": "30"}, b""), (404, {}, b"")])
+    waited = []
+    out = logos.fetch(conn, tmp_path, DAY, "sk_test", http=lambda u, h: next(answers), wait=waited.append,
+                      symbols=["005930"])
+    assert waited == [30.0] and out[0].state == "MISS"
