@@ -57,7 +57,7 @@ grids:
         note: 새 버전은 작성 중으로 저장돼요. 최대 편입은 종목 하나와 한도(비우면 투자 지침의 종목 비중 한도)·여유, 목표 비중은 005930=20/069500=30처럼 종목별 목표(%)를 넣어요. 허용 폭은 조정하지 않고 두는 차이(%p)예요.
         fields:
           - {name: strategy_id, source: strategies.strategy_id, column: strategy_id, readonly: true}
-          - {name: source_text, source: strategy_versions.source_text}
+          - {name: source_text, source: strategy_versions.source_text, type: textarea}
           - {name: kind, source: strategy_versions.kind, lookup: code, lookup_params: {group_id: STRATEGY_KIND}, default: MAX_WEIGHT}
           - {name: symbols, label: "종목 (목표 비중은 005930=20/069500=30)"}
           - {name: cap, label: "한도 % (비우면 지침 종목 비중)"}
@@ -73,7 +73,7 @@ grids:
         note: 운용역 문장을 AI 작업자에게 맡겨요. 번역되면 맡긴 사람 이름의 '작성 중' 버전이 생기고(승인은 다른 사람이), 모호하면 질문이, 블록에 없는 말이면 블록 요청이 돌아와요. 화면은 기다리지 않아요.
         fields:
           - {name: strategy_id, source: strategies.strategy_id, column: strategy_id, readonly: true}
-          - {name: source_text, source: strategy_versions.source_text}
+          - {name: source_text, source: strategy_versions.source_text, type: textarea}
   - id: versions
     title: 버전
     tx: STP8100R02

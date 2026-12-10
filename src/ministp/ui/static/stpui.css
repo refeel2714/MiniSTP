@@ -607,6 +607,39 @@ button.find { font-size: 12px; height: 28px; padding: 0 8px; background: var(--h
 dialog.dlg { padding: 0; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink);
   font: inherit; width: min(460px, calc(100vw - 32px)); box-shadow: 0 16px 48px rgba(0, 0, 0, .28); }
 dialog.dlg.lookup { width: min(680px, calc(100vw - 32px)); }
+dialog.dlg.wide { width: min(640px, calc(100vw - 32px)); }   /* 여러 줄 글(textarea) 항목이 있는 입력 창 */
+.fields textarea, .cform textarea { font: inherit; font-size: 13px; line-height: 1.55; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 4px; padding: 6px 8px; width: 100%; min-width: 0; resize: vertical; }
+.fields textarea { min-height: 96px; }
+.fields textarea:focus, .cform textarea:focus { outline: none; border-color: var(--sel-line);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sel-line) 22%, transparent); }
+.fields .frow:has(textarea) .fl { align-self: start; padding-top: 6px; }
+/* 요청 상자 (compose): 그리드 위 큰 글 상자. 줄글을 먼저 쓰고, 나머지 항목과 보내기는 아래 한 줄 */
+.panel.compose { flex: none; }
+.split .panel.compose { flex: none; }
+.compose .chint { color: var(--muted); font-size: 12px; }
+.compose .phead .txid { margin-left: auto; }
+.cform { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; }
+.cform textarea { min-height: 120px; max-height: 50vh; }
+.cform textarea::placeholder { color: var(--muted); white-space: pre-line; }
+.cex { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.cex .nl, .cfield .nl { color: var(--muted); font-size: 12px; flex: none; }
+.cexbtn { all: unset; flex: 0 1 auto; min-width: 0; max-width: 32%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  font-size: 12px; color: var(--accent); background: var(--sel); border: 1px solid var(--sel-line); border-radius: 999px; padding: 1px 10px; }
+.cexbtn:hover, .cexbtn:focus-visible { background: var(--panel); }
+.cfoot { display: flex; align-items: center; gap: 8px 14px; flex-wrap: nowrap; min-width: 0; }
+.cfield { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cfield select, .cfield input[type=text] { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong);
+  border-radius: 4px; padding: 3px 7px; height: 28px; min-width: 0; }
+.cfield .lk input { width: 90px; }
+.ccount { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ccount.over { color: var(--bad); font-weight: 600; }
+.cbtns { display: flex; gap: 6px; flex: none; }
+.cbtns button.act { height: 28px; }
+.cbtns button.primary { height: 28px; padding: 0 16px; }
+.cbtns button.primary.locked::before { content: "🔒 "; font-size: 11px; }
+.cerr { padding: 6px 10px; border-radius: 4px; background: var(--bad-bg); color: var(--bad); font-size: 12px; }
+.cerr:empty { display: none; }
 dialog.dlg::backdrop { background: rgba(10, 14, 20, .45); }
 dialog.dlg[open] { animation: stpui-in var(--t) var(--ease); }
 .dhead { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }

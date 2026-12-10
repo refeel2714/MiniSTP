@@ -811,6 +811,7 @@
     }
     if (f.type === "bool") return h("input", { ...attrs, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
     if (f.type === "date") return dateInput({ ...attrs, readonly: f.readonly }, start);
+    if (f.type === "textarea") return h("textarea", { ...attrs, rows: attrs.rows || 5, readonly: f.readonly, spellcheck: "false", text: start ?? "" });
     return h("input", { ...attrs, type: f.type === "number" ? "number" : "text",
       value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
   }
@@ -953,7 +954,7 @@
       const c = g.columns.find(c => c.name === name);
       return [h("dt", { text: c.label }), h("dd", { class: tone(ctx[name], c.color, ctx) || null, text: (codeName(c, ctx[name]) ?? fmt(ctx[name], c.format)) || "-" })];
     })) : null;
-    const dlg = h("dialog", { class: "dlg", "aria-labelledby": "dlg-title" },
+    const dlg = h("dialog", { class: "dlg" + (b.fields.some(f => f.type === "textarea") ? " wide" : ""), "aria-labelledby": "dlg-title" },
       h("form", { onsubmit: submit, novalidate: true, oninput: () => { err.textContent = ""; } },
         h("div", { class: "dhead" }, h("h2", { id: "dlg-title", text: b.label }),
           b.tx ? h("span", { class: "txid", title: "처리 트랜잭션: " + b.title, text: b.tx }) : null),
@@ -1512,6 +1513,14 @@
         status.textContent = `${b.tx} ${res.elapsed_ms}ms · ${res.message}`;
       }, { extra, about: n ? `체크한 ${n}건: ${grids[g.id].pickedKeys().join(", ")}` : null });
     }
+    // 요청 상자: 보내고 나면 목록을 조회조건대로 다시 읽어 맨 위(방금 맡긴 일)를 골라요
+    async function composed(g, b, values) {
+      const res = await act(b.tx, values);
+      toast(res.message);
+      await search();
+      status.textContent = `${b.tx} ${res.elapsed_ms}ms · ${res.message}`;
+      return res;
+    }
     async function refresh() {
       const shown = g => grids[g.id].params !== undefined;
       const again = g => g.load === "input" ? searchParams(g) : grids[g.id].params;   // 체크와 쓴 줄은 지금 값으로
@@ -1572,10 +1581,11 @@
         onDraft: add => onDraft(g, add),
         onInsert: (b, values) => act(b.tx, Object.assign(insertExtra(g, b), values)),
         onInserted: done => inserted(g, done),
+        onCompose: (b, values) => composed(g, b, values),
         leads: def.grids.some(d => d.load === "master" && d.master === g.id) });
       grids[g.id] = grid;
-      return grid.el;
-    });
+      return [grid.pre, grid.el].filter(Boolean);
+    }).flat();
 
     // 좌우 구성: the list that has details on the left, its details on the right, each scrolling
     // inside its own panel. Grids that follow no row stay below, full width.
@@ -1584,7 +1594,7 @@
       const leads = g => !!g.edit || !!g.draft || list.some(d => d.load === "master" && d.master === g.id);
       const follows = g => !leads(g) && g.load === "input" && g.tx_params.some(p => editParams.includes(p));   // worked out from what is typed or checked
       const detail = g => !leads(g) && (g.load === "master" || follows(g));
-      const pick = test => list.filter(test).map(g => grids[g.id].el);
+      const pick = test => list.filter(test).flatMap(g => [grids[g.id].pre, grids[g.id].el].filter(Boolean));
       list.filter(g => (leads(g) || detail(g)) && g.view !== "cards")
         .forEach(g => { grids[g.id].el.style.flexGrow = g.weight; });   // share of the height (cards take what they need)
       const tab = list[0] && list[0].tab ? list[0].tab : "";
@@ -1715,7 +1725,7 @@
       const list = t => def.grids.filter(g => g.tab === t.id);
       const out = def.tabs.map(t => panes[t.id] = h("div", { class: "tabpane", role: "tabpanel", "aria-labelledby": "tab-" + t.id },
         t.layout === "row" ? rowView(list(t))
-          : def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
+          : def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).flatMap(g => [grids[g.id].pre, grids[g.id].el].filter(Boolean))));
       const saved = prefs.get(key);
       const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
       condsFor(first);
@@ -1774,6 +1784,7 @@
       const panel = app.querySelector(`.panel[data-g="${q(p[1])}"]`);
       if (!panel || !p[2]) return { els: [panel] };
       if (p[2] === "tools") return { els: [panel.querySelector(".acts")], panel };
+      if (p[2] === "compose") return { els: [app.querySelector(`.panel.compose[data-for="${q(p[1])}"]`)] };
       if (p[2] === "meta") return { els: [panel.querySelector(`[data-meta="${q(p[3])}"]`)], panel };
       const th = panel.querySelector(`th[data-c="${q(p[3])}"]`);
       if (!th) return { els: [], panel };
@@ -2061,7 +2072,91 @@
     catch (e) { toast("복사하지 못했어요. 브라우저가 클립보드를 막았어요"); }
   }
 
-  function Grid(g, { onSelect, onDrill, leads, onAction, onEdit, onDraft, onInsert, onInserted, lookups }) {
+  // ---------- 요청 상자 (compose) ----------
+  // 12/10 사용자: 요청은 줄글로 풀어 쓸 수 있게, 자유도를 많이. 그리드의 처리 버튼 하나를 입력 창 대신 그리드 위 큰 글 상자로 써요.
+  // 쓰던 글은 이 브라우저에 남겨 두었다가(다른 화면에 다녀와도) 보내면 지워요. 나머지 항목은 상자 아래 한 줄이에요.
+  function Composer(g, b, lookups, onSend) {
+    const c = g.compose, key = `compose.${DATA.screen ? DATA.screen.id : ""}.${g.id}`;
+    const textField = b.fields.find(f => f.name === c.text);
+    const others = b.fields.filter(f => f.name !== c.text);
+    const max = c.max || 0;
+    const area = h("textarea", { class: "ctext", rows: c.rows || 7, placeholder: c.placeholder || "", spellcheck: "false",
+      "aria-label": textField.label, text: prefs.get(key) || "" });
+    const inputs = {};
+    const boxes = others.map(f => {
+      const id = `c-${g.id}-${f.name}`;
+      const el = fieldInput(f, fieldStart(f, {}), { id });
+      inputs[f.name] = el;
+      const lk = f.lookup && !f.readonly ? lookups[f.lookup] : null;
+      return h("div", { class: "cfield" }, h("label", { class: "nl", for: id, text: f.label }),
+        lk ? withLookup(el, lk, f.lookup_params, () => values()) : el);
+    });
+    const count = h("span", { class: "ccount", "aria-live": "polite" });
+    const err = h("div", { class: "cerr", role: "alert" });
+    const send = h("button", { type: "submit", class: "primary" }, b.label);
+    const clearBtn = h("button", { type: "button", class: "act", title: "쓴 글을 지워요",
+      onclick: () => { area.value = ""; changed(); area.focus(); } }, "초기화");
+    function values() {
+      const out = {};
+      for (const f of others) {
+        const v = fieldValue(f, inputs[f.name]);
+        if (v !== undefined) out[f.name] = v;
+      }
+      const t = area.value.trim();
+      if (t) out[c.text] = t;
+      return out;
+    }
+    function changed() {
+      const n = area.value.trim().length;
+      count.textContent = max ? `${nf.format(n)} / ${nf.format(max)}자` : `${nf.format(n)}자`;
+      count.classList.toggle("over", !!max && n > max);
+      prefs.set(key, area.value);
+      err.textContent = "";
+    }
+    let why = "", busy = false;
+    function sync() {
+      send.disabled = !!why || busy;
+      send.title = why ? "잠김: " + why : `${b.title} (${b.tx}) · Ctrl+Enter`;
+      send.classList.toggle("locked", !!why);
+    }
+    async function submit(e) {
+      e.preventDefault();
+      if (why || busy) return;
+      const v = values();
+      if (!v[c.text]) { err.textContent = `${textField.label}을 써 주세요`; area.focus(); return; }
+      if (max && v[c.text].length > max) { err.textContent = `${nf.format(max)}자까지 써요`; area.focus(); return; }
+      const missing = others.filter(f => f.required && !f.readonly && f.type !== "bool" && inputs[f.name].value.trim() === "");
+      if (missing.length) { err.textContent = "넣어 주세요: " + missing.map(f => f.label).join(", "); inputs[missing[0].name].focus(); return; }
+      busy = true; sync();
+      try {
+        await onSend(b, v);
+        area.value = ""; changed();
+      } catch (ex) {
+        err.textContent = ex.message;
+      } finally {
+        busy = false; sync();
+      }
+    }
+    area.addEventListener("input", changed);
+    area.addEventListener("keydown", e => {   // Ctrl+Enter는 조회가 아니라 보내기
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); form.requestSubmit(); }
+    });
+    const examples = (c.examples || []).length ? h("div", { class: "cex" }, h("span", { class: "nl", text: "보기" }),
+      c.examples.map(x => h("button", { type: "button", class: "cexbtn", title: "상자에 채워요: " + x,
+        onclick: () => { area.value = x; changed(); area.focus(); } }, x))) : null;
+    const form = h("form", { class: "cform", onsubmit: submit, novalidate: true },
+      area, examples, h("div", { class: "cfoot" }, boxes, count, h("div", { class: "cbtns" }, clearBtn, send)), err);
+    const el = h("section", { class: "panel compose", "aria-label": c.title || b.title, "data-for": g.id },
+      h("div", { class: "phead" }, h("h2", { text: c.title || b.title }),
+        h("span", { class: "chint", text: "줄글로 자유롭게 써요 · Ctrl+Enter로 보내요" }),
+        h("span", { class: "txid", title: "처리 트랜잭션: " + b.title, text: b.tx })),
+      form);
+    changed();
+    sync();
+    return { el, b, lock(reason) { if (reason !== why) { why = reason; sync(); } } };
+  }
+
+  function Grid(g, { onSelect, onDrill, leads, onAction, onEdit, onDraft, onInsert, onInserted, onCompose, lookups }) {
     let rows = [], view = [], sel = -1, sortCol = null, sortDir = 1;
     // 그리드 도구(표 보기): 값으로 거르기(화면을 다시 열면 풀림), 내가 숨긴 열·틀 고정(화면·그리드마다 브라우저가 기억)
     const screenId = DATA.screen ? DATA.screen.id : "";
@@ -2101,8 +2196,10 @@
         if (loaded) { morph(body, apply); mark(false); }
       } }, MODES[m])) : null;
     // 처리 버튼 live at the top right of their grid.
-    const acts = (g.actions || []).map(b => ({ b, btn: h("button", { type: "button", class: "act" + (/(^| )삭제$/.test(b.label) ? " del" : ""),
-      onclick: () => inline(b) ? addFresh({ kind: "action", b, fields: b.fields }) : onAction(b, b.needs_row ? view[sel] : null) }, b.label) }));
+    const acts = (g.actions || []).filter(b => !g.compose || b.id !== g.compose.button)
+      .map(b => ({ b, btn: h("button", { type: "button", class: "act" + (/(^| )삭제$/.test(b.label) ? " del" : ""),
+        onclick: () => inline(b) ? addFresh({ kind: "action", b, fields: b.fields }) : onAction(b, b.needs_row ? view[sel] : null) }, b.label) }));
+    const composer = g.compose ? Composer(g, (g.actions || []).find(b => b.id === g.compose.button), lookups, onCompose) : null;
     let meta0 = {};            // the last meta of this grid's transaction: 잠금 이유(lock)가 여기 있어요
     // 체크박스: 여러 행을 골라 한 번에 처리해요. 체크한 행의 키가 같은 이름의 조건으로 다른 그리드와 버튼에 가요.
     const pk = g.pick || null;
@@ -2395,6 +2492,8 @@
         btn.classList.toggle("locked", !!locked);
         btn.title = locked ? "잠김: " + locked : why || (inline(b) ? `그리드 맨 아래에 빈 행을 넣어요 · ${b.title} (${b.tx})` : `${b.title} (${b.tx})`);
       }
+      if (composer) composer.lock(!DATA.writable ? "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요."
+        : composer.b.lock && meta0[composer.b.lock] ? String(meta0[composer.b.lock]) : "");
       if (saveBtn) {
         const n = fresh.filter(nr => nr.kind === "action").length;
         saveBtn.disabled = !DATA.writable || !n || saving;
@@ -3267,7 +3366,7 @@
       if (dr) out[dr.param] = drafts.map(d => `${d.key}:${d.text}`).join(",");
       return out;
     }
-    const api = { el, fill, clear, busy, fail, skeleton, about, given, dropPicked, pickedKeys: () => [...picked],
+    const api = { el, pre: composer ? composer.el : null, fill, clear, busy, fail, skeleton, about, given, dropPicked, pickedKeys: () => [...picked],
       editValue: () => (ed ? editValue() : undefined), forget: () => { edits = new Map(); added = []; },
       // 화면 초기화: 쓴 줄·고친 값·더한 행·체크를 비워요 (그리드 내용은 화면이 다시 읽거나 비워요)
       reset: () => { edits = new Map(); added = []; drafts = []; picked = new Set(); fresh = []; sel = -1; syncActions(); } };

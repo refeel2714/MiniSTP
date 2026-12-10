@@ -802,3 +802,19 @@ def test_a_cell_opens_the_screen_of_what_it_holds():
     assert link("STP-1400", "units", "cost") is None                       # 금액은 그리드의 drill
     assert link("STP-4400", "accounts", "account_id") is None              # 자기 화면: 그리드의 drill(계좌정보)
     assert link("STP-3100", "events", "seq")["screen"] == "STP-3200" and link("STP-3200", "events", "seq") is None
+
+
+def test_compose_box_needs_a_new_work_button_and_a_textarea():
+    """요청 상자(12/10 사용자): 행을 고르지 않는 버튼 하나를 그리드 위 큰 글 상자로, 줄글 항목은 textarea."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _compose_problems
+    g = load_screens()["STP-9100"].grids[0]
+    assert _compose_problems(g, "g") == []
+    assert "없는 버튼" in _compose_problems(replace(g, compose={"button": "nope", "text": "prompt"}), "g")[0]
+    assert any("행을 고르는 버튼" in e for e in _compose_problems(replace(g, compose={"button": "answer", "text": "text"}), "g"))
+    ask = next(b for b in g.actions if b.id == "ask")
+    plain = replace(ask, fields=[replace(f, type="text") if f.name == "prompt" else f for f in ask.fields])
+    assert any("type: textarea" in e for e in _compose_problems(replace(g, actions=[plain]), "g"))
+    assert "형식은" in _compose_problems(replace(g, compose={"button": "ask"}), "g")[0]
+    assert any("rows" in e for e in _compose_problems(replace(g, compose={**g.compose, "rows": 50}), "g"))

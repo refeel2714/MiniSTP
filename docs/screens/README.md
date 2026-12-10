@@ -158,10 +158,10 @@
 | `ai_jobs.account_id` | 계좌 ID | STP-8400 opinions, STP-9100 jobs, STP-9310 calls |
 | `ai_jobs.job_date` | 요청일 | STP-8400 opinions, STP-8400 opinions 버튼 review, STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
 | `ai_jobs.job_no` | 작업 번호 | STP-8400 opinions, STP-8400 opinions 버튼 review, STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
-| `ai_jobs.prompt` | 요청 | STP-8400 opinions, STP-8400 opinions 버튼 add, STP-9100 jobs, STP-9100 jobs 버튼 add |
+| `ai_jobs.prompt` | 요청 | STP-8400 opinions, STP-8400 opinions 버튼 ask, STP-9100 jobs, STP-9100 jobs 버튼 ask |
 | `ai_jobs.requested_at` | 요청 시각 | STP-8400 opinions, STP-9100 jobs, STP-9400 checks |
 | `ai_jobs.requested_by` | 요청자 | STP-8400 opinions, STP-9100 jobs, STP-9310 calls, STP-9400 checks |
-| `ai_jobs.strategy_id` | 전략 ID | STP-8400 opinions, STP-8400 opinions 버튼 add, STP-9100 jobs, STP-9100 jobs 버튼 add |
+| `ai_jobs.strategy_id` | 전략 ID | STP-8400 opinions, STP-8400 opinions 버튼 ask, STP-9100 jobs, STP-9100 jobs 버튼 ask |
 | `ai_kill_switch.reason` | 사유 | STP-9300 kill, STP-9300 kill 버튼 stop, STP-9300 kill 버튼 resume |
 | `ai_kill_switch.set_at` | 바꾼 시각 | STP-9300 kill |
 | `ai_kill_switch.set_by` | 바꾼 사람 | STP-9300 kill |

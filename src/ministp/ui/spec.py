@@ -148,6 +148,13 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
                          f" 줄은 `줄번호:{':'.join(f.name for f in d['fields'])}`을 쉼표로 이어 `{d['param']}`로 보내요."
                          " `삭제`는 체크한 쓴 줄을 빼고, `초기화`는 쓴 줄을 모두 지워요."
                          + f" 다른 화면이 주소의 `{d['param']}`로 줄을 넘기면 그 줄들이 체크된 채로 들어와요")
+        if g.compose:
+            c = g.compose
+            facts.append(f"- 요청 상자: 그리드 위 큰 글 상자에서 버튼 `{c['button']}`을 입력 창 없이 써요. `{c['text']}`는 여러 줄 줄글"
+                         f"({c.get('rows', 7)}줄부터, 아래 모서리로 늘림" + (f", {c['max']:,}자까지" if c.get("max") else "") + ")이고,"
+                         " 나머지 항목은 상자 아래 한 줄에 있어요. Ctrl+Enter로 보내고, 보내면 목록을 다시 읽어 새 행을 골라요."
+                         " 쓰던 글은 이 브라우저에 남아 있다가 보내면 지워져요"
+                         + (f". 보기 문장 {len(c['examples'])}개를 눌러 상자에 채울 수 있어요" if c.get("examples") else ""))
         if g.handoff:
             o = g.handoff
             facts.append(f"- 넘기기: `{o['label']}` 버튼이 모든 행의 `{o['column']}` 값을 이어 {o['screen']}의 `{o['param']}`(화면에서 쓰는 줄)로 보내요")
@@ -193,7 +200,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             target = "고른 행" if b.needs_row else "행을 고르지 않아도 됨"
             if b.when:
                 target += " (" + ", ".join(f"`{k}`가 {'·'.join(map(str, v))}일 때만" for k, v in b.when.items()) + ")"
-            out += [f"### 처리 버튼 `{b.id}` {b.label}", "", f"- 위치: 그리드 오른쪽 위",
+            boxed = bool(g.compose and g.compose["button"] == b.id)
+            out += [f"### 처리 버튼 `{b.id}` {b.label}", "", f"- 위치: {'그리드 위 요청 상자' if boxed else '그리드 오른쪽 위'}",
                     f"- 처리 트랜잭션: `{b.tx}` {bd['title']}", f"- 대상: {target}"]
             new_row = not b.needs_row and re.search(r"(^| )추가$", b.label) and b.fields
             if new_row:

@@ -72,10 +72,16 @@ def test_the_screens_sit_in_their_menus_with_their_buttons():
     assert menu_path(menu, "STP-8400") == ["전략 운용", "추천 의견"]
     labels = {sid: [b.label for g in screens[sid].grids for b in g.actions]
               for sid in ("STP-9100", "STP-9200", "STP-9300", "STP-9400", "STP-8200", "STP-8400")}
-    assert labels == {"STP-9100": ["추가", "답 달기", "검토", "요청 취소"], "STP-9200": ["상태 수정"],
+    assert labels == {"STP-9100": ["보내기", "답 달기", "검토", "요청 취소"], "STP-9200": ["상태 수정"],
                       "STP-9300": ["수정", "중지", "재개", "추가", "승인", "반려", "해제", "사후 확인"],
                       "STP-9400": ["수정", "추가", "추가", "수정", "삭제"], "STP-8200": ["추가"],
-                      "STP-8400": ["추가", "검토"]}
+                      "STP-8400": ["보내기", "검토"]}
+    # 요청은 그리드 위 큰 글 상자에서 줄글로 (12/10 사용자): 입력 창이나 새 행 칸이 아니에요
+    for sid in ("STP-9100", "STP-8400"):
+        g = screens[sid].grids[0]
+        ask = next(b for b in g.actions if b.id == g.compose["button"])
+        assert g.compose["text"] == "prompt" and g.compose["max"] == 4000 and g.load == "open"
+        assert next(f for f in ask.fields if f.name == "prompt").type == "textarea"
     assert not any(g.actions for g in screens["STP-9310"].grids)      # 호출 기록은 읽기만
 
 
@@ -149,6 +155,10 @@ def test_a_question_is_answered_and_a_job_is_queued_then_canceled(ctx, sample, c
     talk = [r["item"] for r in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 8}))]
     assert talk[:2] == ["J0006 요청", "J0006 AI 질문"] and "J0008 운용역 답" in talk
     assert press(client, "STP9100U03", job_date=ctx.today, job_no=8).status_code == 200
+    long = "삼성전자 비중이 한도에 얼마나 가까운지 봐 줘.\n\n넘을 것 같으면 얼마나 팔아야 하는지,\n근거와 화면 번호도 같이."
+    r = press(client, "STP9100U01", kind="질문", prompt=long)               # 요청 상자의 줄글: 줄바꿈 그대로
+    assert r.status_code == 200, r.json()
+    assert ai_ops.jobs(conn, kind="ASK")[0].prompt == long
     r = press(client, "STP9100U01", kind="전략 번역", prompt="아무 말")       # 번역은 전략을 골라야 해요
     assert r.status_code == 400 and "STP-8100" in r.json()["error"]
     r = press(client, "STP9100U04", job_date=ctx.today, job_no=5, verdict="채택")

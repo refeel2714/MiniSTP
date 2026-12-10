@@ -55,6 +55,12 @@ DRAFT_NEEDS = {"param", "fields"}
 DRAFT_KEYS = DRAFT_NEEDS
 # 다른 화면으로 넘기기(handoff): 모든 행의 한 열 값을 이어 다른 화면의 화면에서 쓰는 줄로 보내요. {label, screen, column, param}
 HANDOFF_KEYS = {"label", "screen", "column", "param"}
+# 요청 쓰는 상자(compose, 12/10 사용자 "요청은 줄글로 풀어 쓸 수 있게, 자유도를 많이"): 그리드 위에 따로 놓인 큰 글 상자.
+#   {button, text[, title][, rows][, placeholder][, examples][, max]}  title 상자 제목 · button 그 그리드의 처리 버튼(입력 창 대신 이 상자로 열려요,
+#   행을 고르지 않는 버튼) · text 그 버튼에서 줄글을 받는 항목(type: textarea) · rows 처음 높이(줄) · examples 눌러 채우는 보기 문장
+#   · max 글자 수 한도(세는 것만 보여 줘요, 서버가 다시 검사)
+COMPOSE_NEEDS = {"button", "text"}
+COMPOSE_KEYS = COMPOSE_NEEDS | {"title", "rows", "placeholder", "examples", "max"}
 EDIT_NEEDS = {"column", "base", "param"}
 EDIT_KEYS = EDIT_NEEDS | {"add"}   # 버튼은 공통 버튼(추가는 add가 있을 때, 삭제·초기화는 늘)
 
@@ -71,7 +77,7 @@ BUSINESS_BUTTONS = {
     "적용", "폐기",                                                  # 외부 적재
     "보고 완료", "보고 불필요", "다시 찾기",                           # 공시 보고
     "승인 요청", "중지",                                              # 전략 운용 (R-128)
-    "AI 번역", "답 달기", "검토", "재개", "해제", "사후 확인",            # AI 지원 (R-129~R-132)
+    "AI 번역", "답 달기", "검토", "재개", "해제", "사후 확인", "보내기",   # AI 지원 (R-129~R-132)
 }
 
 
@@ -89,8 +95,9 @@ LAYOUTS = {"stack", "split"}   # stack: grids one under another · split: 목록
 MAX_DETAILS = 3                # a split screen shows at most this many detail grids next to its list
 CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
 # account: 화면이 보는 계좌(맨 위 계좌 선택과 같은 값)를 조회조건 맨 앞에 둬요. 트랜잭션 조건이 아니고 바꾸면 화면을 다시 열어요.
-FIELD_TYPES = CONDITION_TYPES - {"account"}  # an input window takes the same kinds of value as a search condition
-FIELD_KINDS = {"date": {"date"}, "text": {"text", "select"}, "int": {"number", "text", "select"}, "bool": {"bool"}}
+# an input window takes the same kinds of value as a search condition, and one more: textarea, 여러 줄 글 (요청·답처럼 줄글)
+FIELD_TYPES = (CONDITION_TYPES - {"account"}) | {"textarea"}
+FIELD_KINDS = {"date": {"date"}, "text": {"text", "select", "textarea"}, "int": {"number", "text", "select"}, "bool": {"bool"}}
 SCREEN_ID = re.compile(r"^STP-\d{4}$")
 
 
@@ -306,6 +313,7 @@ class Grid:
     pick: dict | None = None      # 체크박스 (PICK_KEYS)
     draft: dict | None = None     # 화면에서 쓰는 줄 (DRAFT_KEYS); fields는 Field 목록
     handoff: dict | None = None   # 다른 화면으로 넘기기 (HANDOFF_KEYS)
+    compose: dict | None = None   # 요청 쓰는 상자 (COMPOSE_KEYS): 처리 버튼 하나를 입력 창 대신 그리드 위 큰 글 상자로
     # 묶음 머리: a row over the column headers, [{label, span}] covering the visible columns left to right
     #   (시산표의 차변 | 계정과목 | 대변). The table is then read in its own order and not sorted.
     bands: list[dict] = field(default_factory=list)
@@ -677,11 +685,14 @@ def _guide_problems(s: Screen, where: str) -> list[str]:
             elif rest == ["tools"]:
                 if not (g.actions or g.edit or g.draft):
                     errs.append(f"{sw}: 그리드 {g.id}에 버튼이 없어요")
+            elif rest == ["compose"]:
+                if not g.compose:
+                    errs.append(f"{sw}: 그리드 {g.id}에 요청 상자(compose)가 없어요")
             elif rest[0] == "meta" and len(rest) == 2:
                 if rest[1] not in (g.meta or {}):
                     errs.append(f"{sw}: 그리드 {g.id}의 상태 표시(meta)에 없는 키 {rest[1]}")
             else:
-                errs.append(f"{sw}: 대상 형식은 grid.<그리드>[.col.<열> | .tools | .meta.<키>]")
+                errs.append(f"{sw}: 대상 형식은 grid.<그리드>[.col.<열> | .tools | .compose | .meta.<키>]")
         else:
             errs.append(f"{sw}: 대상 형식은 conditions, cond.<조건>, grid.<그리드>[.col.<열> | .tools | .meta.<키>]")
     return errs
@@ -1046,6 +1057,34 @@ def _draft_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[st
     return errs
 
 
+def _compose_problems(g: Grid, gw: str) -> list[str]:
+    c = g.compose
+    if c is None:
+        return []
+    cw = f"{gw} compose"
+    if not isinstance(c, dict) or not COMPOSE_NEEDS <= set(c) or not set(c) <= COMPOSE_KEYS:
+        return [f"{cw}: 형식은 {{{', '.join(sorted(COMPOSE_NEEDS))}[, {', '.join(sorted(COMPOSE_KEYS - COMPOSE_NEEDS))}]}}"]
+    errs = []
+    b = next((x for x in g.actions if x.id == c["button"]), None)
+    if b is None:
+        return [f"{cw}: 그리드에 없는 버튼 {c['button']}"]
+    if b.needs_row:
+        errs.append(f"{cw}: 행을 고르는 버튼({b.id})은 상자로 열 수 없어요 (새로 맡기는 일만)")
+    text = next((f for f in b.fields if f.name == c["text"]), None)
+    if text is None:
+        errs.append(f"{cw}: 버튼 {b.id}에 없는 항목 {c['text']}")
+    elif text.type != "textarea":
+        errs.append(f"{cw}: 줄글 항목 {c['text']}은 type: textarea")
+    if "rows" in c and not (isinstance(c["rows"], int) and 3 <= c["rows"] <= 20):
+        errs.append(f"{cw}: rows는 3~20 사이 정수")
+    if "max" in c and not (isinstance(c["max"], int) and c["max"] > 0):
+        errs.append(f"{cw}: max는 양의 정수")
+    ex = c.get("examples", [])
+    if not isinstance(ex, list) or not all(isinstance(x, str) and x.strip() for x in ex) or len(ex) > 5:
+        errs.append(f"{cw}: examples는 글 5개까지")
+    return errs
+
+
 def _handoff_problems(g: Grid, screens: dict[str, Screen], gw: str) -> list[str]:
     if not g.handoff:
         return []
@@ -1143,6 +1182,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             errs += _pick_problems(g, s, gw)
             errs += _draft_problems(g, s, gw, catalog, lookups)
             errs += _handoff_problems(g, screens, gw)
+            errs += _compose_problems(g, gw)
             if not isinstance(g.weight, int) or not 1 <= g.weight <= 5:
                 errs.append(f"{gw}: weight(높이 비중)는 1~5 사이 정수")
             if g.key and g.key not in {c.name for c in g.columns}:
