@@ -382,6 +382,36 @@ def financials(corp_code: str, key: str, today: dt.date, download: Download = ur
     return None
 
 
+# 주식의 총수 현황(stockTotqySttus, 사업보고서): 주당 지표의 분모. 보통주 행의 발행주식 총수·자기주식·유통주식 수.
+@dataclass(frozen=True)
+class Shares:
+    year: int
+    issued: int | None         # istc_totqy 발행주식의 총수
+    treasury: int | None       # tesstk_co 자기주식수
+    floating: int | None       # distb_stock_co 유통주식수
+
+    @property
+    def count(self) -> int | None:
+        """주당 지표에 쓰는 수: 유통주식 수, 없으면 발행주식 총수 - 자기주식."""
+        if self.floating:
+            return self.floating
+        if self.issued:
+            return self.issued - (self.treasury or 0)
+        return None
+
+
+def shares(corp_code: str, key: str, year: int, download: Download = urllib_download) -> Shares | None:
+    """그해 사업보고서의 보통주 주식 수 (없으면 None)."""
+    b = get_json("stockTotqySttus.json", {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": ANNUAL},
+                 key, download)
+    rows = (b or {}).get("list") or []
+    r = next((r for r in rows if (r.get("se") or "").replace(" ", "") == "보통주"), None)
+    if r is None:
+        return None
+    got = Shares(year, _amount(r.get("istc_totqy")), _amount(r.get("tesstk_co")), _amount(r.get("distb_stock_co")))
+    return got if got.count else None
+
+
 def _day(s) -> str | None:
     s = (s or "").strip()
     return f"{s[:4]}-{s[4:6]}-{s[6:8]}" if len(s) == 8 and s.isdigit() else None

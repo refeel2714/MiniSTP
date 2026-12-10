@@ -414,6 +414,29 @@ def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
             pass
     with audit.acting_as("SYSTEM", "choi.cfo"):
         mandates.approve(conn, m.mandate_id, day, "샘플: 하루 500만 원, 두 건까지")
+    _sample_mcp(conn, tools, day)
+
+
+def _sample_mcp(conn, tools, day: dt.date) -> None:
+    """MCP 호출 기록 (R-116·R-130): 운용역이 Claude 데스크톱에서 `ministp mcp`의 도구를 부른 하루. 계좌 권한이 없는 사람의
+    호출은 막음으로 남아요. 호출 시각은 그날 오후예요."""
+    from . import mcp_guard
+    from .agent_tools import ToolFailure
+    seoul = dt.timezone(dt.timedelta(hours=9))
+    at = iter(dt.datetime.combine(day, dt.time(16, 40 + i), seoul) for i in range(10))
+    trader = mcp_guard.McpGuard(tools, user="kim.trader", session_id="mcp-sample-kim", client="claude-ai",
+                                clock=lambda: next(at))
+    trader.accounts()
+    trader.run("holdings", {}, DEFAULT_ACCOUNT)
+    trader.run("trial_balance", {}, DEFAULT_ACCOUNT)
+    trader.run("guide_limits", {}, DEFAULT_ACCOUNT)
+    trader.run("pair_spread", {"symbol_a": "005930", "symbol_b": "069500", "days": 30}, DEFAULT_ACCOUNT)
+    viewer = mcp_guard.McpGuard(tools, user="lee.viewer", session_id="mcp-sample-lee", client="claude-code",
+                                clock=lambda: next(at))
+    try:
+        viewer.run("holdings", {}, DEFAULT_ACCOUNT)
+    except ToolFailure:
+        pass
 
 
 def _sample_allocation(conn, calendar, fees, day: dt.date) -> None:

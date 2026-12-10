@@ -1764,6 +1764,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
     p.add_argument("--mapping", help="ERP 계정 매핑 파일 (erp_preview에 씀, 없으면 MiniSTP 계정 그대로)")
     p.add_argument("--list", action="store_true", help="도구 목록만 보여 주고 끝내기")
+    p.add_argument("--account", help="도구가 account_id를 비웠을 때 볼 계좌 (없으면 기본 계좌)")
+    p.add_argument("--calls", action="store_true", help="서버를 띄우지 않고 오늘 MCP 호출 기록만 보여 주기 (STP-9310 MCP 탭)")
     args = ap.parse_args(argv)
 
     started = now()
@@ -3428,7 +3430,7 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
     """stdout belongs to the MCP protocol: every message for the person goes to stderr."""
     from pathlib import Path
 
-    from .agent_tools import ReadTools, describe
+    from .agent_tools import ATTACH_ENV, ReadTools, describe
     if args.list:
         print(describe())
         return 0
@@ -3439,10 +3441,16 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
         return 1
     from .ui.app import sample_today
     from . import dart
+    from .mcp_guard import McpGuard
     tools = ReadTools(dsn, calendar, fees, today=sample_today(dsn) if args.sample else dt.date.today,
                       master_dir=None if args.sample else _master_dir(environ),
                       mapping_path=Path(args.mapping) if args.mapping else None,
-                      dart_key=environ.get(dart.KEY_ENV, ""), dart_dir=dart.default_dir(environ))
+                      dart_key=environ.get(dart.KEY_ENV, ""), dart_dir=dart.default_dir(environ),
+                      attach_dir=Path(environ.get(ATTACH_ENV) or Path("data") / "attachments"))
+    if getattr(args, "calls", False):
+        return _mcp_calls(dsn, tools.today())
+    # R-130: 도구마다 부른 사람의 계좌 권한·킬 스위치·법인 AI 설정을 보고, 마스킹하고, mcp_calls에 남겨요
+    guard = McpGuard(tools, default_account=getattr(args, "account", None) or None, environ=environ)
     if serve is None:
         try:
             import mcp  # noqa: F401  (optional: uv sync --extra mcp)
@@ -3450,9 +3458,27 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
             print("오류: MCP SDK가 없어요. uv sync --extra mcp 로 설치해 주세요.", file=sys.stderr)
             return 1
         from .mcp_server import serve
-    print("MiniSTP MCP 서버 (읽기 전용, " + ("샘플 DB" if args.sample else "운영 DB") + "). 끝낼 때 Ctrl+C",
-          file=sys.stderr)
-    serve(tools)
+    print("MiniSTP MCP 서버 (읽기 전용, " + ("샘플 DB" if args.sample else "운영 DB")
+          + f", 부른 사람 {guard.user}, 기본 계좌 {guard.default_account or DEFAULT_ACCOUNT}, 호출은 STP-9310에 기록)."
+          " 끝낼 때 Ctrl+C", file=sys.stderr)
+    serve(guard)
+    return 0
+
+
+def _mcp_calls(dsn: str, today: dt.date) -> int:
+    """`mcp --calls`: 오늘 MCP 호출 기록 (새 것부터 50건). 같은 것을 STP-9310 MCP 탭에서 봐요."""
+    from .mcp_guard import OUTCOMES, calls
+    seoul = dt.timezone(dt.timedelta(hours=9))
+    with psycopg.connect(dsn) as conn:
+        found = calls(conn, day_from=today, day_to=today)
+    if not found:
+        print(f"{today} MCP 호출 기록이 없어요.")
+        return 0
+    print(f"{today} MCP 호출 {len(found):,}건 (새 것부터 50건)")
+    for cid, _, client, by, acct, tool, _, rows, masked, ms, outcome, error, at, _ in found[:50]:
+        print(f"  {cid:>6} {at.astimezone(seoul):%H:%M:%S} {by} {acct or '-'} {tool} {OUTCOMES[outcome]}"
+              f" {rows:,}행 마스킹 {masked} {ms:,}ms" + (f" {client}" if client else "")
+              + (f" — {' '.join(error.split())[:120]}" if error else ""))
     return 0
 
 

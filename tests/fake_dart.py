@@ -1,4 +1,4 @@
-"""A stand-in for DART OpenAPI (corpCode.xml, list.json, company.json, fnlttSinglAcnt.json) used by the R-117·R-118
+"""A stand-in for DART OpenAPI (corpCode.xml, list.json, company.json, fnlttSinglAcnt.json, stockTotqySttus.json) used by the R-117·R-118
 tests: no network, no key."""
 import io
 import json
@@ -46,6 +46,16 @@ FINANCIALS = {
 }
 
 
+# 주식의 총수 현황 (2025 사업보고서): 보통주·우선주·합계 행, 숫자는 쉼표 붙은 글자
+SHARES = {
+    ("00126380", "2025"): [
+        {"se": "보통주", "istc_totqy": "5,919,637,922", "tesstk_co": "119,637,922", "distb_stock_co": "5,800,000,000"},
+        {"se": "우선주", "istc_totqy": "815,974,664", "tesstk_co": "15,974,664", "distb_stock_co": "800,000,000"},
+        {"se": "합계", "istc_totqy": "6,735,612,586", "tesstk_co": "135,612,586", "distb_stock_co": "6,600,000,000"},
+    ],
+}
+
+
 def corp_zip(corps=CORPS) -> bytes:
     rows = "".join(f"<list><corp_code>{c}</corp_code><corp_name>{n}</corp_name><stock_code>{s}</stock_code>"
                    f"<modify_date>20260101</modify_date></list>" for s, (c, n) in corps.items())
@@ -58,9 +68,9 @@ def corp_zip(corps=CORPS) -> bytes:
 
 
 class FakeDart:
-    def __init__(self, filings=FILINGS, page_count=None, companies=COMPANIES, financials=FINANCIALS):
+    def __init__(self, filings=FILINGS, page_count=None, companies=COMPANIES, financials=FINANCIALS, shares=SHARES):
         self.filings, self.calls, self.page_count = filings, [], page_count
-        self.companies, self.financials = companies, financials
+        self.companies, self.financials, self.shares = companies, financials, shares
 
     def __call__(self, url: str) -> bytes:
         self.calls.append(url)
@@ -74,6 +84,10 @@ class FakeDart:
             return json.dumps(got, ensure_ascii=False).encode() if got else none
         if path.endswith("fnlttSinglAcnt.json"):
             got = self.financials.get((q["corp_code"], q["bsns_year"]))
+            return json.dumps({"status": "000", "message": "정상", "list": got}, ensure_ascii=False).encode() \
+                if got and q["reprt_code"] == "11011" else none
+        if path.endswith("stockTotqySttus.json"):
+            got = self.shares.get((q["corp_code"], q["bsns_year"]))
             return json.dumps({"status": "000", "message": "정상", "list": got}, ensure_ascii=False).encode() \
                 if got and q["reprt_code"] == "11011" else none
         rows = [r for r in self.filings.get(q["corp_code"], []) if q["bgn_de"] <= r["rcept_dt"] <= q["end_de"]]

@@ -26,6 +26,11 @@ from .ui.transactions import TxContext, TxError, TxResult, run_tx
 
 DEFAULT_ROWS, MAX_ROWS = 100, 500
 CLOSE_LOOKBACK_DAYS = 31
+PRICE_MAX_DAYS = 3660                 # 가격 이력·페어 괴리 기간 상한 (실험실과 같아요)
+ATTACH_ENV = "MINISTP_ATTACH_DIR"     # 엑셀 장표를 두는 첨부 폴더 (없으면 data/attachments)
+EXCEL_SUFFIXES = (".xlsx", ".xlsm")   # .xls(옛 형식)는 읽지 않아요
+EXCEL_MAX_BYTES = 20 * 1024 * 1024
+EXCEL_MAX_COLS = 40
 
 
 class ToolFailure(ValueError):
@@ -97,6 +102,7 @@ class ReadTools:
     dart_dir: Path = Path("data") / "dart"
     dart_download: Callable[[str], bytes] = dart.urllib_download
     account_id: str | None = None       # R-129: AI 작업자는 맡긴 일의 계좌만 봐요 (None = 기본 계좌)
+    attach_dir: Path = Path("data") / "attachments"   # R-131 excel_sheet: 이 폴더 안 파일만 읽어요 (MINISTP_ATTACH_DIR)
 
     # ---------- plumbing ----------
 
@@ -324,10 +330,213 @@ class ReadTools:
         """계좌의 전략과 지금 상태(운용 중인 버전, 명세 해시). 같은 목록은 STP-8100 전략. 신호는 STP-8300."""
         return self._run(("STP8100R01", {}))
 
+    # ---------- G. 시세·재무·첨부 (R-131 예정 도구, 12/11 사용자 "다음 단계 진행") ----------
+
+    def _span(self, days: int, date_from: str | None, date_to: str | None) -> tuple[dt.date, dt.date]:
+        if not 1 <= days <= PRICE_MAX_DAYS:
+            raise ToolFailure(f"days는 1~{PRICE_MAX_DAYS}이어야 해요")
+        end = _day(date_to, "date_to") or self.today()
+        start = _day(date_from, "date_from") or end - dt.timedelta(days=days - 1)
+        if start > end:
+            raise ToolFailure("date_from이 date_to보다 뒤예요")
+        return start, end
+
+    def price_history(self, symbol: str | None = None, days: int = 60, date_from: str | None = None,
+                      date_to: str | None = None, limit: int | None = None) -> dict:
+        """원장이 평가에 쓴 종가의 이력. symbol을 비우면 기간에 종가가 있는 종목마다 마지막 종가·기간 등락·고가·저가·종가 점검 결과,
+        symbol을 주면 그 종목의 날짜별 종가·전일 대비·그날 체결가와의 차이도 줘요. 같은 숫자는 STP-2300 시세 추이.
+        기간은 date_from~date_to(YYYY-MM-DD), 비우면 오늘까지 days일(기본 60, 최대 3660). 이 계좌가 보유해 원장이 종가를 받은
+        날만 있어요(시가·고가·저가·거래량은 아직 없어요). 없는 종목의 가격은 지어내지 말고 '원장에 종가 없음'이라고 답해요."""
+        start, end = self._span(days, date_from, date_to)
+        span = {"date_from": start, "date_to": end}
+        calls = [("STP2300R01", span)]
+        if symbol:
+            calls.append(("STP2300R02", {"symbol": symbol.strip(), **span}))
+        return self._run(*calls, limit=_limit(limit))
+
+    def pair_spread(self, symbol_a: str, symbol_b: str, days: int = 60, threshold_pct: float = 1.0,
+                    date_from: str | None = None, date_to: str | None = None) -> dict:
+        """두 종목 종가 비율(A/B)과 기간 평균 대비 괴리. 롱숏 페어·괴리 전략을 물을 때 써요. 두 종목 모두 원장 종가가 있는 날만
+        써요(STP-2300과 같은 종가). 평균은 기간 안 비율의 평균, divergence_pct = 그날 비율 / 평균 - 1(%), z = (그날 비율 - 평균) /
+        표준편차. 마지막 날 괴리가 threshold_pct(기본 1%)를 넘으면 over_threshold=true이고, 양수면 A가 평균보다 비싸요.
+        매매 판단은 하지 않아요: 공매도 금지라 '숏'은 보유분 매도로만 할 수 있고, 주문은 사람이 해요."""
+        import statistics
+        a, b = (symbol_a or "").strip(), (symbol_b or "").strip()
+        if not a or not b or a == b:
+            raise ToolFailure("symbol_a와 symbol_b에 서로 다른 종목코드를 넣어 주세요 (find_instrument로 찾아요)")
+        if not 0 < threshold_pct <= 100:
+            raise ToolFailure("threshold_pct는 0보다 크고 100 이하여야 해요")
+        start, end = self._span(days, date_from, date_to)
+        span = {"date_from": start, "date_to": end}
+        got = self._run(("STP2300R02", {"symbol": a, **span}), ("STP2300R02", {"symbol": b, **span}), limit=MAX_ROWS)
+        close_a, close_b = ({r["date"]: r["close"] for r in res["data"]["main"]["rows"]} for res in got["results"])
+        common = sorted(set(close_a) & set(close_b))
+        base = {"as_of": got["as_of"], "read_only": True, "symbol_a": a, "symbol_b": b,
+                "period": {"date_from": start.isoformat(), "date_to": end.isoformat()}, "screen": "STP-2300"}
+        if len(common) < 2:
+            missing = [s for s, c in ((a, close_a), (b, close_b)) if not c]
+            why = (f"원장에 종가가 없는 종목: {', '.join(missing)} (이 계좌가 보유한 날의 종가만 있어요)" if missing
+                   else f"두 종목 종가가 함께 있는 날이 {len(common)}일뿐이에요 (2일 이상 필요)")
+            return base | {"ok": False, "reason": why, "days_a": len(close_a), "days_b": len(close_b)}
+        ratio = {d: decimal.Decimal(close_a[d]) / decimal.Decimal(close_b[d]) for d in common}
+        mean = sum(ratio.values()) / len(ratio)
+        sd = decimal.Decimal(str(statistics.pstdev(float(v) for v in ratio.values())))
+        q6, q2 = decimal.Decimal("0.000001"), decimal.Decimal("0.01")
+
+        def div(v):
+            return ((v / mean - 1) * 100).quantize(q2)
+        rows = [(d, close_a[d], close_b[d], ratio[d].quantize(q6), div(ratio[d]),
+                 ((ratio[d] - mean) / sd).quantize(q2) if sd else None) for d in reversed(common)]
+        last = rows[0]
+        summary = {"days": len(common), "mean_ratio": mean.quantize(q6), "stdev": sd.quantize(q6),
+                   "last_date": last[0], "last_ratio": last[3], "last_divergence_pct": last[4], "last_z": last[5],
+                   "threshold_pct": threshold_pct, "over_threshold": abs(last[4]) > decimal.Decimal(str(threshold_pct)),
+                   "richer": (a if last[4] > 0 else b if last[4] < 0 else None)}
+        ds = Dataset(("date", "close_a", "close_b", "ratio", "divergence_pct", "z"), tuple(rows))
+        return base | {"ok": True, "results": [{"tx": "STP2300R02", "screen": "STP-2300",
+                                                 "params": plain({"symbol_a": a, "symbol_b": b, **span}),
+                                                 "meta": plain(summary), "data": {"pair": table(ds, MAX_ROWS)}}]}
+
+    def financials(self, symbol: str, price: int | None = None) -> dict:
+        """상장사의 최근 사업보고서 주요 계정(매출액·영업이익·당기순이익·부채총계·자본총계, DART)과 주당순이익(EPS)·주당순자산(BPS),
+        PER·PBR. 같은 재무 요약은 STP-7200 공시·기업. 주식 수는 DART 주식의 총수 현황의 보통주 유통주식 수(없으면 종목 마스터
+        상장주식 수), 가격은 이 계좌 원장의 최근 종가(없으면 price로 준 값). 둘 중 하나라도 없으면 PER·PBR은 비우고 까닭을 적어요.
+        연결 당기순이익·자본총계로 계산한 근사예요(지배주주 몫을 따로 빼지 않음). 업종 평균은 아직 없어요(비교 기업 재무를 들여야 해요).
+        인터넷(DART)에 나가요. 원장에는 아무것도 쓰지 않아요."""
+        sym = (symbol or "").strip()
+        if not sym:
+            raise ToolFailure("symbol에 종목코드를 넣어 주세요 (find_instrument로 찾아요)")
+        if price is not None and price <= 0:
+            raise ToolFailure("price는 0보다 커야 해요")
+        today = self.today()
+        base = {"as_of": today.isoformat(), "read_only": True, "symbol": sym, "screen": "STP-7200",
+                "source": "DART 전자공시 OpenAPI"}
+        try:
+            corp_code, corp_name = dart.corp_code_of(sym, self.dart_key, self.dart_dir, today, self.dart_download)
+            info = dart.company(corp_code, self.dart_key, self.dart_download)
+            fin = dart.financials(corp_code, self.dart_key, today, self.dart_download)
+            got = dart.shares(corp_code, self.dart_key, fin.year, self.dart_download) if fin else None
+        except (dart.DartError, *dart.NETWORK_ERRORS) as e:
+            return base | {"ok": False, "reason": dart.safe_message(e, self.dart_key)}
+        if fin is None:
+            return base | {"ok": False, "corp_name": corp_name, "reason": "최근 두 해 사업보고서가 DART에 없어요"}
+        notes = ["연결이면 지배주주 몫을 따로 빼지 않은 근사예요", "업종 평균은 아직 없어요"]
+        shares, shares_from = (got.count, f"DART 주식의 총수 현황 {got.year}년 보통주 유통주식 수") if got else (None, "")
+        close, close_day = None, None
+        try:
+            with connect_read_only(self.dsn, self.connect) as conn:
+                if shares is None:
+                    row = conn.execute("select listed_shares_k from instrument_master where symbol = %s"
+                                       " order by valid_from desc, master_id desc limit 1", (sym,)).fetchone()
+                    if row and row[0]:
+                        shares, shares_from = row[0] * 1000, "종목 마스터 상장주식 수 (자기주식 포함)"
+                conn.rollback()
+        except psycopg.Error as e:
+            raise ToolFailure(f"DB 오류: {e.diag.message_primary or type(e).__name__}") from e
+        closes = self._run(("STP2300R02", {"symbol": sym}), limit=1)["results"][0]["data"]["main"]["rows"]
+        if closes:
+            close, close_day = closes[0]["close"], closes[0]["date"]
+        px, px_from = (close, f"원장 종가 {close_day}") if close else (price, "입력한 가격") if price else (None, "")
+        by = {r["code"]: r["this"] for r in fin.rows}
+        eps = decimal.Decimal(by["net_income"]) / shares if shares and by.get("net_income") is not None else None
+        bps = decimal.Decimal(by["equity"]) / shares if shares and by.get("equity") is not None else None
+        q2 = decimal.Decimal("0.01")
+        per = (decimal.Decimal(px) / eps).quantize(q2) if px and eps and eps > 0 else None
+        pbr = (decimal.Decimal(px) / bps).quantize(q2) if px and bps and bps > 0 else None
+        if not shares:
+            notes.append("주식 수가 없어 주당 지표를 비웠어요")
+        if not px:
+            notes.append("원장에 이 종목 종가가 없어 PER·PBR을 비웠어요 (price로 가격을 주면 계산해요)")
+        elif eps is not None and eps <= 0:
+            notes.append("당기순이익이 0 이하라 PER은 뜻이 없어요")
+        return base | {
+            "ok": True, "corp_name": info.get("corp_name") or corp_name, "corp_cls": info.get("corp_cls", ""),
+            "induty_code": info.get("induty_code", ""), "basis": f"{fin.year}년 사업보고서, {fin.fs_name}",
+            "accounts": [{"item": r["item"], "this": r["this"], "last": r["last"], "before": r["before"],
+                          "change_pct": None if r["change_rate"] is None else round(r["change_rate"] * 100, 2)}
+                         for r in fin.rows],
+            "debt_ratio_pct": None if fin.debt_ratio is None else round(fin.debt_ratio * 100, 2),
+            "shares": shares, "shares_from": shares_from, "price": px, "price_from": px_from,
+            "eps": None if eps is None else str(eps.quantize(q2)), "bps": None if bps is None else str(bps.quantize(q2)),
+            "per": None if per is None else str(per), "pbr": None if pbr is None else str(pbr), "notes": notes}
+
+    def excel_sheet(self, file: str | None = None, sheet: str | None = None, cells: str | None = None,
+                    formulas: bool = False, limit: int | None = None) -> dict:
+        """운용역이 첨부 폴더(MINISTP_ATTACH_DIR, 기본 data/attachments)에 둔 엑셀(.xlsx·.xlsm)을 읽어요. file을 비우면 폴더의
+        파일 목록, sheet를 비우면 첫 시트예요(시트 목록은 늘 함께). cells(예: A1:H40)로 범위를 좁히고, 행은 limit(기본 100, 최대 500)까지.
+        formulas=true면 수식이 있는 셀의 수식도 줘요. 값은 엑셀이 마지막으로 저장한 계산값이고 다시 계산하지 않아요. 매크로는 실행하지
+        않고, 폴더 밖 파일은 읽지 않아요. 법인 AI 설정의 '첨부 허용'이 켜져 있어야 해요. 장표의 숫자를 옮길 때는 셀 주소를 함께 적어요."""
+        base_dir = Path(self.attach_dir)
+        out = {"as_of": self.today().isoformat(), "read_only": True, "folder": str(base_dir)}
+        if not base_dir.is_dir():
+            raise ToolFailure(f"첨부 폴더가 없어요: {base_dir} ({ATTACH_ENV}로 정하거나 그 폴더를 만들어 엑셀을 넣어 주세요)")
+        if not file:
+            files = sorted(f for f in base_dir.rglob("*") if f.is_file() and f.suffix.lower() in EXCEL_SUFFIXES)
+            return out | {"files": [{"file": f.relative_to(base_dir).as_posix(), "bytes": f.stat().st_size,
+                                     "modified": dt.datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="seconds")}
+                                    for f in files[:MAX_ROWS]]}
+        root = base_dir.resolve()
+        path = (root / file).resolve()
+        if not path.is_relative_to(root):
+            raise ToolFailure("첨부 폴더 밖의 파일은 읽지 않아요")
+        if path.suffix.lower() not in EXCEL_SUFFIXES:
+            raise ToolFailure("엑셀 .xlsx·.xlsm만 읽어요 (.xls는 새 형식으로 저장해 주세요)")
+        if not path.is_file():
+            raise ToolFailure(f"첨부 폴더에 그런 파일이 없어요: {file} (file을 비우면 목록을 줘요)")
+        if path.stat().st_size > EXCEL_MAX_BYTES:
+            raise ToolFailure(f"파일이 너무 커요 ({EXCEL_MAX_BYTES // 1024 // 1024}MB까지)")
+        import zipfile
+
+        import openpyxl
+        from openpyxl.utils import get_column_letter, range_boundaries
+        try:
+            values = openpyxl.load_workbook(path, read_only=True, data_only=True)
+            forms = openpyxl.load_workbook(path, read_only=True, data_only=False) if formulas else None
+        except (zipfile.BadZipFile, OSError, KeyError, ValueError) as e:
+            raise ToolFailure(f"엑셀 파일을 열지 못했어요: {type(e).__name__}") from e
+        try:
+            sheets = [{"sheet": ws.title, "range": ws.calculate_dimension() if ws.max_row else ""}
+                      for ws in values.worksheets]
+            name = sheet or values.sheetnames[0]
+            if name not in values.sheetnames:
+                raise ToolFailure(f"그런 시트가 없어요: {name} (있는 시트: {', '.join(values.sheetnames)})")
+            ws = values[name]
+            try:
+                c1, r1, c2, r2 = range_boundaries(cells.replace("$", "").upper()) if cells else \
+                    (1, 1, ws.max_column or 1, ws.max_row or 1)
+            except ValueError as e:
+                raise ToolFailure(f"cells는 A1:H40 같은 범위여야 해요: {cells}") from e
+            c1, r1 = c1 or 1, r1 or 1
+            c2, r2 = min(c2 or ws.max_column or 1, c1 + EXCEL_MAX_COLS - 1), r2 or ws.max_row or 1
+            n = _limit(limit)
+            letters = [get_column_letter(c) for c in range(c1, c2 + 1)]
+            rows = []
+            for i, row in enumerate(ws.iter_rows(min_row=r1, max_row=min(r2, r1 + n - 1), min_col=c1, max_col=c2,
+                                                 values_only=True)):
+                if any(v not in (None, "") for v in row):
+                    rows.append({"row": r1 + i, **{k: plain(v) for k, v in zip(letters, row) if v not in (None, "")}})
+            result = out | {"file": path.relative_to(root).as_posix(), "sheets": sheets, "sheet": name,
+                            "cells": f"{letters[0]}{r1}:{letters[-1]}{min(r2, r1 + n - 1)}", "columns": letters,
+                            "rows": rows, "truncated": r2 > r1 + n - 1}
+            if forms is not None:
+                fws = forms[name]
+                found = []
+                for row in fws.iter_rows(min_row=r1, max_row=min(r2, r1 + n - 1), min_col=c1, max_col=c2):
+                    for cell in row:
+                        if isinstance(cell.value, str) and cell.value.startswith("="):
+                            found.append({"cell": f"{get_column_letter(cell.column)}{cell.row}", "formula": cell.value})
+                result["formulas"] = found[:MAX_ROWS * 4]
+            return result
+        finally:
+            values.close()
+            if forms is not None:
+                forms.close()
+
 
 TOOL_NAMES = ("holdings", "account_overview", "ledger_events", "explain_event", "trial_balance", "order_blotter",
               "recon_status", "close_check", "integrity_check", "nav_change", "price_alerts", "erp_preview",
-              "disclosures", "find_instrument", "guide_limits", "strategies")
+              "disclosures", "find_instrument", "guide_limits", "strategies", "price_history", "pair_spread",
+              "financials", "excel_sheet")
 
 TITLES = {
     "holdings": "보유 현황", "account_overview": "계좌 요약", "ledger_events": "원장 이벤트",
@@ -335,16 +544,12 @@ TITLES = {
     "recon_status": "증권사 대사·게이트", "close_check": "마감 점검", "integrity_check": "원장 내부 대사",
     "nav_change": "순자산 변동 원인", "price_alerts": "시세 점검", "erp_preview": "ERP 전표 미리보기",
     "disclosures": "보유 종목 공시·권리 감시", "find_instrument": "종목 찾기", "guide_limits": "투자 지침 한도",
-    "strategies": "전략 목록",
+    "strategies": "전략 목록", "price_history": "가격 이력", "pair_spread": "페어 괴리", "financials": "재무 지표",
+    "excel_sheet": "엑셀 장표 읽기",
 }
-# 예정 도구 (R-131): 블록 요청서가 모이면 만들어요. 데이터부터 들여야 해서 아직 도구가 없어요 (STP-9200).
-PLANNED = {
-    "pair_spread": ("페어 괴리", "롱숏 페어 테이블과 두 종목 괴리율. 페어 정의 데이터가 먼저 필요해요"),
-    "financials": ("재무 지표", "PER·PBR·업종 평균. DART 재무제표와 업종 코드를 먼저 들여야 해요"),
-    "excel_sheet": ("엑셀 장표 읽기", "운용역이 첨부한 엑셀의 셀·수식 읽기 (매크로는 실행하지 않아요). 첨부 기능 뒤"),
-    "price_history": ("가격 이력", "기간 시가·종가 이력. 지금은 원장 평가 종가만 있어 실험실이 다음 날 종가로 체결해요"),
-}
-OPEN_WORLD = {"disclosures"}     # asks DART on the internet; every other tool reads only the local DB
+PLANNED: dict[str, tuple[str, str]] = {}   # 예정 도구 (R-131): 데이터부터 들여야 하는 도구 (12/11 넷 모두 운영으로)
+OPEN_WORLD = {"disclosures", "financials"}   # ask DART on the internet; every other tool reads only the local DB
+LOCAL_FILES = {"excel_sheet"}     # reads a file in the attachment folder (법인 '첨부 허용'), not the DB
 
 INSTRUCTIONS = """MiniSTP: 법인 주식투자 원장("체결이 곧 전표다")의 읽기 전용 도구입니다.
 - 모든 도구는 읽기 전용 DB 세션에서 화면과 같은 조회를 실행해요. 결과마다 같은 숫자를 볼 수 있는 화면 번호(screen)가 있으니 답할 때 함께 적어 주세요.
@@ -385,10 +590,12 @@ PROMPTS = {
 
 def describe() -> str:
     """The catalog as text, for `ministp mcp --list` and the README."""
-    lines = []
+    lines = ["- accounts (내 계좌): 부른 사람이 권한을 가진 계좌와 그 법인의 AI 설정. MCP 서버만 줘요."]
     for name in TOOL_NAMES:
         doc = " ".join((getattr(ReadTools, name).__doc__ or "").split())
         lines.append(f"- {name} ({TITLES[name]}): {doc}")
+    lines.append("MCP 서버의 도구는 모두 account_id(볼 계좌)를 받고, 부른 사람의 계좌 권한·킬 스위치·법인 AI 설정을 본 뒤"
+                 " 마스킹한 결과를 내보내며 호출마다 mcp_calls에 남겨요 (STP-9310 MCP 탭, mcp --calls).")
     return "\n".join(lines)
 
 

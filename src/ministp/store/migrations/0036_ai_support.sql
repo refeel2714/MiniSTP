@@ -7,7 +7,8 @@
 -- 나갔는지 남긴다. 쓰기는 전략 초안 저장 하나뿐이고 승인은 사람이 한다. 법인별 AI 사용·반출·마스킹, 킬 스위치,
 -- 작업 종류별 모델과 호출·비용 한도는 모두 이력으로 쌓는다. 전략 명세가 쓸 블록이 없으면 블록 요청서로 모으고,
 -- 전략 버전 단위 자동 실행 위임(작성자 아닌 승인권자, 한도·기간, 사후 확인)과 전략 실험(백테스트) 결과도 남긴다.
--- 모두 수정·삭제·비우기 금지. 적용 직후에는 행이 없어 동작은 전과 같다(AI는 법인 설정 행이 생겨야 켜진다).
+-- MCP 서버(`ministp mcp`)의 도구 호출도 같은 통제를 거치고 호출마다 남긴다(12/10 사용자).
+-- 모두 수정·삭제·비우기 금지. 적용 직후에는 행이 없어 AI 작업자와 MCP 서버 모두 꺼져 있다(법인 설정 행이 생겨야 켜진다).
 
 -- AI 작업 (R-129): 사람이 맡긴 일 한 건. 날마다 번호(J0001)를 매기고, 상태는 작업 이력의 마지막 행이다.
 create table if not exists ai_jobs (
@@ -65,6 +66,26 @@ create table if not exists ai_calls (
     foreign key (job_date, job_no) references ai_jobs (job_date, job_no)
 );
 create index if not exists ai_calls_day_idx on ai_calls (job_date, job_no);
+
+-- MCP 도구 호출 (R-116·R-130, 12/10 사용자 "MCP 서버를 AI 통제 안으로"): Claude 데스크톱·Claude Code 같은 MCP 클라이언트가
+-- `ministp mcp` 서버의 읽기 도구를 부를 때마다 한 행. 킬 스위치·법인 AI 설정이 막으면 막음으로 남고 아무것도 나가지 않는다.
+create table if not exists mcp_calls (
+    id          bigserial primary key,
+    session_id  text not null check (session_id <> ''),
+    client      text not null default '',
+    called_by   text not null check (called_by <> ''),
+    account_id  text references trading_accounts (account_id),
+    tool        text not null check (tool ~ '^[a-z][a-z_]*$'),
+    args        jsonb not null default '{}' check (jsonb_typeof(args) ~ '^object$'),
+    rows_out    integer not null default 0 check (rows_out >= 0),
+    masked      integer not null default 0 check (masked >= 0),
+    sent        text not null default '',
+    elapsed_ms  integer not null default 0 check (elapsed_ms >= 0),
+    outcome     text not null check (outcome in ('OK', 'ERROR', 'BLOCKED')),
+    error       text not null default '',
+    called_at   timestamptz not null default now()
+);
+create index if not exists mcp_calls_at_idx on mcp_calls (called_at);
 
 create table if not exists ai_job_reviews (
     id           bigserial primary key,
@@ -299,7 +320,7 @@ begin
         create trigger mandate_orders_match before insert on mandate_orders
             for each row execute function ministp_mandate_order_match();
     end if;
-    foreach t in array array['ai_jobs', 'ai_job_events', 'ai_calls', 'ai_job_reviews', 'ai_company_settings',
+    foreach t in array array['ai_jobs', 'ai_job_events', 'ai_calls', 'mcp_calls', 'ai_job_reviews', 'ai_company_settings',
                              'ai_kill_switch', 'ai_model_settings', 'ai_limits', 'ai_worker_events', 'block_requests',
                              'block_request_links', 'block_request_events', 'strategy_mandates',
                              'strategy_mandate_events', 'mandate_orders', 'mandate_confirmations',
@@ -355,6 +376,21 @@ comment on column ai_calls.outcome is '결과 (OK 완료 / ERROR 오류 / REFUSE
 comment on column ai_calls.error is '오류';
 comment on column ai_calls.worker_id is '작업자';
 comment on column ai_calls.called_at is '호출 시각';
+comment on table mcp_calls is 'MCP 도구 호출 기록 (부른 사람·계좌·도구·밖으로 나간 결과, 수정·삭제 불가)';
+comment on column mcp_calls.id is '호출 번호';
+comment on column mcp_calls.session_id is 'MCP 세션';
+comment on column mcp_calls.client is '클라이언트';
+comment on column mcp_calls.called_by is '부른 사람';
+comment on column mcp_calls.account_id is '계좌 ID';
+comment on column mcp_calls.tool is '도구';
+comment on column mcp_calls.args is '입력 (JSON)';
+comment on column mcp_calls.rows_out is '내보낸 행 수';
+comment on column mcp_calls.masked is '마스킹 항목 수';
+comment on column mcp_calls.sent is '반출 내용 (마스킹 뒤)';
+comment on column mcp_calls.elapsed_ms is '걸린 시간 (ms)';
+comment on column mcp_calls.outcome is '결과 (OK 정상 / ERROR 오류 / BLOCKED 통제로 막음)';
+comment on column mcp_calls.error is '오류';
+comment on column mcp_calls.called_at is '호출 시각';
 comment on table ai_job_reviews is 'AI 의견 검토 (채택·보류·기각, 마지막 행이 판단, 수정·삭제 불가)';
 comment on column ai_job_reviews.id is '검토 번호';
 comment on column ai_job_reviews.job_date is '요청일';
@@ -560,3 +596,13 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('AUDIT_ACTION', 'MANDATE_CONFIRM', '위임 주문 사후 확인', '위임으로 나간 주문을 다음 영업일에 사람이 확인함', 104),
     ('AUDIT_ACTION', 'STRATEGY_BACKTEST', '전략 실험', '전략 버전을 원장 종가로 돌려 보고 결과를 남김', 105),
     ('USER_RIGHT', 'AI_ADMIN', 'AI 운영', 'AI 모델·노력 수준·호출·비용 한도를 정함 (R-130). 업무 통제(위임·반출·킬 스위치)는 권한 관리가 해요', 4);
+
+-- 조회 전용 DB 역할(README의 ministp_reader)이 있으면 새 표를 읽고, MCP 호출 기록만 남길 수 있게 (그 밖의 쓰기는 없음)
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'ministp_reader') then
+        execute 'grant select on all tables in schema public to ministp_reader';
+        execute 'grant insert on mcp_calls to ministp_reader';
+        execute 'grant usage on sequence mcp_calls_id_seq to ministp_reader';
+    end if;
+end $$;

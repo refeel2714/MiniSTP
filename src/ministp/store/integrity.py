@@ -49,7 +49,7 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "book_cash_move_requests", "book_cash_move_decisions", "group_orders", "group_order_requests",
                       "account_company_history", "account_book_maps",
                       "strategies", "strategy_versions", "strategy_events", "strategy_orders",
-                      "ai_jobs", "ai_job_events", "ai_calls", "ai_job_reviews", "ai_company_settings",
+                      "ai_jobs", "ai_job_events", "ai_calls", "mcp_calls", "ai_job_reviews", "ai_company_settings",
                       "ai_kill_switch", "ai_model_settings", "ai_limits", "ai_worker_events",
                       "block_requests", "block_request_links", "block_request_events",
                       "strategy_mandates", "strategy_mandate_events", "mandate_orders", "mandate_confirmations",

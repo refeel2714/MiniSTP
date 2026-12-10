@@ -238,7 +238,7 @@ def test_an_action_request_leaves_only_a_plan_and_a_person_hands_it_to_the_order
     assert done.result["plan"]["spec"]["band_pp"] == "0" and done.result["text"] == "주문안이에요."
     assert conn.execute("select count(*) from order_requests").fetchone()[0] == requests_before   # 주문은 사람이
     [call] = ai_ops.calls(conn)
-    assert call[7] == "action_v1" and call[10] == ["submit_order_plan"]
+    assert call[7] == "action_v2" and call[10] == ["submit_order_plan"]
     with as_("park"):                                                         # 끝난 실행 요청도 검토를 남겨요
         assert ai_ops.review(conn, done.job_date, done.job_no, "ADOPT", "1210으로 넘김", DAY).verdict == "ADOPT"
     with as_("lee"):

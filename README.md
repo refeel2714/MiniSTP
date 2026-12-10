@@ -427,9 +427,13 @@ MiniSTP는 돈을 옮기지 않습니다. 증권사 앱에서 넣거나 뺀 돈�
 
 `mcp`는 MiniSTP를 이 PC의 MCP 서버로 열어, Claude 같은 AI 에이전트가 원장을 근거로 답하게 합니다(R-116). 회계 담당자가 "어제 전표 이상 없어?", 운용역이 "오늘 마감이 왜 안 끝났어?"라고 물으면 에이전트가 화면과 같은 조회를 읽기 전용으로 실행하고, 답마다 같은 숫자를 볼 수 있는 화면 번호(STP-2400 등)를 붙입니다.
 
-- 도구 16개: 보유, 계좌 요약, 원장 이벤트, 이벤트 근거 추적(체결 → 보유·예수금 변동 → 분개 → ERP 증빙번호), 시산표, 주문·체결 블로터, 증권사 대사·게이트, 마감 점검, 원장 내부 대사, 순자산 변동 원인, 시세 점검, ERP 전표 미리보기, 보유 종목 공시·권리 감시(DART, 아래), 종목 찾기, 투자 지침 한도, 전략·버전. 목록은 `python -m ministp mcp --list`.
+- 도구 21개: 내 계좌(부른 사람이 권한을 가진 계좌와 그 법인의 AI 설정), 보유, 계좌 요약, 원장 이벤트, 이벤트 근거 추적(체결 → 보유·예수금 변동 → 분개 → ERP 증빙번호), 시산표, 주문·체결 블로터, 증권사 대사·게이트, 마감 점검, 원장 내부 대사, 순자산 변동 원인, 시세 점검, ERP 전표 미리보기, 보유 종목 공시·권리 감시(DART, 아래), 종목 찾기, 투자 지침 한도, 전략·버전, 가격 이력(원장 종가), 페어 괴리(두 종목 종가 비율과 평균 대비 괴리), 재무 지표(DART 사업보고서 주요 계정·주식 수로 EPS·BPS·PER·PBR, 업종 평균은 아직 없음), 엑셀 장표 읽기(아래). 목록은 `python -m ministp mcp --list`.
+- 엑셀 장표 읽기: 운용역이 첨부 폴더(환경변수 `MINISTP_ATTACH_DIR`, 없으면 `data/attachments`)에 둔 .xlsx·.xlsm의 시트·셀 값·수식을 읽습니다. 폴더 밖 파일은 읽지 않고 매크로는 실행하지 않으며, 값은 엑셀이 마지막으로 저장한 계산값입니다. 그 계좌 법인의 '첨부 허용'(STP-9300)이 켜져 있어야 합니다.
 - 절차 프롬프트 4개: 일 마감 점검, 전표 설명, ERP 전송 전 검토, 보유 종목 공시 점검.
-- 하지 않는 것: 주문·취소·결재 승인·마감·불일치 판단 도구는 없습니다. DB 세션이 읽기 전용이고, 증권사 키를 읽지 않습니다. 인터넷에 나가는 도구는 공시 감시 하나뿐입니다.
+- 하지 않는 것: 주문·취소·결재 승인·마감·불일치 판단 도구는 없습니다. DB 세션이 읽기 전용이고, 증권사 키를 읽지 않습니다. 인터넷에 나가는 도구는 공시 감시와 재무 지표(DART) 둘뿐입니다.
+- 계좌 고르기: 도구마다 `account_id`를 받습니다. 비우면 `--account`로 띄운 계좌, 그것도 없으면 기본 계좌입니다. 볼 수 있는 계좌는 `내 계좌`(accounts) 도구가 알려 줍니다.
+- AI 통제(R-130): MCP 클라이언트는 결과를 제 LLM에 넘기므로 AI 작업자와 같은 통제를 지납니다. 부른 사람(이 PC 로그인 이름)에게 그 계좌의 권한(STP-5200)이 있고, 킬 스위치가 꺼져 있고, 그 계좌 법인의 AI 사용·외부 반출이 켜져 있어야(STP-9300) 답합니다. 아니면 까닭을 돌려주고 아무것도 내보내지 않습니다. **법인 AI 설정 행이 없으면 AI는 꺼져 있으므로, 처음에는 권한 관리 권한자가 STP-9300에서 그 법인의 AI 사용·외부 반출을 켜야 합니다.** 결과는 법인 설정대로 마스킹(계좌번호·사업자번호 가림, 이름을 ID로)한 뒤 내보냅니다.
+- 호출 기록: 도구를 부를 때마다(막음·오류 포함) 부른 사람·계좌·도구·입력·내보낸 결과(마스킹 뒤)를 `mcp_calls`에 남기고 STP-9310 'MCP' 탭에서 봅니다. 기록을 남기지 못하면 결과를 내보내지 않습니다. 오늘 기록은 `python -m ministp mcp --calls`로도 봅니다.
 
 설치는 `uv sync --extra mcp`. 서버는 표준 입출력으로 이야기하므로 비밀번호를 묻지 않고, DB 주소를 환경변수 `MINISTP_MCP_DATABASE_URL`에서 읽습니다. 조회 전용 DB 역할을 따로 만들어 쓰기를 권합니다(psql에서 한 번):
 
@@ -438,6 +442,8 @@ create role ministp_reader login password '...';
 grant connect on database ministp to ministp_reader;
 grant usage on schema public to ministp_reader;
 grant select on all tables in schema public to ministp_reader;
+grant insert on mcp_calls to ministp_reader;              -- 호출 기록 (이 역할이 이미 있으면 마이그레이션 0028이 줘요)
+grant usage on sequence mcp_calls_id_seq to ministp_reader;
 ```
 
 Claude Desktop에 붙이려면 설정 파일(`claude_desktop_config.json`)의 `mcpServers`에 넣습니다. 경로는 이 저장소를 받은 폴더로 바꿔 주세요. 샘플 DB로 먼저 보려면 `args` 끝에 `"--sample"`을 붙입니다.
@@ -454,7 +460,7 @@ Claude Desktop에 붙이려면 설정 파일(`claude_desktop_config.json`)의 `m
 }
 ```
 
-Claude Code에서는 `claude mcp add ministp -e MINISTP_MCP_DATABASE_URL=... -- .venv\Scripts\python -m ministp mcp`. 에이전트가 쓰는 일(결재 요청 초안, 감사 로그에 행위자=에이전트)은 게이트 뒤 결재·감사 로그 스키마가 들어간 다음에 붙입니다.
+Claude Code에서는 `claude mcp add ministp -e MINISTP_MCP_DATABASE_URL=... -- .venv\Scripts\python -m ministp mcp`(계좌를 정해 띄우려면 끝에 `--account A0002`). 에이전트가 쓰는 일(결재 요청 초안)은 아직 붙이지 않았습니다.
 
 ### 보유 종목 공시 감시 (DART)
 

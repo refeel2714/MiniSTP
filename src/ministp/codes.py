@@ -947,7 +947,8 @@ SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": 
 # Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
 # 상태 그룹의 '대기'·'접수'는 이력 행이 없을 때라 이력 컬럼에는 없어요.
 SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",
-                "ai_job_events.status": "AI_JOB_STATUS", "block_request_events.status": "BLOCK_REQUEST_STATUS"}
+                "ai_job_events.status": "AI_JOB_STATUS", "block_request_events.status": "BLOCK_REQUEST_STATUS",
+                "mcp_calls.outcome": "AI_CALL_OUTCOME"}
 
 
 def check(conn: psycopg.Connection) -> list[str]:

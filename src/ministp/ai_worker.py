@@ -52,14 +52,16 @@ ASK = """지금 할 일: 질문에 답하기. 사실을 묻는 질문(무엇·�
 판단을 묻는 질문이면 결론을 먼저 쓰고, 의견마다 근거(도구 결과와 화면 번호) / 확신(높음·보통·낮음) / 사람이 할 일을 적어.
 - 주문을 만들지 마. 시킨 대로 주문하길 바라면 '실행 요청'으로 맡기라고 안내해. 답은 사람이 읽고 채택·보류·기각을 남겨.
 - 지침 한도와 어긋나는 의견은 내지 마. 의견이 없으면 '의견 없음'과 까닭을 적어.
+- 가격 추이는 price_history, 두 종목 괴리(페어)는 pair_spread로 봐. 둘 다 원장이 받은 종가뿐이야. 종가가 없는 종목의 가격은
+  지어내지 말고 '원장에 종가 없음'이라고 적어.
 - 표나 엑셀로 자료를 달라고 하면, 필요한 도구를 (행이 잘리지 않게 limit을 넉넉히) 부른 뒤 attach_table로 그 결과 표를 붙여.
   숫자를 답에 옮겨 적지 마. 시스템이 도구 결과 행을 그대로 엑셀 시트로 만들어. 답에는 무엇을 붙였는지와 기준(기준일·평가 기준)을 짧게 적어."""
 
 ACTION = """지금 할 일: 사람이 시킨 일회성 실행(주문, 편입비 조정)을 주문안으로 옮기기. 너는 주문을 내지 않아. 주문안은
 사람이 주문 화면(STP-1210)으로 넘겨 결재 요청하고, 승인은 다른 사람이 해. 수량·비중·지침 검사는 시스템이 지금 가격·보유·
 주문가능금액으로 다시 계산해.
-먼저 holdings로 보유를, 종목 이름은 find_instrument로 코드를, '지침 한도'는 guide_limits로 확인해. 끝낼 때는 submit_order_plan을
-한 번 불러:
+먼저 holdings로 보유를, 종목 이름은 find_instrument로 코드를, '지침 한도'는 guide_limits로, 기준 가격은 price_history로
+확인해. 끝낼 때는 submit_order_plan을 한 번 불러:
 - status "plan" + spec: 비중을 맞추라는 말(예: 'KODEX 200을 20%로', '삼성전자를 한도까지'). 모양은
   {"kind": "TARGET_WEIGHTS", "weights": {"069500": "20"}, "side": "BOTH|BUY|SELL"} 또는
   {"kind": "MAX_WEIGHT", "symbol": "005930", "cap": "GUIDE" 또는 "25", "buffer_pp": "0.5", "side": "BOTH|BUY|SELL"}.
@@ -73,15 +75,15 @@ ACTION = """지금 할 일: 사람이 시킨 일회성 실행(주문, 편입비 
   reason에 까닭과 사람이 할 일(화면 번호)을 적어.
 지침 한도를 넘기는 주문안은 내지 마. 도구가 오류를 돌려주면 그 내용을 읽고 고쳐서 다시 불러."""
 
-PROMPTS = {"TRANSLATE": "translate_v1", "ASK": "ask_v2", "CHECK": "translate_v1", "ACTION": "action_v1"}
+PROMPTS = {"TRANSLATE": "translate_v1", "ASK": "ask_v3", "CHECK": "translate_v1", "ACTION": "action_v2"}
 
 READ_FOR = {   # 작업 종류마다 모델에게 주는 읽기 도구 (agent_tools.ReadTools의 메서드)
     "TRANSLATE": ("find_instrument", "guide_limits", "holdings", "strategies"),
     "CHECK": ("find_instrument", "guide_limits"),
     "ASK": ("holdings", "account_overview", "ledger_events", "explain_event", "trial_balance", "order_blotter",
             "recon_status", "close_check", "nav_change", "price_alerts", "find_instrument", "guide_limits",
-            "strategies"),
-    "ACTION": ("holdings", "account_overview", "find_instrument", "guide_limits", "order_blotter"),
+            "strategies", "price_history", "pair_spread"),
+    "ACTION": ("holdings", "account_overview", "find_instrument", "guide_limits", "order_blotter", "price_history"),
 }
 
 SUBMIT_TOOL = {

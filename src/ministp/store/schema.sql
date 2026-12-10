@@ -1702,6 +1702,26 @@ create table if not exists ai_calls (
 );
 create index if not exists ai_calls_day_idx on ai_calls (job_date, job_no);
 
+-- MCP 도구 호출 (R-116·R-130, 12/10 사용자 "MCP 서버를 AI 통제 안으로"): Claude 데스크톱·Claude Code 같은 MCP 클라이언트가
+-- `ministp mcp` 서버의 읽기 도구를 부를 때마다 한 행. 킬 스위치·법인 AI 설정이 막으면 막음으로 남고 아무것도 나가지 않는다.
+create table if not exists mcp_calls (
+    id          bigserial primary key,
+    session_id  text not null check (session_id <> ''),
+    client      text not null default '',
+    called_by   text not null check (called_by <> ''),
+    account_id  text references trading_accounts (account_id),
+    tool        text not null check (tool ~ '^[a-z][a-z_]*$'),
+    args        jsonb not null default '{}' check (jsonb_typeof(args) ~ '^object$'),
+    rows_out    integer not null default 0 check (rows_out >= 0),
+    masked      integer not null default 0 check (masked >= 0),
+    sent        text not null default '',
+    elapsed_ms  integer not null default 0 check (elapsed_ms >= 0),
+    outcome     text not null check (outcome in ('OK', 'ERROR', 'BLOCKED')),
+    error       text not null default '',
+    called_at   timestamptz not null default now()
+);
+create index if not exists mcp_calls_at_idx on mcp_calls (called_at);
+
 create table if not exists ai_job_reviews (
     id           bigserial primary key,
     job_date     date not null,
@@ -1898,7 +1918,7 @@ begin
                              'book_cash_move_requests', 'book_cash_move_decisions',
                              'group_orders', 'group_order_requests', 'account_company_history', 'account_book_maps',
                              'strategies', 'strategy_versions', 'strategy_events',
-                             'strategy_orders', 'ai_jobs', 'ai_job_events', 'ai_calls', 'ai_job_reviews',
+                             'strategy_orders', 'ai_jobs', 'ai_job_events', 'ai_calls', 'mcp_calls', 'ai_job_reviews',
                              'ai_company_settings', 'ai_kill_switch', 'ai_model_settings', 'ai_limits',
                              'ai_worker_events', 'block_requests', 'block_request_links', 'block_request_events',
                              'strategy_mandates', 'strategy_mandate_events', 'mandate_orders',
@@ -4217,6 +4237,21 @@ comment on column ai_calls.outcome is '결과 (OK 완료 / ERROR 오류 / REFUSE
 comment on column ai_calls.error is '오류';
 comment on column ai_calls.worker_id is '작업자';
 comment on column ai_calls.called_at is '호출 시각';
+comment on table mcp_calls is 'MCP 도구 호출 기록 (부른 사람·계좌·도구·밖으로 나간 결과, 수정·삭제 불가)';
+comment on column mcp_calls.id is '호출 번호';
+comment on column mcp_calls.session_id is 'MCP 세션';
+comment on column mcp_calls.client is '클라이언트';
+comment on column mcp_calls.called_by is '부른 사람';
+comment on column mcp_calls.account_id is '계좌 ID';
+comment on column mcp_calls.tool is '도구';
+comment on column mcp_calls.args is '입력 (JSON)';
+comment on column mcp_calls.rows_out is '내보낸 행 수';
+comment on column mcp_calls.masked is '마스킹 항목 수';
+comment on column mcp_calls.sent is '반출 내용 (마스킹 뒤)';
+comment on column mcp_calls.elapsed_ms is '걸린 시간 (ms)';
+comment on column mcp_calls.outcome is '결과 (OK 정상 / ERROR 오류 / BLOCKED 통제로 막음)';
+comment on column mcp_calls.error is '오류';
+comment on column mcp_calls.called_at is '호출 시각';
 comment on table ai_job_reviews is 'AI 의견 검토 (채택·보류·기각, 마지막 행이 판단, 수정·삭제 불가)';
 comment on column ai_job_reviews.id is '검토 번호';
 comment on column ai_job_reviews.job_date is '요청일';
@@ -4334,3 +4369,13 @@ comment on column strategy_backtests.capital is '시작 금액';
 comment on column strategy_backtests.result is '결과 (지표·일별 순자산·거래, JSON)';
 comment on column strategy_backtests.run_by is '실행자';
 comment on column strategy_backtests.run_at is '실행 시각';
+
+-- 조회 전용 DB 역할(README의 ministp_reader)이 있으면 새 표를 읽고, MCP 호출 기록만 남길 수 있게 (그 밖의 쓰기는 없음)
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'ministp_reader') then
+        execute 'grant select on all tables in schema public to ministp_reader';
+        execute 'grant insert on mcp_calls to ministp_reader';
+        execute 'grant usage on sequence mcp_calls_id_seq to ministp_reader';
+    end if;
+end $$;
