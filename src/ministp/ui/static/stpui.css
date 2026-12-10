@@ -153,20 +153,25 @@ h1 .sid { font-size: 13px; color: var(--muted); }
 .tour-pop[data-side="right"] .arrow { left: -7px; border-right: 0; border-top: 0; }
 @media (prefers-reduced-motion: reduce) { .tour-hole { transition: none; } .guidebtn.fresh i { animation: none; } }
 
-.conds { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
-.conds .cond-break { flex-basis: 100%; height: 0; }   /* 계좌 조건 아래로 나머지 조건이 내려와요 */
+/* 조회조건 한 줄 (12/6 사용자, 전 화면): 이름은 칸 왼쪽에, 넘치면 다음 줄로 */
+.conds { display: flex; align-items: flex-start; gap: 8px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
 .conds .cond.account select { min-width: 260px; font-weight: 600; }
-.cond { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
-.cond.bool { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 6px; }
+.cond { display: flex; flex-direction: row; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.cond.bool { gap: 6px; }
+.conds .cond.to { margin-left: -10px; }   /* 조회기간의 ~ 종료일 */
 .cond input[type=text], .cond input[type=date], .cond input[type=number], .cond select {
   font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong);
   border-radius: 4px; padding: 4px 7px; height: 28px; min-width: 120px;
 }
+/* 한 줄에 들어가게 칸 너비를 줄여요 (12/6): 글자·숫자 칸 120px, 콤보는 긴 선택지도 220px까지 */
+.conds .cond input[type=text], .conds .cond input[type=number] { width: 120px; }
+.conds .cond select { max-width: 180px; }
+.conds .condlist { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; flex: 1 1 auto; min-width: 0; }
 .cond input:focus, .cond select:focus, button:focus-visible, .grid:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
 button.primary { font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 4px; height: 28px; padding: 0 18px; cursor: pointer; }
 button.primary:hover { filter: brightness(1.08); }
 /* 공통 버튼(12/4): 조회조건 줄 오른쪽 끝에 [초기화][조회], 그리드 삭제 버튼은 글자만 빨강 */
-.conds .condbtns { display: flex; gap: 6px; margin-left: auto; }
+.conds .condbtns { display: flex; gap: 6px; margin-left: auto; flex: none; white-space: nowrap; }
 .conds button.reset { font: inherit; font-weight: 600; height: 28px; padding: 0 14px; border-radius: 4px; cursor: pointer;
   color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); }
 .conds button.reset:hover { border-color: var(--sel-line); background: var(--hover); }
@@ -183,8 +188,9 @@ button.act.del:not(:disabled) { color: var(--bad); }
 .about { font: 600 12px ui-monospace, Consolas, monospace; color: var(--accent); }
 .about:empty { display: none; }
 .txid { margin-left: auto; font: 11px ui-monospace, Consolas, monospace; color: var(--muted); }
-.meta { display: flex; gap: 6px; }
-.badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--head); color: var(--muted); }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--head); color: var(--muted); white-space: nowrap; }
+.meta .badge { max-width: 42ch; overflow: hidden; text-overflow: ellipsis; }   /* 표 머리 배지: 줄바꿈 없이, 긴 값은 말줄임(전체는 마우스를 올리면) */
 .badge b { color: var(--ink); }
 .badge.ok { background: var(--ok-bg); color: var(--ok); } .badge.ok b { color: var(--ok); }
 .badge.bad { background: var(--bad-bg); color: var(--bad); } .badge.bad b { color: var(--bad); }
@@ -305,11 +311,12 @@ body.sizing-y, body.sizing-y * { cursor: row-resize !important; user-select: non
 .grid.banded tr.band th { text-align: center; color: var(--ink); border-bottom: 1px solid var(--grid-line); }
 .grid.banded tr.band th + th + th, .grid.banded .edge { border-left: 1px solid var(--line-strong); }
 .grid.banded thead tr:last-child th { top: 26px; }
-/* 강조 기준(emphasis): 분류 합계는 굵게 한 번 더 깔고, 총합계는 위에 두 줄 */
-.grid tbody tr.lv-class td { background: var(--head); font-weight: 650; }
-.grid tbody tr.lv-total td { font-weight: 700; border-top: 3px double var(--line-strong); background: var(--head); }
-/* 중간 소계(보유 명세의 계좌 소계): 분류 합계보다 옅게 */
-.grid tbody tr.lv-sub td { background: color-mix(in srgb, var(--head) 50%, transparent); font-weight: 600; }
+/* 강조 기준(emphasis), 12/7 사용자 '음영 대비를 더 크게': 단위 줄(흰 바탕) < 중간 소계 < 분류 합계(법인 소계) < 합계.
+   글자색(ink)을 바탕에 섞어 단계마다 진해져요(어두운 화면에서도 같은 차례). 소계는 제 무리 아래에 와서 위에 선을 그어요. */
+.grid tbody tr.lv-sub td { background: color-mix(in srgb, var(--ink) 9%, var(--panel)); font-weight: 600; border-top: 1px solid var(--line); }
+.grid tbody tr.lv-class td { background: color-mix(in srgb, var(--ink) 18%, var(--panel)); font-weight: 700; border-top: 1px solid var(--line-strong); }
+.grid tbody tr.lv-total td { font-weight: 700; border-top: 3px double var(--line-strong); background: color-mix(in srgb, var(--ink) 20%, var(--panel)); }
+.grid.emph tfoot td { background: color-mix(in srgb, var(--ink) 30%, var(--panel)); color: var(--ink); font-weight: 700; border-top: 2px solid var(--ink); }
 /* 셀 연결: 두 번 누르면 성격에 맞는 화면으로 가는 셀 (종목 → 종목정보 …), 마우스를 올리면 점선 밑줄 */
 .grid td.clink:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 .grid td.js { max-width: 360px; overflow: hidden; text-overflow: ellipsis; font: 11.5px ui-monospace, Consolas, monospace; color: var(--muted); }
@@ -584,6 +591,11 @@ button.act, button.ghost, button.find { font: inherit; color: var(--ink); backgr
   border-radius: 4px; cursor: pointer; white-space: nowrap;
   transition: border-color var(--t-fast) ease-out, background-color var(--t-fast) ease-out, transform var(--t-fast) var(--ease); }
 button.act { font-size: 12px; font-weight: 600; height: 24px; padding: 0 10px; }
+/* 다시 읽기 같은 화면 고유 단추 (12/6): 파란색, 버튼 줄 왼쪽 끝 (공통 버튼은 오른쪽) */
+button.act.accent { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button.act.accent:hover { filter: brightness(1.08); }
+.acts:has(> button.lead) { flex: 1 1 100%; }
+.acts > button.lead { margin-right: auto; }
 button.act:hover:not(:disabled), button.ghost:hover, button.find:hover { border-color: var(--sel-line); background: var(--hover); }
 button.act:active:not(:disabled) { transform: scale(.97); }
 button.act:disabled { color: var(--muted); opacity: .6; cursor: not-allowed; }
@@ -790,17 +802,28 @@ dialog.dlg.lookup.wide { width: min(860px, calc(100vw - 32px)); }
 .grid tbody tr.newrow td.rn:hover button.ndrop { display: block; }
 .grid tbody tr.newrow td.rn:hover .nno { visibility: hidden; }
 .grid tbody tr.newrow.bad td { box-shadow: inset 0 -2px 0 var(--bad); }
-.grid tbody tr.newrow .ncell + .ncell { margin-top: 3px; }
+.grid tbody tr.newrow .ncells { display: flex; gap: 4px; align-items: center; }   /* 한 칸에 둘이면 옆으로 (12/7) */
+.grid tbody tr.newrow .ncells > .ncell { flex: 1 1 96px; min-width: 0; }
+.grid tbody tr.newrow .ncells > .ncell:has(.lk) { flex: 0 0 auto; }   /* 찾기 칸(코드·돋보기)은 제 너비 그대로 */
+.grid tbody tr.newrow .autohint:not(.bad) { display: none; }   /* 자동 채번 안내는 칸의 title로 (새 행 한 줄) */
 .grid tbody tr input.nin, .grid tbody tr select.nin { font: inherit; font-size: 12px; height: 26px; width: 100%; min-width: 64px;
   box-sizing: border-box; padding: 0 6px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 4px; }
 .grid tbody tr input.nin[type="checkbox"] { width: 16px; min-width: 0; height: 16px; }
 .grid tbody tr .r input.nin { text-align: right; }
+/* 가격 조건 콤보 + 가격 칸 (12/6): 수기 입력일 때만 칸이 열려요 */
+.presetbox { display: flex; gap: 3px; align-items: center; }
+.grid tbody tr .presetbox select.npreset { width: auto; min-width: 78px; flex: 0 0 auto; }
+.grid tbody tr .presetbox input.nin { min-width: 104px; }
+.grid tbody tr input.nin:disabled { background: var(--bg); color: var(--muted); }
 .grid tbody tr input.nin:focus, .grid tbody tr select.nin:focus { outline: 2px solid var(--sel-line); outline-offset: -1px; border-color: var(--sel-line); }
 .grid tbody tr .ncell.req input.nin:placeholder-shown { border-color: var(--warn); }
 .grid tbody tr input.nin[readonly] { background: var(--head); color: var(--muted); }
-.grid tbody tr .lk { flex-wrap: wrap; gap: 3px; }
-.grid tbody tr .lk input.nin { flex: 1 1 40px; min-width: 40px; }
-.grid tbody tr .lk .lkname { flex-basis: 100%; max-width: none; font-size: 11px; }
+/* 새 행은 한 줄로 (12/6 사용자: 너비 때문에 칸이 줄바꿈되면 안 됨): 코드 칸 · 돋보기 · 찾은 이름을 옆으로, 긴 이름은 말줄임 */
+.grid tbody tr.newrow td { white-space: nowrap; }
+.grid tbody tr .lk { flex-wrap: nowrap; gap: 3px; }
+.grid tbody tr .lk input.nin { flex: 0 0 76px; min-width: 76px; }
+.grid tbody tr .lk button.find { flex: none; }
+.grid tbody tr .lk .lkname { flex: 0 1 auto; max-width: 9em; font-size: 11px; }
 button.ndrop { font: inherit; font-size: 14px; line-height: 1; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px;
   background: transparent; color: var(--muted); cursor: pointer; }
 button.ndrop:hover { background: var(--bad-bg); color: var(--bad); }
@@ -834,3 +857,6 @@ input.autokey.bad { border-color: var(--bad); }
 .datebox .datebtn:hover { background: var(--head); color: var(--ink); }
 .datebox .datebtn::before { content: ""; width: 12px; height: 11px; border: 1.5px solid currentColor; border-top-width: 3px; border-radius: 2px; box-sizing: border-box; }
 .datebox .datepick { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* 조회 전용 주문 작성 그리드 (12/6): 지금 낼 수 없는 주문일이면 그날 주문지 줄만, 작성 버튼은 잠김 */
+.panel.viewonly .phead [data-meta="view_only"] { background: var(--warn-bg); color: var(--warn); }

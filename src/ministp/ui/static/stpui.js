@@ -16,6 +16,8 @@
 (function () {
   "use strict";
   const DATA = JSON.parse(document.getElementById("stpui-data").textContent);
+  // 날짜 기본값: today = 영업일, order_day = 지금 낼 수 있는 주문일(장 마감 전이면 오늘, 뒤면 다음 영업일, 12/6)
+  const dayDefault = v => v === "today" ? DATA.today : v === "order_day" ? (DATA.order_day || DATA.today) : v;
   const app = document.getElementById("app");
   const WANT = { row: new URLSearchParams(location.search).get("row") };   // the row an 알림 opened this screen for
   const NUMERIC = new Set(["number", "money", "rate"]);
@@ -792,7 +794,7 @@
   // ---------- 입력 칸 ----------
   // 처리 입력 창과 그리드의 새 행이 같은 칸을 써요: 선택값은 콤보, 여부는 체크, 나머지는 글자·날짜·숫자.
   function fieldStart(f, ctx) {
-    return f.column ? (ctx || {})[f.column] : f.default === "today" ? DATA.today : f.default;
+    return f.column ? (ctx || {})[f.column] : dayDefault(f.default);
   }
   function fieldInput(f, start, attrs = {}) {
     if (f.type === "select") {
@@ -802,11 +804,38 @@
     }
     if (f.type === "bool") return h("input", { ...attrs, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
     if (f.type === "date") return dateInput({ ...attrs, readonly: f.readonly }, start);
+    if (f.integer || (f.presets && f.presets.length)) return wholeInput(f, start, attrs);
     return h("input", { ...attrs, type: f.type === "number" ? "number" : "text",
       value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
   }
+  // 양의 정수 칸 (12/6 사용자 1210 피드백: 수량·지정가의 자유도가 너무 높음): 숫자 아닌 글자와 앞의 0은 칸에 들어가지 않아요.
+  // presets가 있으면 칸 앞에 가격 조건 콤보를 두고, manual(수기 입력)을 고를 때만 칸에 직접 써요.
+  function wholeInput(f, start, attrs) {
+    const el = h("input", { ...attrs, type: "text", inputmode: "numeric", value: start ?? "", readonly: f.readonly,
+      autocomplete: "off", spellcheck: "false" });
+    el.classList.add("wholeinput");
+    el.addEventListener("input", () => {
+      const v = el.value.replace(/[^0-9]/g, "").replace(/^0+/, "");
+      if (v !== el.value) el.value = v;
+    });
+    if (!(f.presets && f.presets.length)) return el;
+    const sel = h("select", { class: (attrs.class || "") + " npreset", "aria-label": `${f.label} 가격 조건`, title: "가격 조건" },
+      f.presets.map(o => h("option", { value: o, text: o })));
+    const sync = () => {
+      const manual = sel.value === f.manual;
+      el.disabled = !manual;
+      if (!manual) el.value = "";
+      el.placeholder = manual ? f.label + " (원)" : "";
+    };
+    sel.addEventListener("change", () => { sync(); if (sel.value === f.manual) el.focus(); });
+    sync();
+    el.preset = sel;
+    el.box = h("span", { class: "presetbox" }, sel, el);
+    return el;
+  }
   function fieldValue(f, el) {
     if (f.auto) return undefined;   // 자동 채번 칸은 보이기만 해요. 서버가 저장할 때 정해요
+    if (el.preset && el.preset.value !== f.manual) return el.preset.value === f.blank ? undefined : el.preset.value;
     if (f.type === "bool") return el.checked;
     const v = f.type === "date" ? dateValue(el) : el.value.trim();
     return v === "" ? undefined : v;
@@ -882,7 +911,7 @@
         const m = r.meta || {};
         el.value = m.problem && !m.code ? "" : (m.code || "");
         el.classList.toggle("bad", !!m.problem);
-        el.title = m.problem || m.parts || "";
+        el.title = m.problem || m.parts || "저장할 때 정해요";
         hint.textContent = m.problem || (f.auto_from ? m.parts : "저장할 때 정해요");
         hint.classList.toggle("bad", !!m.problem);
       } catch (ex) { if (my === seq) { hint.textContent = ex.message; hint.classList.add("bad"); } }
@@ -1344,16 +1373,16 @@
     function condField(c) {
       const id = "c-" + c.name;
       if (c.type === "account") {    // 계좌 조건: 맨 위 계좌 선택과 같은 값, 바꾸면 그 계좌로 화면을 다시 열어요
-        const mine = ACCOUNTS.filter(a => fits(c.accounts, a));     // 이 화면에서 주문하는 계좌만
-        const el = h("select", { id, disabled: mine.length < 2 }, mine.map(a => h("option", {
-          value: a.account_id, selected: a.account_id === ACCOUNT, text: accountLabel(a) })));
+        const mine = ACCOUNTS.filter(a => allowed(c, a));     // 이 화면에서 주문하는 계좌 가운데 내 권한이 있는 계좌만 (12/6)
+        const el = h("select", { id, disabled: mine.length < 2 }, mine.length ? mine.map(a => h("option", {
+          value: a.account_id, selected: a.account_id === ACCOUNT, text: accountLabel(a) }))
+          : h("option", { value: "", text: `${RIGHT_NAMES[c.right] || c.right} 권한이 있는 계좌가 없어요` }));
         el.addEventListener("change", () => pickAccount(el.value));
         condEls[c.name] = el;
-        return [h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el),
-          def.conditions.length > 1 ? h("div", { class: "cond-break", "aria-hidden": "true" }) : null];   // 나머지 조건은 아래 줄
+        return h("label", { class: "cond account", for: id, "data-cond": c.name }, h("span", {}, c.label), el);   // 다른 조건과 한 줄 (12/6)
       }
       let def0 = urlParams.get(c.name) ?? (drilled && RANGE.has(c.name) && !c.required ? ""
-        : c.default === "today" ? DATA.today : c.default);
+        : dayDefault(c.default));
       let el;
       if (c.type === "select") {
         el = h("select", { id }, c.required ? null : h("option", { value: "", text: "전체" }),
@@ -1371,8 +1400,14 @@
       el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); search(); } });
       condEls[c.name] = el;
       const lk = c.lookup ? def.lookups[c.lookup] : null;
-      return h("label", { class: "cond" + (c.type === "bool" ? " bool" : ""), for: id, "data-cond": c.name },
-        h("span", {}, c.label, c.required ? h("b", { class: "req", title: "필수", text: " *" }) : null),
+      // 조회기간(12/6 사용자 '조회조건 한 줄'): 바로 이어지는 시작일·종료일은 "조회기간 [ ] ~ [ ]"로 붙여 그려요
+      const at = def.conditions.indexOf(c), prev = def.conditions[at - 1], next = def.conditions[at + 1];
+      const pairs = (a, b) => a && b && a.type === "date" && b.type === "date" && a.name.endsWith("_from") && b.name.endsWith("_to")
+        && a.name.slice(0, -5) === b.name.slice(0, -3) && (a.tab || null) === (b.tab || null);
+      const isTo = pairs(prev, c), isFrom = pairs(c, next);
+      const text = isTo ? "~" : isFrom ? (c.label === "시작일" ? "조회기간" : c.label.replace(/\s*\(부터\)$/, "")) : c.label;
+      return h("label", { class: "cond" + (c.type === "bool" ? " bool" : "") + (isTo ? " to" : ""), for: id, "data-cond": c.name, title: c.label },
+        h("span", isTo ? { "aria-label": c.label } : {}, text, c.required && !isTo ? h("b", { class: "req", title: "필수", text: " *" }) : null),
         lk ? withLookup(el, lk, c.lookup_params, condValues, condEls) : el.box || el);
     }
 
@@ -1551,7 +1586,7 @@
       for (const c of def.conditions) {
         const el = condEls[c.name];
         if (!el || c.type === "account") continue;
-        const v = c.default === "today" ? DATA.today : c.default;
+        const v = dayDefault(c.default);
         if (c.type === "bool") el.checked = v === "true" || v === true;
         else if (c.type === "select") el.value = v ?? (c.required && c.options.length ? c.options[0] : "");
         else el.value = v ?? "";
@@ -1562,7 +1597,7 @@
       toast("화면을 처음 상태로 되돌렸어요");
     }
     const conds = def.conditions.length ? h("form", { class: "conds", onsubmit: e => { e.preventDefault(); search(); } },
-      def.conditions.flatMap(condField),
+      h("div", { class: "condlist" }, def.conditions.flatMap(condField)),   // 조건이 넘치면 이 안에서만 두 줄, 버튼은 첫 줄 오른쪽
       h("div", { class: "condbtns" },
         h("button", { type: "button", class: "reset", title: "조회조건과 화면에서 쓴 값을 처음으로 되돌려요", onclick: resetScreen }, "초기화"),
         h("button", { type: "submit", class: "primary", title: "Ctrl+Enter" }, "조회"))) : null;
@@ -2072,7 +2107,7 @@
     let gone = new Set((readPref("hide") || []).filter(n => g.columns.some(c => c.name === n)));
     let frozen = g.columns.some(c => c.name === readPref("freeze")) ? readPref("freeze") : null;
     const tools = g.view === "grid" && !g.bands.length;   // 시산표처럼 묶음 머리가 있는 표는 제 순서대로 읽어요
-    const sortable = !g.bands.length && !g.emphasis;       // 소계 줄이 있는 표도 제 순서대로 (소계가 제 무리 위에 있어야 해요)
+    const sortable = !g.bands.length && !g.emphasis;       // 소계 줄이 있는 표도 제 순서대로 (소계가 제 무리 바로 곁에 있어야 해요)
     let changed = new Map();   // row key -> Set of changed columns ("*" = new row), shown once
     let previous = new Map();  // row key -> the row before this fill (numbers roll from here)
     let loaded = false;
@@ -2142,10 +2177,13 @@
         setTimeout(() => toast(`넘겨받은 주문 줄 ${drafts.length}개를 체크해 두었어요`), 0);
       }
     }
-    function draftLine(values) {
+    function lineText(values) {
       const parts = dr.fields.map(f => String(values[f.name] ?? "").trim());
       if (parts.some(v => /[:,]/.test(v))) throw new Error("값에 쌍점(:)이나 쉼표(,)는 넣을 수 없어요");
-      const key = addDraft(parts.join(":").toUpperCase());
+      return parts.join(":").toUpperCase();
+    }
+    function draftLine(values) {
+      const key = addDraft(lineText(values));
       picked.add(key);
       onEdit();
       return `줄 ${key}를 더하고 체크했어요`;
@@ -2172,6 +2210,7 @@
       } }, "초기화"),
     ] : [];
     function dropPicked() {
+      fresh = fresh.filter(nr => !(nr.kind === "draft" && nr.picked));   // 결재 요청으로 넘어간 새 줄도 화면에서 빠져요
       const before = drafts.length;
       drafts = drafts.filter(d => !picked.has(d.key));
       drafts.forEach(d => picked.delete(d.key));
@@ -2243,8 +2282,25 @@
       return out;
     }
     function freshMissing(nr) {
-      return nr.fields.filter(f => nr.inputs[f.name] && f.required && !f.readonly && f.type !== "bool" && nr.inputs[f.name].value.trim() === "");
+      return nr.fields.filter(f => {
+        const el = nr.inputs[f.name];
+        if (!el || f.readonly || f.type === "bool") return false;
+        const manual = el.preset && el.preset.value === f.manual;   // 가격 조건이 수기 입력이면 가격을 꼭 써요
+        return (f.required || manual) && el.value.trim() === "";
+      });
     }
+    // 쓴 줄의 새 행 (12/6 사용자): 결재 요청을 누르기 전까지 입력 칸으로 남아요. 다 채운 행은 키 F번호로 서버에 보내
+    // 단건·묶음 결과를 그 행의 빈 칸에 보여 주고, 체크했으면 결재 요청에도 들어가요.
+    const freshKey = nr => "F" + nr.no;
+    function freshLines() {
+      const out = [];
+      for (const nr of fresh) {
+        if (nr.kind !== "draft" || freshMissing(nr).length) continue;
+        try { out.push({ key: freshKey(nr), text: lineText(freshValues(nr)), picked: nr.picked }); } catch (e) { /* 쌍점·쉼표: 행에 사유를 남겨요 */ nr.err = e.message; }
+      }
+      return out;
+    }
+    const freshRow = nr => rows.find(r => rowKey(r) === freshKey(nr));
     function dropFresh(nr) {
       fresh = fresh.filter(x => x !== nr);
       apply(); syncActions();
@@ -2314,15 +2370,26 @@
       }
       if (done.length) onInserted(done);
     }
-    function freshKey(nr, e) {
+    // 12/6 사용자: 새 행은 Enter를 치거나 행을 벗어나도 처리되지 않아요. 저장(쓴 줄은 결재 요청)을 눌러야 처리돼요.
+    // Enter는 다음 칸으로 가요. 입력 그리드(바스켓 시뮬레이션)의 새 행만 지금처럼 Enter·행 벗어남으로 시뮬레이션에 들어가요.
+    function freshKeyDown(nr, e) {
       e.stopPropagation();   // 칸에서 치는 키는 표의 행 이동·드릴로 가지 않아요
       if (e.key === "Escape") { e.preventDefault(); dropFresh(nr); }
       else if (e.key === "Enter" && !e.isComposing && e.target.tagName !== "BUTTON") {
         e.preventDefault();
-        if (nr.kind === "action") saveFresh(); else commitLocal(nr);
+        if (nr.kind === "edit") return commitLocal(nr);
+        const boxes = [...body.querySelectorAll(`tr[data-n="${nr.no}"] input:not([disabled]):not([readonly]), tr[data-n="${nr.no}"] select:not([disabled])`)]
+          .filter(x => !x.classList.contains("pkbox"));
+        const next = boxes[boxes.indexOf(e.target) + 1];
+        if (next) next.focus();
+        else if (nr.kind === "draft") revalidate(nr);
       }
     }
-    // 쓴 줄·바스켓: 다 채우고 행을 벗어나면 들여요 (Enter와 같아요)
+    function revalidate(nr) {
+      if (freshMissing(nr).length) return;
+      nr.err = "";
+      onEdit();
+    }
     function freshLeave(nr, e) {
       if (nr.kind === "action" || !fresh.includes(nr) || nr.err || nr.busy || drawing) return;   // 다시 그리는 중에 빠진 포커스는 떠난 게 아니에요
       const to = e.relatedTarget;
@@ -2330,12 +2397,34 @@
       if (into && into.dataset.n === String(nr.no)) return;
       if (to && to.closest("dialog")) return;   // 찾기 팝업으로 가는 중
       if (document.querySelector("dialog[open]")) return;
-      if (!freshMissing(nr).length) commitLocal(nr);
+      if (freshMissing(nr).length) return;
+      if (nr.kind === "draft") revalidate(nr);   // 처리하지 않고 단건·묶음 결과만 다시 봐요
+      else commitLocal(nr);
+    }
+    // 새 행의 입력 칸이 없는 열: 서버가 계산한 값(종목명, 주문금액, 단건·묶음 결과, 현재가)을 글자로
+    function freshCell(c, r) {
+      const td = h("td", { class: c.align === "right" ? "r" : null });
+      if (!r || r[c.name] == null || r[c.name] === "") return td;
+      const text = codeName(c, r[c.name]) ?? fmt(r[c.name], c.format);
+      if (c.display === "pill") td.append(h("span", { class: ("pill " + tone(r[c.name], c.color, r)).trim(), text }));
+      else td.textContent = text;
+      if (c.sub) {
+        const sc = g.columns.find(x => x.name === c.sub), sv = fmt(r[c.sub], sc ? sc.format : "text");
+        if (sv) td.append(h("span", { class: "csub", text: sv }));
+      }
+      return td;
     }
     function freshRows(cols) {
+      if (viewOnly) return [];   // 조회만 하는 주문일: 쓰던 새 행은 숨겨 두고(지우지 않아요) 주문일을 되돌리면 다시 보여요
       const span = cols.length + 1 + (pk ? 1 : 0);
       const drawn = new Set(cols.map(c => c.name));
       return fresh.flatMap((nr, i) => {
+        const sr = nr.kind === "draft" ? freshRow(nr) : null;
+        for (const f of nr.fields) {   // 가격 조건으로 정한 지정가: 잠긴 칸에 서버가 정한 가격만 흐리게 (86,290). 조건 이름은 콤보에 보여요
+          const el = nr.inputs[f.name];
+          if (el && el.preset && el.preset.value !== f.manual)
+            el.placeholder = sr && sr[f.name] != null ? fmt(sr[f.name], "money") : "";
+        }
         const inCell = new Map(), extra = [];
         for (const f of nr.fields) {
           if (!nr.boxes[f.name]) continue;
@@ -2343,15 +2432,19 @@
           if (at && drawn.has(at)) (inCell.get(at) || inCell.set(at, []).get(at)).push(f);
           else if (!(f.readonly && f.column)) extra.push(f);   // 고른 목록 행에서 오는 값(그룹 ID 등)은 따로 보이지 않아요
         }
-        const handlers = { "data-n": nr.no, onkeydown: e => freshKey(nr, e), onfocusout: e => freshLeave(nr, e),
+        const handlers = { "data-n": nr.no,
+          onclick: e => { const r = nr.kind === "draft" && !e.target.closest("input, select, button") ? freshRow(nr) : null; if (r) { sel = -1; mark(false); onSelect(r); } },
+          onkeydown: e => freshKeyDown(nr, e), onfocusout: e => freshLeave(nr, e),
+          onchange: e => { if (nr.kind === "draft" && e.target.tagName === "SELECT") revalidate(nr); },   // 가격 조건·매매구분을 바꾸면 결과도 다시
           oninput: () => { if (nr.err) { nr.err = ""; const m = body.querySelector(`tr.newextra[data-n="${nr.no}"] .nerr`); if (m) m.textContent = ""; } } };
         const tr = h("tr", { class: "newrow" + (nr.err ? " bad" : ""), ...handlers },
           h("td", { class: "rn" }, h("span", { class: "nno", text: view.length + i + 1 }),
             h("button", { type: "button", class: "ndrop", title: "이 새 행을 빼요 (Esc)", "aria-label": "새 행 빼기", onclick: () => dropFresh(nr) }, "×")),
           pk ? h("td", { class: "pk" }, h("input", { type: "checkbox", class: "pkbox", checked: nr.picked, "aria-label": "새 행 체크",
-            onclick: e => { e.stopPropagation(); nr.picked = e.target.checked; } })) : null,
-          cols.map(c => h("td", { class: c.align === "right" ? "r" : null }, (inCell.get(c.name) || []).map(f =>
-            h("div", { class: "ncell" + (f.required && !f.readonly ? " req" : ""), title: f.label + (f.required && !f.readonly ? " (필수)" : "") }, nr.boxes[f.name])))));
+            onclick: e => { e.stopPropagation(); nr.picked = e.target.checked; if (nr.kind === "draft") revalidate(nr); } })) : null,
+          cols.map(c => inCell.has(c.name) ? h("td", { class: c.align === "right" ? "r" : null }, h("div", { class: "ncells" }, inCell.get(c.name).map(f =>   // 한 칸에 둘이면 옆으로 (12/7 새 행 한 줄)
+            h("div", { class: "ncell" + (f.required && !f.readonly ? " req" : ""), title: f.label + (f.required && !f.readonly ? " (필수)" : "") }, nr.boxes[f.name]))))
+            : freshCell(c, nr.kind === "draft" ? freshRow(nr) : null)));
         const more = extra.length || nr.err ? h("tr", { class: "newextra", ...handlers }, h("td", { colspan: span },
           h("div", { class: "nmore" }, extra.map(f => h("label", { class: "nx" }, h("span", { class: "nl" }, f.label, f.required && !f.readonly ? h("b", { class: "req", text: " *" }) : null), nr.boxes[f.name])),
             h("span", { class: "nerr", role: "alert", text: nr.err })))) : null;
@@ -2366,6 +2459,21 @@
     // 공통 버튼 순서(12/4): 추가 → 수정 → 초기화 → 저장 → 삭제, 그다음 업무 버튼. 그리드 머리 오른쪽에 붙어요.
     const BTN_ORDER = [/(^| )추가$/, /(^| )수정$/, /^초기화$/, /^저장$/, /(^| )삭제$/];
     const btnRank = btn => { const i = BTN_ORDER.findIndex(re => re.test(btn.textContent.trim())); return i < 0 ? BTN_ORDER.length : i; };
+    // 다시 읽기 (12/6 사용자 '현재가 불러오기'): 쓰던 줄·체크는 그대로 두고 그리드만 다시 읽어요 (현재가는 run이 받아 둔 값)
+    // 12/6 사용자: 공통 버튼(오른쪽)과 떨어진 왼쪽 끝에, 파란 단추로
+    const refreshBtn = g.refresh ? h("button", { type: "button", class: "act accent lead", title: "쓰던 줄은 그대로 두고 다시 읽어요",
+      onclick: () => { onEdit(); toast(`${g.refresh}: 쓰던 줄은 그대로 두고 다시 읽어요`); } }, g.refresh) : null;
+    // 조회 전용 (12/6 사용자): 주문일이 지금 낼 수 있는 날이 아니면 그날 주문 내역만 보여 주고 주문 작성 칸은 잠가요
+    let viewOnly = false;
+    function setViewOnly(on) {
+      viewOnly = on;
+      for (const b of [...draftBtns, refreshBtn].filter(Boolean)) {
+        b.disabled = on;
+        b.dataset.t ??= b.title;
+        b.title = on ? "주문일이 지금 낼 수 있는 날이 아니라 조회만 해요" : b.dataset.t;
+      }
+      el.classList.toggle("viewonly", on);
+    }
     const toolbar = [...editBtns, ...draftBtns, ...acts.map(a => a.btn), freshReset, saveBtn].filter(Boolean)
       .map((btn, i) => [btnRank(btn), i, btn]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 
@@ -2376,7 +2484,7 @@
         metaBox, count, finder,
         modes ? h("div", { class: "seg", role: "group", "aria-label": "보기" }, modes) : null,
         h("span", { class: "txid", title: "조회 트랜잭션", text: g.tx }),
-        toolbar.length || handBtn ? h("div", { class: "acts" }, toolbar, handBtn) : null),
+        toolbar.length || handBtn || refreshBtn ? h("div", { class: "acts" }, refreshBtn, toolbar, handBtn) : null),
       chips, chartBox, body);
 
     // A button is off, and says why, until it has what it works on.
@@ -2390,7 +2498,8 @@
         else if (g.load === "master" && !loaded) why = "목록에서 행을 먼저 고르세요";
         else if (b.needs_row && !row) why = "행을 먼저 고르세요";
         else if (unmet.length) why = unmet.map(([c, vals]) => `${g.columns.find(x => x.name === c).label}: ${vals.join("·")}인 행만 처리해요`).join(", ");
-        else if (pk && (b.params || []).includes(pk.param) && !picked.size) why = "처리할 행을 먼저 체크하세요";
+        else if (pk && (b.params || []).includes(pk.param) && !picked.size
+          && !fresh.some(nr => nr.kind === "draft" && nr.picked && !freshMissing(nr).length)) why = "처리할 행을 먼저 체크하세요";
         const locked = !why && b.lock && meta0[b.lock] ? String(meta0[b.lock]) : "";   // 권한·묶음 검증: 서버가 준 이유
         btn.disabled = !!(why || locked);
         btn.classList.toggle("locked", !!locked);
@@ -2431,6 +2540,7 @@
       busy(false);
       if (!ds) return fail(`데이터셋 ${g.dataset}이 없어요`);
       meta0 = meta || {};
+      setViewOnly(!!(dr && meta0.view_only));
       const fresh = ds.rows.map(r => Object.fromEntries(ds.columns.map((c, i) => [c, r[i]])));
       if (pk) {   // 체크는 아직 있고 체크할 수 있는 행에만 남아요. 빠진 것이 있으면 다른 그리드도 다시 계산해요
         const can = new Set(fresh.filter(pickable).map(rowKey));
@@ -2578,16 +2688,16 @@
     }
 
     function renderMeta(meta) {
-      metaBox.replaceChildren(...Object.entries(g.meta || {}).filter(([k]) => k in meta && meta[k] != null).map(([k, label]) => {
+      metaBox.replaceChildren(...Object.entries(g.meta || {}).filter(([k]) => k in meta && meta[k] != null && meta[k] !== "").map(([k, label]) => {
         const v = meta[k];
         const cls = typeof v === "boolean" ? (v ? "badge ok" : "badge bad") : "badge";
         const text = typeof v === "boolean" ? (v ? "예" : "아니오") : typeof v === "string" ? v : fmt(v, "number");
-        return h("span", { class: cls, "data-meta": k }, label + " ", h("b", { text }));
+        return h("span", { class: cls, "data-meta": k, title: `${label} ${text}` }, label + " ", h("b", { text }));   // 배지 안은 줄바꿈 없이, 넘치면 말줄임 (12/7)
       }));
     }
 
     function apply() {
-      view = rows.filter(r => (!q || hit(r)) && passes(r));
+      view = rows.filter(r => (!q || hit(r)) && passes(r) && !(dr && rowKey(r).startsWith("F")));   // 새 행의 결과는 그 행에
       if (sortCol) {
         const c = g.columns.find(c => c.name === sortCol);
         const num = NUMERIC.has(c.format);
@@ -2909,6 +3019,7 @@
         return th;
       }));
       const rolls = [];
+      const focused = document.activeElement;   // 새 행의 칸에 쓰던 중 결과가 와서 다시 그려도 그 칸에 머물러요
       drawing = true;
       const tbody = h("tbody", {}, view.map((r, i) => h("tr", {
         "data-k": rowKey(r),
@@ -2963,11 +3074,12 @@
                 .reduce((s, r) => s + (Number(r[c.name]) || 0), 0))
           : h("td", {})))) : null;
       const table = h("table", { tabindex: "0", role: "grid", "aria-rowcount": rows.length,
-        onkeydown: key, class: g.bands.length ? "grid banded" : "grid" },
+        onkeydown: key, class: ["grid", g.bands.length ? "banded" : "", g.emphasis ? "emph" : ""].filter(Boolean).join(" ") },
         h("thead", {}, g.bands.length ? h("tr", { class: "band" }, h("th", { class: "rn", "aria-hidden": "true" }),
           pk ? h("th", { class: "pk", "aria-hidden": "true" }) : null,
           g.bands.map(b => h("th", { scope: "colgroup", colspan: b.span, text: b.label }))) : null, head), tbody, foot);
       body.replaceChildren(table, h("div", { class: "selbar", "aria-hidden": "true" }));
+      if (focused && focused !== document.activeElement && focused.isConnected && body.contains(focused)) focused.focus({ preventScroll: true });
       drawing = false;
       if (pk) { body.querySelectorAll("tbody tr[data-k]").forEach(tr => tr.classList.toggle("picked", picked.has(tr.dataset.k))); syncAll(); }
       showEditTotal();
@@ -3264,8 +3376,9 @@
     // 이 그리드가 다른 그리드와 버튼에 주는 값: 체크한 행, 화면에서 쓴 줄
     function given() {
       const out = {};
-      if (pk) out[pk.param] = [...picked].join(",");
-      if (dr) out[dr.param] = drafts.map(d => `${d.key}:${d.text}`).join(",");
+      const more = dr ? freshLines() : [];
+      if (pk) out[pk.param] = [...picked, ...more.filter(x => x.picked).map(x => x.key)].join(",");
+      if (dr) out[dr.param] = [...drafts, ...more].map(d => `${d.key}:${d.text}`).join(",");
       return out;
     }
     const api = { el, fill, clear, busy, fail, skeleton, about, given, dropPicked, pickedKeys: () => [...picked],
@@ -3282,7 +3395,11 @@
   // 같은 조회조건(쓴 줄 포함)을 들고 옮겨 가요.
   const fits = (want, a) => !want || (want.startsWith("!") ? !hasFeature(a, want.slice(1)) : hasFeature(a, want));
   function hasFeature(a, f) { return !!((a || {}).features || {})[f]; }
-  const acctCond = DATA.screen && (DATA.screen.conditions || []).find(c => c.type === "account" && c.accounts);
+  // 계좌 조건의 권한 (12/6 사용자): 화면을 연 사람이 그 권한을 가진 계좌만. 서버도 처리할 때 같은 권한을 다시 봐요.
+  const RIGHT_NAMES = { ORDER_WRITE: "주문 작성", ORDER_APPROVE: "주문 승인", RIGHTS_ADMIN: "권한 관리" };
+  const hasRight = (c, a) => !c.right || ((a || {}).rights || []).includes(c.right);
+  function allowed(c, a) { return fits(c.accounts, a) && hasRight(c, a) && (a || {}).status !== "CLOSED"; }
+  const acctCond = DATA.screen && (DATA.screen.conditions || []).find(c => c.type === "account" && (c.accounts || c.right));
   // 12/4 사용자 '장부 배분 메뉴가 안 들어가짐': 배분 계좌가 아닌 계좌로 메뉴에서 장부 배분 주문을 누르면 말없이 주식 주문으로
   // 옮겨 가서 화면이 안 열리는 것처럼 보였어요. 이제 메뉴·링크로 들어온 화면은 그 화면에서 주문하는 계좌가 있으면 그 계좌로
   // 바꿔 열고, 계좌 선택에서 고른 계좌가 맞지 않거나 맞는 계좌가 없을 때만 짝 화면으로 옮기며, 어느 쪽이든 까닭을 알려요.
@@ -3290,7 +3407,7 @@
   try { picked = sessionStorage.getItem(PICKED_KEY) === "1"; sessionStorage.removeItem(PICKED_KEY); } catch (e) { /* private mode */ }
   const here = ACCOUNTS.find(a => a.account_id === ACCOUNT);
   if (acctCond && !fits(acctCond.accounts, here) && acctCond.other) {
-    const mine = ACCOUNTS.filter(a => fits(acctCond.accounts, a) && a.status !== "CLOSED");
+    const mine = ACCOUNTS.filter(a => allowed(acctCond, a));
     const say = msg => { try { sessionStorage.setItem(TOAST_KEY, msg); } catch (e) { /* private mode */ } };
     const title = DATA.screen.title;
     if (!picked && mine.length) {
@@ -3301,6 +3418,18 @@
       say(`${title}은 ${ACCOUNT} 계좌에서 쓰지 않아서 ${acctCond.other}로 왔어요.`
         + (mine.length ? "" : " 이 화면을 쓰는 계좌가 아직 없어요. 계좌 관리(STP-4400)에서 배분 여부를 정해요."));
       location.replace("/screen/" + acctCond.other + location.search);
+    }
+  } else if (acctCond && !hasRight(acctCond, here)) {
+    // 지금 계좌에 이 화면의 권한이 없으면 권한 있는 계좌로 바꿔 열어요 (맨 위에서 직접 고른 계좌면 그대로 두고 까닭만)
+    const mine = ACCOUNTS.filter(a => allowed(acctCond, a));
+    const why = `${ACCOUNT} 계좌에는 ${RIGHT_NAMES[acctCond.right] || acctCond.right} 권한이 없어요`;
+    if (!picked && mine.length) {
+      try { sessionStorage.setItem(TOAST_KEY, `${why}. ${accountLabel(mine[0])} 계좌로 바꿔 열었어요.`); } catch (e) { /* private mode */ }
+      rememberAccount(mine[0].account_id);
+      location.reload();
+    } else {
+      try { sessionStorage.setItem(TOAST_KEY, `${why}. 권한은 결재 권한(STP-5200)에서 줘요.`); } catch (e) { /* private mode */ }
+      Screen(DATA.screen);
     }
   } else if (DATA.screen) Screen(DATA.screen); else home();
   try {

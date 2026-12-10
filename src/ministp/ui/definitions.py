@@ -226,6 +226,13 @@ class Field:
     # 용어 사전으로 바꾼 코드를 미리 보여 줘요 (terms.py, STP4610R02).
     auto: str | None = None
     auto_from: str | None = None
+    # 화면에서 쓰는 줄의 숫자 칸 (12/6 사용자 1210 피드백)
+    integer: bool = False       # 양의 정수만 (수량): 숫자 아닌 글자는 칸에 들어가지 않아요
+    # 가격 조건 콤보: 칸 앞에 고르는 목록을 두고, manual을 고를 때만 칸에 직접 써요. blank를 고르면 값을 비워 보내고(시장가),
+    # 그 밖의 항목은 그 이름을 보내 서버가 그때의 값으로 바꿔요(현재가·상한가·하한가).
+    presets: list[str] = field(default_factory=list)
+    manual: str | None = None
+    blank: str | None = None
 
 
 @dataclass
@@ -305,6 +312,8 @@ class Grid:
     pick: dict | None = None      # 체크박스 (PICK_KEYS)
     draft: dict | None = None     # 화면에서 쓰는 줄 (DRAFT_KEYS); fields는 Field 목록
     handoff: dict | None = None   # 다른 화면으로 넘기기 (HANDOFF_KEYS)
+    # 다시 읽기 버튼 (12/6 사용자 '현재가 불러오기'): 이 이름의 버튼이 그리드 머리에 붙어 쓰던 줄은 그대로 두고 그리드만 다시 읽어요
+    refresh: str | None = None
     # 묶음 머리: a row over the column headers, [{label, span}] covering the visible columns left to right
     #   (시산표의 차변 | 계정과목 | 대변). The table is then read in its own order and not sorted.
     bands: list[dict] = field(default_factory=list)
@@ -331,6 +340,8 @@ class Condition:
     # 지금 계좌가 맞지 않으면 other 화면으로 같은 조회조건을 들고 옮겨 가요 (주식 주문 ↔ 장부 배분 주문).
     accounts: str | None = None
     other: str | None = None
+    # 계좌 조건만 (12/6 사용자): 이 화면을 연 사람이 이 권한(approval.RIGHTS)을 가진 계좌만 콤보에 나와요. 예: 주문 계좌는 ORDER_WRITE
+    right: str | None = None
     # 탭 화면만: 이 탭에서만 보이는 조건(12/3, 예 1220 체결의 장부별 몫 탭의 기간·종목·장부). 비우면 모든 탭에서 보여요.
     tab: str | None = None
 
@@ -1026,6 +1037,8 @@ def _draft_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[st
         errs.append(f"{gw}: 이 그리드의 트랜잭션 {g.tx}가 줄({d['param']})을 받지 않아요")
     if g.load != "input":
         errs.append(f"{gw}: 화면에서 쓰는 줄 그리드는 load: input이어야 해요 (줄이 바뀌면 다시 계산)")
+    if g.refresh and g.load != "input":
+        errs.append(f"{gw}: 다시 읽기(refresh)는 load: input 그리드에만 붙어요")
     if not g.pick:
         errs.append(f"{gw}: 화면에서 쓰는 줄의 삭제는 체크한 줄을 빼요. 체크박스(pick)가 필요해요")
     if not d["fields"]:
@@ -1044,6 +1057,13 @@ def _draft_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[st
             errs.append(f"{fw}: 줄 항목은 행의 값에서 시작하지 않아요 (column·readonly 없음)")
         if f.type == "select" and f.optional:
             errs.append(f"{fw}: 선택 항목은 비워 둘 수 없어요")
+        if f.integer and f.type != "number":
+            errs.append(f"{fw}: integer는 숫자 칸(number)에만 써요")
+        if f.presets and (f.type != "number" or not f.manual or f.manual not in f.presets
+                          or (f.blank and f.blank not in f.presets)):
+            errs.append(f"{fw}: presets는 숫자 칸에 쓰고, manual(직접 쓰는 항목)과 blank는 presets 안에 있어야 해요")
+        if (f.manual or f.blank) and not f.presets:
+            errs.append(f"{fw}: manual·blank는 presets와 함께 써요")
         errs += _lookup_use_problems(f.lookup, f.lookup_params, fw, lookups)
     return errs
 
@@ -1184,15 +1204,21 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             if c.type not in CONDITION_TYPES:
                 errs.append(f"{where} 조회조건 {c.name}: 없는 형식 {c.type}")
             if c.type == "account":
-                if i != 0 or c.name != "account" or c.lookup or c.feature:
-                    errs.append(f"{where} 조회조건 {c.name}: 계좌 조건은 이름 account로 맨 앞에 하나, 찾기·기능 없이")
+                # 맨 앞에 하나. 앞에 날짜 조건만 올 수 있어요(12/6 사용자: 주문일을 왼쪽 위에, 조건을 한 줄로)
+                lead = all(x.type == "date" for x in s.conditions[:i])
+                if not lead or c.name != "account" or c.lookup or c.feature \
+                        or sum(x.type == "account" for x in s.conditions) > 1:
+                    errs.append(f"{where} 조회조건 {c.name}: 계좌 조건은 이름 account로 맨 앞(날짜 조건 뒤)에 하나, 찾기·기능 없이")
                 if c.accounts and c.accounts.lstrip("!") not in FEATURES:
                     errs.append(f"{where} 조회조건 {c.name}: accounts는 기능 이름이나 '!기능' ({', '.join(FEATURES)})")
                 if bool(c.accounts) != bool(c.other) or (c.other and (c.other not in screens or c.other == s.id)):
                     errs.append(f"{where} 조회조건 {c.name}: accounts를 쓰면 맞지 않는 계좌가 갈 다른 화면 other가 있어야 해요")
+                from ..approval import RIGHTS
+                if c.right and c.right not in RIGHTS:
+                    errs.append(f"{where} 조회조건 {c.name}: right는 권한 코드 ({', '.join(RIGHTS)})")
                 continue
-            if c.accounts or c.other:
-                errs.append(f"{where} 조회조건 {c.name}: accounts·other는 계좌 조건에만")
+            if c.accounts or c.other or c.right:
+                errs.append(f"{where} 조회조건 {c.name}: accounts·other·right는 계좌 조건에만")
             if c.name not in search_params:
                 errs.append(f"{where} 조회조건 {c.name}: 이 화면 트랜잭션 어디에도 없는 조건")
             if c.source and column_comment(catalog, c.source) is None:

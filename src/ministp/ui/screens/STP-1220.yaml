@@ -187,7 +187,7 @@ grids:
           - {name: exec_id, source: allocation_fixes.exec_id, column: exec_id, readonly: true}
           - {name: from_book, source: allocation_fixes.from_book, column: book_id, readonly: true}
           - {name: to_book, source: allocation_fixes.to_book, lookup: fix_book}
-          - {name: qty, source: allocation_fixes.qty, type: number, column: qty}
+          - {name: qty, source: allocation_fixes.qty, type: number, integer: true, column: qty}
           - {name: reason, source: allocation_fixes.reason}
   - id: unallocated
     title: 미배분 체결

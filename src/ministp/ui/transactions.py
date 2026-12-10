@@ -1099,6 +1099,21 @@ class DraftLine:
     line: object            # approval.Line
     group: str = ""         # 바스켓에서 온 줄: BK (묶음으로 요청돼요)
     alloc: object = None    # 장부 배분 {장부: 수량} (R-120), 없으면 None
+    basis: str = ""         # 가격 조건 (12/6 사용자): 수기 입력·시장가는 빈 글자, 현재가·상한가·하한가는 그 이름
+
+    @property
+    def kind(self) -> str:
+        """주문 유형 칸: 시장가, 지정가, 지정가(현재가)처럼 가격을 어디서 가져왔는지까지."""
+        if self.basis:
+            return f"지정가({self.basis})"
+        return "지정가" if self.line.limit_price else "시장가"
+
+
+# 가격 조건 (12/6 사용자 1210 피드백): 지정가 칸은 콤보로 고르고 '수기 입력'일 때만 직접 써요.
+# 시장가는 가격을 비우고, 아래 이름은 서버가 그때의 가격으로 바꿔 지정가로 보내요(요청에는 바꾼 가격이 남아요).
+# 시가·고가·저가는 run이 시세를 받을 때 함께 저장하게 바꾼 뒤 더해요.
+PRICE_BASES = ("현재가", "상한가", "하한가")
+PRICE_LIMIT_BAND = Decimal("0.30")   # 일반 종목의 가격제한폭: 기준가 ±30%를 호가 단위로 (상한가는 내림, 하한가는 올림)
 
 
 def parse_lines(text: str | None) -> list[DraftLine]:
@@ -1112,8 +1127,9 @@ def parse_lines(text: str | None) -> list[DraftLine]:
         bits = [b.strip() for b in part.split(":")]
         if len(bits) not in (5, 6, 7) or bits[2].upper() not in ("BUY", "SELL") or not bits[1]:
             raise TxError(f"주문 줄 형식이 올바르지 않아요: {part}")
+        basis = bits[4] if bits[4] in PRICE_BASES else ""
         try:
-            qty, price = int(bits[3]), int(bits[4]) if bits[4] else None
+            qty, price = int(bits[3]), int(bits[4]) if bits[4] and not basis else None
         except ValueError:
             raise TxError(f"수량과 가격은 숫자예요: {part}") from None
         if qty <= 0 or (price is not None and price <= 0):
@@ -1129,9 +1145,49 @@ def parse_lines(text: str | None) -> list[DraftLine]:
                     raise TxError(str(e)) from None
             elif extra:
                 raise TxError(f"묶음은 바스켓(BK)만 있어요: {part}")
-        out.append(DraftLine(bits[0], Line(bits[1], Side(bits[2].upper()), qty, price), group, alloc))
+        out.append(DraftLine(bits[0], Line(bits[1], Side(bits[2].upper()), qty, price), group, alloc, basis))
     if len({d.key for d in out}) != len(out):
         raise TxError("주문 줄 번호가 겹쳐요")
+    return out
+
+
+def priced_lines(books, state, drafts: list[DraftLine]) -> list[DraftLine]:
+    """가격 조건이 현재가·상한가·하한가인 줄의 지정가를 지금 값으로 채워요. 값을 정할 수 없으면 그 줄에서 멈춰요.
+    현재가 = 계좌 상태의 현재가(없으면 최근 종가), 상한가·하한가 = 기준가(R-115: 최근 종가, 없으면 마스터 기준가) ±30%."""
+    from dataclasses import replace
+    from ..queries import last_closes, ref_price
+    from ..ticks import round_to_tick
+    need = [d for d in drafts if d.basis]
+    if not need:
+        return drafts
+    close_day, closes = last_closes(books.ledger)
+    out = []
+    for d in drafts:
+        if not d.basis:
+            out.append(d)
+            continue
+        sym = d.line.symbol
+        inst = state.instruments.get(sym)
+        if inst is None:
+            try:
+                inst = books.listing.instrument(sym)
+            except Exception:   # 마스터에도 없는 종목: 아래에서 '가격이 없어요'로 멈춰요 (검증이 종목 사유를 따로 보여 줘요)
+                inst = None
+        if d.basis == "현재가":
+            price = state.prices.get(sym) or ref_price(books, sym, closes, close_day)[0]
+            if price and inst is not None:   # 현재가가 호가 단위에 맞지 않는 일은 없지만, 마스터 기준가일 때를 위해
+                price = round_to_tick(price, inst.asset_type, up=False)
+        else:
+            base = ref_price(books, sym, closes, close_day)[0]
+            if base is None or inst is None:
+                price = None
+            else:
+                up = d.basis == "상한가"
+                raw = Decimal(base) * (1 + PRICE_LIMIT_BAND if up else 1 - PRICE_LIMIT_BAND)
+                price = round_to_tick(raw, inst.asset_type, up=not up)
+        if not price or price <= 0:
+            raise TxError(f"{sym}의 {d.basis}를 정할 가격이 없어요. 가격 조건을 수기 입력으로 바꿔 주세요")
+        out.append(replace(d, line=replace(d.line, limit_price=int(price))))
     return out
 
 
@@ -1152,6 +1208,15 @@ def _write_lock(c: TxContext, user: str, rights: dict) -> str:
     if "ORDER_WRITE" not in rights:
         return f"{user}에게 이 계좌의 주문 작성 권한이 없어요"
     return ""
+
+
+def order_date_lock(want: dt.date | None, day: dt.date) -> str:
+    """주문일 조건 (12/6 사용자): 고른 주문일이 지금 낼 수 있는 주문일(장 마감 전이면 오늘, 뒤면 다음 영업일)이 아니면 막아요."""
+    if want is None or want == day:
+        return ""
+    if want < day:
+        return f"주문일 {want}은 지났어요. 지금 낼 수 있는 주문일은 {day}예요. 주문일을 {day:%Y%m%d}로 바꿔 주세요"
+    return f"주문일 {want}의 주문은 아직 낼 수 없어요. 지금 낼 수 있는 주문일은 {day}예요. 주문일을 {day:%Y%m%d}로 바꿔 주세요"
 
 
 def _limit_text(right) -> str:
@@ -1291,9 +1356,9 @@ def _drafts_checked(c: TxContext, p):
     from .. import approval
     from ..precheck import check_set
     limits, weight = _limits_and_weight()
-    drafts = parse_lines(p.get("lines"))
-    picked = set(picked_keys(p.get("picked")))
     state = approval.account_state(c.books, c.today)
+    drafts = priced_lines(c.books, state, parse_lines(p.get("lines")))
+    picked = set(picked_keys(p.get("picked")))
     live = approval.requests(c.conn, account_id=c.account_id, from_date=c.today, statuses=approval.LIVE)
     committed = _committed(state, live)
     proposed = {d.key: approval._proposed(state, d.line.symbol, d.line.side, d.line.qty, d.line.limit_price,
@@ -1310,7 +1375,7 @@ def _line_status(r, ln) -> str:
 
 ORDER_LINE_COLUMNS = ("key", "pickable", "symbol", "instrument_name", "asset_type", "side", "kind", "qty",
                       "limit_price", "amount", "alone", "together", "status", "request_no", "order_type", "line_no",
-                      "request_key", "group", "alloc", "alloc_spec", "alloc_basis", "disclose")
+                      "request_key", "group", "alloc", "alloc_spec", "alloc_basis", "disclose", "price_now", "price_at")
 
 
 def _mark_short(marks) -> str | None:
@@ -1346,15 +1411,26 @@ def _order_ratio(c: TxContext, p):
 
 
 def _order_lines(c: TxContext, p) -> TxResult:
-    """STP-1210 주문 작성: 화면에서 쓴 줄(저장 전)과 이 계좌의 오늘 이후 요청의 줄. 체크한 줄의 묶음 결과도 함께."""
+    """STP-1210 주문 작성: 화면에서 쓴 줄(저장 전)과 줄마다 단건·묶음 결과. 이미 잡힌 요청은 묶음 검증에만 더해요."""
     from .. import approval
+    day, viewing = _order_view(c, p)
+    if viewing:   # 지금 낼 수 있는 주문일이 아니면 그날 주문지의 줄을 보기만 해요. 쓴 줄은 화면에 남고 서버는 보지 않아요
+        p = {**p, "lines": "", "picked": ""}
     state, drafts, chosen, alone, together, _ = _drafts_checked(c, p)
-    from ..allocation import books as list_books, ratio_split, ratios as list_ratios, uses_allocation
+    from ..allocation import books as list_books, ratio_split, uses_allocation
     from ..ledger import Side
     book_names = {b.book_id: b.name for b in list_books(c.conn, account_id=c.account_id)}
     ratio = _order_ratio(c, p)
     by_key = {ln.item.key: ln for ln in together.lines}
-    rows, mine = [], []   # 보낸 요청(오래된 것부터) 아래에 쓰는 줄: 추가한 줄은 표 맨 아래 번호로 들어가요(12/4)
+    from ..quotes import latest_quotes
+    quotes = latest_quotes(c.conn, c.today)
+
+    def price_now(sym):   # 현재가 칸 (12/6 '현재가 불러오기'): run이 받아 둔 값과 그 시각, 없으면 평가에 쓰는 최근 종가
+        if sym in quotes:
+            return quotes[sym].price, f"현재가 {quotes[sym].at:%H:%M}"
+        return state.prices.get(sym), "최근 종가" if state.prices.get(sym) else None
+    # 12/6 사용자: 이 화면은 새 주문만 써요. 결재 요청한 주문지는 주문·체결 블로터(STP-1200)와 주문지의 줄(STP-5101)에서만 봐요.
+    rows, mine = [], []
     for d in drafts:
         a, inst = alone[d.key], state.instruments.get(d.line.symbol)
         t = by_key.get(d.key)
@@ -1362,31 +1438,16 @@ def _order_lines(c: TxContext, p) -> TxResult:
         cells = _alloc_cells(ratio_split(ratio, d.line.qty), book_names, ratio) if by_ratio \
             else _alloc_cells(d.alloc, book_names)
         mine.append((d.key, True, d.line.symbol, inst.name if inst else "", inst.asset_type.value if inst else "",
-                     d.line.side.value, "지정가" if d.line.limit_price else "시장가", d.line.qty, d.line.limit_price,
+                     d.line.side.value, d.kind, d.line.qty, d.line.limit_price,
                      a.item.amount if a.item.ref_price else None, check_short(a.alone),
                      check_line(t) if t else NOT_PICKED, DRAFT, None,
                      "BASKET" if d.group else "SINGLE", None, None, d.group or None, *cells,
-                     _mark_short(t.marks if t else a.marks)))
-    from ..allocation import line_books
-    all_ratios = {r.ratio_id: r for r in list_ratios(c.conn, c.account_id)}
-    basis = {(td, rno, lno): rid for td, rno, lno, rid in c.conn.execute(
-        "select distinct a.trade_date, a.request_no, a.line_no, a.ratio_id from order_request_allocations a"
-        " join order_requests q using (trade_date, request_no) where q.account_id = %s and a.trade_date >= %s"
-        " and a.ratio_id is not null", (c.account_id, c.today))}
-    for r in sorted(approval.requests(c.conn, account_id=c.account_id, from_date=c.today), key=lambda r: r.key):
-        split = line_books(c.conn, r.trade_date, r.request_no)
-        for ln in r.lines:
-            inst = state.instruments.get(ln.symbol)
-            price = ln.limit_price or state.prices.get(ln.symbol)
-            rows.append((f"{r.key}:{ln.line_no}", False, ln.symbol, inst.name if inst else "",
-                         inst.asset_type.value if inst else "", ln.side.value, "지정가" if ln.limit_price else "시장가",
-                         ln.qty, ln.limit_price, ln.qty * price if price else None, "", "보낸 요청",
-                         _line_status(r, ln), r.request_no, r.order_type, ln.line_no, str(r.key), None,
-                         *_alloc_cells(split.get(ln.line_no), book_names,
-                                       all_ratios.get(basis.get((r.trade_date, r.request_no, ln.line_no)))), None))
+                     _mark_short(t.marks if t else a.marks), *price_now(d.line.symbol)))
     rows += mine
+    if viewing:
+        rows = _request_rows(c, state, viewing, book_names)
     user, rights = _who(c)
-    lock = _write_lock(c, user, rights)
+    lock = _write_lock(c, user, rights) or order_date_lock(p.get("order_date"), day)
     if not lock and not chosen:
         lock = "결재 요청할 줄을 체크하세요"
     elif not lock and len({x.group for x in chosen}) > 1:
@@ -1404,14 +1465,53 @@ def _order_lines(c: TxContext, p) -> TxResult:
             send = (f"{'바스켓 합계' if any(x.group for x in chosen) else '주문금액'} "
                     f"{approval.over_limit(right, chosen)[1]:,}원이 1건 승인 한도 {right.max_order_value:,}원을 넘어요. "
                     "결재 요청만 할 수 있어요")
-    day = approval.order_day(c.calendar, dt.datetime.combine(c.today, dt.datetime.now().time()))
     acct = c.conn.execute("select a.account_id || ' ' || a.alias || coalesce(' · ' || co.alias, '') from trading_accounts a"
                           " left join companies co using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
     meta = {"account": acct[0] if acct else c.account_id, "order_date": day.isoformat(), "user": user,
-            "request_lock": lock, "send_lock": send, "ratio": None}     # 배분을 쓰지 않는 계좌는 비율표 표시도 없어요
+            "request_lock": lock, "send_lock": send, "ratio": None,     # 배분을 쓰지 않는 계좌는 비율표 표시도 없어요
+            "view_only": None}
+    if viewing:
+        meta.update(order_date=viewing.isoformat(), view_only=f"주문지 {len({r[13] for r in rows})}건",   # 새 주문일은 잠긴 버튼·묶음 판단에
+                    request_lock=view_lock(viewing, day), send_lock=view_lock(viewing, day))
     if uses_allocation(c.conn, c.account_id):
         meta["ratio"] = (f"{ratio.name} ({ratio.text(book_names)})" if ratio else "안 씀 (장부를 정하지 않은 매수 줄은 기본 장부)")
     return TxResult({"main": Dataset(ORDER_LINE_COLUMNS, tuple(rows))}, meta)
+
+
+def _order_view(c: TxContext, p) -> tuple[dt.date, dt.date | None]:
+    """(지금 낼 수 있는 주문일, 조회만 할 주문일). 12/6 사용자: 주문일이 낼 수 있는 날이 아니면 이 화면은 그날 주문 내역 조회예요."""
+    from .. import approval
+    day = approval.order_day(c.calendar, dt.datetime.combine(c.today, dt.datetime.now().time()))
+    want = p.get("order_date")
+    return day, (want if want is not None and want != day else None)
+
+
+def view_lock(want: dt.date, day: dt.date) -> str:
+    return f"주문일 {want:%Y%m%d}은 조회만 해요. 새 주문은 주문일을 {day:%Y%m%d}로 바꿔 쓰세요"
+
+
+def _request_rows(c: TxContext, state, trade_date: dt.date, book_names) -> list[tuple]:
+    """그 주문일에 이 계좌가 낸 주문지의 줄 (보기만, 체크 안 됨). 줄 번호는 주문지 번호 R0001-01로 보여요."""
+    from .. import approval
+    from ..allocation import line_books, ratios as list_ratios
+    all_ratios = {r.ratio_id: r for r in list_ratios(c.conn, c.account_id)}
+    basis = {(rno, lno): rid for rno, lno, rid in c.conn.execute(
+        "select distinct a.request_no, a.line_no, a.ratio_id from order_request_allocations a"
+        " join order_requests q using (trade_date, request_no) where q.account_id = %s and a.trade_date = %s"
+        " and a.ratio_id is not null", (c.account_id, trade_date))}
+    rows = []
+    for r in sorted(approval.requests(c.conn, account_id=c.account_id, trade_date=trade_date), key=lambda r: r.key):
+        split = line_books(c.conn, r.trade_date, r.request_no)
+        for ln in r.lines:
+            inst = state.instruments.get(ln.symbol)
+            price = ln.limit_price or state.prices.get(ln.symbol)
+            rows.append((f"{r.key}:{ln.line_no}", False, ln.symbol, inst.name if inst else "",
+                         inst.asset_type.value if inst else "", ln.side.value, "지정가" if ln.limit_price else "시장가",
+                         ln.qty, ln.limit_price, ln.qty * price if price else None, None, None,
+                         _line_status(r, ln), r.request_no, r.order_type, ln.line_no, str(r.key), None,
+                         *_alloc_cells(split.get(ln.line_no), book_names,
+                                       all_ratios.get(basis.get((r.request_no, ln.line_no)))), None, None, None))
+    return rows
 
 
 def _order_lines_simple(c: TxContext, p) -> TxResult:
@@ -1425,8 +1525,11 @@ def _order_lines_simple(c: TxContext, p) -> TxResult:
 
 
 def _order_set(c: TxContext, p) -> TxResult:
-    """STP-1210 선택 묶음 검증: 체크한 줄 + 이미 잡힌 요청(결재 대기·승인 후 미전송)."""
+    """STP-1210 선택 묶음 검증: 체크한 줄 + 이미 잡힌 요청(결재 대기·승인 후 미전송). 조회만 하는 주문일이면 체크한 줄 없이."""
     from .. import approval
+    day, viewing = _order_view(c, p)
+    if viewing:
+        p = {**p, "lines": "", "picked": ""}
     state, drafts, chosen, alone, together, _ = _drafts_checked(c, p)
     limits, weight = _limits_and_weight()
     rows = _set_rows(state, together, limits, weight, len(chosen))
@@ -1442,7 +1545,10 @@ def _order_set(c: TxContext, p) -> TxResult:
     basket = any(x.group for x in chosen)
     rows.append(("결재", f"{'바스켓 요청 1건' if basket else f'단건 요청 {len(chosen)}건'}, {sum(x.amount for x in chosen):,}원",
                  who[0], who[1] if chosen else NOT_PICKED, who[2]))
-    return _set_result(together, rows, len(chosen))
+    res = _set_result(together, rows, len(chosen))
+    if viewing:
+        res.meta["verdict"] = f"조회만 해요 (새 주문은 주문일 {day:%Y%m%d})"   # 표 머리 배지라 짧게 (12/7)
+    return res
 
 
 HISTORY_COLUMNS = ("at", "action", "actor", "self_approved", "line_no", "client_id", "reason")
@@ -2595,7 +2701,7 @@ def _scope(p) -> str:
 
 def _holding_unit_list(c: TxContext, p) -> TxResult:
     """명세 탭 왼쪽: 고른 집계 단위마다 종목 수, 장부금액, 마지막 종가 평가, 평가손익, 처분손익, 배당수익.
-    단위가 계좌나 장부면 위 단위의 소계 줄이 먼저 와요(12/4 사용자): 법인 소계 > 계좌 소계 > 장부."""
+    단위가 계좌나 장부면 위 단위의 소계 줄이 그 무리 아래에 와요(12/7 사용자, 12/4엔 위였어요): 장부 > 계좌 소계 > 법인 소계."""
     level, books = _holding_books(c, p)
     depth = HOLDING_LEVELS.index(level) + 1
 
@@ -2620,15 +2726,15 @@ def _holding_unit_list(c: TxContext, p) -> TxResult:
     else:
         rows, accounts = [], _roll(books, 2)
         for co, u in _roll(books, 1).items():
-            rows.append(row(co, u, "class"))
             for ac, au in accounts.items():
                 if ac[:2] != co:
                     continue
+                rows += [row(who, lu, "") for who, lu in leaves.items() if who[:4] == ac]
                 if depth == 3:
                     rows.append(row(ac, au, "sub"))
-                rows += [row(who, lu, "") for who, lu in leaves.items() if who[:4] == ac]
+            rows.append(row(co, u, "class"))
     return TxResult({"main": Dataset(UNIT_COLUMNS, tuple(rows))},
-                    {"level": f"{level}별" + (" (위 단위 소계)" if depth > 1 else ""), "scope": _scope(p)})
+                    {"level": f"{level}별" + (" (소계 포함)" if depth > 1 else ""), "scope": _scope(p)})
 
 
 def _holding_detail(c: TxContext, p) -> TxResult:
@@ -3366,13 +3472,11 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP4610R02", "코드 만들어 보기", {"name": "text"}, _terms_try),
     Tx("STP4610R03", "자동 채번 미리보기", {"kind": "text", "name": "text", "group_id": "text"}, _terms_preview),
     Tx("STP4600R02", "그룹의 코드", {"group_id": "text"}, _codes),
-    Tx("STP1210R01", "주문 작성과 보낸 요청", {"lines": "text", "picked": "text"}, _order_lines_simple),
-    Tx("STP1210R02", "선택 묶음 검증", {"lines": "text", "picked": "text"}, _order_set),
-    Tx("STP1210R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
+    Tx("STP1210R01", "주문 작성과 보낸 요청", {"order_date": "date", "lines": "text", "picked": "text"}, _order_lines_simple),
+    Tx("STP1210R02", "선택 묶음 검증", {"order_date": "date", "lines": "text", "picked": "text"}, _order_set),
     # STP-1230 장부 배분 주문: 주식 주문과 같은 줄·검증·이력에 장부와 비율표를 더해요 (R-120, 12/1 사용자 결정)
-    Tx("STP1230R01", "장부 배분 주문 작성과 보낸 요청", {"lines": "text", "picked": "text", "ratio": "text"}, _order_lines),
-    Tx("STP1230R02", "선택 묶음 검증", {"lines": "text", "picked": "text"}, _order_set),
-    Tx("STP1230R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
+    Tx("STP1230R01", "장부 배분 주문 작성과 보낸 요청", {"order_date": "date", "lines": "text", "picked": "text", "ratio": "text"}, _order_lines),
+    Tx("STP1230R02", "선택 묶음 검증", {"order_date": "date", "lines": "text", "picked": "text"}, _order_set),
     Tx("STP1230R04", "고른 줄의 장부 배분", {"alloc": "text", "qty": "int", "symbol": "text", "side": "text",
                                        "basis": "text"}, _line_books),
     Tx("STP1230R05", "장부 고르기", {"symbol": "text"}, _pick_books),
@@ -3486,6 +3590,8 @@ def output_problems(screens, ctx: TxContext, lookups=None) -> list[str]:
             params = {}
             if g.load == "input":
                 params = _example_params(s, g, rows)
+                if g.draft and ctx.books.instruments:   # 쓴 줄 그리드는 줄이 있어야 행이 나와요 (12/6: 보낸 요청은 보이지 않아요)
+                    params[g.draft["param"]] = f"N1:{sorted(ctx.books.instruments)[0]}:BUY:1:"
             if g.load == "master":
                 first = (rows.get(g.master) or [None])[0]
                 if first is None:

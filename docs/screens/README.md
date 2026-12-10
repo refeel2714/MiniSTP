@@ -41,9 +41,9 @@
 | [STP-1100](STP-1100.md) | 실시간 잔고 | 3 | `STP1100R02`, `STP1100R01` |
 | [STP-1120](STP-1120.md) | 자산배분 현황 | 3 | `STP1120R01`, `STP1120R02`, `STP1120R03`, `STP1120U01` |
 | [STP-1200](STP-1200.md) | 주문·체결 블로터 | 4 | `STP1200R01`, `STP1200R02` |
-| [STP-1210](STP-1210.md) | 주식 주문 | 3 | `STP1210R01`, `STP1210R02`, `STP1210R03`, `STP1210U01`, `STP1210U02` |
+| [STP-1210](STP-1210.md) | 주식 주문 | 2 | `STP1210R01`, `STP1210R02`, `STP1210U01`, `STP1210U02` |
 | [STP-1220](STP-1220.md) | 체결 배분 | 7 | `STP1220R06`, `STP1220R07`, `STP1220R02`, `STP1220R01`, `STP1220R03`, `STP1220R04`, `STP1220U02`, `STP1220U01`, `STP1220U03`, `STP1220U04` |
-| [STP-1230](STP-1230.md) | 장부 배분 주문 | 4 | `STP1230R01`, `STP1230R04`, `STP1230R02`, `STP1230R03`, `STP1230U01`, `STP1230U02` |
+| [STP-1230](STP-1230.md) | 장부 배분 주문 | 3 | `STP1230R01`, `STP1230R04`, `STP1230R02`, `STP1230U01`, `STP1230U02` |
 | [STP-1300](STP-1300.md) | 주문가능 조회 | 2 | `STP1300R02`, `STP1300R01` |
 | [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02` |
 | [STP-1320](STP-1320.md) | 그룹 공동 매수 | 4 | `STP1320R01`, `STP1320R02`, `STP1320R04`, `STP1320R05`, `STP1320U01` |
@@ -357,13 +357,13 @@
 | `oms_orders.side` | 매매구분 | STP-1120 plan, STP-1200 orders, STP-1300 조회조건, STP-1310 조회조건, STP-3400 settlements |
 | `oms_orders.symbol` | 종목코드 | STP-1200 orders |
 | `oms_orders.trade_date` | 주문일 | STP-1200 조회조건 |
-| `order_approvals.actor` | 처리한 사람 | STP-1210 history, STP-1230 history, STP-5101 history |
-| `order_approvals.at` | 처리 시각 | STP-1210 history, STP-1230 history, STP-5101 history |
-| `order_approvals.reason` | 사유 | STP-1210 history, STP-1230 history, STP-5100 requests 버튼 reject, STP-5100 requests 버튼 cancel, STP-5101 history |
-| `order_approvals.self_approved` | 셀프 승인 | STP-1210 history, STP-1220 head, STP-1230 history, STP-5101 history |
+| `order_approvals.actor` | 처리한 사람 | STP-5101 history |
+| `order_approvals.at` | 처리 시각 | STP-5101 history |
+| `order_approvals.reason` | 사유 | STP-5100 requests 버튼 reject, STP-5100 requests 버튼 cancel, STP-5101 history |
+| `order_approvals.self_approved` | 셀프 승인 | STP-1220 head, STP-5101 history |
 | `order_request_allocations.qty` | 배분 수량 | STP-1220 progress |
 | `order_request_lines.limit_price` | 지정가 | STP-1210 lines, STP-1230 lines, STP-5101 lines |
-| `order_request_lines.line_no` | 줄 번호 | STP-1200 lines, STP-1210 lines, STP-1220 req_fills, STP-1230 lines, STP-5100 lines, STP-5101 lines |
+| `order_request_lines.line_no` | 줄 번호 | STP-1200 lines, STP-1220 req_fills, STP-5100 lines, STP-5101 lines |
 | `order_request_lines.qty` | 수량 | STP-1200 lines, STP-1210 lines, STP-1230 lines, STP-5100 lines, STP-5101 lines |
 | `order_request_lines.side` | 매매 구분 | STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 fixes, STP-1230 lines, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines |
 | `order_request_lines.symbol` | 종목코드 | STP-1200 lines, STP-1210 lines, STP-1230 lines, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines |
@@ -374,7 +374,7 @@
 | `order_requests_v.last_reason` | 마지막 사유 | STP-5100 requests |
 | `order_requests_v.line_count` | 줄 수 | STP-5100 requests, STP-5101 head |
 | `order_requests_v.status` | 상태 | STP-1210 lines, STP-1220 requests, STP-1230 lines, STP-1320 members, STP-5100 requests, STP-5100 조회조건, STP-5101 head |
-| `order_sends.line_no` | 줄 번호 | STP-1210 history, STP-1230 history, STP-5101 history |
+| `order_sends.line_no` | 줄 번호 | STP-5101 history |
 | `order_sends.outcome` | 전송 결과 | STP-5100 lines, STP-5101 lines |
 | `position_ledger.cost_delta` | 장부금액 증감 | STP-3100 positions, STP-3301 moves |
 | `position_ledger.event_seq` | 원장 이벤트 순번 | STP-3301 moves |

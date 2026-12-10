@@ -68,7 +68,7 @@ grids:
           - {name: user_id, source: user_rights.user_id, column: user_id, readonly: true}
           - {name: right_code, source: user_rights.right_code, type: select, options: [ORDER_WRITE, ORDER_APPROVE, RIGHTS_ADMIN]}
           - {name: account_id, source: user_rights.account_id, lookup: account}
-          - {name: max_order_value, source: user_rights.max_order_value, type: number}
+          - {name: max_order_value, source: user_rights.max_order_value, type: number, integer: true}
           - {name: self_approve, source: user_rights.self_approve, type: bool}
           - {name: effective_from, source: user_rights.effective_from, type: date, default: today}
           - {name: reason, source: user_rights.reason}

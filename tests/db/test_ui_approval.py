@@ -110,11 +110,82 @@ def test_each_line_alone_passes_but_the_two_together_sell_more_than_is_held(ctx)
     assert rows(run_tx("STP1210R02", ctx, {"lines": lines}))[0]["result"] == "선택 안 함"
 
 
-def test_the_requests_already_made_take_their_share_and_cannot_be_checked_again(ctx):
+def test_the_requests_already_made_are_not_listed_but_still_take_their_share(ctx):
+    # 12/6 사용자: 이 화면은 새 주문만 써요. 결재 요청한 주문지는 블로터(STP-1200)에서만 봐요
     res = run_tx("STP1210R01", ctx, {})
-    sent = rows(res)
-    assert sent and all(not r["pickable"] and r["together"] == "보낸 요청" for r in sent)
-    assert res.meta["request_lock"] == "결재 요청할 줄을 체크하세요"
+    assert rows(res) == [] and res.meta["request_lock"] == "결재 요청할 줄을 체크하세요"
+    live = approval.requests(ctx.conn, account_id=DEFAULT_ACCOUNT, statuses=approval.LIVE)
+    assert live      # 샘플에는 결재 대기·승인 요청이 있고, 묶음 검증은 그 줄을 여전히 더해요(_committed)
+
+
+def test_the_order_date_must_be_the_day_the_order_can_go_out(ctx):
+    import datetime as dt
+    from ministp.ui.transactions import order_date_lock
+    day = dt.date(2026, 9, 11)
+    assert order_date_lock(None, day) == "" and order_date_lock(day, day) == ""
+    assert "지났어요" in order_date_lock(dt.date(2026, 9, 10), day) and "20260911" in order_date_lock(dt.date(2026, 9, 10), day)
+    assert "아직 낼 수 없어요" in order_date_lock(dt.date(2026, 9, 14), day)
+    _, sym, price = cash_and_price(ctx)
+    past = ctx.today - dt.timedelta(days=1)
+    res = run_tx("STP1210R01", ctx, {"lines": f"N1:{sym}:BUY:1:{price}", "picked": "N1", "order_date": past})
+    assert "조회만 해요" in res.meta["request_lock"] and res.meta["send_lock"] == res.meta["request_lock"]
+    assert res.meta["view_only"] and not any(r["key"] == "N1" for r in rows(res))    # 쓴 줄은 보지 않아요
+
+
+def test_another_order_date_shows_that_days_order_sheets_read_only(sample, conn, ctx, monkeypatch):
+    """12/6 사용자: 주문일이 지금 낼 수 있는 날이 아니면 이 화면은 그날 주문 내역 조회, 주문 작성은 잠겨요."""
+    import datetime as dt
+    client = writer(sample)
+    _, sym, price = cash_and_price(ctx)
+    r = client.post("/api/action/STP1210U01", json={"params": {"lines": f"N1:{sym}:BUY:1:{price}", "picked": "N1"}})
+    assert r.status_code == 200, r.json()
+    new = max(approval.requests(conn, account_id=DEFAULT_ACCOUNT), key=lambda x: x.key)
+    later = new.trade_date + dt.timedelta(days=1)
+    res = run_tx("STP1210R01", ctx, {"lines": f"N9:{sym}:BUY:2:{price}", "picked": "N9", "order_date": new.trade_date})
+    assert not res.meta["view_only"] and [r["key"] for r in rows(res)] == ["N9"]    # 낼 수 있는 날: 쓰는 화면
+    monkeypatch.setattr(approval, "order_day", lambda cal, at: later)     # 이제 그날은 지나간 주문일
+    res = run_tx("STP1210R01", ctx, {"lines": f"N9:{sym}:BUY:2:{price}", "picked": "N9", "order_date": new.trade_date})
+    got = rows(res)
+    assert got and all(not r["pickable"] for r in got) and not any(r["key"] == "N9" for r in got)
+    mine = next(r for r in got if r["request_key"] == str(new.key))
+    assert mine["request_label"] == f"R{new.request_no:04d}-01" and mine["symbol"] == sym and mine["status"]
+    assert res.meta["order_date"] == new.trade_date.isoformat() and "조회만 해요" in res.meta["request_lock"]
+    assert res.meta["view_only"].startswith("주문지 ") and f"{later:%Y%m%d}" in res.meta["request_lock"]
+    s = run_tx("STP1210R02", ctx, {"lines": f"N9:{sym}:BUY:2:{price}", "picked": "N9", "order_date": new.trade_date})
+    assert s.meta["picked"] == "0건" and "조회만 해요" in s.meta["verdict"]     # 묶음 검증도 체크한 줄 없이
+
+
+def test_price_conditions_fill_the_limit_price_from_the_market(ctx):
+    from ministp.queries import last_closes, ref_price
+    from ministp.ticks import round_to_tick
+    state = approval.account_state(ctx.books, ctx.today)
+    _, sym, price = cash_and_price(ctx)
+    lines = f"N1:{sym}:BUY:1:현재가,N2:{sym}:BUY:1:상한가,N3:{sym}:BUY:1:하한가,N4:{sym}:BUY:1:,N5:{sym}:BUY:1:{price}"
+    assert [d.basis for d in parse_lines(lines)] == ["현재가", "상한가", "하한가", "", ""]
+    got = {r["key"]: r for r in rows(run_tx("STP1210R01", ctx, {"lines": lines}))}
+    base = ref_price(ctx.books, sym, *reversed(last_closes(ctx.books.ledger)))[0]
+    kind = state.instruments[sym].asset_type
+    assert got["N1"]["limit_price"] == round_to_tick(state.prices[sym], kind, up=False)
+    assert got["N2"]["limit_price"] == round_to_tick(base * 1.3, kind, up=False) > base
+    assert got["N3"]["limit_price"] == round_to_tick(base * 0.7, kind, up=True) < base
+    assert [got[k]["kind"] for k in ("N1", "N2", "N3", "N4", "N5")] == \
+        ["지정가(현재가)", "지정가(상한가)", "지정가(하한가)", "시장가", "지정가"]
+    assert got["N4"]["limit_price"] is None and got["N1"]["price_now"] == state.prices[sym]
+    with pytest.raises(TxError):
+        parse_lines(f"N1:{sym}:BUY:-1:현재가")
+
+
+def test_a_request_freezes_the_price_the_condition_named(sample, conn, ctx):
+    client = writer(sample)
+    _, sym, _ = cash_and_price(ctx)
+    r = client.post("/api/action/STP1210U01", json={"params": {"lines": f"N1:{sym}:BUY:1:하한가", "picked": "N1"}})
+    assert r.status_code == 200, r.json()
+    new = max(approval.requests(conn, account_id=DEFAULT_ACCOUNT), key=lambda x: x.key)
+    assert new.lines[0].limit_price and new.lines[0].limit_price > 0      # 요청에는 그때 정한 지정가가 남아요
+    import datetime as dt
+    r = client.post("/api/action/STP1210U01", json={"params": {"lines": f"N1:{sym}:BUY:1:하한가", "picked": "N1",
+                                                               "order_date": str(sample.last_day - dt.timedelta(days=1))}})
+    assert r.status_code == 400 and "지났어요" in r.json()["error"]
 
 
 def test_buttons_lock_with_the_reason_for_someone_without_the_right(ctx):
@@ -230,9 +301,9 @@ def test_approval_buttons_do_not_wait_for_the_writer_lock(sample, conn, ctx):
 def test_the_screens_sit_in_the_new_area_and_split_as_drawn():
     screens = load_screens()
     left, right, below = split_sides(screens["STP-1210"])
-    assert [g.id for g in left] == ["lines"] and [g.id for g in right] == ["set", "history"] and below == []
+    assert [g.id for g in left] == ["lines"] and [g.id for g in right] == ["set"] and below == []   # 이력은 블로터·STP-5101(12/6)
     left, right, below = split_sides(screens["STP-1230"])           # 장부 배분 주문: 오른쪽 맨 위에 장부 배분
-    assert [g.id for g in left] == ["lines"] and [g.id for g in right] == ["books", "set", "history"] and below == []
+    assert [g.id for g in left] == ["lines"] and [g.id for g in right] == ["books", "set"] and below == []
     left, right, _ = split_sides(screens["STP-5100"])
     assert [g.id for g in left] == ["requests"] and [g.id for g in right] == ["set", "lines", "books"]   # 결재·전송 이력은 STP-5101로, 장부 배분(R-120)
     assert screens["STP-1310"].grids[1].handoff["screen"] == "STP-1210"
@@ -244,6 +315,29 @@ def test_the_basket_hands_its_lines_to_the_order_screen(ctx):
     assert lines and all(x.endswith(":BK") for x in lines)
     keyed = ",".join(f"N{i}:{x}" for i, x in enumerate(lines, 1))
     assert {d.group for d in parse_lines(keyed)} == {"BK"}
+
+
+def test_the_order_account_combo_lists_only_accounts_the_user_may_order_on(sample, conn):
+    # 12/6 사용자: 주문 계좌 콤보는 본인이 주문 작성 권한이 있는 계좌만. 페이지가 계좌마다 내 권한을 받아요
+    screens = load_screens()
+    for sid in ("STP-1210", "STP-1230"):
+        assert next(c for c in screens[sid].conditions if c.type == "account").right == "ORDER_WRITE"
+    def page_accounts():
+        client = writer(sample)
+        data = json.loads(re.search(r'<script id="stpui-data" type="application/json">(.*?)</script>',
+                                    client.get("/screen/STP-1210").text, re.S).group(1))
+        return {a["account_id"]: a["rights"] for a in data["accounts"]}
+    before = page_accounts()
+    assert before and all("ORDER_WRITE" in r for r in before.values())
+    other = sorted(before)[-1]
+    with audit.acting_as("UI"):      # 화면을 띄운 사람(권한 관리자)이 자기 권한을 이 계좌에서만 거둬요
+        approval.grant(conn, ME, "ORDER_WRITE", sample.last_day, account_id=other, revoke=True, reason="시험: 회수")
+    try:
+        after = page_accounts()
+        assert "ORDER_WRITE" not in after[other] and all("ORDER_WRITE" in r for a, r in after.items() if a != other)
+    finally:
+        with audit.acting_as("UI"):
+            approval.grant(conn, ME, "ORDER_WRITE", sample.last_day, account_id=other, reason="시험: 되돌림")
 
 
 def test_the_top_bar_names_the_acting_user(sample):

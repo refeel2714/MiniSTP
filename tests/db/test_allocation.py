@@ -415,7 +415,7 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     assert {r["order_seq"] for r in prog} == {"S0001"} and order["order_no"] == no
     # 보유 명세(STP-1400, 12/4 1410을 합침): 장부 단위로 고르면 장부마다 한 줄, 고른 장부의 종목별 보유
     tree = run_tx("STP1400R06", ctx, {"account_id": "A0001"}).datasets["main"].records()
-    assert [r["row_kind"] for r in tree] == ["class", "sub", "", ""]       # 법인 소계 > 계좌 소계 > 장부 (12/4 사용자)
+    assert [r["row_kind"] for r in tree] == ["", "", "sub", "class"]       # 장부 > 계좌 소계 > 법인 소계 (12/7 사용자: 소계는 아래)
     bks = {r["book_id"]: r for r in tree if not r["row_kind"]}
     assert bks["B0002"]["purpose"] == "FVOCI" and bks["B0002"]["level"] == "장부"
     assert {r["book_id"]: r["is_default"] for r in run_tx("STP1400R05", ctx, {"account_id": "A0001"})
@@ -425,7 +425,7 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     acct = [r for r in run_tx("STP1400R06", ctx, {"account_id": "A0001", "level": "계좌"}).datasets["main"].records()
             if not r["row_kind"]]
     assert len(acct) == 1 and acct[0]["purpose"] == "FVOCI · FVPL" and acct[0]["book_id"] is None
-    assert tree[1]["cost"] == acct[0]["cost"] and tree[1]["unit_name"] == acct[0]["unit_name"]     # 계좌 소계 = 계좌 줄
+    assert tree[2]["cost"] == acct[0]["cost"] and tree[2]["unit_name"] == acct[0]["unit_name"]     # 계좌 소계 = 계좌 줄
     assert acct[0]["cost"] == sum(b["cost"] for b in bks.values())          # 장부를 더하면 계좌
     recon = run_tx("STP2120R01", ctx, {})
     assert recon.meta["verdict"] == "계좌 = 장부 합"
@@ -443,11 +443,12 @@ def test_screens_show_the_split_the_books_and_their_journal(team, broker):
     # 원천은 원장 체결 ID 대신 체결일 + 체결번호 E0001-01 (12/1 사용자 규칙), 계좌 보기와 장부 보기 모두
     for recs in (both, official.datasets["journal"].records()):
         assert {(r["trade_date"], r["source_id"]) for r in recs} == {(DAY, "E0001-01")}
-    lines = run_tx("STP1230R01", ctx, {"lines": "N1:005930:BUY:4:80000:B0001=4"}).datasets["main"].records()
-    # 주문 줄에는 장부 이름 하나나 '장부 N개'만, 나눔은 오른쪽 장부 배분 표에서
-    assert (lines[-1]["alloc"], lines[-1]["alloc_spec"]) == ("기본 장부", "B0001=4")    # 쓰는 줄은 보낸 요청 아래(12/4)
-    sent_line = next(r for r in lines[:-1] if r["alloc"] == "장부 2개")
-    assert sent_line["alloc_spec"] == "B0001=6/B0002=4"
+    lines = run_tx("STP1230R01", ctx, {"lines": "N1:005930:BUY:4:80000:B0001=4,N2:005930:BUY:10:80000:B0001=6/B0002=4"}
+                   ).datasets["main"].records()
+    # 주문 줄에는 장부 이름 하나나 '장부 N개'만, 나눔은 오른쪽 장부 배분 표에서. 보낸 요청은 보이지 않아요(12/6)
+    assert [(r["key"], r["alloc"], r["alloc_spec"]) for r in lines] == [
+        ("N1", "기본 장부", "B0001=4"), ("N2", "장부 2개", "B0001=6/B0002=4")]
+    sent_line = lines[1]
     split = run_tx("STP1230R04", ctx, {"alloc": sent_line["alloc_spec"], "qty": 10, "symbol": "005930", "side": "BUY"})
     assert [(r["book_name"], r["qty"], float(r["ratio"])) for r in split.datasets["main"].records()] == [
         ("기본 장부", 6, 60.0), ("전략적 지분", 4, 40.0)] and split.meta["total"] == "10주 / 주문 10주"
@@ -497,8 +498,9 @@ def test_ratio_screens_manage_the_table_and_the_order_screen_splits_by_it(team):
     assert none.datasets["main"].records()[0]["alloc"] is None and none.meta["ratio"].startswith("안 씀")
     with as_("lee"):
         run_action("STP1230U01", act, {"lines": "N1:005930:BUY:5:80000", "picked": "N1", "ratio": "P0002"})
-    sent = run_tx("STP1230R01", ctx, {}).datasets["main"].records()
-    assert (sent[0]["alloc"], sent[0]["alloc_spec"]) == ("전략 (비율표)", "B0002=5")
+    assert run_tx("STP1230R01", ctx, {}).datasets["main"].records() == []      # 결재 요청한 줄은 블로터에서 봐요(12/6)
+    assert team.execute("select book_id, qty, ratio_id from order_request_allocations"
+                        " order by trade_date desc, request_no desc limit 1").fetchone() == ("B0002", 5, "P0002")
     with as_("kim"):
         run_action("STP4410U05", act, {"ratio_id": "P0001"})
         assert "없앴어요" not in run_action("STP4410U03", act, {"ratio_id": "P0002"})

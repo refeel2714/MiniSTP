@@ -149,8 +149,8 @@ grids:
         fields:
           - {name: kind_code, source: limit_kinds.kind_code, auto: limit_kind, auto_from: name}
           - {name: name, source: limit_kinds.name}
-          - {name: measure, source: limit_kinds.measure, lookup: code, lookup_params: {group_id: LIMIT_MEASURE}}
-          - {name: breach_value, source: limit_kinds.breach_value}
+          - {name: measure, source: limit_kinds.measure, lookup: code, lookup_params: {group_id: LIMIT_MEASURE}, at: measure_name}
+          - {name: breach_value, source: limit_kinds.breach_value, at: breach_text}
           - {name: breach_basis, source: limit_kinds.breach_basis}
           - {name: sort_order, source: limit_kinds.sort_order}
           - {name: description, source: limit_kinds.description}

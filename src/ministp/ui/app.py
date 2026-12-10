@@ -182,7 +182,11 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             # 계좌가 쓰는 기능 (definitions.FEATURES): 배분 장부는 계좌 마스터의 배분 여부가 Y일 때
             using = {a for (a,) in conn.execute("select account_id from account_allocation_v where uses_books")} \
                 if conn.execute("select to_regclass('account_allocation_v')").fetchone()[0] else set()
-            return [r | {"features": {"allocation": r["account_id"] in using}} for r in rows]
+            # 이 화면 서버를 띄운 사람(PC 로그인 이름)이 계좌마다 가진 결재 권한 (12/6: 주문 계좌 콤보는 권한 있는 계좌만)
+            from .. import approval
+            uid, day = audit.os_user(), business_day()
+            return [r | {"features": {"allocation": r["account_id"] in using},
+                         "rights": sorted(approval.rights_of(conn, uid, r["account_id"], day))} for r in rows]
 
     def code_names() -> dict[str, dict[str, str]]:
         """공통코드 as the page shows it: group -> code -> name, read when the page is made so a renamed code
@@ -213,7 +217,10 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         return {"id": pid, "title": screens[pid].title} if pid in screens else None
 
     def shell_data(screen_id: str | None) -> str:
-        data = {"menu": menu, "jump": jump, "today": business_day().isoformat(), "db": db_name, "label": label,
+        from .. import approval
+        day = business_day()   # 주문일 기본값(12/6): 장 마감 전이면 오늘, 뒤면 다음 영업일
+        data = {"menu": menu, "jump": jump, "today": day.isoformat(), "db": db_name, "label": label,
+                "order_day": approval.order_day(calendar, dt.datetime.combine(day, dt.datetime.now().time())).isoformat(),
                 "accounts": accounts(), "default_account": DEFAULT_ACCOUNT, "codes": code_names(), "user": who(),
                 "logos": logos(),
                 "tree": tree, "path": menu_path(classes, screen_id) if screen_id else [],   # 화면 분류
