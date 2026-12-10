@@ -334,6 +334,8 @@ def test_badge_draws_its_code_inside_and_the_code_keeps_no_column_of_its_own():
     ([Column("trend", label="추세", format="series")], "추세선(display: spark)으로만"),
     ([Column("trend", label="추세", format="number", display="spark")], "표시 유형 spark의 형식"),
     ([Column("st", label="상태", format="code", display="pill")], "색 규칙이 있어야"),
+    ([Column("st", label="상태", format="code", working=["처리 중"])], "상태 표시(display: pill) 열에"),   # AI가 일하는 중
+    ([Column("st", label="상태", format="code", color="status", display="pill", working=[""])], "상태 표시(display: pill) 열에"),
     ([Column("qty", "positions_v.qty", format="number", code="symbol")], "배지(display: badge)에만"),
     (badge_columns(code="nope"), "이 그리드의 다른 열이 아니에요"),
     (badge_columns(code="name"), "이 그리드의 다른 열이 아니에요"),
@@ -818,6 +820,8 @@ def test_compose_box_needs_a_new_work_button_and_a_textarea():
     assert any("type: textarea" in e for e in _compose_problems(replace(g, actions=[plain]), "g"))
     assert "형식은" in _compose_problems(replace(g, compose={"button": "ask"}), "g")[0]
     assert any("rows" in e for e in _compose_problems(replace(g, compose={**g.compose, "rows": 50}), "g"))
+    assert g.compose["ai"] is True                                                    # AI에게 맡기는 상자: ✦와 AI 색
+    assert any("ai는 true" in e for e in _compose_problems(replace(g, compose={**g.compose, "ai": "yes"}), "g"))
 
 
 def test_doc_view_shows_writing_not_a_table_and_picks_no_rows():

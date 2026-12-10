@@ -47,7 +47,9 @@ DOC_NEEDS = {"who", "text"}           # who: 누가 쓴 글인지(DOC_WHO) 열 �
 DOC_KEYS = DOC_NEEDS | {"head", "title", "sheets"}   # head: 글 머리 열 · title: 내보낼 때 문서 제목이 되는 트랜잭션 meta 키
 # · sheets: 엑셀 시트가 든 데이터셋 열 ([{name, head, number, rows, note, source}], 보이지 않아 그리드 열로는 적지 않아요):
 #   그 열에 표가 있으면 내보내기에 엑셀이 생겨요(시트마다 표 하나)
-DOC_WHO = {"person": "사람이 쓴 글 (쓴 그대로)", "ai": "AI 글 (마크다운)", "system": "시스템 글 (마크다운, 흐리게)"}
+DOC_WHO = {"person": "사람이 쓴 글 (쓴 그대로)", "ai": "AI 글 (마크다운)", "system": "시스템 글 (마크다운, 흐리게)",
+           "wait": "AI 차례 기다림 (잔잔한 표시와 짧은 안내)",
+           "think": "AI 생각 중 (반짝이는 표시와 짧은 안내, 답이 오면 그 자리에 답이 차례로 나타나요)"}
 MAP_NEEDS = {"label", "size"}       # map: 타일의 이름 열, 면적이 되는 열
 MAP_KEYS = MAP_NEEDS | {"tone"}     # tone: 색이 되는 열 (크기 대비 +는 빨강, -는 파랑)
 TACCOUNT_NEEDS = {"account", "debit", "credit"}       # view: taccount 에 꼭 적는 열
@@ -67,8 +69,9 @@ HANDOFF_KEYS = {"label", "screen", "column", "param"}
 #   {button, text[, title][, rows][, placeholder][, examples][, max]}  title 상자 제목 · button 그 그리드의 처리 버튼(입력 창 대신 이 상자로 열려요,
 #   행을 고르지 않는 버튼) · text 그 버튼에서 줄글을 받는 항목(type: textarea) · rows 처음 높이(줄) · examples 눌러 채우는 보기 문장
 #   · max 글자 수 한도(세는 것만 보여 줘요, 서버가 다시 검사)
+#   · ai: true 면 AI에게 맡기는 상자(12/10 사용자 "AI 관련 트랜지션은 AI 친화적 UI"): AI 표시(✦)와 AI 색, 보내는 동안 반짝임
 COMPOSE_NEEDS = {"button", "text"}
-COMPOSE_KEYS = COMPOSE_NEEDS | {"title", "rows", "placeholder", "examples", "max"}
+COMPOSE_KEYS = COMPOSE_NEEDS | {"title", "rows", "placeholder", "examples", "max", "ai"}
 EDIT_NEEDS = {"column", "base", "param"}
 EDIT_KEYS = EDIT_NEEDS | {"add"}   # 버튼은 공통 버튼(추가는 add가 있을 때, 삭제·초기화는 늘)
 
@@ -143,6 +146,8 @@ class Column:
     help: str | None = None     # 열 머리에 머물면 뜨는 설명. 없으면 DB 주석을 써요(화면 계산 값은 여기에 적어요)
     feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
     pop: str | None = None      # display: pop의 작은 창 내용이 든 숨긴 json 열
+    # display: pill 중 AI가 일하는 중인 값(처리 중 …): AI 색으로 반짝이는 상태 표시 (12/10 사용자 "AI 친화적 UI")
+    working: list[str] = field(default_factory=list)
 
     @property
     def align(self) -> str:
@@ -1113,6 +1118,8 @@ def _compose_problems(g: Grid, gw: str) -> list[str]:
         errs.append(f"{cw}: rows는 3~20 사이 정수")
     if "max" in c and not (isinstance(c["max"], int) and c["max"] > 0):
         errs.append(f"{cw}: max는 양의 정수")
+    if "ai" in c and not isinstance(c["ai"], bool):
+        errs.append(f"{cw}: ai는 true 또는 false")
     ex = c.get("examples", [])
     if not isinstance(ex, list) or not all(isinstance(x, str) and x.strip() for x in ex) or len(ex) > 5:
         errs.append(f"{cw}: examples는 글 5개까지")
@@ -1201,6 +1208,8 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                     errs.append(f"{gw}.{c.name}: 작은 창(display: pop)과 그 내용 열(pop)은 함께 써요")
                 if c.pop and c.pop not in {x.name for x in g.columns if x.hidden and x.format == "json"}:
                     errs.append(f"{gw}.{c.name}: 작은 창 내용 열 {c.pop}가 이 그리드의 숨긴 json 열이 아니에요")
+                if c.working and (c.display != "pill" or not all(isinstance(x, str) and x for x in c.working)):
+                    errs.append(f"{gw}.{c.name}: AI가 일하는 중인 값(working)은 상태 표시(display: pill) 열에 글로 적어요")
                 if c.hidden and g.view != "grid":
                     errs.append(f"{gw}.{c.name}: 숨긴 열은 표 보기에만 써요")
             if all(c.hidden or any(c.name in (x.code, x.shape, x.of, x.sub) for x in g.columns) for c in g.columns):

@@ -89,7 +89,7 @@ grids:
       - {name: job_no, source: ai_jobs.job_no, hidden: true}
       - {name: job_text, label: LLM 요청번호, format: code}
       - {name: model, label: 시험 모델, format: code}
-      - {name: status, label: 상태, display: pill, color: status}
+      - {name: status, label: 상태, display: pill, color: status, working: [처리 중]}
       - {name: message, label: 결과 요약}
       - {name: calls, label: 호출 수, format: number}
       - {name: cost_won, label: 비용(원), format: money}

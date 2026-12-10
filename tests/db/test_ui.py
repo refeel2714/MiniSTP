@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ministp import __main__ as cli
+from ministp import ai_ops
 from ministp.sample import build_sample
 from ministp.store import erd
 from ministp.ui import app as ui_app
@@ -325,6 +326,17 @@ def test_db_head_moves_when_the_writer_records(sample, conn):
         conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty, account_id)"
                      " values ('LIVE-1', %s, 'LIVE01', 'BUY', 1, 'A0001')", (sample.last_day,))
         assert ui_app.read_head(ro)["orders"] == before["orders"] + 1
+        # AI 작업자는 화면과 따로 돌아요: 일이 집히거나 끝나면 head가 움직여 STP-9100이 저절로 답을 보여요
+        ai = ui_app.read_head(ro)["ai"]
+        conn.execute("insert into ai_jobs (job_date, job_no, kind, screen_id, account_id, prompt, requested_by) values"
+                     " (%s, (select coalesce(max(job_no), 0) + 1 from ai_jobs where job_date = %s), 'ASK', 'STP-9100',"
+                     " 'A0001', '시험', 'x')", (sample.last_day, sample.last_day))
+        job = ai_ops.jobs(conn, status="QUEUED")[0]
+        assert ui_app.read_head(ro)["ai"] != ai
+        ai = ui_app.read_head(ro)["ai"]
+        assert ai_ops.claim(conn, "live-test").job_no == job.job_no
+        assert ui_app.read_head(ro)["ai"] != ai
+        ai_ops.finish(conn, ai_ops.get_job(conn, job.job_date, job.job_no), "FAILED", "시험", {}, "live-test")
 
 
 def test_live_endpoint_is_an_event_stream(client):

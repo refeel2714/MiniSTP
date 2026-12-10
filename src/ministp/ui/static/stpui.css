@@ -914,3 +914,71 @@ body.docprint .dtitle { font-size: 20px; margin: 0 0 18px; }
 body.docprint .doc { max-width: none; padding: 0; }
 body.docprint .dfoot { margin-top: 24px; font-size: 11px; color: #5d6675; }
 @media print { body.docprint { padding: 0; } .dmsg { break-inside: avoid-page; } }
+
+/* ---------- AI 표시 (12/10 사용자 "AI 관련 트랜지션은 AI 친화적 UI를 사용해줘") ----------
+   AI가 쓰거나 일하는 곳에만 ✦ 표시와 AI 색(보라 → 파랑). 맡기는 상자·보내는 중·처리 중 상태·생각 중·AI 답.
+   차례 기다림은 잔잔하게, 생각 중은 흐르는 반짝임, 답은 문단마다 차례로 나타나요. 모션 줄이기면 멈춘 그림이에요. */
+:root { --ai-a: #7048e8; --ai-b: #1c7ed6; --ai-bg: #f4f1ff; --ai-ink: #5f3dc4; --ai-line: #d0c4fb; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ai-a: #9775fa; --ai-b: #4dabf7; --ai-bg: #1f1a35; --ai-ink: #b9a6ff; --ai-line: #3d3266; } }
+:root[data-theme="dark"] { --ai-a: #9775fa; --ai-b: #4dabf7; --ai-bg: #1f1a35; --ai-ink: #b9a6ff; --ai-line: #3d3266; }
+:root { --ai-grad: linear-gradient(120deg, var(--ai-a), var(--ai-b)); --ai-flow: linear-gradient(90deg, var(--ai-a), var(--ai-b), var(--ai-a)); }
+.aimark { font-style: normal; display: inline-block; line-height: 1; background: var(--ai-grad); -webkit-background-clip: text; background-clip: text;
+  color: transparent; }
+@keyframes ai-flow { from { background-position: 0% 0; } to { background-position: 200% 0; } }
+@keyframes ai-twinkle { 0%, 100% { transform: rotate(0) scale(1); } 50% { transform: rotate(90deg) scale(1.18); } }
+@keyframes ai-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+@keyframes ai-breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+
+/* 맡기는 상자: 위쪽 AI 색 줄, 제목 앞 ✦, 글 상자 테두리·빛, 보기 문장, 보내기 버튼 */
+.panel.compose.ai::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--ai-grad); }
+.compose.ai .phead h2 .aimark { margin-right: 6px; font-size: 13px; }
+.compose.ai .cform textarea:focus { border-color: var(--ai-a);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ai-a) 16%, transparent), 0 6px 22px -10px color-mix(in srgb, var(--ai-b) 70%, transparent); }
+.compose.ai .cexbtn { color: var(--ai-ink); background: var(--ai-bg); border-color: var(--ai-line); }
+.compose.ai .cexbtn:hover, .compose.ai .cexbtn:focus-visible { background: var(--panel); border-color: var(--ai-a); }
+.cbtns button.primary.ai { display: inline-flex; align-items: center; gap: 6px; background: var(--ai-flow); background-size: 200% 100%;
+  box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--ai-a) 80%, transparent); }
+.cbtns button.primary.ai .aimark { background: none; color: inherit; font-size: 12px; }
+.cbtns button.primary.ai:hover:not(:disabled) { filter: brightness(1.08); }
+.cbtns button.primary.ai.sending { opacity: 1; animation: ai-flow 1.2s linear infinite; }
+.cbtns button.primary.ai.sending .aimark { animation: ai-twinkle 1.2s var(--ease) infinite; }
+.cbtns button.primary.ai.locked { background: var(--line-strong); box-shadow: none; }
+.cbtns button.primary.ai.locked .aimark { display: none; }
+
+/* 목록의 처리 중: AI가 일하는 중 */
+.pill.aiwork { display: inline-flex; align-items: center; gap: 4px; color: #fff; background: var(--ai-flow); background-size: 200% 100%;
+  animation: ai-flow 2.4s linear infinite; }
+.pill.aiwork .aimark { background: none; color: inherit; font-size: 10px; animation: ai-twinkle 2.4s var(--ease) infinite; }
+
+/* 문서의 AI 글: ✦ AI 배지와 왼쪽 AI 색 줄 */
+.dmsg.ai .dwho { display: inline-flex; align-items: center; gap: 3px; background: var(--ai-bg); color: var(--ai-ink); }
+.dmsg.ai .dwho .aimark { font-size: 10px; }
+.dmsg.ai:not(.wait) { padding-left: 12px; border-left: 2px solid transparent; border-image: var(--ai-grad) 1; }
+/* 답 자리의 기다림·생각 중: AI 색 말풍선, 흐릿한 줄 셋(답이 올 자리), 머리는 반짝이는 글자 */
+.dmsg.wait { padding: 10px 14px 12px; border-radius: 10px; background: var(--ai-bg); border: 1px solid var(--ai-line); }
+.dmsg.wait .dhead { padding: 2px 0 6px; border-bottom: 0; }
+.dmsg.wait .dtext { font-size: 12.5px; color: var(--muted); }
+.dmsg.wait .dtext p { margin: 0 0 4px; }
+.dthinking { font-weight: 650; color: var(--ai-ink); }
+.dmsg.think .dthinking { color: transparent; -webkit-background-clip: text; background-clip: text; background-size: 200% 100%;
+  background-image: linear-gradient(90deg, var(--ai-ink) 0%, var(--ai-ink) 40%, color-mix(in srgb, var(--ai-ink) 30%, var(--ai-bg)) 50%, var(--ai-ink) 60%, var(--ai-ink) 100%);
+  animation: ai-flow 1.8s linear infinite reverse; }
+.dmsg.think .dwho .aimark { animation: ai-twinkle 1.6s var(--ease) infinite; }
+.ddots { display: inline-flex; gap: 3px; }
+.ddots i { width: 4px; height: 4px; border-radius: 50%; background: var(--ai-a); animation: ai-dot 1.2s ease-in-out infinite; }
+.ddots i:nth-child(2) { animation-delay: .15s; background: color-mix(in srgb, var(--ai-a) 50%, var(--ai-b)); }
+.ddots i:nth-child(3) { animation-delay: .3s; background: var(--ai-b); }
+.dghost { display: flex; flex-direction: column; gap: 7px; margin: 4px 0 10px; }
+.dghost i { display: block; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--ai-a) 16%, transparent); }
+.dghost i:nth-child(1) { width: 94%; } .dghost i:nth-child(2) { width: 80%; } .dghost i:nth-child(3) { width: 56%; }
+.dmsg.wait:not(.think) .dghost i { animation: ai-breathe 2.4s ease-in-out infinite; }
+.dmsg.think .dghost i { background-image: linear-gradient(90deg, color-mix(in srgb, var(--ai-a) 14%, transparent),
+  color-mix(in srgb, var(--ai-b) 38%, transparent), color-mix(in srgb, var(--ai-a) 14%, transparent)); background-size: 200% 100%;
+  animation: ai-flow 1.6s linear infinite; }
+.dmsg.think .dghost i:nth-child(2) { animation-delay: -.25s; } .dmsg.think .dghost i:nth-child(3) { animation-delay: -.5s; }
+body.docprint .dmsg.wait { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cbtns button.primary.ai.sending, .cbtns button.primary.ai.sending .aimark, .pill.aiwork, .pill.aiwork .aimark,
+  .dmsg.think .dthinking, .dmsg.think .dwho .aimark, .ddots i, .dghost i { animation: none !important; }
+  .dmsg.think .dthinking { color: var(--ai-ink); background: none; }
+}

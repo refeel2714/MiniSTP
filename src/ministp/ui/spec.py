@@ -129,6 +129,7 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             facts.append(f"- 표시: 문서 (행 하나가 글 한 덩어리, 누가 `{d['who']}`, 글 `{d['text']}`"
                          + (f", 머리 `{d['head']}`" if d.get("head") else "")
                          + "). 사람이 쓴 글은 쓴 그대로, AI·시스템 글은 마크다운(제목·문단·목록·굵게·코드·표·인용)으로 그려요."
+                         " AI가 차례를 기다리거나(`wait`) 생각 중(`think`)이면 답 자리에 그 표시가 나오고, 답이 오면 그 자리에 답이 차례로 나타나요."
                          " 그리드 머리의 `내보내기`로 Markdown 파일(.md), 인쇄(PDF로 저장), Markdown 복사를 해요"
                          + (f". 데이터셋 열 `{d['sheets']}`에 표가 있으면 엑셀(.xlsx)도 받아요(표마다 시트 하나, 숫자는 숫자로,"
                             " 맨 앞 시트는 요청·답)" if d.get("sheets") else ""))
@@ -163,7 +164,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
                          f"({c.get('rows', 7)}줄부터, 아래 모서리로 늘림" + (f", {c['max']:,}자까지" if c.get("max") else "") + ")이고,"
                          " 나머지 항목은 상자 아래 한 줄에 있어요. Ctrl+Enter로 보내고, 보내면 목록을 다시 읽어 새 행을 골라요."
                          " 쓰던 글은 이 브라우저에 남아 있다가 보내면 지워져요"
-                         + (f". 보기 문장 {len(c['examples'])}개를 눌러 상자에 채울 수 있어요" if c.get("examples") else ""))
+                         + (f". 보기 문장 {len(c['examples'])}개를 눌러 상자에 채울 수 있어요" if c.get("examples") else "")
+                         + (". AI에게 맡기는 상자라 AI 표시(✦)와 AI 색으로 그리고, 보내는 동안 보내기 버튼이 반짝여요" if c.get("ai") else ""))
         if g.handoff:
             o = g.handoff
             facts.append(f"- 넘기기: `{o['label']}` 버튼이 모든 행의 `{o['column']}` 값을 이어 {o['screen']}의 `{o['param']}`(화면에서 쓰는 줄)로 보내요")
@@ -199,6 +201,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
                 shown = f"비율 막대(`{c.of}` 대비, 값 / 전체)"
             elif c.steps:
                 shown = "진행 단계(" + " → ".join(c.steps) + "; 끝·진행 중·멈춤·전)"
+            elif c.working:
+                shown = f"{shown}, {'·'.join(c.working)}은 AI가 일하는 중(✦, AI 색으로 반짝임)"
             if cd.get("codes"):      # the cell shows the code's name, the code is in the tooltip
                 shown = ", ".join(x for x in (shown, f"코드명(공통코드 `{cd['codes']}`)") if x)
             out.append(f"| `{c.name}` | {_cell(cd['label'])} | {_cell(c.source or '-')} | {_cell(comment)} "

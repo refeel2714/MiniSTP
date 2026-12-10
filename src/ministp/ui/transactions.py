@@ -3284,8 +3284,6 @@ def _job_facts(c: TxContext, j) -> list[str]:
     r = j.result or {}
     told = j.status == "DONE" and j.kind == "ASK" and r.get("text")   # 요약은 AI 답과 같아요
     out = [f"**상태** {ai_ops.STATUSES[j.status]}" + (f" · {' '.join(j.message.split())}" if j.message and not told else "")]
-    if j.status in ("QUEUED", "RUNNING"):
-        out.append("AI 작업자(`ai worker`)가 처리하면 여기에 답이 나와요. 화면은 기다리지 않아요.")
     if r.get("spec"):
         out += ["", f"**명세** {so.KINDS.get(r['spec'].get('kind'), r['spec'].get('kind'))}"
                 + (f" · 해시 `{r['spec_hash'][:4]}…{r['spec_hash'][-2:]}`" if r.get("spec_hash") else ""), "",
@@ -3379,6 +3377,9 @@ def job_doc(c: TxContext, j) -> list[tuple]:
             out.append(("ai", f"{x.label} AI 질문", "확인할 것이 있어요.\n\n" + "\n".join(f"- {q}" for q in qs)))
     r = j.result or {}
     head = "AI" + (f" · {j.model}" if j.model else "")
+    if j.status in ("QUEUED", "RUNNING"):   # 12/10 사용자 "AI 관련 트랜지션은 AI 친화적 UI": 답 자리에 생각 중 표시
+        out.append(("think" if j.status == "RUNNING" else "wait", *_job_wait(c, j)))
+        return out
     if j.status == "QUESTION":
         qs = r.get("questions") or [j.message]
         out.append(("ai", f"{head} · 질문", (r.get("text") or "확인할 것이 있어요.") + "\n\n"
@@ -3391,6 +3392,27 @@ def job_doc(c: TxContext, j) -> list[tuple]:
         out.append(("system", "검토", "\n".join(f"- **{ai_ops.REVIEWS[v]}** · {by} · {_at(at)}" + (f" · {note}" if note else "")
                                                 for v, note, by, at in reviews)))
     return out
+
+
+WAIT_DOING = {"ASK": "원장·대사·보유·지침을 읽기 도구로 찾아보며 답을 쓰고 있어요.",
+              "ACTION": "계좌의 지금 모습을 읽고 주문안의 모양을 잡고 있어요. 주문은 내지 않아요.",
+              "TRANSLATE": "전략 문장을 블록으로 나눠 명세 초안으로 옮기고 있어요.",
+              "CHECK": "운용 중인 전략 원문을 시험할 모델로 다시 번역해 보고 있어요."}
+
+
+def _job_wait(c: TxContext, j) -> tuple[str, str]:
+    """답을 기다리는 동안의 (머리, 글): 차례를 기다리는지(앞에 몇 건, 작업자가 떠 있는지), 생각 중인지(무엇을, 언제부터)."""
+    from .. import ai_ops
+    tail = "화면은 기다리지 않아요. 답이 오면 이 자리에 저절로 나타나요."
+    if j.status == "RUNNING":
+        since = f" {_at(j.acted_at)[-5:]}에 시작했어요." if j.acted_at else ""
+        return "AI · 생각 중", f"{WAIT_DOING.get(j.kind, '')}{since}\n\n{tail}"
+    ahead = sum(1 for q in ai_ops.jobs(c.conn, status="QUEUED") if (q.job_date, q.job_no) < (j.job_date, j.job_no))
+    alive = any(w[5] for w in ai_ops.workers(c.conn))
+    first = f"앞에 기다리는 일이 {ahead:,}건 있어요." if ahead else "다음 차례예요."
+    worker = ("AI 작업자가 집으면 바로 생각을 시작해요." if alive
+              else "지금 떠 있는 AI 작업자가 없어요. `ai worker`가 켜지면 맡긴 순서대로 처리해요.")
+    return "AI · 차례 기다림", f"{first} {worker}\n\n{tail}"
 
 
 def _job_doc_result(c: TxContext, j) -> TxResult:

@@ -2215,7 +2215,10 @@
     });
     const count = h("span", { class: "ccount", "aria-live": "polite" });
     const err = h("div", { class: "cerr", role: "alert" });
-    const send = h("button", { type: "submit", class: "primary" }, b.label);
+    // AI에게 맡기는 상자(ai: true): ✦ 표시와 AI 색, 보내는 동안 버튼이 반짝이며 '보내는 중'
+    const sendLabel = h("span", { text: b.label });
+    const send = h("button", { type: "submit", class: c.ai ? "primary ai" : "primary" },
+      c.ai ? h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }) : null, sendLabel);
     const clearBtn = h("button", { type: "button", class: "act", title: "쓴 글을 지워요",
       onclick: () => { area.value = ""; changed(); area.focus(); } }, "초기화");
     function values() {
@@ -2240,6 +2243,9 @@
       send.disabled = !!why || busy;
       send.title = why ? "잠김: " + why : `${b.title} (${b.tx}) · Ctrl+Enter`;
       send.classList.toggle("locked", !!why);
+      send.classList.toggle("sending", busy);
+      send.setAttribute("aria-busy", busy ? "true" : "false");
+      sendLabel.textContent = busy && c.ai ? "AI에게 보내는 중" : b.label;
     }
     async function submit(e) {
       e.preventDefault();
@@ -2268,8 +2274,8 @@
         onclick: () => { area.value = x; changed(); area.focus(); } }, x))) : null;
     const form = h("form", { class: "cform", onsubmit: submit, novalidate: true },
       area, examples, h("div", { class: "cfoot" }, boxes, count, h("div", { class: "cbtns" }, clearBtn, send)), err);
-    const el = h("section", { class: "panel compose", "aria-label": c.title || b.title, "data-for": g.id },
-      h("div", { class: "phead" }, h("h2", { text: c.title || b.title }),
+    const el = h("section", { class: c.ai ? "panel compose ai" : "panel compose", "aria-label": c.title || b.title, "data-for": g.id },
+      h("div", { class: "phead" }, h("h2", {}, c.ai ? h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }) : null, c.title || b.title),
         h("span", { class: "chint", text: "줄글로 자유롭게 써요 · Ctrl+Enter로 보내요" }),
         h("span", { class: "txid", title: "처리 트랜잭션: " + b.title, text: b.tx })),
       form);
@@ -2405,9 +2411,10 @@
     // 문서 보기(view: doc)의 내보내기: Markdown 파일(.md), 인쇄(브라우저 인쇄 창에서 PDF로 저장), Markdown 복사
     const dc = g.view === "doc" ? g.doc : null;
     const docTitle = () => String((dc && dc.title && meta0[dc.title]) || `${g.title} ${aboutBox.textContent}`).trim();
+    const said = () => rows.filter(r => r[dc.who] !== "wait" && r[dc.who] !== "think");   // 기다림·생각 중 표시는 문서가 아니에요
     function docMarkdown() {
       const parts = [`# ${docTitle()}`, ""];
-      for (const r of rows) {
+      for (const r of said()) {
         const head = dc.head ? r[dc.head] : "", text = String(r[dc.text] ?? "");
         if (head) parts.push(`## ${head}`, "");
         parts.push(r[dc.who] === "person" ? text.split("\n").map(x => "> " + x).join("\n") : text, "");
@@ -2439,7 +2446,7 @@
       const who = { person: "사람", ai: "AI", system: "시스템" };
       const label = r => { const w = who[r[dc.who]] || r[dc.who], hd = dc.head ? String(r[dc.head] || "") : "";
         return hd.startsWith(w) ? hd : [w, hd].filter(Boolean).join(" · "); };
-      const cover = rows.map(r => [label(r), bare(r[dc.text])]);
+      const cover = said().map(r => [label(r), bare(r[dc.text])]);
       cover.push(["", ""], ...tables.map(t => [`시트 ${t.name}`, [`${nf.format(t.rows.length)}행`, t.source && `출처 ${t.source}`, t.note]
         .filter(Boolean).join(" · ")]), ["", ""], ["내보냄", `${screenId} · ${new Date().toLocaleString("ko-KR")}`]);
       const sheets = [{ name: "요청·답", head: ["구분", docTitle()], cells: cover, wrap: true },
@@ -2459,6 +2466,7 @@
     const docBtn = dc ? h("button", { type: "button", class: "act", title: "이 문서를 Markdown 파일·엑셀·인쇄(PDF)·복사로 내보내요",
       onclick: e => {
         if (!rows.length) return toast("내보낼 글이 없어요. 목록에서 행을 먼저 고르세요");
+        if (rows.length !== said().length) toast("AI가 아직 답을 쓰는 중이에요. 지금까지의 글만 내보내요");
         const r = e.currentTarget.getBoundingClientRect();
         const name = `${screenId}_${docTitle()}`.replace(/[\\/:*?"<>|]/g, " ").trim();
         popMenu(r.left, r.bottom + 4, [
@@ -3083,17 +3091,48 @@
     }
 
     // 문서 보기: 행 하나가 글 한 덩어리. 사람이 쓴 글은 쓴 그대로(줄바꿈 그대로), AI·시스템 글은 마크다운으로.
+    // AI가 일하는 중(wait)이면 답 자리에 생각 중 표시. 같은 문서를 다시 그릴 때 새로 생긴 글만 차례로 나타나요
+    // (생각 중 → 답: 답이 문단마다 차례로). 다른 문서로 바뀌면 생각 중 표시만 나타나요.
+    let docSeen = { title: null, keys: new Set() };
+    const WHO_NAME = { person: "사람", ai: "AI", system: "시스템", wait: "AI", think: "AI" };
     function renderDoc() {
-      if (!rows.length) return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" }));
-      body.replaceChildren(h("article", { class: "doc" }, rows.map(r => {
-        const who = ["person", "ai", "system"].includes(r[dc.who]) ? r[dc.who] : "system";
-        const head = dc.head ? r[dc.head] : "";
-        return h("section", { class: "dmsg " + who },
-          head ? h("div", { class: "dhead" }, h("span", { class: "dwho", text: { person: "사람", ai: "AI", system: "시스템" }[who] }),
-            h("span", { text: head })) : null,
+      if (!rows.length) { docSeen = { title: null, keys: new Set() }; return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" })); }
+      const title = docTitle(), same = title === docSeen.title, keys = new Set(), fresh = [];
+      const secs = rows.map(r => {
+        const who = WHO_NAME[r[dc.who]] ? r[dc.who] : "system";
+        const head = dc.head ? String(r[dc.head] ?? "") : "";
+        const waiting = who === "wait" || who === "think";
+        const key = waiting ? who : `${who}|${head}`;
+        keys.add(key);
+        const sec = h("section", { class: "dmsg " + (waiting ? "ai wait " + who : who), "aria-busy": waiting ? "true" : null },
+          head ? h("div", { class: "dhead" },
+            h("span", { class: "dwho" }, who === "ai" || waiting ? h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }) : null, WHO_NAME[who]),
+            waiting ? h("span", { class: "dthinking", role: "status", text: head.replace(/^AI\s*·\s*/, "") }) : h("span", { text: head }),
+            who === "think" ? h("span", { class: "ddots", "aria-hidden": "true" }, h("i"), h("i"), h("i")) : null) : null,
           who === "person" ? h("div", { class: "dtext plain", text: String(r[dc.text] ?? "") })
+            : waiting ? h("div", { class: "dtext md" }, h("div", { class: "dghost", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
+                mdBlocks(r[dc.text]))
             : h("div", { class: "dtext md" }, mdBlocks(r[dc.text])));
-      })));
+        if (same ? !docSeen.keys.has(key) : waiting) fresh.push(sec);
+        return sec;
+      });
+      body.replaceChildren(h("article", { class: "doc" }, secs));
+      docSeen = { title, keys };
+      reveal(fresh);
+    }
+    // 새로 온 글: 덩어리가 살짝 올라오며 나타나고, AI 답은 문단·표가 차례로 (모션 줄이기면 그냥 보여요)
+    function reveal(secs) {
+      if (still()) return;
+      let at = 0;
+      for (const sec of secs) {
+        const parts = sec.classList.contains("ai") && !sec.classList.contains("wait")
+          ? [sec.querySelector(".dhead"), ...sec.querySelectorAll(".dtext > *")].filter(Boolean).slice(0, 14) : [sec];
+        for (const el of parts) {
+          el.animate([{ opacity: 0, transform: "translateY(6px)", filter: "blur(2px)" }, { opacity: 1, transform: "none", filter: "none" }],
+            { duration: 260, delay: at, easing: EASE, fill: "backwards" });
+          at += parts.length > 1 ? 70 : 90;
+        }
+      }
     }
 
     function renderCards() {
@@ -3248,6 +3287,8 @@
         else if (c.display === "steps") td.append(steps(v, c.steps));
         else if (c.display === "target") td.append(goalBar(v, c.goal.map(x => r[x]), peak[c.name]));
         else if (c.display === "spark") td.append(spark(v));
+        else if (c.display === "pill" && text && (c.working || []).includes(String(v)))   // AI가 일하는 중: ✦와 AI 색으로 반짝여요
+          td.append(h("span", { class: "pill aiwork", title: "AI가 일하는 중이에요" }, h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }), text));
         else if (c.display === "pill" && text) td.append(h("span", { class: ("pill " + tone(v, c.color, r)).trim(), text }));
         else if (c.display === "link") td.append(outLink(v, "원문"));
         else if (c.display === "pop") td.append(popCell(text, r[c.pop]));

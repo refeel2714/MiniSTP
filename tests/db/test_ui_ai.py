@@ -185,8 +185,11 @@ def test_a_question_is_answered_and_a_job_is_queued_then_canceled(ctx, sample, c
     assert jobs["J0006"]["can_answer"] is False                       # 한 번만 답해요
     talk = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 10}))
     assert [(t["who"], t["head"].split(" · ")[0]) for t in talk] == [
-        ("person", "J0006 요청"), ("ai", "J0006 AI 질문"), ("person", "J0010 답"), ("system", "결과")]
-    assert talk[2]["text"] == "10%를 넘으면 8%까지 줄여요" and "**상태** 대기" in talk[3]["text"]
+        ("person", "J0006 요청"), ("ai", "J0006 AI 질문"), ("person", "J0010 답"), ("wait", "AI")]
+    assert talk[2]["text"] == "10%를 넘으면 8%까지 줄여요"
+    # 답 자리에 차례 기다림 (12/10 사용자 "AI 관련 트랜지션은 AI 친화적 UI"): 앞에 몇 건, 작업자가 떠 있는지, 답은 저절로
+    assert talk[3]["head"] == "AI · 차례 기다림" and "저절로" in talk[3]["text"], talk[3]
+    assert "다음 차례" in talk[3]["text"] or "앞에 기다리는 일이" in talk[3]["text"]
     assert press(client, "STP9100U03", job_date=ctx.today, job_no=10).status_code == 200
     long = "삼성전자 비중이 한도에 얼마나 가까운지 봐 줘.\n\n넘을 것 같으면 얼마나 팔아야 하는지,\n근거와 화면 번호도 같이."
     r = press(client, "STP9100U01", kind="질문", prompt=long)               # 요청 상자의 줄글: 줄바꿈 그대로
@@ -321,3 +324,34 @@ def test_an_action_request_shows_a_plan_worked_out_now_and_hands_it_to_the_order
     r = press(client, "STP9100U01", kind="실행 요청", prompt="KODEX 200 10주만 사 줘")
     assert r.status_code == 200 and "주문 줄로 보내기" in r.json()["message"], r.json()
     assert ai_ops.jobs(conn, kind="ACTION")[0].prompt == "KODEX 200 10주만 사 줘"
+
+
+
+def test_while_the_ai_works_the_answer_spot_shows_waiting_then_thinking_then_the_answer(ctx, sample, conn):
+    """12/10 사용자 "AI 관련 트랜지션은 AI 친화적 UI": 답 자리에 차례 기다림 → 생각 중 → 답. 화면은 기다리지 않아요."""
+    client = writer(sample)
+    for j in ai_ops.jobs(conn, status="QUEUED"):                        # 앞 시험이 남긴 대기는 거둬요
+        assert press(client, "STP9100U03", job_date=j.job_date, job_no=j.job_no).status_code == 200
+    assert press(client, "STP9100U01", kind="질문", prompt="오늘 순자산이 왜 바뀌었는지 알려 줘").status_code == 200
+    assert press(client, "STP9100U01", kind="질문", prompt="지침 한도에 가까운 종목은?").status_code == 200
+    b, a = ai_ops.jobs(conn, status="QUEUED")                             # 새 것부터
+    doc = rows(run_tx("STP9100R02", ctx, {"job_date": b.job_date, "job_no": b.job_no}))
+    assert [d["who"] for d in doc] == ["person", "wait"]                  # 결과·검토 대신 기다림 하나
+    assert doc[1]["head"] == "AI · 차례 기다림" and "앞에 기다리는 일이 1건" in doc[1]["text"]
+    assert "떠 있는 AI 작업자가 없어요" in doc[1]["text"] and "저절로" in doc[1]["text"]   # 샘플 작업자는 멈춰 있어요
+    doc = rows(run_tx("STP9100R02", ctx, {"job_date": a.job_date, "job_no": a.job_no}))
+    assert "다음 차례예요" in doc[1]["text"]
+    got = ai_ops.claim(conn, "test-worker")
+    assert (got.job_no, got.status) == (a.job_no, "RUNNING")
+    doc = rows(run_tx("STP9100R02", ctx, {"job_date": a.job_date, "job_no": a.job_no}))
+    assert [d["who"] for d in doc] == ["person", "think"]
+    assert doc[1]["head"] == "AI · 생각 중" and "읽기 도구" in doc[1]["text"] and "시작했어요" in doc[1]["text"]
+    doc = rows(run_tx("STP9100R02", ctx, {"job_date": b.job_date, "job_no": b.job_no}))
+    assert "다음 차례예요" in doc[1]["text"]                               # 처리 중인 일은 앞에 세지 않아요
+    jobs = {j["job_text"]: j for j in rows(run_tx("STP9100R01", ctx, {}))}
+    assert jobs[a.label]["status"] == "처리 중"
+    ai_ops.finish(conn, got, "DONE", "평가손익 때문에 바뀌었어요", {"text": "순자산은 **평가손익** 때문에 바뀌었어요."},
+                  "test-worker")
+    doc = rows(run_tx("STP9100R02", ctx, {"job_date": a.job_date, "job_no": a.job_no}))
+    assert [(d["who"], d["head"]) for d in doc][1:] == [("ai", "AI"), ("system", "결과")]
+    assert press(client, "STP9100U03", job_date=b.job_date, job_no=b.job_no).status_code == 200
