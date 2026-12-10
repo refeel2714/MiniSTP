@@ -3579,6 +3579,8 @@ def _mcp_sent_lines(text: str) -> list[tuple[str, str]]:
     for k, v in out.items():
         if k == "results" and isinstance(v, list):
             for r in v:
+                if r.get("meta"):
+                    rows.append((f"{r.get('tx') or r.get('screen', '')} 요약", cell(r["meta"])))
                 for name, t in (r.get("data") or {}).items():
                     cols, got = t.get("columns") or [], t.get("rows") or []
                     count = f"{t.get('row_count', len(got)):,}행" + (f" 중 {len(got):,}행만" if t.get("truncated") else "")
@@ -3649,7 +3651,9 @@ def _ai_tools(c: TxContext, p) -> TxResult:
         elif name == MCP_ONLY:
             where = "MCP 서버 전용"
         else:
-            where = "-" if planned else ("MCP 서버 (DART 인터넷)" if name in agent_tools.OPEN_WORLD else "MCP 서버·AI 작업자")
+            where = ("-" if planned else "MCP 서버 (DART 인터넷)" if name in agent_tools.OPEN_WORLD
+                     else "MCP 서버 (첨부 폴더)" if name in agent_tools.LOCAL_FILES
+                     else "MCP 서버·AI 작업자" if kinds else "MCP 서버")
         rows.append((name, title, "예정" if planned else "운영", access, where, kinds, note))
     return TxResult({"main": Dataset(("name", "title", "state", "access", "used_where", "kinds", "note"),
                                      tuple(rows))})

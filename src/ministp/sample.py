@@ -429,6 +429,7 @@ def _sample_mcp(conn, tools, day: dt.date) -> None:
     trader.run("holdings", {}, DEFAULT_ACCOUNT)
     trader.run("trial_balance", {}, DEFAULT_ACCOUNT)
     trader.run("guide_limits", {}, DEFAULT_ACCOUNT)
+    trader.run("pair_spread", {"symbol_a": "005930", "symbol_b": "069500", "days": 30}, DEFAULT_ACCOUNT)
     viewer = mcp_guard.McpGuard(tools, user="lee.viewer", session_id="mcp-sample-lee", client="claude-code",
                                 clock=lambda: next(at))
     try:

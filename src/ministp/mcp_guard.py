@@ -18,7 +18,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import ai_ops, approval, audit
-from .agent_tools import ReadTools, ToolFailure
+from .agent_tools import LOCAL_FILES, ReadTools, ToolFailure
 from .store import DEFAULT_ACCOUNT
 
 SENT_CHARS = 60000      # 기록에 남기는 반출 내용 상한 (AI 작업자 호출 기록과 같아요)
@@ -70,7 +70,7 @@ class McpGuard:
         with self._conn() as conn:
             known = self._known(conn, account)
             log = dict(tool=tool, args=args, account=account if known else None, client=client or self.client)
-            why = self._blocked(conn, account, known)
+            why = self._blocked(conn, account, known, tool)
             if why:
                 self._record(conn, **log, outcome="BLOCKED", error=why, started=started)
                 raise ToolFailure(why)
@@ -129,8 +129,8 @@ class McpGuard:
     def _known(conn, account: str) -> bool:
         return conn.execute("select 1 from trading_accounts where account_id = %s", (account,)).fetchone() is not None
 
-    def _blocked(self, conn, account: str, known: bool) -> str | None:
-        """막을 까닭(없으면 None): 없는 계좌, 권한 없음, 킬 스위치, 법인 AI 사용·외부 반출."""
+    def _blocked(self, conn, account: str, known: bool, tool: str = "") -> str | None:
+        """막을 까닭(없으면 None): 없는 계좌, 권한 없음, 킬 스위치, 법인 AI 사용·외부 반출, (엑셀 장표는) 첨부 허용."""
         if not known:
             return f"없는 계좌예요: {account}. accounts 도구로 볼 수 있는 계좌를 확인해요"
         if not approval.rights_of(conn, self.user, account, self.tools.today()):
@@ -145,6 +145,8 @@ class McpGuard:
         if not s.external_llm:
             return (f"법인 {s.company_id}은 외부 LLM 반출을 막았어요. MCP 클라이언트는 결과를 제 LLM에 넘기므로"
                     " 답하지 않아요 (STP-9300 AI 통제)")
+        if tool in LOCAL_FILES and not s.attach_files:
+            return f"법인 {s.company_id}은 첨부 허용이 꺼져 있어 엑셀 장표를 읽지 않아요 (STP-9300 AI 통제)"
         return None
 
     # ---------- 기록 ----------

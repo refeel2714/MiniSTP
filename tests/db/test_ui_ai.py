@@ -145,14 +145,16 @@ def test_the_call_log_shows_what_went_out_after_masking(ctx):
 def test_the_mcp_tab_shows_each_tool_call_and_what_went_out(ctx, conn, sample):
     calls = rows(run_tx("STP9310R04", ctx, {}))
     assert [(c["called_by"], c["tool"], c["outcome"]) for c in calls] == [
-        ("lee.viewer", "holdings", "막음"), ("kim.trader", "guide_limits", "정상"),
+        ("lee.viewer", "holdings", "막음"), ("kim.trader", "pair_spread", "정상"), ("kim.trader", "guide_limits", "정상"),
         ("kim.trader", "trial_balance", "정상"), ("kim.trader", "holdings", "정상"), ("kim.trader", "accounts", "정상")]
-    held, blocked = calls[3], calls[0]
+    held, blocked = calls[4], calls[0]
+    pair = [(r["part"], r["text"]) for r in rows(run_tx("STP9310R05", ctx, {"call_id": calls[1]["call_id"]}))]
+    assert ("도구", "페어 괴리 (pair_spread)") in pair and any(p.startswith("STP2300R02 pair") for p, _ in pair)
     assert (held["account_id"], held["client"], held["tool_title"]) == ("A0001", "claude-ai", "보유 현황")
     assert held["rows_out"] > 0 and "권한이 없어요" in blocked["error"] and blocked["rows_out"] == 0
     sent = [(r["part"], r["text"]) for r in rows(run_tx("STP9310R05", ctx, {"call_id": held["call_id"]}))]
     assert sent[:2] == [("도구", "보유 현황 (holdings)"), ("계좌", "A0001")]
-    head = next(t for p, t in sent if p.startswith("STP1100R01"))
+    head = next(t for p, t in sent if p == "STP1100R01 main")
     assert "행 · " in head and "symbol" in head                  # 표마다 머리 한 줄, 행마다 한 줄
     gone = [(r["part"], r["text"]) for r in rows(run_tx("STP9310R05", ctx, {"call_id": blocked["call_id"]}))]
     assert ("내보낸 결과", "없음 (밖으로 나간 것이 없어요)") in gone and any(p == "까닭" for p, _ in gone)
@@ -177,7 +179,13 @@ def test_a_person_without_rights_sees_only_their_own_jobs(conn, sample):
 
 def test_tools_blocks_and_the_block_request(ctx, sample, conn):
     tools = {t["name"]: t for t in rows(run_tx("STP9200R01", ctx, {}))}
-    assert tools["submit_translation"]["used_where"] == "AI 작업자 전용" and tools["financials"]["state"] == "예정"
+    assert tools["submit_translation"]["used_where"] == "AI 작업자 전용"
+    assert {n: (t["state"], t["used_where"]) for n, t in tools.items() if n in ("price_history", "pair_spread",
+            "financials", "excel_sheet", "integrity_check")} == {
+        "price_history": ("운영", "MCP 서버·AI 작업자"), "pair_spread": ("운영", "MCP 서버·AI 작업자"),
+        "financials": ("운영", "MCP 서버 (DART 인터넷)"), "excel_sheet": ("운영", "MCP 서버 (첨부 폴더)"),
+        "integrity_check": ("운영", "MCP 서버")}                          # 예정이던 넷은 12/11 운영으로
+    assert "예정" not in {t["state"] for t in tools.values()}
     assert tools["holdings"]["state"] == "운영" and tools["holdings"]["kinds"] == 3   # 번역·질문·실행 요청
     assert tools["submit_order_plan"]["used_where"] == "AI 작업자 전용" and tools["submit_order_plan"]["kinds"] == 1
     assert (tools["accounts"]["used_where"], tools["accounts"]["kinds"]) == ("MCP 서버 전용", 0)   # 부른 사람의 계좌

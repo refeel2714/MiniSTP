@@ -3115,7 +3115,7 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
     """stdout belongs to the MCP protocol: every message for the person goes to stderr."""
     from pathlib import Path
 
-    from .agent_tools import ReadTools, describe
+    from .agent_tools import ATTACH_ENV, ReadTools, describe
     if args.list:
         print(describe())
         return 0
@@ -3130,7 +3130,8 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
     tools = ReadTools(dsn, calendar, fees, today=sample_today(dsn) if args.sample else dt.date.today,
                       master_dir=None if args.sample else _master_dir(environ),
                       mapping_path=Path(args.mapping) if args.mapping else None,
-                      dart_key=environ.get(dart.KEY_ENV, ""), dart_dir=dart.default_dir(environ))
+                      dart_key=environ.get(dart.KEY_ENV, ""), dart_dir=dart.default_dir(environ),
+                      attach_dir=Path(environ.get(ATTACH_ENV) or Path("data") / "attachments"))
     if getattr(args, "calls", False):
         return _mcp_calls(dsn, tools.today())
     # R-130: 도구마다 부른 사람의 계좌 권한·킬 스위치·법인 AI 설정을 보고, 마스킹하고, mcp_calls에 남겨요
