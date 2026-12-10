@@ -320,3 +320,58 @@ def test_the_lab_runs_a_version_on_ledger_closes_and_keeps_the_result(ai, broker
     run = strategy_lab.get(conn, rid)
     assert rid == "L0001" and run[1:4] == (sid, so.get(conn, sid).name, 1) and run[7]["days"] == 1
     assert run[8] == so.get(conn, sid).active.spec_hash
+
+
+def test_ai_mandate_block_and_lab_commands(ai, broker, capsys, tmp_path):  # noqa: F811
+    import getpass
+    import json
+
+    from ministp import __main__ as cli
+    from ministp import approval
+    conn = ai
+    daily_close(books(conn), broker, DAY)
+    me = getpass.getuser()
+    with as_("kim"):
+        approval.add_user(conn, me, "운영자", DAY)
+        for right in ("ORDER_WRITE", "ORDER_APPROVE"):
+            approval.grant(conn, me, right, DAY)
+    kw = dict(environ={"MINISTP_DATABASE_URL": URL}, now=lambda: NOW)
+    sid = _approved(conn)                                                       # lee가 쓰고 park이 승인
+    assert cli.run(["ai", "submit", "ASK", "오늘 보유는?"], **kw) == 0
+    assert "20261120-J0001 질문을 맡겼어요" in capsys.readouterr().out
+    assert cli.run(["ai", "submit", "TRANSLATE", "삼성전자 10%"], **kw) == 1     # 전략 ID가 있어야 해요
+    assert conn.execute("select action, outcome from audit_log order by id desc limit 1").fetchone() == (
+        "AI_REQUEST", "REFUSED")
+    replay = tmp_path / "replay.json"
+    replay.write_text(json.dumps([{"content": [{"type": "text", "text": "069500 1주를 보유해요 (STP-1100)."}]}]),
+                      encoding="utf-8")
+    capsys.readouterr()
+    assert cli.run(["ai", "worker", "--once", "--replay", str(replay)], **kw) == 0
+    out = capsys.readouterr().out
+    assert "녹화 답" in out and "J0001 질문: 끝남" in out and "처리한 작업 1건" in out
+    assert cli.run(["ai", "show", "J0001"], **kw) == 0
+    assert "069500 1주를 보유해요" in capsys.readouterr().out
+    assert cli.run(["ai", "jobs"], **kw) == 0 and cli.run(["ai", "calls"], **kw) == 0
+    assert "J0001" in capsys.readouterr().out
+    assert cli.run(["ai", "status"], **kw) == 0
+    out = capsys.readouterr().out
+    assert "킬 스위치: 꺼짐" in out and "C0001 AI Y" in out and "ANTHROPIC_API_KEY" in out
+    assert cli.run(["ai", "kill", "on", "--reason", "점검"], **kw) == 1             # 권한 관리가 아니에요
+    assert cli.run(["block", "list"], **kw) == 0
+    assert "price_close" in capsys.readouterr().out
+    assert cli.run(["strategy", "lab", sid, "--from", "2026-11-01", "--to", "2026-11-20"], **kw) == 0
+    assert "실험 L0001: 1일" in capsys.readouterr().out
+    with as_("kim"):
+        ai_ops.set_company(conn, "C0001", DAY, reason="위임 시범", mandates_allowed=True)
+    with as_("lee"):
+        mandates.request(conn, sid, DAY, daily_value=50_000_000, daily_orders=1, valid_from=DAY,
+                         valid_to=DAY + dt.timedelta(days=30))
+    assert cli.run(["mandate", "approve", "M001"], **kw) == 0
+    assert "M001: 위임 중." in capsys.readouterr().out
+    assert cli.run(["mandate", "run"], **kw) == 0
+    assert "M001 T001: 승인" in capsys.readouterr().out
+    assert cli.run(["mandate", "list"], **kw) == 0
+    assert "사후 확인 대기: 20261123-1" in capsys.readouterr().out
+    assert cli.run(["mandate", "confirm", "20261123-1", "--note", "확인"], **kw) == 0
+    assert cli.run(["mandate", "revoke", "M001", "--reason", "시범 끝"], **kw) == 0
+    assert "M001: 해제 (시범 끝)." in capsys.readouterr().out
