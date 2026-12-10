@@ -1370,7 +1370,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("status", type=str.upper, choices=["REVIEW", "NEED_DATA", "OUT_OF_SCOPE", "BUILDING", "DONE"],
                    metavar="상태")
     q.add_argument("--note", default="", metavar="메모")
-    p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%·10% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
+    p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%%·10%% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list", help="보고 대기 사건 (--all이면 처리한 사건까지)")
     q.add_argument("--all", action="store_true")

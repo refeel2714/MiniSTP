@@ -54,3 +54,15 @@ def test_the_commands_show_the_return_since_the_start_not_the_nav_per_unit():
     assert f"{since_start(SimpleNamespace(nav_per_1000=Decimal('999.92'))):+.2f}%" == "-0.01%"
     assert f"{since_start(SimpleNamespace(nav_per_1000=Decimal('1014.63'))):+.2f}%" == "+1.46%"
     assert since_start(SimpleNamespace(nav_per_1000=Decimal("1000.00"))) == 0
+
+
+def test_top_level_help_prints(capsys):
+    """명령 도움말의 % 하나가 `python -m ministp --help` 전체를 깨뜨렸던 일."""
+    import pytest
+
+    from ministp.__main__ import run
+    with pytest.raises(SystemExit) as e:
+        run(["--help"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert "disclose" in out and "strategy" in out and "ai" in out
