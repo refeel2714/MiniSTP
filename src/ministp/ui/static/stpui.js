@@ -51,6 +51,15 @@
     "범위 안": "ok", "상한 초과": "bad", "하한 미달": "warn", "목표 없음": "info", "미분류": "miss",   // 목표 자산배분 (R-122)
     "지정": "ok", "자동(주권)": "info", "지난 목표": "miss",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
+    "운용 중": "ok", "승인 요청": "info", "반려": "bad", "중지": "warn", "끝남": "miss",   // 전략 버전 (R-128)
+    "신호 있음": "warn", "신호 없음": "ok", "요청함": "info", "계산 못 함": "bad",
+    "결재 대기": "info", "승인": "info", "전송": "ok", "전송 실패": "bad", "만료": "miss", "취소": "warn",
+    "결과 미확인": "bad",
+    "처리 중": "info", "질문 있음": "warn", "실패": "bad", "채택": "ok", "보류": "warn", "기각": "miss",   // AI 작업 (R-129)
+    "오류": "bad", "거절": "bad", "막음": "warn", "멈춤": "bad", "재개": "ok", "켜짐": "ok", "꺼짐": "miss",
+    "운영": "ok", "있음": "ok", "없음": "miss", "설치됨": "ok", "같음": "ok", "다름": "bad", "건너뜀": "miss",
+    "접수": "info", "검토 중": "info", "데이터 필요": "warn", "범위 밖": "miss", "개발 중": "info",   // 블록 요청서 (R-131)
+    "승인 대기": "info", "시작 전": "info", "위임 중": "ok", "정지": "warn", "버전 바뀜": "miss", "해제": "miss",   // 위임 (R-132)
   };
   // 검사 칸(check): 통과는 초록, 걸린 사유는 빨강, 아직 볼 것이 없는 칸은 색 없이
   const CHECK_QUIET = new Set(["", "선택 안 함", "보낸 요청", "없음"]);
@@ -808,6 +817,7 @@
     }
     if (f.type === "bool") return h("input", { ...attrs, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
     if (f.type === "date") return dateInput({ ...attrs, readonly: f.readonly }, start);
+    if (f.type === "textarea") return h("textarea", { ...attrs, rows: attrs.rows || 5, readonly: f.readonly, spellcheck: "false", text: start ?? "" });
     if (f.integer || (f.presets && f.presets.length)) return wholeInput(f, start, attrs);
     return h("input", { ...attrs, type: f.type === "number" ? "number" : "text",
       value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
@@ -977,7 +987,7 @@
       const c = g.columns.find(c => c.name === name);
       return [h("dt", { text: c.label }), h("dd", { class: tone(ctx[name], c.color, ctx) || null, text: (codeName(c, ctx[name]) ?? fmt(ctx[name], c.format)) || "-" })];
     })) : null;
-    const dlg = h("dialog", { class: "dlg", "aria-labelledby": "dlg-title" },
+    const dlg = h("dialog", { class: "dlg" + (b.fields.some(f => f.type === "textarea") ? " wide" : ""), "aria-labelledby": "dlg-title" },
       h("form", { onsubmit: submit, novalidate: true, oninput: () => { err.textContent = ""; } },
         h("div", { class: "dhead" }, h("h2", { id: "dlg-title", text: b.label }),
           b.tx ? h("span", { class: "txid", title: "처리 트랜잭션: " + b.title, text: b.tx }) : null),
@@ -1556,6 +1566,14 @@
         status.textContent = `${b.tx} ${res.elapsed_ms}ms · ${res.message}`;
       }, { extra, about: n ? `체크한 ${n}건: ${grids[g.id].pickedKeys().join(", ")}` : null });
     }
+    // 요청 상자: 보내고 나면 목록을 조회조건대로 다시 읽어 맨 위(방금 맡긴 일)를 골라요
+    async function composed(g, b, values) {
+      const res = await act(b.tx, values);
+      toast(res.message);
+      await search();
+      status.textContent = `${b.tx} ${res.elapsed_ms}ms · ${res.message}`;
+      return res;
+    }
     async function refresh() {
       const shown = g => grids[g.id].params !== undefined;
       const again = g => g.load === "input" ? searchParams(g) : grids[g.id].params;   // 체크와 쓴 줄은 지금 값으로
@@ -1611,16 +1629,19 @@
         h("button", { type: "submit", class: "primary", title: "Ctrl+Enter" }, "조회"))) : null;
 
     const arrowSyncs = [];   // 화살표 버튼 상태 (rowView가 채워요)
+    const countHooks = {};   // 오른쪽 탭(right: tabs)의 탭 머리 건수
     const panels = def.grids.map(g => {
       const grid = Grid(g, { onSelect: row => onSelect(g, row), onDrill: row => drill(g, row),
+        onCount: n => countHooks[g.id] && countHooks[g.id](n),
         onAction: (b, row) => onAction(g, b, row), onEdit: () => { recalc(); syncArrows(); }, lookups: def.lookups,
         onDraft: add => onDraft(g, add),
         onInsert: (b, values) => act(b.tx, Object.assign(insertExtra(g, b), values)),
         onInserted: done => inserted(g, done),
+        onCompose: (b, values) => composed(g, b, values),
         leads: def.grids.some(d => d.load === "master" && d.master === g.id) });
       grids[g.id] = grid;
-      return grid.el;
-    });
+      return [grid.pre, grid.el].filter(Boolean);
+    }).flat();
 
     // 좌우 구성: the list that has details on the left, its details on the right, each scrolling
     // inside its own panel. Grids that follow no row stay below, full width.
@@ -1629,16 +1650,55 @@
       const leads = g => !!g.edit || !!g.draft || list.some(d => d.load === "master" && d.master === g.id);
       const follows = g => !leads(g) && g.load === "input" && g.tx_params.some(p => editParams.includes(p));   // worked out from what is typed or checked
       const detail = g => !leads(g) && (g.load === "master" || follows(g));
-      const pick = test => list.filter(test).map(g => grids[g.id].el);
+      const pick = test => list.filter(test).flatMap(g => [grids[g.id].pre, grids[g.id].el].filter(Boolean));
       list.filter(g => (leads(g) || detail(g)) && g.view !== "cards")
         .forEach(g => { grids[g.id].el.style.flexGrow = g.weight; });   // share of the height (cards take what they need)
       const tab = list[0] && list[0].tab ? list[0].tab : "";
-      const sides = [h("div", { class: "side" }, pick(leads)), h("div", { class: "side" }, pick(detail))];
+      const dets = list.filter(detail);
+      const sides = [h("div", { class: "side" }, pick(leads)),
+        def.right === "tabs" && dets.length > 1 ? detailTabs(dets, tab) : h("div", { class: "side" }, pick(detail))];
       sides.forEach((side, i) => rowGutters(side, `${tab}.${i ? "right" : "left"}`));
       const split = h("div", { class: "split" });
       colGutters(split, sides, [def.left, 100 - def.left], tab + ".cols",
         fr => { split.style.setProperty("--left", fr[0] + "fr"); split.style.setProperty("--right", fr[1] + "fr"); });
       return [split, ...pick(g => !leads(g) && !detail(g))];
+    }
+    // 오른쪽 탭 (right: tabs, 12/10 사용자: 성격이 다른 표를 위아래로 쌓지 않기): 고른 행의 상세를 탭으로 하나씩,
+    // 보이는 상세가 오른쪽 높이를 다 써요. 탭 머리에 건수(표만), 고른 탭은 이 브라우저에 기억해요.
+    function detailTabs(dets, tab) {
+      const key = "dtab." + def.id + (tab ? "." + tab : ""), panes = {}, buttons = {}, counts = {};
+      const tid = g => `dtab-${tab || "main"}-${g.id}`;
+      const show = id => {
+        dets.forEach(g => {
+          panes[g.id].hidden = g.id !== id;
+          buttons[g.id].setAttribute("aria-selected", String(g.id === id));
+          buttons[g.id].tabIndex = g.id === id ? 0 : -1;
+        });
+        prefs.set(key, id);
+        window.dispatchEvent(new Event("resize"));
+      };
+      const strip = h("div", { class: "tabs dtabs", role: "tablist", "aria-label": "상세" },
+        dets.map(g => buttons[g.id] = h("button", { type: "button", role: "tab", class: "tab", id: tid(g), onclick: () => show(g.id) },
+          g.title, counts[g.id] = h("span", { class: "dcount" }))));
+      strip.addEventListener("keydown", e => {   // ←/→ move between tabs
+        const i = dets.findIndex(g => buttons[g.id] === document.activeElement);
+        if (i < 0 || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+        const next = dets[(i + (e.key === "ArrowRight" ? 1 : dets.length - 1)) % dets.length];
+        show(next.id);
+        buttons[next.id].focus();
+      });
+      dets.forEach(g => {
+        panes[g.id] = h("div", { class: "dpane", role: "tabpanel", "aria-labelledby": tid(g) },
+          [grids[g.id].pre, grids[g.id].el].filter(Boolean));
+        countHooks[g.id] = n => {
+          const shown = n != null && (g.view === "grid" || g.view === "taccount");
+          counts[g.id].textContent = shown ? nf.format(n) : "";
+          buttons[g.id].classList.toggle("none", shown && n === 0);
+        };
+      });
+      const saved = prefs.get(key);
+      show(dets.some(g => g.id === saved) ? saved : dets[0].id);
+      return h("div", { class: "side dtabbed" }, strip, dets.map(g => panes[g.id]));
     }
     // 그리드 크기 (12/5 사용자): 칸 사이 막대를 끌면 좌우 너비, 패널 사이 막대를 끌면 위아래 높이가 바뀌어요.
     // 두 번 누르면 처음 크기로. 화면마다 이 브라우저에 기억해요.
@@ -1814,7 +1874,7 @@
       const list = t => def.grids.filter(g => g.tab === t.id);
       const out = def.tabs.map(t => panes[t.id] = h("div", { class: "tabpane", role: "tabpanel", "aria-labelledby": "tab-" + t.id },
         t.layout === "row" ? rowView(list(t))
-          : def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).map(g => grids[g.id].el)));
+          : def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).flatMap(g => [grids[g.id].pre, grids[g.id].el].filter(Boolean))));
       const saved = prefs.get(key);
       const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
       condsFor(first);
@@ -1873,6 +1933,7 @@
       const panel = app.querySelector(`.panel[data-g="${q(p[1])}"]`);
       if (!panel || !p[2]) return { els: [panel] };
       if (p[2] === "tools") return { els: [panel.querySelector(".acts")], panel };
+      if (p[2] === "compose") return { els: [app.querySelector(`.panel.compose[data-for="${q(p[1])}"]`)] };
       if (p[2] === "meta") return { els: [panel.querySelector(`[data-meta="${q(p[3])}"]`)], panel };
       const th = panel.querySelector(`th[data-c="${q(p[3])}"]`);
       if (!th) return { els: [], panel };
@@ -1880,9 +1941,12 @@
     }
     function guideRect(step) {
       let t = guideTarget(step.target);
-      const pane = (t.panel || t.els[0])?.closest(".tabpane");
-      if (pane && pane.hidden) {   // 탭 화면: 가리키는 곳이 있는 탭을 먼저 열어요
-        document.getElementById(pane.getAttribute("aria-labelledby"))?.click();
+      // 탭 화면·오른쪽 탭: 가리키는 곳이 있는 탭을 (바깥 탭부터) 먼저 열어요
+      const hiddenPanes = [];
+      for (let p = (t.panel || t.els[0])?.closest(".tabpane, .dpane"); p; p = p.parentElement?.closest(".tabpane, .dpane"))
+        if (p.hidden) hiddenPanes.unshift(p);
+      if (hiddenPanes.length) {
+        hiddenPanes.forEach(p => document.getElementById(p.getAttribute("aria-labelledby"))?.click());
         t = guideTarget(step.target);
       }
       let els = t.els.filter(Boolean);
@@ -2124,32 +2188,46 @@
     const end = new Uint8Array([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(size), ...u32(at), ...u16(0)]);
     return new Blob([...parts, ...dir, end], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   }
-  function xlsx(sheetName, head, cells) {
+  // 시트 여럿: [{ name, head, cells[, fmt][, wrap] }]. fmt[열]: 2 천 단위 정수, 3 천 단위 소수 둘째 자리, 5 백분율 (숫자 칸만).
+  // wrap: 긴 글을 칸 안에서 줄바꿈해 보여요 (문서 내보내기의 요청·답 시트).
+  function xlsxBook(sheets) {
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))
       .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
     const col = i => { let s = ""; for (i++; i; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
-    const cell = (v, r, c, bold) => {
-      const ref = col(c) + r;
-      if (v == null || v === "") return "";
-      if (typeof v === "number" && isFinite(v)) return `<c r="${ref}"${bold ? ' s="1"' : ""}><v>${v}</v></c>`;
-      return `<c r="${ref}" t="inlineStr"${bold ? ' s="1"' : ""}><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
+    const sheetXml = ({ head, cells, fmt = [], wrap }) => {
+      const cell = (v, r, c, top) => {
+        const ref = col(c) + r, s = top ? 1 : typeof v === "number" ? (fmt[c] || 0) : wrap ? 4 : 0;
+        if (v == null || v === "") return "";
+        if (typeof v === "number" && isFinite(v)) return `<c r="${ref}"${s ? ` s="${s}"` : ""}><v>${v}</v></c>`;
+        return `<c r="${ref}" t="inlineStr"${s ? ` s="${s}"` : ""}><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
+      };
+      const rowsXml = [head, ...cells].map((row, i) => `<row r="${i + 1}">${row.map((v, c) => cell(v, i + 1, c, i === 0)).join("")}</row>`).join("");
+      const widths = head.map((t, c) => Math.min(wrap ? 90 : 60, Math.max(8, ...[t, ...cells.slice(0, 500).map(r => r[c])]
+        .map(v => Math.max(...String(v ?? "").split("\n").map(x => x.length)) * 1.6 + 2 + (typeof v === "number" ? 2 : 0)))));
+      if (wrap && widths.length > 1) widths[0] = Math.min(widths[0], 34);   // 요청·답 시트: 구분 칸은 좁게, 글 칸을 넓게
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+        + `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+        + `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join("")}</cols>`
+        + `<sheetData>${rowsXml}</sheetData></worksheet>`;
     };
-    const rowsXml = [head, ...cells].map((row, i) => `<row r="${i + 1}">${row.map((v, c) => cell(v, i + 1, c, i === 0)).join("")}</row>`).join("");
-    const widths = head.map((t, c) => Math.min(60, Math.max(8, ...[t, ...cells.slice(0, 500).map(r => r[c])].map(v => String(v ?? "").length * 1.6 + 2))));
-    const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
-      + `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
-      + `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join("")}</cols>`
-      + `<sheetData>${rowsXml}</sheetData></worksheet>`;
-    const name = esc(sheetName.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet1");
+    const used = new Set();
+    const names = sheets.map((sh, i) => {   // 엑셀 시트 이름: 31자, \ / ? * [ ] : 없이, 겹치지 않게
+      let n = String(sh.name || "").replace(/[\\/?*[\]:]/g, " ").trim().slice(0, 31) || `Sheet${i + 1}`;
+      for (let k = 2; used.has(n.toLowerCase()); k++) n = `${n.slice(0, 28)} (${k})`;
+      used.add(n.toLowerCase());
+      return esc(n);
+    });
+    const ids = sheets.map((_, i) => i + 1);
     return zip([
-      { name: "[Content_Types].xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+      { name: "[Content_Types].xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${ids.map(i => `<Override PartName="/xl/worksheets/sheet${i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
       { name: "_rels/.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
-      { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets></workbook>` },
-      { name: "xl/_rels/workbook.xml.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
-      { name: "xl/styles.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` },
-      { name: "xl/worksheets/sheet1.xml", text: sheet },
+      { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${ids.map(i => `<sheet name="${names[i - 1]}" sheetId="${i}" r:id="rId${i}"/>`).join("")}</sheets></workbook>` },
+      { name: "xl/_rels/workbook.xml.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${ids.map(i => `<Relationship Id="rId${i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i}.xml"/>`).join("")}<Relationship Id="rId${ids.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+      { name: "xl/styles.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="10" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` },
+      ...sheets.map((sh, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text: sheetXml(sh) })),
     ]);
   }
+  function xlsx(sheetName, head, cells) { return xlsxBook([{ name: sheetName, head, cells }]); }
   function download(blob, name) {
     const a = h("a", { href: URL.createObjectURL(blob), download: name });
     document.body.append(a); a.click(); a.remove();
@@ -2160,7 +2238,161 @@
     catch (e) { toast("복사하지 못했어요. 브라우저가 클립보드를 막았어요"); }
   }
 
-  function Grid(g, { onSelect, onDrill, leads, onAction, onEdit, onDraft, onInsert, onInserted, lookups }) {
+  // ---------- 문서 보기의 글 (마크다운 일부) ----------
+  // 12/10 사용자: AI의 답은 표가 아니라 LLM이 답하듯 줄글로. 흔한 모양만 그려요: 제목(#), 문단(한 줄 바꿈은 줄바꿈),
+  // 목록(-, 1.), 굵게(**), 기울임(*), 코드(`, ```), 표(| a | b |), 인용(>), 가로줄(---). HTML은 해석하지 않고 글자 그대로 둬요.
+  const MD_LIST = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
+  const MD_TABLE = (a, b) => /^\s*\|.*\|\s*$/.test(a || "") && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(b || "");
+  function mdInline(text) {
+    const out = [], re = /\*\*([^*]+?)\*\*|`([^`]+)`|(^|[\s(])\*([^*\s][^*]*?)\*(?=$|[\s).,!?])/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      const lead = m[3] || "";
+      if (m.index + lead.length > last) out.push(text.slice(last, m.index + lead.length));
+      out.push(m[1] != null ? h("strong", { text: m[1] }) : m[2] != null ? h("code", { text: m[2] }) : h("em", { text: m[4] }));
+      last = re.lastIndex;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  }
+  function mdBlocks(src) {
+    const lines = String(src ?? "").replace(/\r\n?/g, "\n").split("\n"), out = [];
+    const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(x => x.trim());
+    const starts = (l, next) => /^(#{1,4}\s|```|\s*>|\s*([-*_])\s*\2\s*\2[\s\-*_]*$)/.test(l) || MD_LIST.test(l) || MD_TABLE(l, next);
+    let i = 0, m;
+    while (i < lines.length) {
+      const l = lines[i];
+      if (!l.trim()) { i++; continue; }
+      if ((m = /^(#{1,4})\s+(.*)$/.exec(l))) { out.push(h("h" + (m[1].length + 2), {}, mdInline(m[2]))); i++; continue; }
+      if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(l)) { out.push(h("hr", {})); i++; continue; }
+      if (/^```/.test(l)) {
+        const buf = []; i++;
+        while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+        i++; out.push(h("pre", { text: buf.join("\n") })); continue;
+      }
+      if (MD_TABLE(l, lines[i + 1])) {
+        const head = cells(l), body = []; i += 2;
+        while (i < lines.length && /^\s*\|/.test(lines[i])) body.push(cells(lines[i++]));
+        out.push(h("div", { class: "mdtable" }, h("table", {},
+          h("thead", {}, h("tr", {}, head.map(c => h("th", {}, mdInline(c))))),
+          h("tbody", {}, body.map(r => h("tr", {}, head.map((_, k) => h("td", {}, mdInline(r[k] ?? "")))))))));
+        continue;
+      }
+      if (/^\s*>/.test(l)) {
+        const buf = [];
+        while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+        out.push(h("blockquote", {}, mdBlocks(buf.join("\n")))); continue;
+      }
+      if ((m = MD_LIST.exec(l))) {
+        const ordered = /\d/.test(m[2]), items = [];
+        while (i < lines.length && (m = MD_LIST.exec(lines[i])) && /\d/.test(m[2]) === ordered) {
+          const it = { deep: m[1].length >= 2, text: m[3] }; i++;
+          while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !MD_LIST.test(lines[i])) it.text += " " + lines[i++].trim();
+          items.push(it);
+        }
+        const first = ordered ? parseInt(MD_LIST.exec(l)[2], 10) : 1;
+        out.push(h(ordered ? "ol" : "ul", { start: ordered && first !== 1 ? first : null },
+          items.map(it => h("li", { class: it.deep ? "deep" : null }, mdInline(it.text)))));
+        continue;
+      }
+      const buf = [l]; i++;
+      while (i < lines.length && lines[i].trim() && !starts(lines[i], lines[i + 1])) buf.push(lines[i++]);
+      out.push(h("p", {}, buf.flatMap((x, k) => k ? [h("br", {}), ...mdInline(x)] : mdInline(x))));
+    }
+    return out;
+  }
+
+  // ---------- 요청 상자 (compose) ----------
+  // 12/10 사용자: 요청은 줄글로 풀어 쓸 수 있게, 자유도를 많이. 그리드의 처리 버튼 하나를 입력 창 대신 그리드 위 큰 글 상자로 써요.
+  // 쓰던 글은 이 브라우저에 남겨 두었다가(다른 화면에 다녀와도) 보내면 지워요. 나머지 항목은 상자 아래 한 줄이에요.
+  function Composer(g, b, lookups, onSend) {
+    const c = g.compose, key = `compose.${DATA.screen ? DATA.screen.id : ""}.${g.id}`;
+    const textField = b.fields.find(f => f.name === c.text);
+    const others = b.fields.filter(f => f.name !== c.text);
+    const max = c.max || 0;
+    const area = h("textarea", { class: "ctext", rows: c.rows || 7, placeholder: c.placeholder || "", spellcheck: "false",
+      "aria-label": textField.label, text: prefs.get(key) || "" });
+    const inputs = {};
+    const boxes = others.map(f => {
+      const id = `c-${g.id}-${f.name}`;
+      const el = fieldInput(f, fieldStart(f, {}), { id });
+      inputs[f.name] = el;
+      const lk = f.lookup && !f.readonly ? lookups[f.lookup] : null;
+      return h("div", { class: "cfield" }, h("label", { class: "nl", for: id, text: f.label }),
+        lk ? withLookup(el, lk, f.lookup_params, () => values()) : el);
+    });
+    const count = h("span", { class: "ccount", "aria-live": "polite" });
+    const err = h("div", { class: "cerr", role: "alert" });
+    // AI에게 맡기는 상자(ai: true): ✦ 표시와 AI 색, 보내는 동안 버튼이 반짝이며 '보내는 중'
+    const sendLabel = h("span", { text: b.label });
+    const send = h("button", { type: "submit", class: c.ai ? "primary ai" : "primary" },
+      c.ai ? h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }) : null, sendLabel);
+    const clearBtn = h("button", { type: "button", class: "act", title: "쓴 글을 지워요",
+      onclick: () => { area.value = ""; changed(); area.focus(); } }, "초기화");
+    function values() {
+      const out = {};
+      for (const f of others) {
+        const v = fieldValue(f, inputs[f.name]);
+        if (v !== undefined) out[f.name] = v;
+      }
+      const t = area.value.trim();
+      if (t) out[c.text] = t;
+      return out;
+    }
+    function changed() {
+      const n = area.value.trim().length;
+      count.textContent = max ? `${nf.format(n)} / ${nf.format(max)}자` : `${nf.format(n)}자`;
+      count.classList.toggle("over", !!max && n > max);
+      prefs.set(key, area.value);
+      err.textContent = "";
+    }
+    let why = "", busy = false;
+    function sync() {
+      send.disabled = !!why || busy;
+      send.title = why ? "잠김: " + why : `${b.title} (${b.tx}) · Ctrl+Enter`;
+      send.classList.toggle("locked", !!why);
+      send.classList.toggle("sending", busy);
+      send.setAttribute("aria-busy", busy ? "true" : "false");
+      sendLabel.textContent = busy && c.ai ? "AI에게 보내는 중" : b.label;
+    }
+    async function submit(e) {
+      e.preventDefault();
+      if (why || busy) return;
+      const v = values();
+      if (!v[c.text]) { err.textContent = `${textField.label}을 써 주세요`; area.focus(); return; }
+      if (max && v[c.text].length > max) { err.textContent = `${nf.format(max)}자까지 써요`; area.focus(); return; }
+      const missing = others.filter(f => f.required && !f.readonly && f.type !== "bool" && inputs[f.name].value.trim() === "");
+      if (missing.length) { err.textContent = "넣어 주세요: " + missing.map(f => f.label).join(", "); inputs[missing[0].name].focus(); return; }
+      busy = true; sync();
+      try {
+        await onSend(b, v);
+        area.value = ""; changed();
+      } catch (ex) {
+        err.textContent = ex.message;
+      } finally {
+        busy = false; sync();
+      }
+    }
+    area.addEventListener("input", changed);
+    area.addEventListener("keydown", e => {   // Ctrl+Enter는 조회가 아니라 보내기
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); form.requestSubmit(); }
+    });
+    const examples = (c.examples || []).length ? h("div", { class: "cex" }, h("span", { class: "nl", text: "보기" }),
+      c.examples.map(x => h("button", { type: "button", class: "cexbtn", title: "상자에 채워요: " + x,
+        onclick: () => { area.value = x; changed(); area.focus(); } }, x))) : null;
+    const form = h("form", { class: "cform", onsubmit: submit, novalidate: true },
+      area, examples, h("div", { class: "cfoot" }, boxes, count, h("div", { class: "cbtns" }, clearBtn, send)), err);
+    const el = h("section", { class: c.ai ? "panel compose ai" : "panel compose", "aria-label": c.title || b.title, "data-for": g.id },
+      h("div", { class: "phead" }, h("h2", {}, c.ai ? h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }) : null, c.title || b.title),
+        h("span", { class: "chint", text: "줄글로 자유롭게 써요 · Ctrl+Enter로 보내요" }),
+        h("span", { class: "txid", title: "처리 트랜잭션: " + b.title, text: b.tx })),
+      form);
+    changed();
+    sync();
+    return { el, b, lock(reason) { if (reason !== why) { why = reason; sync(); } } };
+  }
+
+  function Grid(g, { onSelect, onDrill, leads, onAction, onEdit, onDraft, onInsert, onInserted, onCompose, onCount, lookups }) {
     let rows = [], view = [], sel = -1, sortCol = null, sortDir = 1;
     // 그리드 도구(표 보기): 값으로 거르기(화면을 다시 열면 풀림), 내가 숨긴 열·틀 고정(화면·그리드마다 브라우저가 기억)
     const screenId = DATA.screen ? DATA.screen.id : "";
@@ -2200,8 +2432,10 @@
         if (loaded) { morph(body, apply); mark(false); }
       } }, MODES[m])) : null;
     // 처리 버튼 live at the top right of their grid.
-    const acts = (g.actions || []).map(b => ({ b, btn: h("button", { type: "button", class: "act" + (/(^| )삭제$/.test(b.label) ? " del" : ""),
-      onclick: () => inline(b) ? addFresh({ kind: "action", b, fields: b.fields }) : onAction(b, b.needs_row ? view[sel] : null) }, b.label) }));
+    const acts = (g.actions || []).filter(b => !g.compose || b.id !== g.compose.button)
+      .map(b => ({ b, btn: h("button", { type: "button", class: "act" + (/(^| )삭제$/.test(b.label) ? " del" : ""),
+        onclick: () => inline(b) ? addFresh({ kind: "action", b, fields: b.fields }) : onAction(b, b.needs_row ? view[sel] : null) }, b.label) }));
+    const composer = g.compose ? Composer(g, (g.actions || []).find(b => b.id === g.compose.button), lookups, onCompose) : null;
     let meta0 = {};            // the last meta of this grid's transaction: 잠금 이유(lock)가 여기 있어요
     // 체크박스: 여러 행을 골라 한 번에 처리해요. 체크한 행의 키가 같은 이름의 조건으로 다른 그리드와 버튼에 가요.
     const pk = g.pick || null;
@@ -2286,6 +2520,75 @@
       if (!lines.length) return toast("보낼 줄이 없어요 (수량이 있는 줄만 가요)");
       location.href = "/screen/" + ho.screen + "?" + new URLSearchParams({ [ho.param]: lines.join(",") });
     } }, ho.label + " →") : null;
+    // 문서 보기(view: doc)의 내보내기: Markdown 파일(.md), 인쇄(브라우저 인쇄 창에서 PDF로 저장), Markdown 복사
+    const dc = g.view === "doc" ? g.doc : null;
+    const docTitle = () => String((dc && dc.title && meta0[dc.title]) || `${g.title} ${aboutBox.textContent}`).trim();
+    const said = () => rows.filter(r => r[dc.who] !== "wait" && r[dc.who] !== "think");   // 기다림·생각 중 표시는 문서가 아니에요
+    function docMarkdown() {
+      const parts = [`# ${docTitle()}`, ""];
+      for (const r of said()) {
+        const head = dc.head ? r[dc.head] : "", text = String(r[dc.text] ?? "");
+        if (head) parts.push(`## ${head}`, "");
+        parts.push(r[dc.who] === "person" ? text.split("\n").map(x => "> " + x).join("\n") : text, "");
+      }
+      parts.push("---", `${screenId} · ${new Date().toLocaleString("ko-KR")} 내보냄`, "");
+      return parts.join("\n");
+    }
+    function docPrint() {
+      const w = window.open("", "_blank");
+      if (!w) return toast("팝업이 막혀 인쇄 창을 열지 못했어요. 이 화면의 팝업을 허용해 주세요");
+      const d = w.document, art = body.querySelector("article.doc");
+      d.title = docTitle(); d.documentElement.lang = "ko";
+      const link = d.createElement("link"); link.rel = "stylesheet"; link.href = location.origin + "/static/stpui.css";
+      d.head.append(link);
+      d.body.className = "docprint";
+      d.body.append(d.importNode(h("h1", { class: "dtitle", text: docTitle() }), true));
+      if (art) d.body.append(d.importNode(art, true));
+      d.body.append(d.importNode(h("p", { class: "dfoot", text: `${screenId} · ${new Date().toLocaleString("ko-KR")} 인쇄` }), true));
+      let done = false;
+      const go = () => { if (done) return; done = true; w.focus(); w.print(); };
+      link.addEventListener("load", go); setTimeout(go, 1200);
+    }
+    // 엑셀: 붙인 표(sheets 열)마다 시트 하나, 숫자는 숫자로. 맨 앞 시트는 요청·답(글은 마크다운 표시를 걷어 내요).
+    const docSheets = () => dc && dc.sheets ? rows.flatMap(r => Array.isArray(r[dc.sheets]) ? r[dc.sheets] : []) : [];
+    function docExcel(name) {
+      const tables = docSheets();
+      const bare = t => String(t ?? "").split("\n").filter(x => !/^\s*\|/.test(x))
+        .map(x => x.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      const who = { person: "사람", ai: "AI", system: "시스템" };
+      const label = r => { const w = who[r[dc.who]] || r[dc.who], hd = dc.head ? String(r[dc.head] || "") : "";
+        return hd.startsWith(w) ? hd : [w, hd].filter(Boolean).join(" · "); };
+      const cover = said().map(r => [label(r), bare(r[dc.text])]);
+      cover.push(["", ""], ...tables.map(t => [`시트 ${t.name}`, [`${nf.format(t.rows.length)}행`, t.source && `출처 ${t.source}`, t.note]
+        .filter(Boolean).join(" · ")]), ["", ""], ["내보냄", `${screenId} · ${new Date().toLocaleString("ko-KR")}`]);
+      const sheets = [{ name: "요청·답", head: ["구분", docTitle()], cells: cover, wrap: true },
+        ...tables.map(t => {
+          const cells = t.rows.map(r => r.map((v, c) => {
+            if (!t.number[c] || v == null || v === "") return v ?? "";
+            const n = Number(v);
+            return isFinite(n) ? n : v;
+          }));
+          const fmt = t.number.map((isNum, c) => !isNum ? 0 : (t.percent || [])[c] ? 5
+            : cells.every(r => typeof r[c] !== "number" || Number.isInteger(r[c])) ? 2 : 3);
+          return { name: t.name, head: t.head, cells, fmt };
+        })];
+      download(xlsxBook(sheets), name + ".xlsx");
+      toast(`엑셀로 내보냈어요 (시트 ${sheets.length}개)`);
+    }
+    const docBtn = dc ? h("button", { type: "button", class: "act", title: "이 문서를 Markdown 파일·엑셀·인쇄(PDF)·복사로 내보내요",
+      onclick: e => {
+        if (!rows.length) return toast("내보낼 글이 없어요. 목록에서 행을 먼저 고르세요");
+        if (rows.length !== said().length) toast("AI가 아직 답을 쓰는 중이에요. 지금까지의 글만 내보내요");
+        const r = e.currentTarget.getBoundingClientRect();
+        const name = `${screenId}_${docTitle()}`.replace(/[\\/:*?"<>|]/g, " ").trim();
+        popMenu(r.left, r.bottom + 4, [
+          { label: "Markdown 파일 (.md)", icon: "⤓", hint: "문서 도구·위키에 붙여요", on: () => {
+            download(new Blob([docMarkdown()], { type: "text/markdown;charset=utf-8" }), name + ".md"); toast("Markdown 파일로 내보냈어요"); } },
+          ...(docSheets().length ? [{ label: "엑셀 (.xlsx)", icon: "▦", hint: `붙인 표 ${docSheets().length}개 · 시트마다 하나`, on: () => docExcel(name) }] : []),
+          { label: "인쇄·PDF", icon: "⎙", hint: "인쇄 창에서 PDF로 저장", on: docPrint },
+          { label: "Markdown 복사", icon: "⧉", on: () => copyText(docMarkdown()) },
+        ], { label: "내보내기", back: e.currentTarget, above: r.height + 8 });
+      } }, "내보내기") : null;
     // 입력 그리드: one column is typed in here. Nothing is saved; the values go to the grids that work them out.
     const ed = g.edit || null;
     let edits = new Map();     // row key -> typed text
@@ -2547,7 +2850,7 @@
         metaBox, count, finder,
         modes ? h("div", { class: "seg", role: "group", "aria-label": "보기" }, modes) : null,
         h("span", { class: "txid", title: "조회 트랜잭션", text: g.tx }),
-        toolbar.length || handBtn || refreshBtn ? h("div", { class: "acts" }, refreshBtn, toolbar, handBtn) : null),
+        toolbar.length || handBtn || refreshBtn || docBtn ? h("div", { class: "acts" }, refreshBtn, toolbar, handBtn, docBtn) : null),
       chips, chartBox, body);
 
     // A button is off, and says why, until it has what it works on.
@@ -2568,6 +2871,8 @@
         btn.classList.toggle("locked", !!locked);
         btn.title = locked ? "잠김: " + locked : why || (inline(b) ? `그리드 맨 아래에 빈 행을 넣어요 · ${b.title} (${b.tx})` : `${b.title} (${b.tx})`);
       }
+      if (composer) composer.lock(!DATA.writable ? "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요."
+        : composer.b.lock && meta0[composer.b.lock] ? String(meta0[composer.b.lock]) : "");
       if (saveBtn) {
         const n = fresh.filter(nr => nr.kind === "action").length;
         saveBtn.disabled = !DATA.writable || !n || saving;
@@ -2581,6 +2886,7 @@
     function about(text) { aboutBox.textContent = text || ""; }
     function clear(msg) {
       rows = []; view = []; sel = -1; loaded = false; count.textContent = ""; metaBox.replaceChildren(); about("");
+      if (onCount) onCount(null);
       if (chartBox) chartBox.replaceChildren();
       morph(body, () => body.replaceChildren(h("div", { class: "empty", text: msg })));
       syncActions();
@@ -2594,6 +2900,7 @@
     function busy(on) { el.classList.toggle("busy", on); el.setAttribute("aria-busy", on ? "true" : "false"); }
     function fail(msg) {
       busy(false); rows = []; view = []; sel = -1; loaded = false;
+      if (onCount) onCount(null);
       metaBox.replaceChildren();   // 지난 조회의 판단(예: 결재 가능 예)이 오류 옆에 남지 않게
       morph(body, () => body.replaceChildren(h("div", { class: "err", role: "alert", text: msg })));
       syncActions();
@@ -2635,6 +2942,7 @@
       finder.hidden = !(rows.length >= FILTER_FROM && (g.view === "grid" || g.view === "taccount"));
       if (finder.hidden && q) { finder.value = ""; q = ""; }
       renderMeta(meta || {});
+      if (onCount) onCount(rows.length);
       if (same) apply(); else morph(body, apply);
       loaded = true;
       sel = keep ? view.findIndex(r => rowKey(r) === keep) : -1;
@@ -2775,7 +3083,7 @@
         ? (narrowed ? `${nf.format(view.length)} / ${nf.format(rows.length)}건` : `${nf.format(rows.length)}건`) : "";
       renderChips();
       mode === "cards" ? renderCards() : mode === "calendar" ? renderCalendar() : mode === "taccount" ? renderTAccounts() : mode === "voucher" ? renderVouchers()
-        : mode === "map" ? renderMap() : renderTable();
+        : mode === "map" ? renderMap() : mode === "doc" ? renderDoc() : renderTable();
     }
 
     // 구성 지도: a tile a row. The area is the row's share of the size column, the colour is the tone
@@ -2965,6 +3273,51 @@
       return !!set && (set.has("*") || set.has(col));
     }
 
+    // 문서 보기: 행 하나가 글 한 덩어리. 사람이 쓴 글은 쓴 그대로(줄바꿈 그대로), AI·시스템 글은 마크다운으로.
+    // AI가 일하는 중(wait)이면 답 자리에 생각 중 표시. 같은 문서를 다시 그릴 때 새로 생긴 글만 차례로 나타나요
+    // (생각 중 → 답: 답이 문단마다 차례로). 다른 문서로 바뀌면 생각 중 표시만 나타나요.
+    let docSeen = { title: null, keys: new Set() };
+    const WHO_NAME = { person: "사람", ai: "AI", system: "시스템", wait: "AI", think: "AI" };
+    function renderDoc() {
+      if (!rows.length) { docSeen = { title: null, keys: new Set() }; return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" })); }
+      const title = docTitle(), same = title === docSeen.title, keys = new Set(), fresh = [];
+      const secs = rows.map(r => {
+        const who = WHO_NAME[r[dc.who]] ? r[dc.who] : "system";
+        const head = dc.head ? String(r[dc.head] ?? "") : "";
+        const waiting = who === "wait" || who === "think";
+        const key = waiting ? who : `${who}|${head}`;
+        keys.add(key);
+        const sec = h("section", { class: "dmsg " + (waiting ? "ai wait " + who : who), "aria-busy": waiting ? "true" : null },
+          head ? h("div", { class: "dhead" },
+            h("span", { class: "dwho" }, who === "ai" || waiting ? h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }) : null, WHO_NAME[who]),
+            waiting ? h("span", { class: "dthinking", role: "status", text: head.replace(/^AI\s*·\s*/, "") }) : h("span", { text: head }),
+            who === "think" ? h("span", { class: "ddots", "aria-hidden": "true" }, h("i"), h("i"), h("i")) : null) : null,
+          who === "person" ? h("div", { class: "dtext plain", text: String(r[dc.text] ?? "") })
+            : waiting ? h("div", { class: "dtext md" }, h("div", { class: "dghost", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
+                mdBlocks(r[dc.text]))
+            : h("div", { class: "dtext md" }, mdBlocks(r[dc.text])));
+        if (same ? !docSeen.keys.has(key) : waiting) fresh.push(sec);
+        return sec;
+      });
+      body.replaceChildren(h("article", { class: "doc" }, secs));
+      docSeen = { title, keys };
+      reveal(fresh);
+    }
+    // 새로 온 글: 덩어리가 살짝 올라오며 나타나고, AI 답은 문단·표가 차례로 (모션 줄이기면 그냥 보여요)
+    function reveal(secs) {
+      if (still()) return;
+      let at = 0;
+      for (const sec of secs) {
+        const parts = sec.classList.contains("ai") && !sec.classList.contains("wait")
+          ? [sec.querySelector(".dhead"), ...sec.querySelectorAll(".dtext > *")].filter(Boolean).slice(0, 14) : [sec];
+        for (const el of parts) {
+          el.animate([{ opacity: 0, transform: "translateY(6px)", filter: "blur(2px)" }, { opacity: 1, transform: "none", filter: "none" }],
+            { duration: 260, delay: at, easing: EASE, fill: "backwards" });
+          at += parts.length > 1 ? 70 : 90;
+        }
+      }
+    }
+
     function renderCards() {
       const r = rows[0];
       if (!r) return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" }));
@@ -3118,6 +3471,8 @@
         else if (c.display === "steps") td.append(steps(v, c.steps));
         else if (c.display === "target") td.append(goalBar(v, c.goal.map(x => r[x]), peak[c.name]));
         else if (c.display === "spark") td.append(spark(v));
+        else if (c.display === "pill" && text && (c.working || []).includes(String(v)))   // AI가 일하는 중: ✦와 AI 색으로 반짝여요
+          td.append(h("span", { class: "pill aiwork", title: "AI가 일하는 중이에요" }, h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }), text));
         else if (c.display === "pill" && text) td.append(h("span", { class: ("pill " + tone(v, c.color, r)).trim(), text }));
         else if (c.display === "link") td.append(outLink(v, "원문"));
         else if (c.display === "pop") td.append(popCell(text, r[c.pop]));
@@ -3444,7 +3799,7 @@
       if (dr) out[dr.param] = [...drafts, ...more].map(d => `${d.key}:${d.text}`).join(",");
       return out;
     }
-    const api = { el, fill, clear, busy, fail, skeleton, about, given, dropPicked, pickedKeys: () => [...picked],
+    const api = { el, pre: composer ? composer.el : null, fill, clear, busy, fail, skeleton, about, given, dropPicked, pickedKeys: () => [...picked],
       // 화살표가 옮길 행: 체크한 행, 없으면 고른 행 하나 (체크할 수 있는 행일 때)
       moving: () => picked.size ? [...picked] : pk && loaded && view[sel] && pickable(view[sel]) ? [rowKey(view[sel])] : [],
       unpick: () => { if (picked.size) { picked = new Set(); pickChanged(); } },

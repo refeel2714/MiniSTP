@@ -74,7 +74,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             left, right, below = split_sides(screen, grids)
             intro = ("좌우 구성이에요. 왼쪽에 입력하면 오른쪽이 그 값으로 다시 계산돼요." if any(g.edit for g in left)
                      else "좌우 구성이에요. 왼쪽 목록에서 행을 고르면 오른쪽이 그 행의 상세로 바뀌어요.")
-            out += [intro, "", f"- 왼쪽 (너비 {screen.left}%): {_names(left)}", f"- 오른쪽: {_names(right)}"]
+            tabs = " (탭으로 하나씩 보여요. 탭 머리에 건수)" if screen.right == "tabs" and len(right) > 1 else ""
+            out += [intro, "", f"- 왼쪽 (너비 {screen.left}%): {_names(left)}", f"- 오른쪽: {_names(right)}{tabs}"]
             if below:
                 out.append(f"- 아래 (고른 행과 무관): {_names(below)}")
             out.append("")
@@ -132,6 +133,15 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             facts.append(f"- {'표시' if g.view == 'map' else '바꿔 보기'}: 구성 지도 (행 하나가 타일 하나, 이름 `{m['label']}`, 면적 `{m['size']}`"
                          + (f", 색 `{m['tone']}`: 면적 값 대비 +는 빨강, -는 파랑, 값이 없으면 빗금" if m.get("tone") else "")
                          + "). 그리드 머리의 버튼으로 표와 바꿔 보고, 타일을 누르면 그 행이 골라져요")
+        if g.view == "doc":
+            d = g.doc
+            facts.append(f"- 표시: 문서 (행 하나가 글 한 덩어리, 누가 `{d['who']}`, 글 `{d['text']}`"
+                         + (f", 머리 `{d['head']}`" if d.get("head") else "")
+                         + "). 사람이 쓴 글은 쓴 그대로, AI·시스템 글은 마크다운(제목·문단·목록·굵게·코드·표·인용)으로 그려요."
+                         " AI가 차례를 기다리거나(`wait`) 생각 중(`think`)이면 답 자리에 그 표시가 나오고, 답이 오면 그 자리에 답이 차례로 나타나요."
+                         " 그리드 머리의 `내보내기`로 Markdown 파일(.md), 인쇄(PDF로 저장), Markdown 복사를 해요"
+                         + (f". 데이터셋 열 `{d['sheets']}`에 표가 있으면 엑셀(.xlsx)도 받아요(표마다 시트 하나, 숫자는 숫자로,"
+                            " 맨 앞 시트는 요청·답)" if d.get("sheets") else ""))
         if g.view == "taccount":
             t = g.taccount
             facts.append(f"- 표시: T계정 (계정 `{t['account']}`마다 T 하나, 차변 `{t['debit']}`은 왼쪽, 대변 `{t['credit']}`은 오른쪽)."
@@ -157,6 +167,14 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
                          f" 줄은 `줄번호:{':'.join(f.name for f in d['fields'])}`을 쉼표로 이어 `{d['param']}`로 보내요."
                          " `삭제`는 체크한 쓴 줄을 빼고, `초기화`는 쓴 줄을 모두 지워요."
                          + f" 다른 화면이 주소의 `{d['param']}`로 줄을 넘기면 그 줄들이 체크된 채로 들어와요")
+        if g.compose:
+            c = g.compose
+            facts.append(f"- 요청 상자: 그리드 위 큰 글 상자에서 버튼 `{c['button']}`을 입력 창 없이 써요. `{c['text']}`는 여러 줄 줄글"
+                         f"({c.get('rows', 7)}줄부터, 아래 모서리로 늘림" + (f", {c['max']:,}자까지" if c.get("max") else "") + ")이고,"
+                         " 나머지 항목은 상자 아래 한 줄에 있어요. Ctrl+Enter로 보내고, 보내면 목록을 다시 읽어 새 행을 골라요."
+                         " 쓰던 글은 이 브라우저에 남아 있다가 보내면 지워져요"
+                         + (f". 보기 문장 {len(c['examples'])}개를 눌러 상자에 채울 수 있어요" if c.get("examples") else "")
+                         + (". AI에게 맡기는 상자라 AI 표시(✦)와 AI 색으로 그리고, 보내는 동안 보내기 버튼이 반짝여요" if c.get("ai") else ""))
         if g.handoff:
             o = g.handoff
             facts.append(f"- 넘기기: `{o['label']}` 버튼이 모든 행의 `{o['column']}` 값을 이어 {o['screen']}의 `{o['param']}`(화면에서 쓰는 줄)로 보내요")
@@ -192,6 +210,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
                 shown = f"비율 막대(`{c.of}` 대비, 값 / 전체)"
             elif c.steps:
                 shown = "진행 단계(" + " → ".join(c.steps) + "; 끝·진행 중·멈춤·전)"
+            elif c.working:
+                shown = f"{shown}, {'·'.join(c.working)}은 AI가 일하는 중(✦, AI 색으로 반짝임)"
             if cd.get("codes"):      # the cell shows the code's name, the code is in the tooltip
                 shown = ", ".join(x for x in (shown, f"코드명(공통코드 `{cd['codes']}`)") if x)
             out.append(f"| `{c.name}` | {_cell(cd['label'])} | {_cell(c.source or '-')} | {_cell(comment)} "
@@ -202,7 +222,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             target = "고른 행" if b.needs_row else "행을 고르지 않아도 됨"
             if b.when:
                 target += " (" + ", ".join(f"`{k}`가 {'·'.join(map(str, v))}일 때만" for k, v in b.when.items()) + ")"
-            out += [f"### 처리 버튼 `{b.id}` {b.label}", "", f"- 위치: 그리드 오른쪽 위",
+            boxed = bool(g.compose and g.compose["button"] == b.id)
+            out += [f"### 처리 버튼 `{b.id}` {b.label}", "", f"- 위치: {'그리드 위 요청 상자' if boxed else '그리드 오른쪽 위'}",
                     f"- 처리 트랜잭션: `{b.tx}` {bd['title']}", f"- 대상: {target}"]
             new_row = not b.needs_row and re.search(r"(^| )추가$", b.label) and b.fields
             if new_row:

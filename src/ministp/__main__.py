@@ -137,6 +137,13 @@ DISCLOSE_ACTIONS = {"rule-add": "DISCLOSE_RULE_ADD", "rule-set": "DISCLOSE_RULE_
 CASH_ACTIONS = {"deposit": "CASH_DEPOSIT", "withdraw": "CASH_WITHDRAW", "transfer": "CASH_TRANSFER"}
 CODE_ACTIONS = {"rename": "CODE_RENAME", "group-add": "CODE_GROUP_ADD", "add": "CODE_ADD", "use": "CODE_USE"}
 REQUEST_ACTIONS = {"approve": "ORDER_APPROVE", "reject": "ORDER_REJECT", "cancel": "ORDER_REQUEST_CANCEL"}
+STRATEGY_ACTIONS = {"add": "STRATEGY_ADD", "save": "STRATEGY_VERSION", "request": "STRATEGY_REQUEST",
+                    "approve": "STRATEGY_APPROVE", "reject": "STRATEGY_REJECT", "stop": "STRATEGY_STOP",
+                    "signal": "STRATEGY_ORDER"}
+AI_ACTIONS = {"submit": "AI_REQUEST", "answer": "AI_REQUEST", "cancel": "AI_CANCEL", "review": "AI_REVIEW",
+              "setting": "AI_SETTING", "kill": "AI_KILL", "model": "AI_MODEL", "limit": "AI_LIMIT"}
+MANDATE_ACTIONS = {"request": "MANDATE_REQUEST", "approve": "MANDATE_APPROVE", "reject": "MANDATE_REJECT",
+                   "revoke": "MANDATE_REVOKE", "confirm": "MANDATE_CONFIRM", "run": "MANDATE_ORDER"}
 INST_ACTIONS = {"add": "INST_ADD", "rename": "INST_PROFILE", "role": "INST_ROLE", "id": "INST_ID", "issuer": "INST_LINK",
                 "listing": "INST_LISTING", "industry": "INST_INDUSTRY",
                 "stage": "INST_LOAD", "apply": "INST_LOAD_APPLY", "discard": "INST_LOAD_DISCARD"}
@@ -272,6 +279,21 @@ def audited(args, today: dt.date):
                                                    "effective_from": args.effective_from}
     if cmd == "alloc" and what == "rebalance" and args.request:
         return "ORDER_REQUEST", args.account, None, {"rebalance": True, "all": args.all or None}
+    if cmd == "strategy" and what in STRATEGY_ACTIONS and (what != "signal" or args.request):
+        target = args.request if what == "signal" else getattr(args, "strategy_id", None)
+        return STRATEGY_ACTIONS[what], getattr(args, "account", None), target, {
+            k: v for k, v in vars(args).items() if k in ("name", "note", "reason", "version") and v not in (None, "")}
+    if cmd == "strategy" and what == "lab":
+        return "STRATEGY_BACKTEST", None, args.strategy_id, {"from": args.date_from, "to": args.date_to}
+    if cmd == "ai" and what in AI_ACTIONS:
+        return AI_ACTIONS[what], getattr(args, "account", None), getattr(args, "job", None) or getattr(
+            args, "company_id", None), {k: v for k, v in vars(args).items()
+                                         if k in ("kind", "model", "scope", "key", "reason", "verdict") and v}
+    if cmd == "mandate" and what in MANDATE_ACTIONS:
+        return MANDATE_ACTIONS[what], getattr(args, "account", None), getattr(args, "mandate_id", None) or getattr(
+            args, "strategy_id", None) or getattr(args, "request", None), None
+    if cmd == "block" and what == "status":
+        return "BLOCK_STATUS", None, args.request_id, {"status": args.status}
     if cmd == "inst" and what in INST_ACTIONS:
         target = {"add": None, "issuer": getattr(args, "inst_id", None)}.get(what, getattr(args, "inst_id", None))
         if what in ("apply", "discard"):
@@ -1362,7 +1384,123 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                         help="범위 밖 자산군의 목표까지 금액을 대표 종목 주문안으로. --request면 결재 요청(바스켓)으로 올려요")
     q.add_argument("--all", action="store_true", help="범위 안 자산군도 목표로 맞춰요")
     q.add_argument("--request", action="store_true", help="주문안을 결재 요청(바스켓) 한 건으로 올려요")
-    p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%·10% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
+    p = sub.add_parser("strategy", help="전략 운용: 전략·버전(원문·명세)·승인, 오늘 신호와 결재 요청 (R-128)")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list", parents=[by_account], help="계좌의 전략과 버전 상태")
+    q = what.add_parser("add", parents=[by_account], help="계좌에 전략을 만들어요 (전략 ID는 T + 순번, 버전은 save로)")
+    q.add_argument("name", metavar="전략명")
+    q = what.add_parser("save", help="원문과 명세를 새 버전으로 쌓아요 (명세를 검증하고 해시를 남겨요)")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--source", required=True, metavar="원문", help="운용역 문장. @파일이면 그 파일(UTF-8)에서 읽어요")
+    q.add_argument("--spec", required=True, metavar="명세",
+                   help="YAML·JSON 글자 또는 @파일. 예: \"{kind: MAX_WEIGHT, symbol: '005930', cap: GUIDE, buffer_pp: 0.5}\","
+                        " \"{kind: TARGET_WEIGHTS, weights: '005930=20/069500=30', band_pp: 2}\"")
+    q.add_argument("--note", default="", metavar="바뀐 점")
+    q = what.add_parser("show", help="전략의 버전, 규칙 표, 승인 이력, 전략 주문")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--version", type=int, metavar="버전", help="규칙 표를 볼 버전 (기본 가장 새 버전)")
+    for name, text in (("request", "가장 새 버전을 승인권자에게 올려요 (처음 또는 중지 뒤)"),
+                       ("approve", "승인 요청한 버전을 승인해요 (그 버전을 쓴 사람은 못 해요)"),
+                       ("reject", "승인 요청한 버전을 반려해요 (사유 필수)"),
+                       ("stop", "운용 중인 버전을 멈춰요 (사유 필수, 다시 승인 요청할 수 있어요)")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("strategy_id", metavar="전략ID")
+        q.add_argument("--version", type=int, metavar="버전", help="맞는지 확인할 버전 (기본: 처리할 수 있는 버전)")
+        q.add_argument("--reason", required=name in ("reject", "stop"), default="", metavar="사유")
+    q = what.add_parser("signal", parents=[by_account],
+                        help="운용 중인 전략의 오늘 신호 (계산만). --request 전략ID면 결재 요청(바스켓, 다음 영업일 시가)으로")
+    q.add_argument("--request", metavar="전략ID")
+    q = what.add_parser("lab", help="전략 실험: 버전의 명세를 원장 종가로 돌려 보고 결과를 남겨요 (R-131, 실험 ID L + 순번)")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--from", dest="date_from", required=True, type=dt.date.fromisoformat, metavar="시작일")
+    q.add_argument("--to", dest="date_to", required=True, type=dt.date.fromisoformat, metavar="끝일")
+    q.add_argument("--capital", type=int, default=100_000_000, metavar="원", help="시작 금액 (기본 1억)")
+    q.add_argument("--cost-bps", type=float, default=10, metavar="bp", help="매매 금액에 매기는 거래 비용 (기본 10bp)")
+    q.add_argument("--version", type=int, metavar="버전", help="돌릴 버전 (기본 가장 새 버전)")
+    p = sub.add_parser("ai", help="AI 지원: 작업 맡기기·작업자·통제·모델·한도 (R-129, R-130). LLM은 매매 루프 밖")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("worker", help="AI 작업자: 대기 작업을 하나씩 Claude에게 보내고 결과를 남겨요 (Ctrl+C로 멈춤)")
+    q.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
+    q.add_argument("--once", action="store_true", help="지금 쌓인 작업만 처리하고 끝내기")
+    q.add_argument("--replay", metavar="파일", help="녹화한 답(JSON)으로 처리 (밖으로 보내지 않아요, 시험용)")
+    q.add_argument("--poll", type=float, default=5.0, metavar="초", help="대기 작업을 보는 간격 (기본 5초)")
+    q = what.add_parser("submit", parents=[by_account], help="AI에게 일을 맡겨요 (처리는 작업자가 따로)")
+    q.add_argument("kind", choices=["TRANSLATE", "ASK", "CHECK", "ACTION"], type=str.upper, metavar="종류",
+                   help="TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험(문장 자리에 모델 ID)"
+                        " / ACTION 실행 요청(일회성 주문안, 결재 요청은 사람이 STP-1210에서)")
+    q.add_argument("text", metavar="문장", help="원문·질문. @파일이면 그 파일(UTF-8)에서 읽어요")
+    q.add_argument("--strategy", metavar="전략ID", help="전략 번역은 전략 ID가 있어야 해요")
+    q = what.add_parser("answer", help="AI가 되물은 작업에 답을 달아 이어서 맡겨요")
+    q.add_argument("job", metavar="작업", help="J0001(오늘) 또는 20261120-J0001")
+    q.add_argument("text", metavar="답")
+    for name, text in (("cancel", "대기 중인 작업을 거둬요"), ("show", "작업의 요청·결과·호출 기록")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("job", metavar="작업", help="J0001(오늘) 또는 20261120-J0001")
+    q = what.add_parser("review", help="끝난 질문·실행 요청을 채택·보류·기각해요 (주문은 사람이 따로)")
+    q.add_argument("job", metavar="작업")
+    q.add_argument("verdict", choices=["ADOPT", "HOLD", "DISMISS"], type=str.upper, metavar="판단")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("jobs", help="작업 목록 (기본 오늘)")
+    q.add_argument("--date", type=dt.date.fromisoformat, metavar="요청일")
+    q = what.add_parser("calls", help="호출 기록: 모델·토큰·비용·결과 (기본 오늘)")
+    q.add_argument("--date", type=dt.date.fromisoformat, metavar="요청일")
+    what.add_parser("status", help="킬 스위치·법인 설정·모델·한도·작업자·키 상태 (키 값은 보지 않아요)")
+    onoff = {"type": lambda v: {"on": True, "off": False}[v.lower()], "metavar": "on|off"}
+    q = what.add_parser("setting", help="법인의 AI 사용·외부 반출·마스킹·위임 허용 (권한 관리)")
+    q.add_argument("company_id", metavar="법인ID")
+    q.add_argument("--ai", dest="ai_enabled", **onoff)
+    q.add_argument("--external", dest="external_llm", **onoff, help="Claude API 등 밖으로 보내도 되는지")
+    q.add_argument("--mask-accounts", **onoff)
+    q.add_argument("--mask-names", **onoff)
+    q.add_argument("--files", dest="attach_files", **onoff)
+    q.add_argument("--mandates", dest="mandates_allowed", **onoff, help="자동 실행 위임 허용")
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("kill", help="킬 스위치: 모든 AI 호출과 위임 자동 실행을 멈추거나 다시 켬 (권한 관리)")
+    q.add_argument("state", choices=["on", "off"])
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("model", help="작업 종류의 모델·노력 수준·출력 한도 (AI 운영)")
+    q.add_argument("kind", type=str.upper, metavar="종류")
+    q.add_argument("model", metavar="모델ID")
+    q.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
+    q.add_argument("--max-tokens", type=int, default=16000)
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("limit", help="하루 호출 수·비용(원) 한도 (AI 운영). 둘 다 비우면 풀어요")
+    q.add_argument("scope", type=str.upper, choices=["ALL", "COMPANY", "USER", "KIND"], metavar="범위")
+    q.add_argument("key", nargs="?", default="", metavar="대상", help="법인 ID·사용자 ID·작업 종류 (전체는 비움)")
+    q.add_argument("--calls", type=int, metavar="회")
+    q.add_argument("--won", type=int, metavar="원")
+    q.add_argument("--reason", required=True, metavar="사유")
+    p = sub.add_parser("mandate", help="자동 실행 위임: 전략 버전 단위, 다른 승인권자, 한도·기간, 사후 확인 (R-132)")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list", parents=[by_account], help="계좌의 위임과 사후 확인 안 한 위임 주문")
+    q = what.add_parser("request", help="운용 중인 전략 버전에 위임을 요청해요 (주문 작성 권한)")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--value", type=int, required=True, metavar="원", help="하루 금액 한도")
+    q.add_argument("--orders", type=int, default=1, metavar="건", help="하루 주문 수 한도 (기본 1)")
+    q.add_argument("--from", dest="valid_from", type=dt.date.fromisoformat, metavar="시작일", help="기본 오늘")
+    q.add_argument("--to", dest="valid_to", type=dt.date.fromisoformat, required=True, metavar="끝일")
+    q.add_argument("--note", default="", metavar="메모")
+    for name, text in (("approve", "위임을 승인해요 (요청자·버전 작성자가 아닌 주문 승인권자)"),
+                       ("reject", "위임을 반려해요 (사유 필수)"), ("revoke", "위임을 해제해요 (사유 필수)")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("mandate_id", metavar="위임ID")
+        q.add_argument("--reason", required=name != "approve", default="", metavar="사유")
+    q = what.add_parser("confirm", help="위임으로 나간 주문을 사후 확인해요 (주문 승인 권한)")
+    q.add_argument("request", metavar="요청", help="20261123-1 (주문일-요청 번호)")
+    q.add_argument("--note", default="", metavar="메모")
+    what.add_parser("run", parents=[by_account],
+                    help="위임 중인 전략의 오늘 신호를 결재 요청하고 한도 안이면 위임 승인자 이름으로 승인 (장 마감 뒤)")
+    p = sub.add_parser("block", help="블록 카탈로그와 블록 요청서: 명세에 없는 블록을 모아 우선순위로 (R-131)")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list", help="카탈로그(쓰는 전략 수)와 요청서(기다리는 전략 수 순)")
+    q = what.add_parser("show", help="요청서의 근거 문장과 처리 이력")
+    q.add_argument("request_id", metavar="요청ID")
+    q = what.add_parser("status", help="요청서 처리 상태 (AI 운영)")
+    q.add_argument("request_id", metavar="요청ID")
+    q.add_argument("status", type=str.upper, choices=["REVIEW", "NEED_DATA", "OUT_OF_SCOPE", "BUILDING", "DONE"],
+                   metavar="상태")
+    q.add_argument("--note", default="", metavar="메모")
+    p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%%·10%% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list", help="보고 대기 사건 (--all이면 처리한 사건까지)")
     q.add_argument("--all", action="store_true")
@@ -1634,6 +1772,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     fees = FeeSchedule.kis_paper()
     if args.cmd == "mcp":
         return _mcp(environ, calendar, fees, args)
+    if args.cmd == "ai" and args.what == "worker":
+        return _ai_worker(environ, calendar, fees, args, connect)
     if args.cmd == "master" and (args.action == "fetch" or (args.no_db and args.action == "check")):
         return _master(args, environ, None, connect, calendar, fees, started, master_download)
     if args.cmd == "upload" and args.what == "template" and not args.current:
@@ -1737,6 +1877,14 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _books(conn, args, today, calendar, fees)
 
+            if args.cmd in ("ai", "block") or (args.cmd == "mandate" and args.what != "run"):
+                require_current_schema(conn)    # AI 작업·통제·위임은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _ai(conn, args, today)
+
+            if args.cmd == "strategy" and args.what != "signal":
+                require_current_schema(conn)    # 전략은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _strategy(conn, args, today)
+
             if args.cmd == "alloc" and args.what in ("classes", "set", "target", "targets"):
                 require_current_schema(conn)    # 자산군·목표는 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _alloc(conn, args, today)
@@ -1789,6 +1937,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "request":     # add: 이 계좌의 지금 모습으로 묶음 검증 (R-98)
                 return _request_add(books, args, calendar, started)
+
+            if args.cmd == "strategy":    # signal: 바스켓과 같은 계좌의 지금 모습으로
+                return _strategy_signal(conn, books, args, calendar, started)
+
+            if args.cmd == "mandate":     # run: 신호와 같은 계좌의 지금 모습으로
+                return _mandate_run(conn, books, calendar, started)
 
             if args.cmd == "alloc":       # status · rebalance: 바스켓과 같은 계좌의 지금 모습으로
                 return _alloc_account(conn, books, args, calendar, started)
@@ -2192,6 +2346,299 @@ def _alloc_account(conn, books, args, calendar, started: dt.datetime) -> int:
     day = order_day(calendar, started)
     keys, _ = approval.submit(books, today, day, orders, basket=True, now=started, prices=pf.prices)
     print(f"결재 요청 ({day} 주문): 바스켓 요청 {keys[0].request_no} ({len(orders)}줄). 다른 승인자가 승인하면 run이 보내요.")
+    return 0
+
+
+def _text_arg(value: str) -> str:
+    """`@파일`이면 그 파일(UTF-8)의 글자, 아니면 그대로."""
+    if value.startswith("@"):
+        with open(value[1:], encoding="utf-8") as f:
+            return f.read()
+    return value
+
+
+def _strategy(conn, args, today: dt.date) -> int:
+    """`strategy list | add | save | show | request | approve | reject | stop` (R-128)."""
+    from . import strategy_ops as so
+    if args.what == "list":
+        found = so.load(conn, account_id=args.account)
+        if not found:
+            print(f"계좌 {args.account}에 전략이 없어요. strategy add로 만들어요.")
+        for s in found:
+            act = s.active
+            print(f"{s.strategy_id} {s.name} · {so.STATUSES[s.status]}"
+                  + (f" · 운용 v{act.version} ({so.KINDS[act.kind]}, 해시 {act.short_hash})" if act else "")
+                  + (f" · 최근 v{s.latest.version} {so.STATUSES[s.latest.status]}" if s.latest and s.latest is not act else ""))
+        for problem in so.check(conn):
+            print(f"점검: {problem}")
+        return 0
+    if args.what == "lab":
+        from decimal import Decimal
+
+        from . import strategy_lab
+        rid = strategy_lab.run(conn, args.strategy_id, today, date_from=args.date_from, date_to=args.date_to,
+                               capital=args.capital, version=args.version, cost_bps=Decimal(str(args.cost_bps)))
+        r = strategy_lab.get(conn, rid)[7]
+        print(f"실험 {rid}: {r['days']}일, 수익률 {r['return_pct']}%, 최대 낙폭 {r['max_drawdown_pct']}%, 매매 {r['trades']}건,"
+              f" 비용 {r['fees']:,}원 ({r['fill']}). 주문·원장과는 상관없어요.")
+        return 0
+    if args.what == "add":
+        sid = so.add(conn, args.account, args.name, today)
+        print(f"전략 {sid} {args.name.strip()}을 만들었어요 (계좌 {args.account}). strategy save로 원문과 명세를 넣어요.")
+        return 0
+    if args.what == "save":
+        v = so.save_version(conn, args.strategy_id, _text_arg(args.source), _text_arg(args.spec), today, args.note)
+        print(f"{v.strategy_id} v{v.version} 저장 ({so.KINDS[v.kind]}, 명세 해시 {v.spec_hash}). 작성 중이에요."
+              " strategy request로 승인 요청해요.")
+        return 0
+    if args.what == "show":
+        s = so.get(conn, args.strategy_id)
+        print(f"{s.strategy_id} {s.name} · 계좌 {s.account_id} · {so.STATUSES[s.status]} · 만든 사람 {s.created_by}")
+        for v in s.versions:
+            print(f"  v{v.version} {so.STATUSES[v.status]:5} {so.KINDS[v.kind]} · 해시 {v.short_hash} · {v.written_by}"
+                  + (f" · 승인 {v.approved_by}" if v.approved_by else "") + (f" · {v.note}" if v.note else ""))
+        if s.versions:
+            v = s.version(args.version)
+            print(f"v{v.version} 원문: {v.source_text}")
+            for block, item, value in so.rules(v.spec):
+                print(f"  {block:6} {item:8} {value}")
+        for _, no, action, reason, by, at in so.events(conn, s.strategy_id):
+            print(f"  {at:%Y-%m-%d %H:%M} v{no} {so.EVENTS[action]} · {by}" + (f" · {reason}" if reason else ""))
+        for row in so.orders(conn, strategy_id=s.strategy_id):
+            print(f"  전략 주문 {row[0]} 요청 {row[1]} · v{row[3]} · 신호일 {row[5]} · {row[6]} · {row[7]}줄")
+        return 0
+    fn = {"request": so.request, "approve": so.approve, "reject": so.reject, "stop": so.stop}[args.what]
+    if args.what in ("reject", "stop"):
+        v = fn(conn, args.strategy_id, today, args.reason, version=args.version)
+    else:
+        v = fn(conn, args.strategy_id, today, version=args.version, reason=args.reason)
+    tail = {"REQUESTED": " 그 버전을 쓴 사람이 아닌 승인권자가 strategy approve로 승인해요.",
+            "ACTIVE": " 이제 이 버전만 매일 신호를 계산해요 (strategy signal).",
+            "STOPPED": " 신호를 계산하지 않아요. 다시 쓰려면 strategy request."}.get(v.status, "")
+    print(f"{v.strategy_id} v{v.version}: {so.STATUSES[v.status]}.{tail}")
+    return 0
+
+
+def _job_key(text: str, today: dt.date) -> tuple[dt.date, int]:
+    """`J0001`(오늘) 또는 `20261120-J0001` → (요청일, 작업 번호)."""
+    t = (text or "").strip().upper()
+    day, _, no = t.rpartition("-")
+    try:
+        return (dt.datetime.strptime(day, "%Y%m%d").date() if day else today), int(no.lstrip("J"))
+    except ValueError:
+        raise OpsError(f"작업은 J0001 또는 20261120-J0001 모양이에요: {text}") from None
+
+
+def _ai(conn, args, today: dt.date) -> int:
+    """`ai …`(작업·통제·운영), `mandate …`(run 말고), `block …` (R-129~R-132)."""
+    from . import ai_ops, blocks, mandates
+    if args.cmd == "block":
+        if args.what == "list":
+            use = blocks.usage(conn)
+            print("블록 카탈로그 (쓰는 버전 수 / 운용 중인 전략 수)")
+            for b in blocks.CATALOG:
+                print(f"  {b.code:22} {blocks.KINDS[b.kind]:5} {b.name} · {use[b.code][0]} / {use[b.code][1]} · {b.spec}")
+            reqs = blocks.requests(conn)
+            print("블록 요청서 (기다리는 전략이 많은 것부터)" if reqs else "블록 요청서 없음")
+            for r in reqs:
+                print(f"  {r.request_id} {r.block_code} ({blocks.KINDS[r.block_kind]}) · {blocks.STATUSES[r.status]}"
+                      f" · 전략 {r.strategies} · 문장 {r.links} · {r.summary}")
+            return 0
+        if args.what == "show":
+            r = blocks.get(conn, args.request_id)
+            print(f"{r.request_id} {r.block_code} ({blocks.KINDS[r.block_kind]}) · {blocks.STATUSES[r.status]} · {r.summary}")
+            for sid, name, jd, jn, quote, by, _ in blocks.links(conn, r.request_id):
+                print(f"  {sid or '-'} {name or ''} · {f'{jd:%Y%m%d}-J{jn:04d}' if jn else ''} · {by} · \"{quote}\"")
+            for status, note, by, at in blocks.history(conn, r.request_id):
+                print(f"  {at:%Y-%m-%d %H:%M} {blocks.STATUSES[status]} · {by}" + (f" · {note}" if note else ""))
+            return 0
+        r = blocks.set_status(conn, args.request_id, args.status, args.note, today)
+        print(f"{r.request_id} {r.block_code}: {blocks.STATUSES[r.status]}.")
+        return 0
+    if args.cmd == "mandate":
+        if args.what == "list":
+            for m in mandates.load(conn, today, account_id=args.account):
+                print(f"{m.mandate_id} {m.strategy_id} v{m.version} · {mandates.STATUSES[m.status]}"
+                      + (f" ({m.why})" if m.why else "") + f" · 하루 {m.daily_value:,}원 {m.daily_orders}건 · {m.period}"
+                      f" · 요청 {m.requested_by}" + (f" · 승인 {m.approved_by}" if m.approved_by else "")
+                      + f" · 위임 주문 {m.orders} (확인 안 함 {m.unconfirmed})")
+            for row in mandates.orders(conn, today, account_id=args.account, unconfirmed_only=True):
+                print(f"  사후 확인 대기: {row[0]:%Y%m%d}-{row[1]} · {row[2]} {row[3]} v{row[4]} · 승인 {row[5]} · {row[6]}")
+            return 0
+        if args.what == "request":
+            m = mandates.request(conn, args.strategy_id, today, daily_value=args.value, daily_orders=args.orders,
+                                 valid_from=args.valid_from or today, valid_to=args.valid_to, note=args.note)
+            print(f"위임 {m.mandate_id}을 요청했어요 ({m.strategy_id} v{m.version}, {m.period}). 요청자·버전 작성자가 아닌"
+                  " 주문 승인권자가 mandate approve로 승인해요.")
+            return 0
+        if args.what == "confirm":
+            from .approval import parse_key
+            key = parse_key(args.request, today)
+            mandates.confirm(conn, key.trade_date, key.request_no, args.note, today)
+            print(f"위임 주문 {key}을 사후 확인했어요.")
+            return 0
+        fn = {"approve": mandates.approve, "reject": mandates.reject, "revoke": mandates.revoke}[args.what]
+        m = fn(conn, args.mandate_id, today, args.reason) if args.what == "approve" else fn(
+            conn, args.mandate_id, args.reason, today)
+        print(f"{m.mandate_id}: {mandates.STATUSES[m.status]}" + (f" ({m.why})" if m.why else "") + ".")
+        return 0
+    if args.what == "submit":
+        j = ai_ops.submit(conn, args.kind, _text_arg(args.text), today, account_id=args.account,
+                          strategy_id=args.strategy)
+        print(f"{j.job_date:%Y%m%d}-{j.label} {ai_ops.KINDS[j.kind]}을 맡겼어요. 작업자(ai worker)가 처리해요.")
+        return 0
+    if args.what == "answer":
+        j = ai_ops.answer(conn, *_job_key(args.job, today), args.text, today)
+        print(f"답을 달아 {j.job_date:%Y%m%d}-{j.label}로 이어서 맡겼어요.")
+        return 0
+    if args.what in ("cancel", "show", "review"):
+        day, no = _job_key(args.job, today)
+        if args.what == "cancel":
+            j = ai_ops.cancel(conn, day, no, today)
+        elif args.what == "review":
+            j = ai_ops.review(conn, day, no, args.verdict, args.note, today)
+        else:
+            j = ai_ops.get_job(conn, day, no)
+        print(f"{j.job_date:%Y%m%d}-{j.label} {ai_ops.KINDS[j.kind]} · {ai_ops.STATUSES[j.status]} · 요청 {j.requested_by}"
+              + (f" · 계좌 {j.account_id}" if j.account_id else "") + (f" · 전략 {j.strategy_id}" if j.strategy_id else "")
+              + (f" · 검토 {ai_ops.REVIEWS[j.verdict]}" if j.verdict else ""))
+        if args.what == "show":
+            print(f"요청: {j.prompt}")
+            if j.message:
+                print(f"결과: {j.message}")
+            if j.result.get("plan"):
+                from . import strategy_ops as so
+                print(f"주문안: {so.plan_text(j.result['plan'])} (수량·묶음 검증은 STP-9100 주문안 표, 결재 요청은 STP-1210)")
+            if j.result.get("text"):
+                print(j.result["text"])
+            for c in ai_ops.calls(conn, job=(day, no)):
+                print(f"  호출 {c[6]} {c[8]} · 왕복 {c[9]} · 도구 {', '.join(c[10]) or '-'} · 토큰 {c[12]:,}+{c[13]:,}"
+                      f" · {c[16]:,}원 · {ai_ops.OUTCOMES[c[18]]}" + (f" · {c[19]}" if c[19] else ""))
+        return 0
+    if args.what in ("jobs", "calls"):
+        day = args.date or today
+        if args.what == "jobs":
+            found = ai_ops.jobs(conn, day_from=day, day_to=day)
+            print(f"{day} AI 작업 {len(found)}건")
+            for j in found:
+                print(f"  {j.label} {ai_ops.KINDS[j.kind]:5} {ai_ops.STATUSES[j.status]:5} · {j.requested_by}"
+                      f" · {j.prompt[:40]}" + (f" → {j.message[:60]}" if j.message else ""))
+        else:
+            rows = ai_ops.calls(conn, day_from=day, day_to=day)
+            print(f"{day} 호출 {len(rows)}건, {sum(r[16] for r in rows):,}원 (추정 환율 {ai_ops.USD_KRW}원/달러)")
+            for c in rows:
+                print(f"  J{c[2]:04d} {c[6]} · {c[12]:,}+{c[13]:,} 토큰 · {c[16]:,}원 · 마스킹 {c[11]} · "
+                      f"{ai_ops.OUTCOMES[c[18]]}" + (f" · {c[19]}" if c[19] else ""))
+        return 0
+    if args.what == "status":
+        kill = ai_ops.kill_switch(conn)
+        print(f"킬 스위치: {'켜짐 (' + kill.reason + ')' if kill.active else '꺼짐'}")
+        for s in ai_ops.company_settings(conn):
+            yn = lambda v: "Y" if v else "N"  # noqa: E731
+            print(f"  {s.company_id} AI {yn(s.ai_enabled)} · 외부 반출 {yn(s.external_llm)} · 계좌 가림 {yn(s.mask_accounts)}"
+                  f" · 이름 가림 {yn(s.mask_names)} · 위임 {yn(s.mandates_allowed)}" + ("" if s.stored else " (설정 없음)"))
+        for m in ai_ops.model_settings(conn):
+            print(f"  {ai_ops.KINDS[m.kind]:5} {m.model} · {ai_ops.EFFORTS[m.effort]} · 출력 {m.max_tokens:,} · {m.reason}")
+        for lim in ai_ops.limits(conn):
+            print(f"  한도 {ai_ops.LIMIT_SCOPES[lim.scope]} {lim.scope_key} · 하루 {lim.daily_calls or '-'}회 · "
+                  f"{lim.daily_cost_won or '-'}원")
+        for wid, host, start, last, ev, alive, done in ai_ops.workers(conn):
+            print(f"  작업자 {wid} · {'살아 있음' if alive else '멈춤'} · 마지막 {last:%m-%d %H:%M} · 처리 {done}건")
+        for item, state, note in ai_ops.key_status():
+            print(f"  {item}: {state} · {note}")
+        return 0
+    if args.what == "setting":
+        s = ai_ops.set_company(conn, args.company_id, today, reason=args.reason, ai_enabled=args.ai_enabled,
+                               external_llm=args.external_llm, mask_accounts=args.mask_accounts,
+                               mask_names=args.mask_names, attach_files=args.attach_files,
+                               mandates_allowed=args.mandates_allowed)
+        print(f"{s.company_id}: AI {'켬' if s.ai_enabled else '끔'}, 외부 반출 {'허용' if s.external_llm else '막음'},"
+              f" 위임 {'허용' if s.mandates_allowed else '막음'}.")
+        return 0
+    if args.what == "kill":
+        k = ai_ops.set_kill(conn, args.state == "on", args.reason, today)
+        print("킬 스위치를 켰어요: AI 호출과 위임 자동 실행이 멈춰요." if k.active else "킬 스위치를 껐어요.")
+        return 0
+    if args.what == "model":
+        m = ai_ops.set_model(conn, args.kind, args.model, args.effort, args.max_tokens, args.reason, today)
+        print(f"{ai_ops.KINDS[m.kind]}: {m.model} · {ai_ops.EFFORTS[m.effort]} · 출력 {m.max_tokens:,}.")
+        return 0
+    ai_ops.set_limit(conn, args.scope, args.key, args.calls, args.won, args.reason, today)
+    print(f"{ai_ops.LIMIT_SCOPES[args.scope]} {args.key} 한도: 하루 {args.calls or '-'}회, {args.won or '-'}원.")
+    return 0
+
+
+def _ai_worker(environ, calendar, fees, args, connect) -> int:
+    """`ai worker` (R-129): 화면·주문과 따로 도는 작업자. 키는 이 PC의 로그인(ant auth login)이나 ANTHROPIC_API_KEY."""
+    from . import ai_worker
+    from .agent_tools import ReadTools
+    from .ui.app import sample_today
+    dsn = mcp_database_url(environ, args.sample) if args.sample else database_url(environ)
+    if not dsn:
+        print("오류: 샘플 DB 주소가 없어요. MINISTP_SAMPLE_DATABASE_URL을 넣어 주세요.")
+        return 1
+    if args.replay:
+        provider = ai_worker.ReplayProvider.from_file(args.replay)
+    else:
+        try:
+            provider = ai_worker.AnthropicProvider()
+        except ImportError:
+            print("오류: Anthropic SDK가 없어요. pip install -e .[ai] 로 설치해 주세요.")
+            return 1
+        except Exception as e:      # 인증 정보가 없을 때 SDK가 내는 오류 (키 값은 담기지 않아요)
+            print(f"오류: Claude API에 연결할 준비가 안 됐어요 ({type(e).__name__}). ant auth login으로 로그인하거나"
+                  " 이 창에 ANTHROPIC_API_KEY를 넣어 주세요.")
+            return 1
+    today = sample_today(dsn) if args.sample else dt.date.today
+    tools = ReadTools(dsn, calendar, fees, today=today)
+    print(f"AI 작업자 시작 ({provider.name}, {'샘플 DB' if args.sample else '운영 DB'}). 끝낼 때 Ctrl+C")
+    with connect(dsn, autocommit=True) as conn:
+        require_current_schema(conn)
+        done = ai_worker.serve(conn, provider, read_tools=tools, once=args.once, poll_seconds=args.poll, today=today)
+    print(f"처리한 작업 {done}건.")
+    return 0
+
+
+def _mandate_run(conn, books, calendar, started: dt.datetime) -> int:
+    """`mandate run` (R-132): 위임 중인 전략의 오늘 신호 → 결재 요청 → 한도 안이면 위임 승인자 이름으로 승인."""
+    from . import basket, mandates
+    today = started.date()
+    pf = basket.load_portfolio(books, conn, today, started)
+    found = mandates.run(books, pf, today, calendar, started)
+    if not found:
+        print(f"계좌 {books.account_id}에 위임 중인 전략이 없어요.")
+    for r in found:
+        print(f"{r.mandate_id} {r.strategy_id}: {r.outcome} · {r.message}"
+              + (f" (요청 {', '.join(str(k) for k in r.keys)})" if r.keys else ""))
+    return 0
+
+
+def _strategy_signal(conn, books, args, calendar, started: dt.datetime) -> int:
+    """`strategy signal [--request 전략ID]` (R-128): 운용 중인 전략의 오늘 신호, 또는 그 신호를 결재 요청으로."""
+    from . import basket
+    from . import strategy_ops as so
+    today = started.date()
+    pf = basket.load_portfolio(books, conn, today, started)
+    if args.request:
+        keys, sig = so.request_signal(books, pf, args.request, today, calendar, started)
+        print(f"{sig.strategy.strategy_id} v{sig.version.version} 신호를 결재 요청했어요: {keys[0].trade_date} 주문"
+              f" 바스켓 요청 {keys[0].request_no} ({len(sig.orders)}줄, 시장가). 다른 승인자가 승인하면 run이 보내요.")
+        return 0
+    found = so.signals(books, pf, today, calendar, started)
+    if not found:
+        print(f"계좌 {books.account_id}에 운용 중인 전략이 없어요.")
+        return 0
+    print(f"계좌 {books.account_id} 오늘 신호 ({today}, 계산 기준 {pf.price_basis or '가격 없음'}, 총자산 {pf.total_assets:,})"
+          + (" · 장중이라 결재 요청은 장 마감 뒤에" if found[0].intraday else ""))
+    sides = {"BUY": "매수", "SELL": "매도", None: "-"}
+    for sig in found:
+        print(f"{sig.strategy.strategy_id} {sig.strategy.name} v{sig.version.version}: {sig.summary}"
+              + (f" · 묶음 검증 {sig.check}" if sig.check else "") + (f" · 이미 요청 {sig.requested}" if sig.requested else ""))
+        for ln in sig.lines:
+            print(f"  {sides[ln.side]} {ln.symbol} {ln.name} {ln.qty:,}주 × {ln.price or 0:,} · 비중 {ln.weight}% → {ln.after}%"
+                  f" (목표 {ln.target}%)" + (f" · {ln.note}" if ln.note else ""))
+    if any(s.can_request for s in found):
+        print("결재 요청으로 올리려면 strategy signal --request 전략ID")
     return 0
 
 

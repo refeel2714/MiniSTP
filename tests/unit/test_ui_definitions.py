@@ -334,6 +334,8 @@ def test_badge_draws_its_code_inside_and_the_code_keeps_no_column_of_its_own():
     ([Column("trend", label="추세", format="series")], "추세선(display: spark)으로만"),
     ([Column("trend", label="추세", format="number", display="spark")], "표시 유형 spark의 형식"),
     ([Column("st", label="상태", format="code", display="pill")], "색 규칙이 있어야"),
+    ([Column("st", label="상태", format="code", working=["처리 중"])], "상태 표시(display: pill) 열에"),   # AI가 일하는 중
+    ([Column("st", label="상태", format="code", color="status", display="pill", working=[""])], "상태 표시(display: pill) 열에"),
     ([Column("qty", "positions_v.qty", format="number", code="symbol")], "배지(display: badge)에만"),
     (badge_columns(code="nope"), "이 그리드의 다른 열이 아니에요"),
     (badge_columns(code="name"), "이 그리드의 다른 열이 아니에요"),
@@ -538,9 +540,12 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     menu, screens = load_menu(), load_screens()
     assert menu_problems(menu, screens) == []
     tree = menu_tree(menu, screens)
-    assert [(a["id"], a["name"]) for a in tree] == [("1", "주문·잔고"), ("2", "대사·평가"), ("3", "원장·회계"),
-                                                    ("4", "기준정보"), ("7", "시장 데이터"), ("5", "운용 통제"), ("6", "성과")]
+    assert [(a["id"], a["name"]) for a in tree] == [("1", "주문·잔고"), ("8", "전략 운용"), ("2", "대사·평가"), ("3", "원장·회계"),
+                                                    ("4", "기준정보"), ("7", "시장 데이터"), ("5", "운용 통제"), ("6", "성과"),
+                                                    ("9", "AI 지원")]
     # the order a trade flows in; 7 sits next to 4: what I set (4) and what the market sets (7) are both inputs
+    # 8 전략 운용 sits right after 1: a strategy's signal becomes an order request there (R-128)
+    # 9 AI 지원 comes last: the work given to AI and its controls, outside the trade flow (R-129~R-132)
     placed = [s["id"] for a in tree for g in a["groups"] for s in g["screens"]]
     subs = [x["id"] for a in tree for g in a["groups"] for s in g["screens"] for x in s["subs"]]
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each
@@ -830,3 +835,52 @@ def test_an_arrow_moves_checked_rows_between_neighbouring_grids_of_a_row_tab():
     assert "맨 왼쪽" in problems("companies", transfer=t)[0]
     stacked = replace(s, tabs=[{**x, "layout": "stack"} for x in s.tabs])
     assert "가로 칸 탭" in _transfer_problems(g["mapped_accounts"], stacked, "w")[0]
+
+
+def test_compose_box_needs_a_new_work_button_and_a_textarea():
+    """요청 상자(12/10 사용자): 행을 고르지 않는 버튼 하나를 그리드 위 큰 글 상자로, 줄글 항목은 textarea."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _compose_problems
+    g = load_screens()["STP-9100"].grids[0]
+    assert _compose_problems(g, "g") == []
+    assert "없는 버튼" in _compose_problems(replace(g, compose={"button": "nope", "text": "prompt"}), "g")[0]
+    assert any("행을 고르는 버튼" in e for e in _compose_problems(replace(g, compose={"button": "answer", "text": "text"}), "g"))
+    ask = next(b for b in g.actions if b.id == "ask")
+    plain = replace(ask, fields=[replace(f, type="text") if f.name == "prompt" else f for f in ask.fields])
+    assert any("type: textarea" in e for e in _compose_problems(replace(g, actions=[plain]), "g"))
+    assert "형식은" in _compose_problems(replace(g, compose={"button": "ask"}), "g")[0]
+    assert any("rows" in e for e in _compose_problems(replace(g, compose={**g.compose, "rows": 50}), "g"))
+    assert g.compose["ai"] is True                                                    # AI에게 맡기는 상자: ✦와 AI 색
+    assert any("ai는 true" in e for e in _compose_problems(replace(g, compose={**g.compose, "ai": "yes"}), "g"))
+
+
+def test_doc_view_shows_writing_not_a_table_and_picks_no_rows():
+    """문서 보기(12/10 사용자: 결과는 LLM이 답하듯 줄글로, 문서화는 내보내기): 누가·글 열이 있어야 하고 행을 고르지 않아요."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _doc_problems
+    screens = load_screens()
+    s = screens["STP-9100"]
+    g = next(x for x in s.grids if x.id == "result")
+    assert g.view == "doc" and _doc_problems(g, s, "g") == []
+    assert "who(누가" in _doc_problems(replace(g, doc={"text": "text"}), s, "g")[0]
+    assert "열 nope가 이 그리드에 없어요" in _doc_problems(replace(g, doc={**g.doc, "head": "nope"}), s, "g")[0]
+    assert any("합계" in e for e in _doc_problems(replace(g, totals=["text"]), s, "g"))
+    assert any("행을 고르지 않아요" in e for e in _doc_problems(replace(g, id="jobs"), s, "g"))   # 상세의 목록이 될 수 없어요
+    assert "문서 보기(view: doc)에만" in _doc_problems(replace(g, view="grid"), s, "g")[0]
+
+
+def test_right_tabs_show_one_detail_at_a_time_instead_of_stacking():
+    """오른쪽 탭(12/10 사용자: 결과 문서·주문안·호출처럼 성격이 다른 표는 위아래로 쌓지 않고 탭으로)."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _layout_problems
+    screens = load_screens()
+    s = screens["STP-9100"]
+    assert s.right == "tabs" and _layout_problems(s, "s") == []
+    assert "right(오른쪽 상세)는" in _layout_problems(replace(s, right="side"), "s")[0]
+    assert "좌우 구성(layout: split)에만" in _layout_problems(replace(s, layout="stack"), "s")[0]
+    one = replace(s, grids=[g for g in s.grids if g.id in ("jobs", "result")])
+    assert any("둘 이상일 때" in e for e in _layout_problems(one, "s"))
+    assert all(x.right == "stack" for k, x in screens.items() if k != "STP-9100")

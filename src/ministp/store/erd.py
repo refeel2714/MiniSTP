@@ -225,6 +225,20 @@ GROUPS = [
      "DART 접수번호를 적으면 닫혀요. 주문은 막지 않아요(막는 한도는 투자 지침).",
      ["disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
       "related_holdings", "disclosure_events", "disclosure_filings"]),
+    ("전략 운용", "운용역의 전략(R-128, D11). 전략은 계좌 하나에 딸리고, 버전마다 원문(운용역 문장)과 검증한 명세(JSON), "
+     "명세 해시를 쌓아요. 승인 이력의 마지막 행이 버전 상태이고, 승인·반려는 그 버전을 쓴 사람이 아닌 승인권자만 해요. "
+     "승인된 최신 버전만 매일 신호를 계산하고, 신호는 결재 요청(바스켓)으로만 나가요. 전략 주문은 그 결재 요청이 어느 버전·명세 "
+     "해시·입력에서 나왔는지의 증빙이에요. LLM은 이 층 밖이에요.",
+     ["strategies", "strategy_versions", "strategy_events", "strategy_orders"]),
+    ("AI 지원", "LLM은 매매 루프 밖이에요(R-129~R-132). 사람이 맡긴 일(AI 작업, 날마다 J + 순번)을 별도 작업자 프로세스가 집어 "
+     "읽기 도구로 처리하고, 호출마다 보낸 내용(마스킹 뒤)·토큰·비용을 남겨요. 쓰기는 전략 번역의 초안 저장 하나뿐이고 승인은 사람이 "
+     "해요. 법인별 AI 사용·외부 반출·마스킹·위임 허용과 킬 스위치는 권한 관리가, 작업 종류별 모델·하루 한도는 AI 운영 권한이 "
+     "이력으로 쌓아요. 명세에 없는 블록은 블록 요청서로 모아 기다리는 전략 수가 우선순위가 되고, 전략 버전 단위 자동 실행 위임은 "
+     "작성자가 아닌 승인권자가 한도·기간을 붙여 승인하고 다음 영업일에 사후 확인해요. 전략 실험은 원장 종가로 돌린 결과만 남겨요.",
+     ["ai_jobs", "ai_job_events", "ai_calls", "ai_job_reviews", "ai_company_settings", "ai_kill_switch",
+      "ai_model_settings", "ai_limits", "ai_worker_events", "block_requests", "block_request_links",
+      "block_request_events", "strategy_mandates", "strategy_mandate_events", "mandate_orders",
+      "mandate_confirmations", "strategy_backtests"]),
 ]
 
 
@@ -263,6 +277,13 @@ LAYOUT = [
                  ["instrument_asset_classes"]]),
     ("공시 보고", [["disclosure_rules"], ["disclosure_rule_versions", "disclosure_dues"],
                 ["disclosure_events", "company_hold_purposes"], ["disclosure_filings", "related_holdings"]]),
+    ("전략 운용", [["trading_accounts"], ["strategies"], ["strategy_versions", "strategy_events"],
+                ["strategy_orders", "order_requests"]]),
+    ("AI 작업", [["ai_jobs"], ["ai_job_events", "ai_job_reviews"], ["ai_calls"], ["ai_worker_events"]]),
+    ("AI 통제 · 운영", [["companies"], ["ai_company_settings"], ["ai_kill_switch", "ai_model_settings"], ["ai_limits"]]),
+    ("블록 요청서", [["block_requests"], ["block_request_links", "block_request_events"], ["strategies"], []]),
+    ("자동 실행 위임 · 실험", [["strategy_versions"], ["strategy_mandates", "strategy_backtests"],
+                         ["strategy_mandate_events", "mandate_orders"], ["mandate_confirmations"]]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22

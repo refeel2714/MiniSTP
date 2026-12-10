@@ -31,7 +31,7 @@ from .ops import Books, OpsError, refuse_halted, register_from_master
 from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
 from .risk import RiskLimits
 
-RIGHTS = {"ORDER_WRITE": "주문 작성", "ORDER_APPROVE": "주문 승인", "RIGHTS_ADMIN": "권한 관리"}
+RIGHTS = {"ORDER_WRITE": "주문 작성", "ORDER_APPROVE": "주문 승인", "RIGHTS_ADMIN": "권한 관리", "AI_ADMIN": "AI 운영"}
 ACTIONS = {"REQUEST": "결재 요청", "APPROVE": "승인", "REJECT": "반려", "CANCEL": "요청 취소", "EXPIRE": "만료"}
 STATUSES = {"PENDING": "결재 대기", "APPROVED": "승인", "REJECTED": "반려", "CANCELED": "취소",
             "SENT": "전송", "SEND_FAILED": "전송 실패", "EXPIRED": "만료", "SEND_UNKNOWN": "결과 미확인"}

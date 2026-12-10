@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.34 · 스키마 해시: `795dd11a059e`
+ERD 버전: v2.36 · 스키마 해시: `38f114d30b03`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -399,7 +399,7 @@ erDiagram
         bigint right_row_id PK "권한 행 번호"
         text user_id FK "사용자 ID"
         text account_id FK "계좌 ID (비어 있으면 모든 계좌)"
-        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리)"
+        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영)"
         boolean granted "부여 여부 (거짓이면 회수 행)"
         bigint max_order_value "1건 승인 한도 (원, 비어 있으면 한도 없음)"
         boolean self_approve "셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)"
@@ -935,6 +935,43 @@ erDiagram
         text recorded_by "처리 주체"
         timestamptz recorded_at "기록 시각"
     }
+    strategies {
+        text strategy_id PK "전략 ID"
+        text account_id FK "계좌 ID"
+        text name "전략명"
+        text created_by "만든 사람"
+        timestamptz created_at "만든 시각"
+    }
+    strategy_versions {
+        text strategy_id PK,FK "전략 ID"
+        integer version PK "버전"
+        text kind "전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중)"
+        text source_text "원문 (운용역 문장)"
+        jsonb spec "명세 (검증한 규칙, JSON)"
+        text spec_hash "명세 해시 (SHA-256)"
+        text note "바뀐 점"
+        text written_by "작성자"
+        timestamptz written_at "작성 시각"
+    }
+    strategy_events {
+        bigint id PK "이력 번호"
+        text strategy_id FK "전략 ID"
+        integer version FK "버전"
+        text action "처리 (REQUEST 승인 요청 / APPROVE 승인 / REJECT 반려 / STOP 중지)"
+        text reason "사유"
+        text acted_by "처리자"
+        timestamptz acted_at "처리 시각"
+    }
+    strategy_orders {
+        date trade_date PK,FK "주문일"
+        integer request_no PK,FK "요청 번호"
+        text strategy_id FK "전략 ID"
+        integer version FK "버전"
+        text spec_hash "명세 해시"
+        date signal_date "신호일"
+        jsonb inputs "근거 (가격·보유·총자산·한도·계산)"
+        timestamptz created_at "기록 시각"
+    }
     code_groups {
         text group_id PK "코드 그룹 ID"
         text name "코드 그룹명"
@@ -951,6 +988,182 @@ erDiagram
         integer sort_order "표시 순서"
         boolean in_use "사용 여부"
         timestamptz updated_at "수정 시각"
+    }
+    ai_jobs {
+        date job_date PK "요청일"
+        integer job_no PK "LLM 요청번호"
+        text kind "작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청)"
+        text screen_id "출발 화면"
+        text account_id FK "계좌 ID"
+        text strategy_id FK "전략 ID"
+        text prompt "요청 (원문·질문)"
+        date parent_date FK "앞 작업 요청일"
+        integer parent_no FK "앞 LLM 요청번호"
+        text requested_by "요청자"
+        timestamptz requested_at "요청 시각"
+    }
+    ai_job_events {
+        bigint id PK "이력 번호"
+        date job_date FK "요청일"
+        integer job_no FK "LLM 요청번호"
+        text status "상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소)"
+        text message "메시지"
+        jsonb result "결과 (답·명세 초안·주문안·질문, JSON)"
+        text acted_by "처리자"
+        timestamptz acted_at "처리 시각"
+    }
+    ai_calls {
+        bigint id PK "호출 번호"
+        date job_date FK "요청일"
+        integer job_no FK "LLM 요청번호"
+        text model "모델"
+        text prompt_name "프롬프트"
+        text effort "노력 수준"
+        integer rounds "왕복 수"
+        text[] tools "도구 호출 (차례대로)"
+        jsonb sent "반출 내용 (마스킹 뒤, JSON)"
+        integer masked "마스킹 항목 수"
+        integer input_tokens "입력 토큰"
+        integer output_tokens "출력 토큰"
+        integer cache_read_tokens "캐시 읽기 토큰"
+        numeric(12,6) cost_usd "비용 (USD)"
+        integer cost_won "비용 (원, 추정 환율)"
+        integer elapsed_ms "걸린 시간 (ms)"
+        text outcome "결과 (OK 완료 / ERROR 오류 / REFUSED 모델 거절 / BLOCKED 통제로 막음)"
+        text error "오류"
+        text worker_id "작업자"
+        timestamptz called_at "호출 시각"
+    }
+    ai_job_reviews {
+        bigint id PK "검토 번호"
+        date job_date FK "요청일"
+        integer job_no FK "LLM 요청번호"
+        text verdict "판단 (ADOPT 채택 / HOLD 보류 / DISMISS 기각)"
+        text note "메모"
+        text reviewed_by "검토자"
+        timestamptz reviewed_at "검토 시각"
+    }
+    ai_company_settings {
+        bigint id PK "이력 번호"
+        text company_id FK "법인 ID"
+        boolean ai_enabled "AI 사용"
+        boolean external_llm "외부 LLM 반출"
+        boolean mask_accounts "계좌번호 가림"
+        boolean mask_names "이름 가림"
+        boolean attach_files "첨부 파일 반출"
+        boolean mandates_allowed "자동 실행 위임 허용"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz set_at "바꾼 시각"
+    }
+    ai_kill_switch {
+        bigint id PK "이력 번호"
+        boolean active "켬"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz set_at "바꾼 시각"
+    }
+    ai_model_settings {
+        bigint id PK "이력 번호"
+        text job_kind "작업 종류"
+        text model "모델"
+        text effort "노력 수준"
+        integer max_tokens "최대 출력 토큰"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz set_at "바꾼 시각"
+    }
+    ai_limits {
+        bigint id PK "이력 번호"
+        text scope "범위 (ALL 전체 / COMPANY 법인 / USER 사용자 / KIND 작업 종류)"
+        text scope_key "범위 키"
+        integer daily_calls "하루 호출 수"
+        integer daily_cost_won "하루 비용 (원)"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz set_at "바꾼 시각"
+    }
+    ai_worker_events {
+        bigint id PK "기록 번호"
+        text worker_id "작업자"
+        text host "PC"
+        text event "기록 (START 시작 / BEAT 살아 있음 / STOP 멈춤)"
+        text note "메모"
+        timestamptz at "시각"
+    }
+    block_requests {
+        text request_id PK "요청서 ID"
+        text block_code UK "블록"
+        text block_kind "블록 종류 (SOURCE 출처 / METRIC 지표 / CONDITION 조건 / ACTION 동작 / TIMING 실행 시점)"
+        text summary "내용"
+        text created_by "만든 사람"
+        timestamptz created_at "만든 시각"
+    }
+    block_request_links {
+        bigint id PK "번호"
+        text request_id FK "요청서 ID"
+        text strategy_id FK "전략 ID"
+        date job_date FK "요청일"
+        integer job_no FK "LLM 요청번호"
+        text quote "원문에서"
+        text linked_by "연결한 사람"
+        timestamptz linked_at "연결 시각"
+    }
+    block_request_events {
+        bigint id PK "이력 번호"
+        text request_id FK "요청서 ID"
+        text status "상태 (REVIEW 검토 / NEED_DATA 데이터 출처 결정 필요 / OUT_OF_SCOPE 범위 밖 / BUILDING 개발 중 / DONE 배포)"
+        text note "메모"
+        text acted_by "처리자"
+        timestamptz acted_at "처리 시각"
+    }
+    strategy_mandates {
+        text mandate_id PK "위임 ID"
+        text strategy_id FK "전략 ID"
+        integer version FK "버전"
+        text account_id FK "계좌 ID"
+        bigint daily_value "하루 주문금액 한도"
+        integer daily_orders "하루 주문 줄 한도"
+        date valid_from "시작일"
+        date valid_to "종료일"
+        text note "메모"
+        text requested_by "요청자"
+        timestamptz requested_at "요청 시각"
+    }
+    strategy_mandate_events {
+        bigint id PK "이력 번호"
+        text mandate_id FK "위임 ID"
+        text action "처리 (APPROVE 승인 / REJECT 반려 / REVOKE 해제)"
+        text reason "사유"
+        text acted_by "처리자"
+        timestamptz acted_at "처리 시각"
+    }
+    mandate_orders {
+        date trade_date PK,FK "주문일"
+        integer request_no PK,FK "요청 번호"
+        text mandate_id FK "위임 ID"
+        bigint amount "금액 (신호 종가 기준)"
+        text approved_by "위임 승인자"
+        timestamptz created_at "기록 시각"
+    }
+    mandate_confirmations {
+        date trade_date PK,FK "주문일"
+        integer request_no PK,FK "요청 번호"
+        text note "메모"
+        text confirmed_by "확인자"
+        timestamptz confirmed_at "확인 시각"
+    }
+    strategy_backtests {
+        text run_id PK "실험 ID"
+        text strategy_id FK "전략 ID"
+        integer version FK "버전"
+        text spec_hash "명세 해시"
+        date date_from "시작일"
+        date date_to "종료일"
+        bigint capital "시작 금액"
+        jsonb result "결과 (지표·일별 순자산·거래, JSON)"
+        text run_by "실행자"
+        timestamptz run_at "실행 시각"
     }
     schema_migrations {
         integer version PK "마이그레이션 번호"
@@ -1087,7 +1300,30 @@ erDiagram
     disclosure_dues ||--o{ disclosure_events : "due_id"
     disclosure_events ||--o{ disclosure_events : "supersedes_id"
     disclosure_events ||--o{ disclosure_filings : "event_id"
+    trading_accounts ||--o{ strategies : "account_id"
+    strategies ||--o{ strategy_versions : "strategy_id"
+    strategy_versions ||--o{ strategy_events : "strategy_id, version"
+    order_requests ||--o{ strategy_orders : "trade_date, request_no"
+    strategy_versions ||--o{ strategy_orders : "strategy_id, version"
     code_groups ||--o{ common_codes : "group_id"
+    trading_accounts ||--o{ ai_jobs : "account_id"
+    strategies ||--o{ ai_jobs : "strategy_id"
+    ai_jobs ||--o{ ai_jobs : "parent_date, parent_no"
+    ai_jobs ||--o{ ai_job_events : "job_date, job_no"
+    ai_jobs ||--o{ ai_calls : "job_date, job_no"
+    ai_jobs ||--o{ ai_job_reviews : "job_date, job_no"
+    companies ||--o{ ai_company_settings : "company_id"
+    block_requests ||--o{ block_request_links : "request_id"
+    strategies ||--o{ block_request_links : "strategy_id"
+    ai_jobs ||--o{ block_request_links : "job_date, job_no"
+    block_requests ||--o{ block_request_events : "request_id"
+    strategy_versions ||--o{ strategy_mandates : "strategy_id, version"
+    trading_accounts ||--o{ strategy_mandates : "account_id"
+    strategy_mandates ||--o{ strategy_mandate_events : "mandate_id"
+    order_requests ||--o{ mandate_orders : "trade_date, request_no"
+    strategy_mandates ||--o{ mandate_orders : "mandate_id"
+    mandate_orders ||--o{ mandate_confirmations : "trade_date, request_no"
+    strategy_versions ||--o{ strategy_backtests : "strategy_id, version"
 ```
 
 ## 데이터 사전
@@ -1591,7 +1827,7 @@ erDiagram
 | `right_row_id` | 권한 행 번호 | bigint | Y | PK |
 | `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
 | `account_id` | 계좌 ID (비어 있으면 모든 계좌) | text |  | FK → trading_accounts.account_id |
-| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리) | text | Y |  |
+| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영) | text | Y |  |
 | `granted` | 부여 여부 (거짓이면 회수 행) | boolean | Y |  |
 | `max_order_value` | 1건 승인 한도 (원, 비어 있으면 한도 없음) | bigint |  |  |
 | `self_approve` | 셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음) | boolean | Y |  |
@@ -2283,6 +2519,55 @@ erDiagram
 | `recorded_by` | 처리 주체 | text | Y |  |
 | `recorded_at` | 기록 시각 | timestamp with time zone | Y |  |
 
+### strategies — 전략 (계좌 하나에 딸림, 전략 ID는 T + 순번 3자리, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `strategy_id` | 전략 ID | text | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `name` | 전략명 | text | Y |  |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 만든 시각 | timestamp with time zone | Y |  |
+
+### strategy_versions — 전략 버전 (원문·명세·명세 해시, 1부터 빈칸 없이, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `strategy_id` | 전략 ID | text | Y | PK, FK → strategies.strategy_id |
+| `version` | 버전 | integer | Y | PK |
+| `kind` | 전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중) | text | Y |  |
+| `source_text` | 원문 (운용역 문장) | text | Y |  |
+| `spec` | 명세 (검증한 규칙, JSON) | jsonb | Y |  |
+| `spec_hash` | 명세 해시 (SHA-256) | text | Y |  |
+| `note` | 바뀐 점 | text | Y |  |
+| `written_by` | 작성자 | text | Y |  |
+| `written_at` | 작성 시각 | timestamp with time zone | Y |  |
+
+### strategy_events — 전략 승인 이력 (승인 요청·승인·반려·중지, 마지막 행이 버전 상태, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `strategy_id` | 전략 ID | text | Y | FK → strategy_versions.strategy_id |
+| `version` | 버전 | integer | Y | FK → strategy_versions.version |
+| `action` | 처리 (REQUEST 승인 요청 / APPROVE 승인 / REJECT 반려 / STOP 중지) | text | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `acted_by` | 처리자 | text | Y |  |
+| `acted_at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### strategy_orders — 전략 주문 (결재 요청 한 건의 전략 버전·명세 해시·입력, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK, FK → order_requests.trade_date |
+| `request_no` | 요청 번호 | integer | Y | PK, FK → order_requests.request_no |
+| `strategy_id` | 전략 ID | text | Y | FK → strategy_versions.strategy_id |
+| `version` | 버전 | integer | Y | FK → strategy_versions.version |
+| `spec_hash` | 명세 해시 | text | Y |  |
+| `signal_date` | 신호일 | date | Y |  |
+| `inputs` | 근거 (가격·보유·총자산·한도·계산) | jsonb | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
 ### code_groups — 공통코드 그룹 (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -2305,6 +2590,233 @@ erDiagram
 | `sort_order` | 표시 순서 | integer | Y |  |
 | `in_use` | 사용 여부 | boolean | Y |  |
 | `updated_at` | 수정 시각 | timestamp with time zone | Y |  |
+
+### ai_jobs — AI 작업 (사람이 맡긴 일, 날마다 번호, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `job_date` | 요청일 | date | Y | PK |
+| `job_no` | LLM 요청번호 | integer | Y | PK |
+| `kind` | 작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청) | text | Y |  |
+| `screen_id` | 출발 화면 | text | Y |  |
+| `account_id` | 계좌 ID | text |  | FK → trading_accounts.account_id |
+| `strategy_id` | 전략 ID | text |  | FK → strategies.strategy_id |
+| `prompt` | 요청 (원문·질문) | text | Y |  |
+| `parent_date` | 앞 작업 요청일 | date |  | FK → ai_jobs.job_date |
+| `parent_no` | 앞 LLM 요청번호 | integer |  | FK → ai_jobs.job_no |
+| `requested_by` | 요청자 | text | Y |  |
+| `requested_at` | 요청 시각 | timestamp with time zone | Y |  |
+
+### ai_job_events — AI 작업 이력 (시작·완료·질문·실패·취소, 마지막 행이 상태, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `job_date` | 요청일 | date | Y | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
+| `status` | 상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소) | text | Y |  |
+| `message` | 메시지 | text | Y |  |
+| `result` | 결과 (답·명세 초안·주문안·질문, JSON) | jsonb | Y |  |
+| `acted_by` | 처리자 | text | Y |  |
+| `acted_at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### ai_calls — AI 호출 기록 (모델·도구·밖으로 나간 내용·토큰·비용, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 호출 번호 | bigint | Y | PK |
+| `job_date` | 요청일 | date | Y | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
+| `model` | 모델 | text | Y |  |
+| `prompt_name` | 프롬프트 | text | Y |  |
+| `effort` | 노력 수준 | text | Y |  |
+| `rounds` | 왕복 수 | integer | Y |  |
+| `tools` | 도구 호출 (차례대로) | text[] | Y |  |
+| `sent` | 반출 내용 (마스킹 뒤, JSON) | jsonb | Y |  |
+| `masked` | 마스킹 항목 수 | integer | Y |  |
+| `input_tokens` | 입력 토큰 | integer | Y |  |
+| `output_tokens` | 출력 토큰 | integer | Y |  |
+| `cache_read_tokens` | 캐시 읽기 토큰 | integer | Y |  |
+| `cost_usd` | 비용 (USD) | numeric(12,6) | Y |  |
+| `cost_won` | 비용 (원, 추정 환율) | integer | Y |  |
+| `elapsed_ms` | 걸린 시간 (ms) | integer | Y |  |
+| `outcome` | 결과 (OK 완료 / ERROR 오류 / REFUSED 모델 거절 / BLOCKED 통제로 막음) | text | Y |  |
+| `error` | 오류 | text | Y |  |
+| `worker_id` | 작업자 | text | Y |  |
+| `called_at` | 호출 시각 | timestamp with time zone | Y |  |
+
+### ai_job_reviews — AI 의견 검토 (채택·보류·기각, 마지막 행이 판단, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 검토 번호 | bigint | Y | PK |
+| `job_date` | 요청일 | date | Y | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
+| `verdict` | 판단 (ADOPT 채택 / HOLD 보류 / DISMISS 기각) | text | Y |  |
+| `note` | 메모 | text | Y |  |
+| `reviewed_by` | 검토자 | text | Y |  |
+| `reviewed_at` | 검토 시각 | timestamp with time zone | Y |  |
+
+### ai_company_settings — 법인별 AI 설정 이력 (마지막 행이 지금 값, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `ai_enabled` | AI 사용 | boolean | Y |  |
+| `external_llm` | 외부 LLM 반출 | boolean | Y |  |
+| `mask_accounts` | 계좌번호 가림 | boolean | Y |  |
+| `mask_names` | 이름 가림 | boolean | Y |  |
+| `attach_files` | 첨부 파일 반출 | boolean | Y |  |
+| `mandates_allowed` | 자동 실행 위임 허용 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `set_at` | 바꾼 시각 | timestamp with time zone | Y |  |
+
+### ai_kill_switch — AI 킬 스위치 이력 (마지막 행이 지금 값, 켜지면 모든 AI 작업·위임 멈춤, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `active` | 켬 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `set_at` | 바꾼 시각 | timestamp with time zone | Y |  |
+
+### ai_model_settings — AI 작업 종류별 모델 이력 (종류마다 마지막 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `job_kind` | 작업 종류 | text | Y |  |
+| `model` | 모델 | text | Y |  |
+| `effort` | 노력 수준 | text | Y |  |
+| `max_tokens` | 최대 출력 토큰 | integer | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `set_at` | 바꾼 시각 | timestamp with time zone | Y |  |
+
+### ai_limits — AI 하루 한도 이력 (범위마다 마지막 행, 빈 값은 한도 없음, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `scope` | 범위 (ALL 전체 / COMPANY 법인 / USER 사용자 / KIND 작업 종류) | text | Y |  |
+| `scope_key` | 범위 키 | text | Y |  |
+| `daily_calls` | 하루 호출 수 | integer |  |  |
+| `daily_cost_won` | 하루 비용 (원) | integer |  |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `set_at` | 바꾼 시각 | timestamp with time zone | Y |  |
+
+### ai_worker_events — AI 작업자 기록 (시작·살아 있음·멈춤, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 기록 번호 | bigint | Y | PK |
+| `worker_id` | 작업자 | text | Y |  |
+| `host` | PC | text | Y |  |
+| `event` | 기록 (START 시작 / BEAT 살아 있음 / STOP 멈춤) | text | Y |  |
+| `note` | 메모 | text | Y |  |
+| `at` | 시각 | timestamp with time zone | Y |  |
+
+### block_requests — 블록 요청서 (명세에 없는 블록, K + 순번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `request_id` | 요청서 ID | text | Y | PK |
+| `block_code` | 블록 | text | Y | UK |
+| `block_kind` | 블록 종류 (SOURCE 출처 / METRIC 지표 / CONDITION 조건 / ACTION 동작 / TIMING 실행 시점) | text | Y |  |
+| `summary` | 내용 | text | Y |  |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 만든 시각 | timestamp with time zone | Y |  |
+
+### block_request_links — 블록을 기다리는 전략 (원문에서 그 블록이 필요한 문장, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 번호 | bigint | Y | PK |
+| `request_id` | 요청서 ID | text | Y | FK → block_requests.request_id |
+| `strategy_id` | 전략 ID | text |  | FK → strategies.strategy_id |
+| `job_date` | 요청일 | date |  | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer |  | FK → ai_jobs.job_no |
+| `quote` | 원문에서 | text | Y |  |
+| `linked_by` | 연결한 사람 | text | Y |  |
+| `linked_at` | 연결 시각 | timestamp with time zone | Y |  |
+
+### block_request_events — 블록 요청서 처리 이력 (마지막 행이 상태, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `request_id` | 요청서 ID | text | Y | FK → block_requests.request_id |
+| `status` | 상태 (REVIEW 검토 / NEED_DATA 데이터 출처 결정 필요 / OUT_OF_SCOPE 범위 밖 / BUILDING 개발 중 / DONE 배포) | text | Y |  |
+| `note` | 메모 | text | Y |  |
+| `acted_by` | 처리자 | text | Y |  |
+| `acted_at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### strategy_mandates — 자동 실행 위임 (전략 버전 하나, 하루 금액·건수 한도, 기간, M + 순번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `mandate_id` | 위임 ID | text | Y | PK |
+| `strategy_id` | 전략 ID | text | Y | FK → strategy_versions.strategy_id |
+| `version` | 버전 | integer | Y | FK → strategy_versions.version |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `daily_value` | 하루 주문금액 한도 | bigint | Y |  |
+| `daily_orders` | 하루 주문 줄 한도 | integer | Y |  |
+| `valid_from` | 시작일 | date | Y |  |
+| `valid_to` | 종료일 | date | Y |  |
+| `note` | 메모 | text | Y |  |
+| `requested_by` | 요청자 | text | Y |  |
+| `requested_at` | 요청 시각 | timestamp with time zone | Y |  |
+
+### strategy_mandate_events — 위임 승인 이력 (승인·반려·해제, 마지막 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `mandate_id` | 위임 ID | text | Y | FK → strategy_mandates.mandate_id |
+| `action` | 처리 (APPROVE 승인 / REJECT 반려 / REVOKE 해제) | text | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `acted_by` | 처리자 | text | Y |  |
+| `acted_at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### mandate_orders — 위임 주문 (위임으로 결재까지 간 요청, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK, FK → order_requests.trade_date |
+| `request_no` | 요청 번호 | integer | Y | PK, FK → order_requests.request_no |
+| `mandate_id` | 위임 ID | text | Y | FK → strategy_mandates.mandate_id |
+| `amount` | 금액 (신호 종가 기준) | bigint | Y |  |
+| `approved_by` | 위임 승인자 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### mandate_confirmations — 위임 주문 사후 확인 (사람이 다음 영업일에 확인, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK, FK → mandate_orders.trade_date |
+| `request_no` | 요청 번호 | integer | Y | PK, FK → mandate_orders.request_no |
+| `note` | 메모 | text | Y |  |
+| `confirmed_by` | 확인자 | text | Y |  |
+| `confirmed_at` | 확인 시각 | timestamp with time zone | Y |  |
+
+### strategy_backtests — 전략 실험 (버전 명세를 남은 종가로 돌린 결과, L + 순번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `run_id` | 실험 ID | text | Y | PK |
+| `strategy_id` | 전략 ID | text | Y | FK → strategy_versions.strategy_id |
+| `version` | 버전 | integer | Y | FK → strategy_versions.version |
+| `spec_hash` | 명세 해시 | text | Y |  |
+| `date_from` | 시작일 | date | Y |  |
+| `date_to` | 종료일 | date | Y |  |
+| `capital` | 시작 금액 | bigint | Y |  |
+| `result` | 결과 (지표·일별 순자산·거래, JSON) | jsonb | Y |  |
+| `run_by` | 실행자 | text | Y |  |
+| `run_at` | 실행 시각 | timestamp with time zone | Y |  |
 
 ### schema_migrations — 스키마 마이그레이션 적용 기록 (테이블)
 
@@ -2788,3 +3300,5 @@ erDiagram
 | v2.32 | 2026-12-05 | 그룹 공동 매수(스펙 R-127 v1.88, 12/1 사용자 활용 ③, 12/5 사용자 결정 '전원 승인 뒤 함께 전송', 마이그레이션 `0032_group_orders`). 그룹 주문 `group_orders`(그룹 주문일·번호(화면 G0001), 매매구분, 총 주문금액, 작성자)와 계좌별 요청 `group_order_requests`(요청 키, 그룹, 계좌, 계좌 금액: 그룹·계좌마다 하나, 그 계좌의 바스켓 요청만(`ministp_group_order_request`)) 신설, 둘 다 수정·삭제 금지(테이블 88개). 뷰 `group_orders_v`(계좌 수, 승인 계좌 수, 그룹 상태: 반려·취소·만료가 있으면 막힘, 결재 대기가 있으면 승인 대기, 모두 보냈으면 전송, 그 밖은 전송 가능). 전송은 그룹이 전송 가능일 때만(프로그램). 공통코드 그룹 GROUP_ORDER_STATUS와 감사 행위 `GROUP_ORDER`. 기존 행은 그대로. |
 | v2.33 | 2026-12-10 | 법인·계좌·장부 매핑(R-125, 스펙 v1.89, 마이그레이션 `0033_book_maps`, 12/12 통합 때 v2.27에서 번호를 옮김. 리뷰 보완 0027~0032의 장부 확인 트리거와 장부 전표·입출금 장부 지정·장부 간 대체가 있는 장부의 매핑 해제 금지도 지금 매핑으로 맞춤, 12/5 사용자 결정 '매핑 테이블로 바꾸기', 초안). 계좌의 법인 `trading_accounts.company_id`는 비울 수 있고, 거래(원장 기록·주문 요청·주문)가 생기기 전까지만 바뀐다. 다른 칸은 늘 그대로, 행은 지우지 않는다(추가 전용 트리거를 `trading_accounts_guard`로 대체). 바뀔 때마다 `account_company_history`(계좌, 법인 또는 없음, 사유, 처리자, 시각)에 한 행. 장부 `ledger_books.account_id`도 비울 수 있고 처음 붙은 계좌로만 남는다. 지금 계좌는 `account_book_maps`(계좌, 장부, 매핑·해제, 사유, 처리자, 시각)의 마지막 행이 정하고 `ledger_books_v`가 보여 준다. 장부는 한 번에 계좌 하나, 같은 법인 계좌에만, 배분 여부 Y 계좌에만 붙는다. 기본 장부는 (계좌, 법인)마다 하나라 법인을 바꿨다 돌아오면 그 장부를 다시 쓴다. 주문 요청 배분·체결 배분·배분 정정·사용 중인 비율표가 있으면 빼지 못한다(트리거). 법인 없는 계좌는 주문 요청·주문을 받지 않는다. 두 테이블 다 수정·삭제 금지. 감사 행위 둘(계좌 법인 매핑, 장부 계좌 매핑). 기존 계좌·장부는 지금 매핑 그대로 첫 행을 넣는다. 마이그레이션 `0033_book_maps`. 테이블 83개(수정 금지 76개). |
 | v2.34 | 2026-12-10 | 종목 마스터 상세 이력(스펙 R-94 v1.90, 마이그레이션 `0034_master_details`, 12/12 통합 때 v2.27에서 번호를 옮김, 12/4 사용자: 종목정보 화면에 받을 수 있는 항목을 전부, 12/12 운영 적용 뒤). KIS 마스터 파일의 나머지 항목을 담는 `instrument_master_details`(종목마다 값이 바뀐 날에만 한 행: 시가총액 규모, 지수업종 대·중·소분류, 제조업·벤처기업, KOSPI200 섹터업종, ETP 구분, 그룹사 코드, 지수 편입(KOSPI·KOSPI100·KOSPI50·KOSDAQ150·KRX·KRX100·KRX300·지배구조·SRI), KRX 섹터지수 12개, 시장 조치(저유동성·단기과열·시장경고 예고·불성실공시·투자주의환기·공매도과열·이상급등·우회상장), 거래 조건(ELW 발행·시간외 매매수량단위·신용주문 가능·신용기간·회사신용한도 초과·담보대출·대주), 자본·재무(액면변경·증자 구분, 자본금, 공모가, 결산월, KIS 재무 요약: 기준년월·매출액·영업이익·경상이익·당기순이익·ROE), 그 시장에 없는 항목은 비움, 수정·삭제·비우기 금지) 신설. `master_volumes`에 기준가 `base_price`, 시가총액(억 원) `market_cap_e8`, 락구분 `lock_code`, 증거금률 `margin_rate` 추가(이 버전 전 적재는 비어 있음). 기존 행은 그대로. 마이그레이션 `0034_master_details`. |
+| v2.35 | 2026-12-10 | 전략 운용(스펙 R-128 v1.91, 마이그레이션 `0035_strategies`, 12/12 통합 때 v2.27에서 번호를 옮김, D11, 12/10 사용자 결정 'LLM 전략 매매 S1: 터미널 시험 뒤 바로 화면 생성', 초안). 운용역의 전략을 버전으로 쌓고 승인된 버전만 매일 신호를 계산한다. LLM은 이 층 밖이다. 전략 `strategies`(전략 ID T + 순번 3자리, 계좌 하나, 전략명), 버전 `strategy_versions`(원문, 전략 종류 MAX_WEIGHT·TARGET_WEIGHTS, 명세 JSON, 명세 해시 SHA-256, 바뀐 점, 작성자: 버전은 1부터 빈칸 없이 트리거 `ministp_strategy_version_next`, 명세의 kind = 전략 종류), 승인 이력 `strategy_events`(승인 요청·승인·반려·중지, 사유: 승인 요청 → 승인·반려, 승인 → 중지, 중지 → 승인 요청 차례와 승인·반려는 그 버전 작성자가 아닌 사람만을 트리거 `ministp_strategy_event_order`로, 반려·중지는 사유 필수), 전략 주문 `strategy_orders`(결재 요청 한 건 × 전략 버전 × 명세 해시 × 신호일 × 근거 JSON: 해시는 그 버전 것, 요청 계좌는 전략 계좌만 트리거 `ministp_strategy_order_match`) 신설, 넷 다 수정·삭제·비우기 금지(테이블 85개, 보호 79개). 공통코드 그룹 셋(STRATEGY_KIND, STRATEGY_EVENT, STRATEGY_STATUS)과 감사 행위 일곱. 기존 행은 그대로(마이그레이션 `0027_strategies`). |
+| v2.36 | 2026-12-10 | AI 지원(스펙 R-129~R-132 v1.92, 마이그레이션 `0036_ai_support`, 12/12 통합 때 v2.28에서 번호를 옮김, D11 S2·S3·S6, 12/10 사용자 '9천번대까지 이어서 쭉 진행', 초안). LLM은 매매 루프 밖에 둔다. AI 작업 `ai_jobs`(요청일 + 작업 번호 J0001, 종류 전략 번역·질문(사실·의견, 12/10 사용자: 추천 의견을 합침)·회귀 시험·실행 요청(12/10 사용자: 일회성 주문안, 주문은 사람이), 출발 화면, 계좌·전략, 요청 원문, 질문에 답을 달아 이어진 앞 작업)와 작업 이력 `ai_job_events`(처리 중 → 끝남·질문 있음·실패 한 번, 시작 전에만 취소: 트리거 `ministp_ai_job_event_order`), 호출 기록 `ai_calls`(모델 ID, 프롬프트 이름, 노력 수준, 도구 왕복, 부른 도구, 보낸 내용(마스킹 뒤), 마스킹 수, 토큰, 달러·원 비용, 걸린 시간, 결과 정상·오류·거절·막음), 결과 검토 `ai_job_reviews`(채택·보류·기각) 신설. 통제는 법인 설정 `ai_company_settings`(AI 사용, 외부 반출, 계좌·이름 마스킹, 파일 첨부, 자동 실행 위임 허용, 사유)와 킬 스위치 `ai_kill_switch`, 운영은 작업 종류별 모델 `ai_model_settings`(정확한 모델 ID, 노력 수준, 출력 한도)·하루 한도 `ai_limits`(전체·법인·사용자·작업 종류별 호출 수·원)·작업자 기록 `ai_worker_events`. 블록 요청서 `block_requests`(K001, 블록 코드 유일, 블록 종류)·`block_request_links`(기다리는 전략·작업과 근거 문장)·`block_request_events`(처리 상태). 자동 실행 위임 `strategy_mandates`(M001, 전략 버전, 하루 금액·주문 수 한도, 기간 366일까지)와 `strategy_mandate_events`(승인·반려는 요청자·버전 작성자가 아닌 사람, 승인 뒤에만 해제: 트리거 `ministp_mandate_event_order`), 위임 주문 `mandate_orders`(승인자 = 위임 승인자, 계좌 일치: `ministp_mandate_order_match`)와 사후 확인 `mandate_confirmations`. 전략 실험 `strategy_backtests`(L0001, 버전·명세 해시·기간·시작 금액·결과). 열일곱 테이블 모두 수정·삭제·비우기 금지(테이블 102개). `user_rights.right_code`에 AI 운영 `AI_ADMIN`을 더함(모델·한도는 AI 운영, 위임·반출·킬 스위치는 권한 관리). 공통코드 그룹 열하나(AI 작업 종류·상태, 노력 수준, 호출 결과, 결과 검토, 한도 범위, 작업자 기록, 블록 종류, 블록 요청 상태, 위임 처리·상태)와 감사 행위 열여섯. 마이그레이션 `0028_ai_support`. 적용 직후에는 행이 없어 동작은 전과 같다(AI는 법인 설정 행이 생겨야 켜짐). |

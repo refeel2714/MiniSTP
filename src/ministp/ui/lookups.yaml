@@ -188,3 +188,16 @@ fix_book:
     - {name: name, source: ledger_books.name}
     - {name: purpose, source: ledger_books.purpose, format: code}
     - {name: fund_source, source: ledger_books.fund_source, format: code}
+strategy:
+  # 전략 운용 (R-128): 위쪽에서 고른 계좌의 전략. 실험실(STP-8200)·위임(STP-9300)·AI 작업함(STP-9100)이 써요.
+  title: 전략 찾기
+  jump: false
+  tx: STP8100R01
+  value: strategy_id
+  shows: name
+  columns:
+    - {name: strategy_id, source: strategies.strategy_id, format: code}
+    - {name: name, source: strategies.name}
+    - {name: state, label: 상태}
+    - {name: active_version, label: 운용 버전}
+    - {name: kind_name, label: 종류}

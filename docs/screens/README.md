@@ -12,6 +12,9 @@
 |  | 13 주문 준비 | [STP-1300](STP-1300.md) 주문가능 조회, [STP-1310](STP-1310.md) 바스켓 주문 시뮬레이션, [STP-1320](STP-1320.md) 그룹 공동 매수 |
 |  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1230](STP-1230.md) 장부 배분 주문, [STP-1200](STP-1200.md) 주문·체결 블로터, [STP-1220](STP-1220.md) 체결 배분 |
 |  | 14 명세 | [STP-1400](STP-1400.md) 보유 명세 |
+| **8 전략 운용**<br>운용역의 전략을 원문과 명세로 버전마다 승인하고, 승인된 규칙만으로 매일 신호를 계산해 결재로 넘겨요. AI는 매매 판단 밖이에요 (R-128, D11) | 81 전략 | [STP-8100](STP-8100.md) 전략 |
+|  | 82 실험 | [STP-8200](STP-8200.md) 실험실 |
+|  | 83 신호 | [STP-8300](STP-8300.md) 오늘의 신호 |
 | **2 대사·평가**<br>증권사와 맞는지, 하루의 값이 얼마인지 | 21 대사 | [STP-2100](STP-2100.md) 일일 대사 결과, [STP-2110](STP-2110.md) 원장 내부 대사, [STP-2120](STP-2120.md) 장부 대사 |
 |  | 22 순자산 | [STP-2200](STP-2200.md) 순자산·무오류 현황, [STP-2210](STP-2210.md) 순자산 이력 |
 |  | 23 시세 | [STP-2300](STP-2300.md) 시세 추이 |
@@ -33,6 +36,10 @@
 |  | 53 투자 지침 | [STP-5300](STP-5300.md) 투자 지침 |
 |  | 54 제도 보고 | [STP-5400](STP-5400.md) 공시 보고 일정 |
 | **6 성과**<br>원장과 순자산에서 나온 결과. 입출금은 수익률에 섞이지 않아요 | 61 수익률 | [STP-6100](STP-6100.md) 수익률 |
+| **9 AI 지원**<br>AI에게 맡긴 일과 그 결과, 도구·블록, 업무 통제(법인 설정·킬 스위치·위임)와 운영(모델·한도·작업자). AI는 매매 판단 밖이에요 (R-129~R-132, D11) | 91 작업함 | [STP-9100](STP-9100.md) AI 작업함 |
+|  | 92 도구·블록 | [STP-9200](STP-9200.md) 도구·블록 |
+|  | 93 AI 통제·기록 | [STP-9300](STP-9300.md) AI 통제, [STP-9310](STP-9310.md) AI 호출 기록 |
+|  | 94 AI 운영 | [STP-9400](STP-9400.md) AI 운영 |
 
 ## 화면
 
@@ -81,6 +88,14 @@
 | [STP-7101](STP-7101.md) | 마스터 적재 이력 | 2 | `STP7101R01`, `STP7101R02` |
 | [STP-7200](STP-7200.md) | 공시·기업 | 4 | `STP7200R01`, `STP7200R03`, `STP7200R02`, `STP7200R04` |
 | [STP-7300](STP-7300.md) | 시세·지수 | 2 | `STP7300R01`, `STP7300R02` |
+| [STP-8100](STP-8100.md) | 전략 | 4 | `STP8100R01`, `STP8100R02`, `STP8100R03`, `STP8100R04`, `STP8100U01`, `STP8100U02`, `STP8100U07`, `STP8100U03`, `STP8100U04`, `STP8100U05`, `STP8100U06` |
+| [STP-8200](STP-8200.md) | 실험실 | 3 | `STP8200R01`, `STP8200R02`, `STP8200R03`, `STP8200U01` |
+| [STP-8300](STP-8300.md) | 오늘의 신호 | 4 | `STP8300R01`, `STP8300R02`, `STP8300R03`, `STP8300R04`, `STP8300U01` |
+| [STP-9100](STP-9100.md) | AI 작업함 | 4 | `STP9100R01`, `STP9100R02`, `STP9100R04`, `STP9100R03`, `STP9100U01`, `STP9100U02`, `STP9100U04`, `STP9100U03` |
+| [STP-9200](STP-9200.md) | 도구·블록 | 7 | `STP9200R01`, `STP9200R02`, `STP9200R03`, `STP9200R04`, `STP9200R05`, `STP9200R06`, `STP9200R07`, `STP9200U01` |
+| [STP-9300](STP-9300.md) | AI 통제 | 6 | `STP9300R01`, `STP9300R02`, `STP9300R03`, `STP9300R04`, `STP9300R05`, `STP9300R06`, `STP9300U01`, `STP9300U02`, `STP9300U03`, `STP9300U04`, `STP9300U05`, `STP9300U06`, `STP9300U07`, `STP9300U08` |
+| [STP-9310](STP-9310.md) | AI 호출 기록 | 3 | `STP9310R01`, `STP9310R02`, `STP9310R03` |
+| [STP-9400](STP-9400.md) | AI 운영 | 8 | `STP9400R01`, `STP9400R02`, `STP9400R03`, `STP9400R04`, `STP9400R05`, `STP9400R06`, `STP9400R07`, `STP9400R08`, `STP9400U01`, `STP9400U02`, `STP9400U03`, `STP9400U04`, `STP9400U05` |
 
 ## 바로 가기 창 (Ctrl+K)
 
@@ -88,7 +103,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 43개 모두 |
+| 화면 | - | 화면 51개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -113,6 +128,56 @@
 | `account_status_v.status` | 현재 상태 | STP-3400 account, STP-4400 accounts, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts |
 | `accounts_chart.code` | 계정코드 | STP-2210 bridge, STP-3300 trial |
 | `accounts_chart.name` | 계정명 | STP-2210 bridge, STP-3200 journal, STP-3300 trial |
+| `ai_calls.cache_read_tokens` | 캐시 읽기 토큰 | STP-9310 calls |
+| `ai_calls.called_at` | 호출 시각 | STP-9310 calls |
+| `ai_calls.cost_usd` | 비용 | STP-9310 calls, STP-9400 usage |
+| `ai_calls.cost_won` | 비용 | STP-9100 calls, STP-9310 calls, STP-9400 usage |
+| `ai_calls.elapsed_ms` | 걸린 시간 | STP-9100 calls, STP-9310 calls |
+| `ai_calls.error` | 오류 | STP-9100 calls, STP-9310 calls |
+| `ai_calls.id` | 호출 번호 | STP-9100 calls, STP-9310 calls |
+| `ai_calls.input_tokens` | 입력 토큰 | STP-9100 calls, STP-9310 calls, STP-9400 usage |
+| `ai_calls.job_date` | 요청일 | STP-9100 calls, STP-9310 calls |
+| `ai_calls.masked` | 마스킹 항목 수 | STP-9100 calls, STP-9310 calls |
+| `ai_calls.model` | 모델 | STP-9100 calls, STP-9310 calls |
+| `ai_calls.output_tokens` | 출력 토큰 | STP-9100 calls, STP-9310 calls, STP-9400 usage |
+| `ai_calls.rounds` | 왕복 수 | STP-9100 calls, STP-9310 calls |
+| `ai_calls.worker_id` | 작업자 | STP-9310 calls |
+| `ai_company_settings.ai_enabled` | AI 사용 | STP-9300 settings, STP-9300 settings 버튼 edit, STP-9300 setting_history |
+| `ai_company_settings.attach_files` | 첨부 파일 반출 | STP-9300 settings, STP-9300 settings 버튼 edit, STP-9300 setting_history |
+| `ai_company_settings.company_id` | 법인 ID | STP-9300 settings, STP-9300 settings 버튼 edit, STP-9300 setting_history |
+| `ai_company_settings.external_llm` | 외부 LLM 반출 | STP-9300 settings, STP-9300 settings 버튼 edit, STP-9300 setting_history |
+| `ai_company_settings.mandates_allowed` | 자동 실행 위임 허용 | STP-9300 settings, STP-9300 settings 버튼 edit, STP-9300 setting_history |
+| `ai_company_settings.mask_accounts` | 계좌번호 가림 | STP-9300 settings, STP-9300 settings 버튼 edit, STP-9300 setting_history |
+| `ai_company_settings.mask_names` | 이름 가림 | STP-9300 settings, STP-9300 settings 버튼 edit, STP-9300 setting_history |
+| `ai_company_settings.reason` | 사유 | STP-9300 settings, STP-9300 settings 버튼 edit, STP-9300 setting_history |
+| `ai_company_settings.set_at` | 바꾼 시각 | STP-9300 settings, STP-9300 setting_history |
+| `ai_company_settings.set_by` | 바꾼 사람 | STP-9300 settings, STP-9300 setting_history |
+| `ai_job_reviews.note` | 메모 | STP-9100 jobs 버튼 review |
+| `ai_jobs.account_id` | 계좌 ID | STP-9100 jobs, STP-9310 calls |
+| `ai_jobs.job_date` | 요청일 | STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
+| `ai_jobs.job_no` | LLM 요청번호 | STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
+| `ai_jobs.prompt` | 요청 | STP-9100 jobs, STP-9100 jobs 버튼 ask |
+| `ai_jobs.requested_at` | 요청 시각 | STP-9100 jobs, STP-9400 checks |
+| `ai_jobs.requested_by` | 요청자 | STP-9100 jobs, STP-9310 calls, STP-9400 checks |
+| `ai_jobs.strategy_id` | 전략 ID | STP-9100 jobs, STP-9100 jobs 버튼 ask |
+| `ai_kill_switch.reason` | 사유 | STP-9300 kill, STP-9300 kill 버튼 stop, STP-9300 kill 버튼 resume |
+| `ai_kill_switch.set_at` | 바꾼 시각 | STP-9300 kill |
+| `ai_kill_switch.set_by` | 바꾼 사람 | STP-9300 kill |
+| `ai_limits.daily_calls` | 하루 호출 수 | STP-9400 limits, STP-9400 limits 버튼 add, STP-9400 limits 버튼 edit |
+| `ai_limits.daily_cost_won` | 하루 비용 | STP-9400 limits, STP-9400 limits 버튼 add, STP-9400 limits 버튼 edit |
+| `ai_limits.reason` | 사유 | STP-9400 limits, STP-9400 limits 버튼 add, STP-9400 limits 버튼 edit, STP-9400 limits 버튼 clear |
+| `ai_limits.scope` | 범위 | STP-9400 limits |
+| `ai_limits.scope_key` | 범위 키 | STP-9400 limits, STP-9400 limits 버튼 add, STP-9400 limits 버튼 edit, STP-9400 limits 버튼 clear |
+| `ai_limits.set_at` | 바꾼 시각 | STP-9400 limits |
+| `ai_limits.set_by` | 바꾼 사람 | STP-9400 limits |
+| `ai_model_settings.job_kind` | 작업 종류 | STP-9400 models |
+| `ai_model_settings.max_tokens` | 최대 출력 토큰 | STP-9400 models, STP-9400 models 버튼 edit, STP-9400 model_history |
+| `ai_model_settings.model` | 모델 | STP-9400 models, STP-9400 models 버튼 edit, STP-9400 model_history |
+| `ai_model_settings.reason` | 사유 | STP-9400 models, STP-9400 models 버튼 edit, STP-9400 model_history |
+| `ai_model_settings.set_at` | 바꾼 시각 | STP-9400 models, STP-9400 model_history |
+| `ai_model_settings.set_by` | 바꾼 사람 | STP-9400 models, STP-9400 model_history |
+| `ai_worker_events.host` | PC | STP-9400 workers |
+| `ai_worker_events.worker_id` | 작업자 | STP-9400 workers |
 | `allocation_fixes.exec_id` | 체결 ID | STP-1220 fills 버튼 fix, STP-1220 fixes |
 | `allocation_fixes.fix_date` | 요청일 | STP-1220 fixes, STP-1220 fixes 버튼 approve, STP-1220 fixes 버튼 reject |
 | `allocation_fixes.fix_no` | 정정 번호 | STP-1220 fixes, STP-1220 fixes 버튼 approve, STP-1220 fixes 버튼 reject |
@@ -148,6 +213,19 @@
 | `app_users.created_by` | 등록한 사람 | STP-5200 users |
 | `app_users.name` | 이름 | STP-5200 users, STP-5200 users 버튼 add |
 | `app_users.user_id` | 사용자 ID | STP-5200 users, STP-5200 users 버튼 add |
+| `block_request_events.acted_at` | 처리 시각 | STP-9200 request_history |
+| `block_request_events.acted_by` | 처리자 | STP-9200 request_history |
+| `block_request_events.note` | 메모 | STP-9200 requests 버튼 status, STP-9200 request_history |
+| `block_request_links.job_date` | 요청일 | STP-9200 links |
+| `block_request_links.linked_at` | 연결 시각 | STP-9200 links |
+| `block_request_links.linked_by` | 연결한 사람 | STP-9200 links |
+| `block_request_links.quote` | 원문에서 | STP-9200 links |
+| `block_request_links.strategy_id` | 전략 ID | STP-9200 links |
+| `block_requests.block_code` | 블록 | STP-9200 blocks, STP-9200 requests |
+| `block_requests.created_at` | 만든 시각 | STP-9200 requests |
+| `block_requests.created_by` | 만든 사람 | STP-9200 requests |
+| `block_requests.request_id` | 요청서 ID | STP-9200 requests, STP-9200 requests 버튼 status |
+| `block_requests.summary` | 내용 | STP-9200 requests |
 | `book_cash_move_requests.amount` | 금액 | STP-3400 moves, STP-3400 moves 버튼 add |
 | `book_cash_move_requests.from_book` | 보내는 장부 | STP-3400 moves |
 | `book_cash_move_requests.memo` | 적요 | STP-3400 moves, STP-3400 moves 버튼 add |
@@ -179,7 +257,7 @@
 | `common_codes.group_id` | 코드 그룹 ID | STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename, STP-4600 codes 버튼 delete, STP-4600 codes 버튼 restore |
 | `common_codes.in_use` | 사용 여부 | STP-4600 codes, STP-4600 codes 버튼 delete, STP-4600 codes 버튼 restore |
 | `common_codes.name` | 코드명 | STP-4600 codes, STP-4600 codes 버튼 add, STP-4600 codes 버튼 rename |
-| `companies.alias` | 법인 별칭 | STP-1320 plan, STP-1320 members, STP-4400 accounts, STP-4410 books, STP-4420 companies, STP-4420 companies 버튼 add |
+| `companies.alias` | 법인 별칭 | STP-1320 plan, STP-1320 members, STP-4400 accounts, STP-4410 books, STP-4420 companies, STP-4420 companies 버튼 add, STP-9300 settings, STP-9300 setting_history |
 | `companies.company_id` | 법인 ID | STP-1400 units, STP-4410 books, STP-4420 companies, STP-4420 companies 버튼 add, STP-4420 companies 버튼 profile, STP-4420 companies 버튼 erp_code, STP-4420 accounts, STP-4421 조회조건 |
 | `company_accounts.code` | 법인 계정코드 | STP-3200 journal |
 | `company_accounts.name` | 법인 계정명 | STP-3200 journal |
@@ -308,10 +386,10 @@
 | `instrument_master.sec_group` | 증권그룹 구분 | STP-7100 instruments, STP-7100 stock, STP-7100 etf, STP-7100 etn, STP-7100 other, STP-7100 조회조건, STP-7101 changes |
 | `instrument_master.symbol` | 단축코드 | STP-7100 instruments, STP-7100 stock, STP-7100 etf, STP-7100 etn, STP-7100 other, STP-7101 changes |
 | `instrument_master_match_v.status` | 대조 결과 | STP-7100 instruments, STP-7100 stock, STP-7100 etf, STP-7100 etn, STP-7100 other |
-| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1120 members, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes |
+| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1120 members, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
 | `instruments.market` | 시장 | STP-4300 fees, STP-7100 조회조건, STP-7200 issuers |
-| `instruments.name` | 종목명 | STP-1100 holdings, STP-1120 members, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes |
-| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1120 members, STP-1120 plan, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 fixes, STP-1220 조회조건, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes |
+| `instruments.name` | 종목명 | STP-1100 holdings, STP-1120 members, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
+| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1120 members, STP-1120 plan, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 fixes, STP-1220 조회조건, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
 | `investment_guides.created_at` | 등록 시각 | STP-5300 guides |
 | `investment_guides.created_by` | 만든 사람 | STP-5300 guides |
 | `investment_guides.description` | 설명 | STP-5300 guides, STP-5300 guides 버튼 add |
@@ -344,6 +422,13 @@
 | `limit_kinds.measure` | 계산 방식 | STP-5300 kinds, STP-5300 kinds 버튼 add |
 | `limit_kinds.name` | 한도 종류 이름 | STP-5300 limits, STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit, STP-5300 usage |
 | `limit_kinds.sort_order` | 순서 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
+| `mandate_confirmations.confirmed_at` | 확인 시각 | STP-9300 mandate_orders |
+| `mandate_confirmations.confirmed_by` | 확인자 | STP-9300 mandate_orders |
+| `mandate_confirmations.note` | 메모 | STP-9300 mandate_orders, STP-9300 mandate_orders 버튼 confirm |
+| `mandate_orders.approved_by` | 위임 승인자 | STP-9300 mandate_orders |
+| `mandate_orders.created_at` | 기록 시각 | STP-9300 mandate_orders |
+| `mandate_orders.request_no` | 요청 번호 | STP-9300 mandate_orders, STP-9300 mandate_orders 버튼 confirm |
+| `mandate_orders.trade_date` | 주문일 | STP-9300 mandate_orders, STP-9300 mandate_orders 버튼 confirm |
 | `master_loads.base_date` | 기준일 | STP-7101 loads |
 | `master_loads.load_id` | 적재 번호 | STP-7101 loads, STP-7101 조회조건 |
 | `master_loads.rows_changed` | 변경 | STP-7101 loads |
@@ -357,7 +442,7 @@
 | `oms_orders.created_at` | 생성 시각 | STP-1200 orders |
 | `oms_orders.limit_price` | 지정가 | STP-1200 order, STP-1300 조회조건 |
 | `oms_orders.qty` | 주문수량 | STP-1200 orders, STP-1300 조회조건 |
-| `oms_orders.side` | 매매구분 | STP-1120 plan, STP-1200 orders, STP-1300 조회조건, STP-1310 조회조건, STP-3400 settlements |
+| `oms_orders.side` | 매매구분 | STP-1120 plan, STP-1200 orders, STP-1300 조회조건, STP-1310 조회조건, STP-3400 settlements, STP-8200 fills, STP-8300 lines, STP-9100 plan |
 | `oms_orders.symbol` | 종목코드 | STP-1200 orders |
 | `oms_orders.trade_date` | 주문일 | STP-1200 조회조건 |
 | `order_approvals.actor` | 처리한 사람 | STP-5101 history |
@@ -405,6 +490,46 @@
 | `related_holdings.reason` | 사유 | STP-5400 related, STP-5400 related 버튼 related |
 | `related_holdings.set_by` | 입력한 사람 | STP-5400 related |
 | `related_holdings.symbol` | 종목코드 | STP-5400 related, STP-5400 related 버튼 related |
+| `strategies.account_id` | 계좌 ID | STP-9200 block_users |
+| `strategies.created_at` | 만든 시각 | STP-8100 strategies |
+| `strategies.created_by` | 만든 사람 | STP-8100 strategies |
+| `strategies.name` | 전략명 | STP-8100 strategies, STP-8100 strategies 버튼 add, STP-8200 runs, STP-8300 signals, STP-8300 orders, STP-9200 block_users, STP-9200 links, STP-9300 mandates |
+| `strategies.strategy_id` | 전략 ID | STP-8100 strategies, STP-8100 strategies 버튼 add, STP-8100 strategies 버튼 version, STP-8100 strategies 버튼 translate, STP-8300 signals, STP-8300 signals 버튼 request, STP-9200 block_users, STP-9400 check_rows |
+| `strategy_backtests.capital` | 시작 금액 | STP-8200 runs, STP-8200 runs 버튼 add |
+| `strategy_backtests.date_from` | 시작일 | STP-8200 runs, STP-8200 runs 버튼 add |
+| `strategy_backtests.date_to` | 종료일 | STP-8200 runs, STP-8200 runs 버튼 add |
+| `strategy_backtests.run_at` | 실행 시각 | STP-8200 runs |
+| `strategy_backtests.run_by` | 실행자 | STP-8200 runs |
+| `strategy_backtests.run_id` | 실험 ID | STP-8200 runs |
+| `strategy_backtests.strategy_id` | 전략 ID | STP-8200 runs, STP-8200 runs 버튼 add |
+| `strategy_backtests.version` | 버전 | STP-8200 runs 버튼 add |
+| `strategy_events.acted_at` | 처리 시각 | STP-8100 events |
+| `strategy_events.acted_by` | 처리자 | STP-8100 events |
+| `strategy_events.action` | 처리 | STP-8100 events |
+| `strategy_events.reason` | 사유 | STP-8100 versions 버튼 approve, STP-8100 versions 버튼 reject, STP-8100 versions 버튼 stop, STP-8100 events |
+| `strategy_mandate_events.acted_at` | 처리 시각 | STP-9300 mandate_history |
+| `strategy_mandate_events.acted_by` | 처리자 | STP-9300 mandate_history |
+| `strategy_mandate_events.reason` | 사유 | STP-9300 mandates 버튼 approve, STP-9300 mandates 버튼 reject, STP-9300 mandates 버튼 revoke, STP-9300 mandate_history |
+| `strategy_mandates.daily_orders` | 하루 주문 줄 한도 | STP-9300 mandates, STP-9300 mandates 버튼 add |
+| `strategy_mandates.daily_value` | 하루 주문금액 한도 | STP-9300 mandates, STP-9300 mandates 버튼 add |
+| `strategy_mandates.mandate_id` | 위임 ID | STP-9300 mandates, STP-9300 mandates 버튼 approve, STP-9300 mandates 버튼 reject, STP-9300 mandates 버튼 revoke |
+| `strategy_mandates.note` | 메모 | STP-9300 mandates, STP-9300 mandates 버튼 add |
+| `strategy_mandates.requested_at` | 요청 시각 | STP-9300 mandates |
+| `strategy_mandates.requested_by` | 요청자 | STP-9300 mandates |
+| `strategy_mandates.strategy_id` | 전략 ID | STP-9300 mandates, STP-9300 mandates 버튼 add |
+| `strategy_mandates.valid_from` | 시작일 | STP-9300 mandates, STP-9300 mandates 버튼 add |
+| `strategy_mandates.valid_to` | 종료일 | STP-9300 mandates, STP-9300 mandates 버튼 add |
+| `strategy_orders.created_at` | 기록 시각 | STP-8300 orders |
+| `strategy_orders.signal_date` | 신호일 | STP-8300 orders |
+| `strategy_orders.strategy_id` | 전략 ID | STP-8300 orders |
+| `strategy_orders.trade_date` | 주문일 | STP-8300 orders |
+| `strategy_versions.kind` | 전략 종류 | STP-8100 strategies 버튼 version |
+| `strategy_versions.note` | 바뀐 점 | STP-8100 strategies 버튼 version, STP-8100 versions |
+| `strategy_versions.source_text` | 원문 | STP-8100 strategies 버튼 version, STP-8100 strategies 버튼 translate, STP-8100 versions |
+| `strategy_versions.strategy_id` | 전략 ID | STP-8100 versions, STP-8100 versions 버튼 request, STP-8100 versions 버튼 approve, STP-8100 versions 버튼 reject, STP-8100 versions 버튼 stop |
+| `strategy_versions.version` | 버전 | STP-8100 versions, STP-8100 versions 버튼 request, STP-8100 versions 버튼 approve, STP-8100 versions 버튼 reject, STP-8100 versions 버튼 stop |
+| `strategy_versions.written_at` | 작성 시각 | STP-8100 versions |
+| `strategy_versions.written_by` | 작성자 | STP-8100 versions |
 | `trading_accounts.account_id` | 계좌 ID | STP-1320 plan, STP-1400 units, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 allocation, STP-4400 accounts 버튼 close, STP-4410 books, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books |
 | `trading_accounts.account_type` | 계좌 유형 | STP-4400 accounts |
 | `trading_accounts.alias` | 계좌 별칭 | STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4410 books, STP-5300 accounts, STP-5300 mapping |

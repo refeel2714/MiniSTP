@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.34  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.36  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -530,7 +530,7 @@ create table if not exists user_rights (
     right_row_id    bigserial primary key,
     user_id         text not null references app_users (user_id),
     account_id      text references trading_accounts (account_id),
-    right_code      text not null check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN')),
+    right_code      text not null check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN', 'AI_ADMIN')),
     granted         boolean not null,
     max_order_value bigint check (max_order_value > 0),
     self_approve    boolean not null default false,
@@ -1547,6 +1547,61 @@ create table if not exists disclosure_filings (
     check (status <> 'NOT_REQUIRED' or length(btrim(note)) > 0)
 );
 create index if not exists disclosure_filings_event_idx on disclosure_filings (event_id);
+
+-- 전략 운용 (ERD v2.35, R-128, 스펙 D11): 전략은 계좌 하나에 딸리고(T001부터), 버전마다 원문·명세·명세 해시를 쌓는다.
+-- 승인 이력의 마지막 행이 그 버전의 상태다(승인 요청 → 승인·반려, 승인 → 중지, 중지 → 승인 요청).
+-- 승인·반려는 그 버전을 쓴 사람이 아닌 사람만(직무 분리). 전략 주문은 결재 요청 한 건이 어느 전략 버전에서 나왔는지다.
+create table if not exists strategies (
+    strategy_id  text primary key check (strategy_id ~ '^T[0-9]{3}$'),
+    account_id   text not null references trading_accounts (account_id),
+    name         text not null check (length(btrim(name)) between 1 and 60),
+    created_by   text not null check (created_by <> ''),
+    created_at   timestamptz not null default now()
+);
+create index if not exists strategies_account_idx on strategies (account_id);
+
+create table if not exists strategy_versions (
+    strategy_id  text not null references strategies (strategy_id),
+    version      integer not null check (version > 0),
+    kind         text not null check (kind in ('MAX_WEIGHT', 'TARGET_WEIGHTS')),
+    source_text  text not null check (length(btrim(source_text)) between 1 and 2000),
+    spec         jsonb not null check (jsonb_typeof(spec) ~ '^object$'),
+    spec_hash    text not null check (spec_hash ~ '^[0-9a-f]{64}$'),
+    note         text not null default '',
+    written_by   text not null check (written_by <> ''),
+    written_at   timestamptz not null default now(),
+    primary key (strategy_id, version),
+    check (spec ->> 'kind' = kind)
+);
+
+create table if not exists strategy_events (
+    id           bigserial primary key,
+    strategy_id  text not null,
+    version      integer not null,
+    action       text not null check (action in ('REQUEST', 'APPROVE', 'REJECT', 'STOP')),
+    reason       text not null default '',
+    acted_by     text not null check (acted_by <> ''),
+    acted_at     timestamptz not null default now(),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (action not in ('REJECT', 'STOP') or length(btrim(reason)) > 0)
+);
+create index if not exists strategy_events_version_idx on strategy_events (strategy_id, version, id);
+
+create table if not exists strategy_orders (
+    trade_date   date not null,
+    request_no   integer not null,
+    strategy_id  text not null,
+    version      integer not null,
+    spec_hash    text not null check (spec_hash ~ '^[0-9a-f]{64}$'),
+    signal_date  date not null,
+    inputs       jsonb not null check (jsonb_typeof(inputs) ~ '^object$'),
+    created_at   timestamptz not null default now(),
+    primary key (trade_date, request_no),
+    foreign key (trade_date, request_no) references order_requests (trade_date, request_no),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (signal_date <= trade_date)
+);
+create index if not exists strategy_orders_strategy_idx on strategy_orders (strategy_id, signal_date);
 -- 공통코드 (v2.1): 코드와 코드명. 원장이 직접 참조하는 코드(계정과목)는 전용 테이블에 둔다.
 create table if not exists code_groups (
     group_id    text primary key check (group_id ~ '^[A-Z][A-Z0-9_]{1,39}$'),
@@ -1590,6 +1645,229 @@ begin
     return null;
 end $$;
 
+-- AI 작업 (R-129): 사람이 맡긴 일 한 건. 날마다 번호(J0001)를 매기고, 상태는 작업 이력의 마지막 행이다.
+create table if not exists ai_jobs (
+    job_date      date not null,
+    job_no        integer not null check (job_no > 0),
+    kind          text not null check (kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION')),
+    screen_id     text not null default '' check (screen_id ~ '^(|STP-[0-9]{4})$'),
+    account_id    text references trading_accounts (account_id),
+    strategy_id   text references strategies (strategy_id),
+    prompt        text not null check (length(btrim(prompt)) between 1 and 4000),
+    parent_date   date,
+    parent_no     integer,
+    requested_by  text not null check (requested_by <> ''),
+    requested_at  timestamptz not null default now(),
+    primary key (job_date, job_no),
+    foreign key (parent_date, parent_no) references ai_jobs (job_date, job_no),
+    check (kind = 'CHECK' or account_id is not null)
+);
+create index if not exists ai_jobs_account_idx on ai_jobs (account_id, job_date);
+
+create table if not exists ai_job_events (
+    id         bigserial primary key,
+    job_date   date not null,
+    job_no     integer not null,
+    status     text not null check (status in ('RUNNING', 'DONE', 'QUESTION', 'FAILED', 'CANCELED')),
+    message    text not null default '',
+    result     jsonb not null default '{}' check (jsonb_typeof(result) ~ '^object$'),
+    acted_by   text not null check (acted_by <> ''),
+    acted_at   timestamptz not null default now(),
+    foreign key (job_date, job_no) references ai_jobs (job_date, job_no)
+);
+create index if not exists ai_job_events_job_idx on ai_job_events (job_date, job_no, id);
+
+create table if not exists ai_calls (
+    id                bigserial primary key,
+    job_date          date not null,
+    job_no            integer not null,
+    model             text not null check (model ~ '^[a-z0-9][a-z0-9.:-]*$'),
+    prompt_name       text not null,
+    effort            text not null check (effort in ('low', 'medium', 'high', 'xhigh', 'max')),
+    rounds            integer not null check (rounds >= 0),
+    tools             text[] not null default '{}',
+    sent              jsonb not null check (jsonb_typeof(sent) ~ '^object$'),
+    masked            integer not null default 0 check (masked >= 0),
+    input_tokens      integer not null default 0 check (input_tokens >= 0),
+    output_tokens     integer not null default 0 check (output_tokens >= 0),
+    cache_read_tokens integer not null default 0 check (cache_read_tokens >= 0),
+    cost_usd          numeric(12, 6) not null default 0 check (cost_usd >= 0),
+    cost_won          integer not null default 0 check (cost_won >= 0),
+    elapsed_ms        integer not null default 0 check (elapsed_ms >= 0),
+    outcome           text not null check (outcome in ('OK', 'ERROR', 'REFUSED', 'BLOCKED')),
+    error             text not null default '',
+    worker_id         text not null default '',
+    called_at         timestamptz not null default now(),
+    foreign key (job_date, job_no) references ai_jobs (job_date, job_no)
+);
+create index if not exists ai_calls_day_idx on ai_calls (job_date, job_no);
+
+create table if not exists ai_job_reviews (
+    id           bigserial primary key,
+    job_date     date not null,
+    job_no       integer not null,
+    verdict      text not null check (verdict in ('ADOPT', 'HOLD', 'DISMISS')),
+    note         text not null default '',
+    reviewed_by  text not null check (reviewed_by <> ''),
+    reviewed_at  timestamptz not null default now(),
+    foreign key (job_date, job_no) references ai_jobs (job_date, job_no)
+);
+
+-- AI 통제 (R-130): 법인별 사용·반출·마스킹·위임 허용, 전체 킬 스위치. 마지막 행이 지금 값이다.
+create table if not exists ai_company_settings (
+    id                bigserial primary key,
+    company_id        text not null references companies (company_id),
+    ai_enabled        boolean not null,
+    external_llm      boolean not null,
+    mask_accounts     boolean not null default true,
+    mask_names        boolean not null default true,
+    attach_files      boolean not null default false,
+    mandates_allowed  boolean not null default false,
+    reason            text not null check (length(btrim(reason)) > 0),
+    set_by            text not null check (set_by <> ''),
+    set_at            timestamptz not null default now(),
+    check (ai_enabled or not external_llm)
+);
+create index if not exists ai_company_settings_company_idx on ai_company_settings (company_id, id);
+
+create table if not exists ai_kill_switch (
+    id      bigserial primary key,
+    active  boolean not null,
+    reason  text not null check (length(btrim(reason)) > 0),
+    set_by  text not null check (set_by <> ''),
+    set_at  timestamptz not null default now()
+);
+
+-- AI 운영 (R-130): 작업 종류별 모델(정확한 모델 ID로 고정)과 노력 수준, 하루 호출·비용 한도.
+create table if not exists ai_model_settings (
+    id          bigserial primary key,
+    job_kind    text not null check (job_kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION')),
+    model       text not null check (model ~ '^[a-z0-9][a-z0-9.:-]*$'),
+    effort      text not null check (effort in ('low', 'medium', 'high', 'xhigh', 'max')),
+    max_tokens  integer not null check (max_tokens between 1024 and 64000),
+    reason      text not null check (length(btrim(reason)) > 0),
+    set_by      text not null check (set_by <> ''),
+    set_at      timestamptz not null default now()
+);
+
+create table if not exists ai_limits (
+    id              bigserial primary key,
+    scope           text not null check (scope in ('ALL', 'COMPANY', 'USER', 'KIND')),
+    scope_key       text not null default '',
+    daily_calls     integer check (daily_calls > 0),
+    daily_cost_won  integer check (daily_cost_won > 0),
+    reason          text not null check (length(btrim(reason)) > 0),
+    set_by          text not null check (set_by <> ''),
+    set_at          timestamptz not null default now(),
+    check ((scope = 'ALL') = (scope_key = ''))
+);
+
+create table if not exists ai_worker_events (
+    id         bigserial primary key,
+    worker_id  text not null check (worker_id <> ''),
+    host       text not null default '',
+    event      text not null check (event in ('START', 'BEAT', 'STOP')),
+    note       text not null default '',
+    at         timestamptz not null default now()
+);
+create index if not exists ai_worker_events_worker_idx on ai_worker_events (worker_id, id);
+
+-- 블록 요청서 (R-131): 명세 블록이 없어 번역하지 못한 문장을 블록마다 모은다. 기다리는 전략 수가 우선순위다.
+create table if not exists block_requests (
+    request_id  text primary key check (request_id ~ '^K[0-9]{3}$'),
+    block_code  text not null unique check (block_code ~ '^[a-z][a-z0-9_]{1,39}$'),
+    block_kind  text not null check (block_kind in ('SOURCE', 'METRIC', 'CONDITION', 'ACTION', 'TIMING')),
+    summary     text not null check (length(btrim(summary)) between 1 and 200),
+    created_by  text not null check (created_by <> ''),
+    created_at  timestamptz not null default now()
+);
+
+create table if not exists block_request_links (
+    id          bigserial primary key,
+    request_id  text not null references block_requests (request_id),
+    strategy_id text references strategies (strategy_id),
+    job_date    date,
+    job_no      integer,
+    quote       text not null check (length(btrim(quote)) between 1 and 400),
+    linked_by   text not null check (linked_by <> ''),
+    linked_at   timestamptz not null default now(),
+    foreign key (job_date, job_no) references ai_jobs (job_date, job_no)
+);
+
+create table if not exists block_request_events (
+    id          bigserial primary key,
+    request_id  text not null references block_requests (request_id),
+    status      text not null check (status in ('REVIEW', 'NEED_DATA', 'OUT_OF_SCOPE', 'BUILDING', 'DONE')),
+    note        text not null default '',
+    acted_by    text not null check (acted_by <> ''),
+    acted_at    timestamptz not null default now()
+);
+
+-- 자동 실행 위임 (R-132, D11 S6): 전략 버전 하나에 한도·기간을 붙여 승인권자가 위임한다. 위임된 신호는 그
+-- 승인권자 이름으로 결재까지 가고, 다음 영업일에 사람이 사후 확인한다.
+create table if not exists strategy_mandates (
+    mandate_id     text primary key check (mandate_id ~ '^M[0-9]{3}$'),
+    strategy_id    text not null,
+    version        integer not null,
+    account_id     text not null references trading_accounts (account_id),
+    daily_value    bigint not null check (daily_value > 0),
+    daily_orders   integer not null check (daily_orders between 1 and 50),
+    valid_from     date not null,
+    valid_to       date not null,
+    note           text not null default '',
+    requested_by   text not null check (requested_by <> ''),
+    requested_at   timestamptz not null default now(),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (valid_from <= valid_to and valid_to <= valid_from + 366)
+);
+
+create table if not exists strategy_mandate_events (
+    id          bigserial primary key,
+    mandate_id  text not null references strategy_mandates (mandate_id),
+    action      text not null check (action in ('APPROVE', 'REJECT', 'REVOKE')),
+    reason      text not null default '',
+    acted_by    text not null check (acted_by <> ''),
+    acted_at    timestamptz not null default now(),
+    check (action = 'APPROVE' or length(btrim(reason)) > 0)
+);
+
+create table if not exists mandate_orders (
+    trade_date   date not null,
+    request_no   integer not null,
+    mandate_id   text not null references strategy_mandates (mandate_id),
+    amount       bigint not null check (amount >= 0),
+    approved_by  text not null check (approved_by <> ''),
+    created_at   timestamptz not null default now(),
+    primary key (trade_date, request_no),
+    foreign key (trade_date, request_no) references order_requests (trade_date, request_no)
+);
+
+create table if not exists mandate_confirmations (
+    trade_date    date not null,
+    request_no    integer not null,
+    note          text not null default '',
+    confirmed_by  text not null check (confirmed_by <> ''),
+    confirmed_at  timestamptz not null default now(),
+    primary key (trade_date, request_no),
+    foreign key (trade_date, request_no) references mandate_orders (trade_date, request_no)
+);
+
+-- 전략 실험 (R-131, D11 S3): 버전의 명세를 원장에 남은 종가로 돌려 본 결과. 주문·원장과는 상관없다.
+create table if not exists strategy_backtests (
+    run_id       text primary key check (run_id ~ '^L[0-9]{4}$'),
+    strategy_id  text not null,
+    version      integer not null,
+    spec_hash    text not null check (spec_hash ~ '^[0-9a-f]{64}$'),
+    date_from    date not null,
+    date_to      date not null,
+    capital      bigint not null check (capital > 0),
+    result       jsonb not null check (jsonb_typeof(result) ~ '^object$'),
+    run_by       text not null check (run_by <> ''),
+    run_at       timestamptz not null default now(),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (date_from <= date_to)
+);
+
 do $$
 declare t text;
 begin
@@ -1618,7 +1896,13 @@ begin
                              'company_hold_purposes', 'related_holdings', 'disclosure_events',
                              'disclosure_filings', 'book_journal_entries', 'book_journal_lines', 'cash_allocations',
                              'book_cash_move_requests', 'book_cash_move_decisions',
-                             'group_orders', 'group_order_requests', 'account_company_history', 'account_book_maps'] loop
+                             'group_orders', 'group_order_requests', 'account_company_history', 'account_book_maps',
+                             'strategies', 'strategy_versions', 'strategy_events',
+                             'strategy_orders', 'ai_jobs', 'ai_job_events', 'ai_calls', 'ai_job_reviews',
+                             'ai_company_settings', 'ai_kill_switch', 'ai_model_settings', 'ai_limits',
+                             'ai_worker_events', 'block_requests', 'block_request_links', 'block_request_events',
+                             'strategy_mandates', 'strategy_mandate_events', 'mandate_orders',
+                             'mandate_confirmations', 'strategy_backtests'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1906,6 +2190,140 @@ begin
     if not exists (select 1 from pg_trigger where tgname = 'disclosure_rule_versions_step') then
         create trigger disclosure_rule_versions_step before insert on disclosure_rule_versions
             for each row execute function ministp_disclosure_step();
+    end if;
+end $$;
+
+-- R-128: 버전 번호는 1부터 빈칸 없이, 승인 이력은 차례대로, 승인·반려는 쓴 사람이 아닌 사람만.
+create or replace function ministp_strategy_version_next() returns trigger language plpgsql as $$
+declare last_no integer;
+begin
+    select max(version) into last_no from strategy_versions where strategy_id = new.strategy_id;
+    if new.version <> coalesce(last_no, 0) + 1 then
+        raise exception 'strategy %: next version is %, not %', new.strategy_id, coalesce(last_no, 0) + 1, new.version
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_strategy_event_order() returns trigger language plpgsql as $$
+declare
+    prev text;
+    author text;
+begin
+    select coalesce((select action from strategy_events where strategy_id = new.strategy_id and version = new.version
+                     order by id desc limit 1), '') into prev;
+    if not ((new.action = 'REQUEST' and prev in ('', 'STOP'))
+            or (new.action in ('APPROVE', 'REJECT') and prev = 'REQUEST')
+            or (new.action = 'STOP' and prev = 'APPROVE')) then
+        raise exception 'strategy % v%: % cannot follow %', new.strategy_id, new.version, new.action,
+            case prev when '' then 'nothing' else prev end
+            using errcode = 'check_violation';
+    end if;
+    if new.action in ('APPROVE', 'REJECT') then
+        select written_by into author from strategy_versions where strategy_id = new.strategy_id and version = new.version;
+        if author = new.acted_by then
+            raise exception 'strategy % v%: the author % cannot approve or reject it', new.strategy_id, new.version, author
+                using errcode = 'check_violation';
+        end if;
+    end if;
+    return new;
+end $$;
+
+-- R-128: 전략 주문은 그 버전의 명세 해시로, 전략 계좌의 결재 요청에만.
+create or replace function ministp_strategy_order_match() returns trigger language plpgsql as $$
+declare
+    want_hash text;
+    want_account text;
+    got_account text;
+begin
+    select v.spec_hash, s.account_id into want_hash, want_account
+      from strategy_versions v join strategies s using (strategy_id)
+     where v.strategy_id = new.strategy_id and v.version = new.version;
+    select account_id into got_account from order_requests where trade_date = new.trade_date and request_no = new.request_no;
+    if new.spec_hash <> want_hash or got_account <> want_account then
+        raise exception 'strategy order %-%: spec hash or account does not match strategy % v%',
+            new.trade_date, new.request_no, new.strategy_id, new.version using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'strategy_versions_next') then
+        create trigger strategy_versions_next before insert on strategy_versions
+            for each row execute function ministp_strategy_version_next();
+        create trigger strategy_events_order before insert on strategy_events
+            for each row execute function ministp_strategy_event_order();
+        create trigger strategy_orders_match before insert on strategy_orders
+            for each row execute function ministp_strategy_order_match();
+    end if;
+end $$;
+
+-- R-129: 작업 이력은 차례대로(시작 → 끝 한 번, 시작 전에만 취소). R-132: 위임은 요청자·버전 작성자가 아닌 사람이
+-- 승인·반려하고, 승인된 위임만 거둬들인다. 위임 주문의 승인자는 위임을 승인한 사람이다.
+create or replace function ministp_ai_job_event_order() returns trigger language plpgsql as $$
+declare prev text;
+begin
+    select coalesce((select status from ai_job_events where job_date = new.job_date and job_no = new.job_no
+                     order by id desc limit 1), '') into prev;
+    if not ((new.status in ('RUNNING', 'CANCELED') and prev = '')
+            or (new.status in ('DONE', 'QUESTION', 'FAILED') and prev = 'RUNNING')) then
+        raise exception 'ai job % %: % cannot follow %', new.job_date, new.job_no, new.status,
+            case prev when '' then 'nothing' else prev end using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_mandate_event_order() returns trigger language plpgsql as $$
+declare
+    prev text;
+    asker text;
+    author text;
+begin
+    select coalesce((select action from strategy_mandate_events where mandate_id = new.mandate_id
+                     order by id desc limit 1), '') into prev;
+    if not ((new.action in ('APPROVE', 'REJECT') and prev = '') or (new.action = 'REVOKE' and prev = 'APPROVE')) then
+        raise exception 'mandate %: % cannot follow %', new.mandate_id, new.action,
+            case prev when '' then 'nothing' else prev end using errcode = 'check_violation';
+    end if;
+    if new.action in ('APPROVE', 'REJECT') then
+        select m.requested_by, v.written_by into asker, author
+          from strategy_mandates m join strategy_versions v using (strategy_id, version)
+         where m.mandate_id = new.mandate_id;
+        if new.acted_by in (asker, author) then
+            raise exception 'mandate %: % asked for it or wrote the version and cannot approve or reject it',
+                new.mandate_id, new.acted_by using errcode = 'check_violation';
+        end if;
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_mandate_order_match() returns trigger language plpgsql as $$
+declare
+    approver text;
+    want_account text;
+    got_account text;
+begin
+    select e.acted_by, m.account_id into approver, want_account
+      from strategy_mandates m join strategy_mandate_events e using (mandate_id)
+     where m.mandate_id = new.mandate_id and e.action = 'APPROVE';
+    select account_id into got_account from order_requests where trade_date = new.trade_date and request_no = new.request_no;
+    if approver is null or new.approved_by <> approver or got_account <> want_account then
+        raise exception 'mandate order %-%: mandate % is not approved, or approver or account does not match',
+            new.trade_date, new.request_no, new.mandate_id using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'ai_job_events_order') then
+        create trigger ai_job_events_order before insert on ai_job_events
+            for each row execute function ministp_ai_job_event_order();
+        create trigger strategy_mandate_events_order before insert on strategy_mandate_events
+            for each row execute function ministp_mandate_event_order();
+        create trigger mandate_orders_match before insert on mandate_orders
+            for each row execute function ministp_mandate_order_match();
     end if;
 end $$;
 
@@ -2687,7 +3105,7 @@ comment on table user_rights is '결재 권한 이력 (부여·회수마다 한 
 comment on column user_rights.right_row_id is '권한 행 번호';
 comment on column user_rights.user_id is '사용자 ID';
 comment on column user_rights.account_id is '계좌 ID (비어 있으면 모든 계좌)';
-comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리)';
+comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영)';
 comment on column user_rights.granted is '부여 여부 (거짓이면 회수 행)';
 comment on column user_rights.max_order_value is '1건 승인 한도 (원, 비어 있으면 한도 없음)';
 comment on column user_rights.self_approve is '셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)';
@@ -3724,3 +4142,195 @@ comment on column allocation_targets.lower_pct is '하한 (%)';
 comment on column allocation_targets.upper_pct is '상한 (%)';
 comment on column allocation_targets.over_buy is '상한 초과 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음)';
 comment on column allocation_targets.rep_symbol is '대표 종목 (리밸런싱 주문안에 쓰는 종목)';
+comment on table strategies is '전략 (계좌 하나에 딸림, 전략 ID는 T + 순번 3자리, 수정·삭제 불가)';
+comment on column strategies.strategy_id is '전략 ID';
+comment on column strategies.account_id is '계좌 ID';
+comment on column strategies.name is '전략명';
+comment on column strategies.created_by is '만든 사람';
+comment on column strategies.created_at is '만든 시각';
+comment on table strategy_versions is '전략 버전 (원문·명세·명세 해시, 1부터 빈칸 없이, 수정·삭제 불가)';
+comment on column strategy_versions.strategy_id is '전략 ID';
+comment on column strategy_versions.version is '버전';
+comment on column strategy_versions.kind is '전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중)';
+comment on column strategy_versions.source_text is '원문 (운용역 문장)';
+comment on column strategy_versions.spec is '명세 (검증한 규칙, JSON)';
+comment on column strategy_versions.spec_hash is '명세 해시 (SHA-256)';
+comment on column strategy_versions.note is '바뀐 점';
+comment on column strategy_versions.written_by is '작성자';
+comment on column strategy_versions.written_at is '작성 시각';
+comment on table strategy_events is '전략 승인 이력 (승인 요청·승인·반려·중지, 마지막 행이 버전 상태, 수정·삭제 불가)';
+comment on column strategy_events.id is '이력 번호';
+comment on column strategy_events.strategy_id is '전략 ID';
+comment on column strategy_events.version is '버전';
+comment on column strategy_events.action is '처리 (REQUEST 승인 요청 / APPROVE 승인 / REJECT 반려 / STOP 중지)';
+comment on column strategy_events.reason is '사유';
+comment on column strategy_events.acted_by is '처리자';
+comment on column strategy_events.acted_at is '처리 시각';
+comment on table strategy_orders is '전략 주문 (결재 요청 한 건의 전략 버전·명세 해시·입력, 수정·삭제 불가)';
+comment on column strategy_orders.trade_date is '주문일';
+comment on column strategy_orders.request_no is '요청 번호';
+comment on column strategy_orders.strategy_id is '전략 ID';
+comment on column strategy_orders.version is '버전';
+comment on column strategy_orders.spec_hash is '명세 해시';
+comment on column strategy_orders.signal_date is '신호일';
+comment on column strategy_orders.inputs is '근거 (가격·보유·총자산·한도·계산)';
+comment on column strategy_orders.created_at is '기록 시각';
+comment on table ai_jobs is 'AI 작업 (사람이 맡긴 일, 날마다 번호, 수정·삭제 불가)';
+comment on column ai_jobs.job_date is '요청일';
+comment on column ai_jobs.job_no is 'LLM 요청번호';
+comment on column ai_jobs.kind is '작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청)';
+comment on column ai_jobs.screen_id is '출발 화면';
+comment on column ai_jobs.account_id is '계좌 ID';
+comment on column ai_jobs.strategy_id is '전략 ID';
+comment on column ai_jobs.prompt is '요청 (원문·질문)';
+comment on column ai_jobs.parent_date is '앞 작업 요청일';
+comment on column ai_jobs.parent_no is '앞 LLM 요청번호';
+comment on column ai_jobs.requested_by is '요청자';
+comment on column ai_jobs.requested_at is '요청 시각';
+comment on table ai_job_events is 'AI 작업 이력 (시작·완료·질문·실패·취소, 마지막 행이 상태, 수정·삭제 불가)';
+comment on column ai_job_events.id is '이력 번호';
+comment on column ai_job_events.job_date is '요청일';
+comment on column ai_job_events.job_no is 'LLM 요청번호';
+comment on column ai_job_events.status is '상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소)';
+comment on column ai_job_events.message is '메시지';
+comment on column ai_job_events.result is '결과 (답·명세 초안·주문안·질문, JSON)';
+comment on column ai_job_events.acted_by is '처리자';
+comment on column ai_job_events.acted_at is '처리 시각';
+comment on table ai_calls is 'AI 호출 기록 (모델·도구·밖으로 나간 내용·토큰·비용, 수정·삭제 불가)';
+comment on column ai_calls.id is '호출 번호';
+comment on column ai_calls.job_date is '요청일';
+comment on column ai_calls.job_no is 'LLM 요청번호';
+comment on column ai_calls.model is '모델';
+comment on column ai_calls.prompt_name is '프롬프트';
+comment on column ai_calls.effort is '노력 수준';
+comment on column ai_calls.rounds is '왕복 수';
+comment on column ai_calls.tools is '도구 호출 (차례대로)';
+comment on column ai_calls.sent is '반출 내용 (마스킹 뒤, JSON)';
+comment on column ai_calls.masked is '마스킹 항목 수';
+comment on column ai_calls.input_tokens is '입력 토큰';
+comment on column ai_calls.output_tokens is '출력 토큰';
+comment on column ai_calls.cache_read_tokens is '캐시 읽기 토큰';
+comment on column ai_calls.cost_usd is '비용 (USD)';
+comment on column ai_calls.cost_won is '비용 (원, 추정 환율)';
+comment on column ai_calls.elapsed_ms is '걸린 시간 (ms)';
+comment on column ai_calls.outcome is '결과 (OK 완료 / ERROR 오류 / REFUSED 모델 거절 / BLOCKED 통제로 막음)';
+comment on column ai_calls.error is '오류';
+comment on column ai_calls.worker_id is '작업자';
+comment on column ai_calls.called_at is '호출 시각';
+comment on table ai_job_reviews is 'AI 의견 검토 (채택·보류·기각, 마지막 행이 판단, 수정·삭제 불가)';
+comment on column ai_job_reviews.id is '검토 번호';
+comment on column ai_job_reviews.job_date is '요청일';
+comment on column ai_job_reviews.job_no is 'LLM 요청번호';
+comment on column ai_job_reviews.verdict is '판단 (ADOPT 채택 / HOLD 보류 / DISMISS 기각)';
+comment on column ai_job_reviews.note is '메모';
+comment on column ai_job_reviews.reviewed_by is '검토자';
+comment on column ai_job_reviews.reviewed_at is '검토 시각';
+comment on table ai_company_settings is '법인별 AI 설정 이력 (마지막 행이 지금 값, 수정·삭제 불가)';
+comment on column ai_company_settings.id is '이력 번호';
+comment on column ai_company_settings.company_id is '법인 ID';
+comment on column ai_company_settings.ai_enabled is 'AI 사용';
+comment on column ai_company_settings.external_llm is '외부 LLM 반출';
+comment on column ai_company_settings.mask_accounts is '계좌번호 가림';
+comment on column ai_company_settings.mask_names is '이름 가림';
+comment on column ai_company_settings.attach_files is '첨부 파일 반출';
+comment on column ai_company_settings.mandates_allowed is '자동 실행 위임 허용';
+comment on column ai_company_settings.reason is '사유';
+comment on column ai_company_settings.set_by is '바꾼 사람';
+comment on column ai_company_settings.set_at is '바꾼 시각';
+comment on table ai_kill_switch is 'AI 킬 스위치 이력 (마지막 행이 지금 값, 켜지면 모든 AI 작업·위임 멈춤, 수정·삭제 불가)';
+comment on column ai_kill_switch.id is '이력 번호';
+comment on column ai_kill_switch.active is '켬';
+comment on column ai_kill_switch.reason is '사유';
+comment on column ai_kill_switch.set_by is '바꾼 사람';
+comment on column ai_kill_switch.set_at is '바꾼 시각';
+comment on table ai_model_settings is 'AI 작업 종류별 모델 이력 (종류마다 마지막 행, 수정·삭제 불가)';
+comment on column ai_model_settings.id is '이력 번호';
+comment on column ai_model_settings.job_kind is '작업 종류';
+comment on column ai_model_settings.model is '모델';
+comment on column ai_model_settings.effort is '노력 수준';
+comment on column ai_model_settings.max_tokens is '최대 출력 토큰';
+comment on column ai_model_settings.reason is '사유';
+comment on column ai_model_settings.set_by is '바꾼 사람';
+comment on column ai_model_settings.set_at is '바꾼 시각';
+comment on table ai_limits is 'AI 하루 한도 이력 (범위마다 마지막 행, 빈 값은 한도 없음, 수정·삭제 불가)';
+comment on column ai_limits.id is '이력 번호';
+comment on column ai_limits.scope is '범위 (ALL 전체 / COMPANY 법인 / USER 사용자 / KIND 작업 종류)';
+comment on column ai_limits.scope_key is '범위 키';
+comment on column ai_limits.daily_calls is '하루 호출 수';
+comment on column ai_limits.daily_cost_won is '하루 비용 (원)';
+comment on column ai_limits.reason is '사유';
+comment on column ai_limits.set_by is '바꾼 사람';
+comment on column ai_limits.set_at is '바꾼 시각';
+comment on table ai_worker_events is 'AI 작업자 기록 (시작·살아 있음·멈춤, 수정·삭제 불가)';
+comment on column ai_worker_events.id is '기록 번호';
+comment on column ai_worker_events.worker_id is '작업자';
+comment on column ai_worker_events.host is 'PC';
+comment on column ai_worker_events.event is '기록 (START 시작 / BEAT 살아 있음 / STOP 멈춤)';
+comment on column ai_worker_events.note is '메모';
+comment on column ai_worker_events.at is '시각';
+comment on table block_requests is '블록 요청서 (명세에 없는 블록, K + 순번, 수정·삭제 불가)';
+comment on column block_requests.request_id is '요청서 ID';
+comment on column block_requests.block_code is '블록';
+comment on column block_requests.block_kind is '블록 종류 (SOURCE 출처 / METRIC 지표 / CONDITION 조건 / ACTION 동작 / TIMING 실행 시점)';
+comment on column block_requests.summary is '내용';
+comment on column block_requests.created_by is '만든 사람';
+comment on column block_requests.created_at is '만든 시각';
+comment on table block_request_links is '블록을 기다리는 전략 (원문에서 그 블록이 필요한 문장, 수정·삭제 불가)';
+comment on column block_request_links.id is '번호';
+comment on column block_request_links.request_id is '요청서 ID';
+comment on column block_request_links.strategy_id is '전략 ID';
+comment on column block_request_links.job_date is '요청일';
+comment on column block_request_links.job_no is 'LLM 요청번호';
+comment on column block_request_links.quote is '원문에서';
+comment on column block_request_links.linked_by is '연결한 사람';
+comment on column block_request_links.linked_at is '연결 시각';
+comment on table block_request_events is '블록 요청서 처리 이력 (마지막 행이 상태, 수정·삭제 불가)';
+comment on column block_request_events.id is '이력 번호';
+comment on column block_request_events.request_id is '요청서 ID';
+comment on column block_request_events.status is '상태 (REVIEW 검토 / NEED_DATA 데이터 출처 결정 필요 / OUT_OF_SCOPE 범위 밖 / BUILDING 개발 중 / DONE 배포)';
+comment on column block_request_events.note is '메모';
+comment on column block_request_events.acted_by is '처리자';
+comment on column block_request_events.acted_at is '처리 시각';
+comment on table strategy_mandates is '자동 실행 위임 (전략 버전 하나, 하루 금액·건수 한도, 기간, M + 순번, 수정·삭제 불가)';
+comment on column strategy_mandates.mandate_id is '위임 ID';
+comment on column strategy_mandates.strategy_id is '전략 ID';
+comment on column strategy_mandates.version is '버전';
+comment on column strategy_mandates.account_id is '계좌 ID';
+comment on column strategy_mandates.daily_value is '하루 주문금액 한도';
+comment on column strategy_mandates.daily_orders is '하루 주문 줄 한도';
+comment on column strategy_mandates.valid_from is '시작일';
+comment on column strategy_mandates.valid_to is '종료일';
+comment on column strategy_mandates.note is '메모';
+comment on column strategy_mandates.requested_by is '요청자';
+comment on column strategy_mandates.requested_at is '요청 시각';
+comment on table strategy_mandate_events is '위임 승인 이력 (승인·반려·해제, 마지막 행, 수정·삭제 불가)';
+comment on column strategy_mandate_events.id is '이력 번호';
+comment on column strategy_mandate_events.mandate_id is '위임 ID';
+comment on column strategy_mandate_events.action is '처리 (APPROVE 승인 / REJECT 반려 / REVOKE 해제)';
+comment on column strategy_mandate_events.reason is '사유';
+comment on column strategy_mandate_events.acted_by is '처리자';
+comment on column strategy_mandate_events.acted_at is '처리 시각';
+comment on table mandate_orders is '위임 주문 (위임으로 결재까지 간 요청, 수정·삭제 불가)';
+comment on column mandate_orders.trade_date is '주문일';
+comment on column mandate_orders.request_no is '요청 번호';
+comment on column mandate_orders.mandate_id is '위임 ID';
+comment on column mandate_orders.amount is '금액 (신호 종가 기준)';
+comment on column mandate_orders.approved_by is '위임 승인자';
+comment on column mandate_orders.created_at is '기록 시각';
+comment on table mandate_confirmations is '위임 주문 사후 확인 (사람이 다음 영업일에 확인, 수정·삭제 불가)';
+comment on column mandate_confirmations.trade_date is '주문일';
+comment on column mandate_confirmations.request_no is '요청 번호';
+comment on column mandate_confirmations.note is '메모';
+comment on column mandate_confirmations.confirmed_by is '확인자';
+comment on column mandate_confirmations.confirmed_at is '확인 시각';
+comment on table strategy_backtests is '전략 실험 (버전 명세를 남은 종가로 돌린 결과, L + 순번, 수정·삭제 불가)';
+comment on column strategy_backtests.run_id is '실험 ID';
+comment on column strategy_backtests.strategy_id is '전략 ID';
+comment on column strategy_backtests.version is '버전';
+comment on column strategy_backtests.spec_hash is '명세 해시';
+comment on column strategy_backtests.date_from is '시작일';
+comment on column strategy_backtests.date_to is '종료일';
+comment on column strategy_backtests.capital is '시작 금액';
+comment on column strategy_backtests.result is '결과 (지표·일별 순자산·거래, JSON)';
+comment on column strategy_backtests.run_by is '실행자';
+comment on column strategy_backtests.run_at is '실행 시각';

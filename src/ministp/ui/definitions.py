@@ -38,8 +38,18 @@ PILL_COLORS = {"status", "side", "verdict", "check"}
 # 그리드 보기: grid 표 · cards 한 행 요약 카드 · calendar 달력(하루가 한 칸, 칸 색은 상태 열의 색 규칙)
 #            · taccount 분개(처음엔 전표 보기: ERP 전표처럼 차변 계정·과목·금액과 대변 계정·과목·금액을 나란히. T계정과 표로 바꿔 볼 수 있음)
 #            · map 구성 지도(행 하나가 타일 하나, 면적은 크기 열, 색은 부호 열. 표 보기의 그리드에 map만 적으면 바꿔 보는 보기로 붙음)
-VIEWS = {"grid", "cards", "calendar", "taccount", "map"}
-VIEW_NAMES = {"cards": "카드", "calendar": "달력", "taccount": "T계정", "map": "구성 지도"}
+#            · doc 문서(12/10 사용자 "결과값을 그리드로 표기하니 한계, LLM이 답하듯 줄글로, 문서화는 내보내기"): 행 하나가 글 한
+#              덩어리. 사람이 쓴 글은 쓴 그대로, AI·시스템 글은 마크다운(제목·문단·목록·굵게·코드·표·인용)으로 그려요.
+#              머리의 '내보내기'로 Markdown 파일·인쇄(PDF)·복사.
+VIEWS = {"grid", "cards", "calendar", "taccount", "map", "doc"}
+VIEW_NAMES = {"cards": "카드", "calendar": "달력", "taccount": "T계정", "map": "구성 지도", "doc": "문서"}
+DOC_NEEDS = {"who", "text"}           # who: 누가 쓴 글인지(DOC_WHO) 열 · text: 글 열
+DOC_KEYS = DOC_NEEDS | {"head", "title", "sheets"}   # head: 글 머리 열 · title: 내보낼 때 문서 제목이 되는 트랜잭션 meta 키
+# · sheets: 엑셀 시트가 든 데이터셋 열 ([{name, head, number, rows, note, source}], 보이지 않아 그리드 열로는 적지 않아요):
+#   그 열에 표가 있으면 내보내기에 엑셀이 생겨요(시트마다 표 하나)
+DOC_WHO = {"person": "사람이 쓴 글 (쓴 그대로)", "ai": "AI 글 (마크다운)", "system": "시스템 글 (마크다운, 흐리게)",
+           "wait": "AI 차례 기다림 (잔잔한 표시와 짧은 안내)",
+           "think": "AI 생각 중 (반짝이는 표시와 짧은 안내, 답이 오면 그 자리에 답이 차례로 나타나요)"}
 MAP_NEEDS = {"label", "size"}       # map: 타일의 이름 열, 면적이 되는 열
 MAP_KEYS = MAP_NEEDS | {"tone"}     # tone: 색이 되는 열 (크기 대비 +는 빨강, -는 파랑)
 TACCOUNT_NEEDS = {"account", "debit", "credit"}       # view: taccount 에 꼭 적는 열
@@ -60,6 +70,13 @@ DRAFT_NEEDS = {"param", "fields"}
 DRAFT_KEYS = DRAFT_NEEDS
 # 다른 화면으로 넘기기(handoff): 모든 행의 한 열 값을 이어 다른 화면의 화면에서 쓰는 줄로 보내요. {label, screen, column, param}
 HANDOFF_KEYS = {"label", "screen", "column", "param"}
+# 요청 쓰는 상자(compose, 12/10 사용자 "요청은 줄글로 풀어 쓸 수 있게, 자유도를 많이"): 그리드 위에 따로 놓인 큰 글 상자.
+#   {button, text[, title][, rows][, placeholder][, examples][, max]}  title 상자 제목 · button 그 그리드의 처리 버튼(입력 창 대신 이 상자로 열려요,
+#   행을 고르지 않는 버튼) · text 그 버튼에서 줄글을 받는 항목(type: textarea) · rows 처음 높이(줄) · examples 눌러 채우는 보기 문장
+#   · max 글자 수 한도(세는 것만 보여 줘요, 서버가 다시 검사)
+#   · ai: true 면 AI에게 맡기는 상자(12/10 사용자 "AI 관련 트랜지션은 AI 친화적 UI"): AI 표시(✦)와 AI 색, 보내는 동안 반짝임
+COMPOSE_NEEDS = {"button", "text"}
+COMPOSE_KEYS = COMPOSE_NEEDS | {"title", "rows", "placeholder", "examples", "max", "ai"}
 EDIT_NEEDS = {"column", "base", "param"}
 EDIT_KEYS = EDIT_NEEDS | {"add"}   # 버튼은 공통 버튼(추가는 add가 있을 때, 삭제·초기화는 늘)
 
@@ -75,6 +92,8 @@ BUSINESS_BUTTONS = {
     "기본 지정", "기본 해제", "복원", "추천 적용", "종목 연결",          # 기준정보
     "적용", "폐기",                                                  # 외부 적재
     "보고 완료", "보고 불필요", "다시 찾기",                           # 공시 보고
+    "승인 요청", "중지",                                              # 전략 운용 (R-128)
+    "AI 번역", "답 달기", "검토", "재개", "해제", "사후 확인", "보내기",   # AI 지원 (R-129~R-132)
 }
 
 
@@ -89,11 +108,13 @@ def button_rank(label: str) -> int | None:
 TAB_LAYOUTS = ("split", "stack", "row")   # 탭마다: 좌우(기본) · 위아래 · 가로 칸
 MAX_ROW = 4
 LAYOUTS = {"stack", "split"}   # stack: grids one under another · split: 목록 왼쪽, 상세 오른쪽
+RIGHT_LAYOUTS = {"stack", "tabs"}   # split의 오른쪽: 상세를 위아래로 나눠 쌓기 · 탭으로 하나씩(탭 머리에 건수)
 MAX_DETAILS = 3                # a split screen shows at most this many detail grids next to its list
 CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
 # account: 화면이 보는 계좌(맨 위 계좌 선택과 같은 값)를 조회조건 맨 앞에 둬요. 트랜잭션 조건이 아니고 바꾸면 화면을 다시 열어요.
-FIELD_TYPES = CONDITION_TYPES - {"account"}  # an input window takes the same kinds of value as a search condition
-FIELD_KINDS = {"date": {"date"}, "text": {"text", "select"}, "int": {"number", "text", "select"}, "bool": {"bool"}}
+# an input window takes the same kinds of value as a search condition, and one more: textarea, 여러 줄 글 (요청·답처럼 줄글)
+FIELD_TYPES = (CONDITION_TYPES - {"account"}) | {"textarea"}
+FIELD_KINDS = {"date": {"date"}, "text": {"text", "select", "textarea"}, "int": {"number", "text", "select"}, "bool": {"bool"}}
 SCREEN_ID = re.compile(r"^STP-\d{4}$")
 
 
@@ -130,6 +151,8 @@ class Column:
     help: str | None = None     # 열 머리에 머물면 뜨는 설명. 없으면 DB 주석을 써요(화면 계산 값은 여기에 적어요)
     feature: str | None = None  # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
     pop: str | None = None      # display: pop의 작은 창 내용이 든 숨긴 json 열
+    # display: pill 중 AI가 일하는 중인 값(처리 중 …): AI 색으로 반짝이는 상태 표시 (12/10 사용자 "AI 친화적 UI")
+    working: list[str] = field(default_factory=list)
 
     @property
     def align(self) -> str:
@@ -300,6 +323,7 @@ class Grid:
     view: str = "grid"          # VIEWS: grid | cards (one-row summaries) | calendar (a cell a day) | taccount
     calendar: dict | None = None  # view: calendar: {date: column, state: column}; the rest show on hover
     taccount: dict | None = None  # view: taccount: {account, debit, credit[, name][, entry]}: columns of this grid
+    doc: dict | None = None       # view: doc: {who, text[, head][, title][, sheets]} (DOC_KEYS)
     map: dict | None = None       # 구성 지도: {label, size[, tone]}. With view: grid it is a second view next to the table
     meta: dict[str, str] = field(default_factory=dict)   # tx meta key -> label
     drill: dict | None = None   # {screen: STP-xxxx, params: {cond: column}, account: column}
@@ -320,6 +344,7 @@ class Grid:
     handoff: dict | None = None   # 다른 화면으로 넘기기 (HANDOFF_KEYS)
     # 다시 읽기 버튼 (12/6 사용자 '현재가 불러오기'): 이 이름의 버튼이 그리드 머리에 붙어 쓰던 줄은 그대로 두고 그리드만 다시 읽어요
     refresh: str | None = None
+    compose: dict | None = None   # 요청 쓰는 상자 (COMPOSE_KEYS): 처리 버튼 하나를 입력 창 대신 그리드 위 큰 글 상자로
     # 묶음 머리: a row over the column headers, [{label, span}] covering the visible columns left to right
     #   (시산표의 차변 | 계정과목 | 대변). The table is then read in its own order and not sorted.
     bands: list[dict] = field(default_factory=list)
@@ -381,6 +406,9 @@ class Screen:
     tabs: list[dict] = field(default_factory=list)
     summary: str = ""           # 제목 아래 한 줄. 있으면 purpose 대신 보이고, purpose는 화면정의서 본문으로 남아요
     guide: list[GuideStep] = field(default_factory=list)   # 설명 보기 단계
+    # split의 오른쪽 (RIGHT_LAYOUTS): stack 상세를 위아래로 나눠 쌓아요(weight만큼) · tabs 상세를 탭으로 하나씩 보여요.
+    # 성격이 다른 표(문서·주문안·호출)를 쌓지 않을 때 (12/3·12/10 사용자: 세로로 쌓지 말고 탭으로)
+    right: str = "stack"
 
 
 def _build(raw: dict, file: str) -> Screen:
@@ -394,7 +422,7 @@ def _build(raw: dict, file: str) -> Screen:
         guide = [GuideStep(**x) for x in raw.get("guide", [])]
         return Screen(raw["id"], raw["title"], raw.get("purpose", ""), conds, grids, file,
                       raw.get("layout", "stack"), raw.get("left", 45), raw.get("tabs", []),
-                      raw.get("summary", ""), guide)
+                      raw.get("summary", ""), guide, raw.get("right", "stack"))
     except (KeyError, TypeError) as e:
         raise DefinitionError(f"{file}: 형식 오류 {e}") from e
 
@@ -610,8 +638,10 @@ def _tab_problems(s: Screen, where: str) -> list[str]:
 def _layout_problems(s: Screen, where: str) -> list[str]:
     if s.layout not in LAYOUTS:
         return [f"{where}: layout은 {sorted(LAYOUTS)} 중 하나"]
+    if s.right not in RIGHT_LAYOUTS:
+        return [f"{where}: right(오른쪽 상세)는 {sorted(RIGHT_LAYOUTS)} 중 하나"]
     if s.layout != "split":
-        return []
+        return [f"{where}: right: tabs는 좌우 구성(layout: split)에만 써요"] if s.right == "tabs" else []
     errs = []
     for t, grids in tab_groups(s):
         if t and t.get("layout") == "stack":   # 좌우 화면의 한 탭만 위아래로 (상세가 딸리지 않은 넓은 목록, 예 1220 체결의 장부별 몫)
@@ -626,6 +656,8 @@ def _layout_problems(s: Screen, where: str) -> list[str]:
             errs.append(f"{at}: 좌우 구성(split)은 상세가 딸린 목록 그리드가 하나여야 해요 (지금 {len(left)}개)")
         if len(right) > MAX_DETAILS:
             errs.append(f"{at}: 좌우 구성의 상세 그리드는 {MAX_DETAILS}개까지예요 (지금 {len(right)}개). 화면을 나눠 주세요")
+        if s.right == "tabs" and len(right) < 2:
+            errs.append(f"{at}: right: tabs는 오른쪽 상세가 둘 이상일 때 써요 (지금 {len(right)}개)")
     if not isinstance(s.left, int) or not 25 <= s.left <= 75:
         errs.append(f"{where}: left(왼쪽 너비 %)는 25~75 사이 정수")
     return errs
@@ -693,11 +725,14 @@ def _guide_problems(s: Screen, where: str) -> list[str]:
             elif rest == ["tools"]:
                 if not (g.actions or g.edit or g.draft):
                     errs.append(f"{sw}: 그리드 {g.id}에 버튼이 없어요")
+            elif rest == ["compose"]:
+                if not g.compose:
+                    errs.append(f"{sw}: 그리드 {g.id}에 요청 상자(compose)가 없어요")
             elif rest[0] == "meta" and len(rest) == 2:
                 if rest[1] not in (g.meta or {}):
                     errs.append(f"{sw}: 그리드 {g.id}의 상태 표시(meta)에 없는 키 {rest[1]}")
             else:
-                errs.append(f"{sw}: 대상 형식은 grid.<그리드>[.col.<열> | .tools | .meta.<키>]")
+                errs.append(f"{sw}: 대상 형식은 grid.<그리드>[.col.<열> | .tools | .compose | .meta.<키>]")
         else:
             errs.append(f"{sw}: 대상 형식은 conditions, cond.<조건>, grid.<그리드>[.col.<열> | .tools | .meta.<키>]")
     return errs
@@ -776,6 +811,23 @@ def _calendar_problems(g: Grid, gw: str) -> list[str]:
         errs.append(f"{gw}: 달력은 하루가 한 칸이라 행 식별 열(key)이 날짜 열이어야 해요")
     if g.totals or g.chart or g.drill:
         errs.append(f"{gw}: 달력 보기에는 합계·차트·화면 이동을 쓰지 않아요")
+    return errs
+
+
+def _doc_problems(g: Grid, s: Screen, gw: str) -> list[str]:
+    if g.view != "doc":
+        return [f"{gw}: doc는 문서 보기(view: doc)에만 써요"] if g.doc else []
+    d = g.doc or {}
+    if not DOC_NEEDS <= set(d) <= DOC_KEYS:
+        return [f"{gw}: 문서 보기는 doc에 who(누가 쓴 글인지 열)와 text(글 열)를 적어요"
+                " (head 머리 열, title 제목 meta 키, sheets 엑셀 시트 열은 있으면)"]
+    cols = {c.name for c in g.columns}
+    errs = [f"{gw}: 문서의 {role} 열 {d[role]}가 이 그리드에 없어요" for role in ("who", "text", "head")
+            if role in d and d[role] not in cols]
+    if g.totals or g.chart or g.drill or g.edit or g.pick or g.draft or g.handoff or g.map:
+        errs.append(f"{gw}: 문서 보기에는 합계·차트·화면 이동·입력·체크·넘기기·지도를 쓰지 않아요")
+    if any(b.needs_row for b in g.actions) or any(x.master == g.id for x in s.grids):
+        errs.append(f"{gw}: 문서 보기는 행을 고르지 않아요. 고른 행에 쓰는 버튼이나 이 그리드를 목록으로 삼는 상세를 둘 수 없어요")
     return errs
 
 
@@ -1117,6 +1169,36 @@ def _draft_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[st
     return errs
 
 
+def _compose_problems(g: Grid, gw: str) -> list[str]:
+    c = g.compose
+    if c is None:
+        return []
+    cw = f"{gw} compose"
+    if not isinstance(c, dict) or not COMPOSE_NEEDS <= set(c) or not set(c) <= COMPOSE_KEYS:
+        return [f"{cw}: 형식은 {{{', '.join(sorted(COMPOSE_NEEDS))}[, {', '.join(sorted(COMPOSE_KEYS - COMPOSE_NEEDS))}]}}"]
+    errs = []
+    b = next((x for x in g.actions if x.id == c["button"]), None)
+    if b is None:
+        return [f"{cw}: 그리드에 없는 버튼 {c['button']}"]
+    if b.needs_row:
+        errs.append(f"{cw}: 행을 고르는 버튼({b.id})은 상자로 열 수 없어요 (새로 맡기는 일만)")
+    text = next((f for f in b.fields if f.name == c["text"]), None)
+    if text is None:
+        errs.append(f"{cw}: 버튼 {b.id}에 없는 항목 {c['text']}")
+    elif text.type != "textarea":
+        errs.append(f"{cw}: 줄글 항목 {c['text']}은 type: textarea")
+    if "rows" in c and not (isinstance(c["rows"], int) and 3 <= c["rows"] <= 20):
+        errs.append(f"{cw}: rows는 3~20 사이 정수")
+    if "max" in c and not (isinstance(c["max"], int) and c["max"] > 0):
+        errs.append(f"{cw}: max는 양의 정수")
+    if "ai" in c and not isinstance(c["ai"], bool):
+        errs.append(f"{cw}: ai는 true 또는 false")
+    ex = c.get("examples", [])
+    if not isinstance(ex, list) or not all(isinstance(x, str) and x.strip() for x in ex) or len(ex) > 5:
+        errs.append(f"{cw}: examples는 글 5개까지")
+    return errs
+
+
 def _handoff_problems(g: Grid, screens: dict[str, Screen], gw: str) -> list[str]:
     if not g.handoff:
         return []
@@ -1199,6 +1281,8 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                     errs.append(f"{gw}.{c.name}: 작은 창(display: pop)과 그 내용 열(pop)은 함께 써요")
                 if c.pop and c.pop not in {x.name for x in g.columns if x.hidden and x.format == "json"}:
                     errs.append(f"{gw}.{c.name}: 작은 창 내용 열 {c.pop}가 이 그리드의 숨긴 json 열이 아니에요")
+                if c.working and (c.display != "pill" or not all(isinstance(x, str) and x for x in c.working)):
+                    errs.append(f"{gw}.{c.name}: AI가 일하는 중인 값(working)은 상태 표시(display: pill) 열에 글로 적어요")
                 if c.hidden and g.view != "grid":
                     errs.append(f"{gw}.{c.name}: 숨긴 열은 표 보기에만 써요")
             if all(c.hidden or any(c.name in (x.code, x.shape, x.of, x.sub) for x in g.columns) for c in g.columns):
@@ -1207,6 +1291,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                 errs.append(f"{gw}: view는 {sorted(VIEWS)} 중 하나")
             errs += _calendar_problems(g, gw)
             errs += _taccount_problems(g, s, gw)
+            errs += _doc_problems(g, s, gw)
             errs += _map_problems(g, gw)
             errs += _band_problems(g, gw)
             errs += _button_problems(g, s, gw, catalog, lookups)
@@ -1215,6 +1300,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             errs += _transfer_problems(g, s, gw)
             errs += _draft_problems(g, s, gw, catalog, lookups)
             errs += _handoff_problems(g, screens, gw)
+            errs += _compose_problems(g, gw)
             if not isinstance(g.weight, int) or not 1 <= g.weight <= 5:
                 errs.append(f"{gw}: weight(높이 비중)는 1~5 사이 정수")
             if g.key and g.key not in {c.name for c in g.columns}:

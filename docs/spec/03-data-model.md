@@ -346,6 +346,41 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | allocation_target_sets | set_id, guide_id, effective_from, reason, set_by, created_at | R-122. 지침의 목표 한 벌(적용 시작일). G00 금지. 수정·삭제 금지 |
 | allocation_targets | set_id, class_code, target_pct, lower_pct, upper_pct, over_buy, rep_symbol | R-122. 자산군별 목표·하한·상한, 상한 초과 매수, 대표 종목. 한 벌 합계 100(트랜잭션 끝 트리거). 수정·삭제 금지 |
 
+## 전략 운용 (v1.91, ERD v2.35, 초안)
+
+R-128, D11. 넷 다 수정·삭제 금지(이력으로만 쌓음).
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| strategies | strategy_id, account_id, name, created_by, created_at | 전략. ID는 T + 숫자 3자리(저장할 때 다음 번호), 계좌 하나에 딸림, 이름 60자 이내 |
+| strategy_versions | strategy_id, version, kind, source_text, spec, spec_hash, note, written_by, written_at | 버전. 번호는 전략마다 1부터 다음 번호(트리거). 종류(공통코드 STRATEGY_KIND: MAX_WEIGHT 최대 편입 · TARGET_WEIGHTS 목표 비중) = 명세의 kind(CHECK). 원문 2,000자 이내, 명세는 JSON 객체, 해시는 소문자 16진 64자 |
+| strategy_events | id, strategy_id, version, action, reason, acted_by, acted_at | 승인 이력(공통코드 STRATEGY_EVENT: REQUEST · APPROVE · REJECT · STOP). 순서(요청은 처음이나 중지 뒤, 승인·반려는 요청 뒤, 중지는 승인 뒤)와 승인·반려자 ≠ 버전 작성자는 트리거. 반려·중지는 사유 필수(CHECK). 상태(STRATEGY_STATUS)는 저장하지 않고 이력에서 계산 |
+| strategy_orders | trade_date, request_no, strategy_id, version, spec_hash, signal_date, inputs | 전략 주문 근거: 결재 요청(`order_requests`) 하나에 한 행. 해시 = 그 버전의 해시, 요청 계좌 = 전략 계좌(트리거), 신호일 ≤ 주문일(CHECK). inputs는 계산에 쓴 가격·보유·총자산·한도·결과 |
+
+## AI 지원 (v1.92, ERD v2.36, 초안)
+
+R-129~R-132, D11. 열일곱 다 수정·삭제 금지(이력으로만 쌓음). 상태는 저장하지 않고 이력의 마지막 행에서 계산한다.
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| ai_jobs | job_date, job_no, kind, screen_id, account_id, strategy_id, prompt, parent_date, parent_no, requested_by, requested_at | AI 작업(R-129). 번호는 요청일마다 1부터(J + 4자리). 종류 공통코드 AI_JOB_KIND(TRANSLATE · ASK · CHECK · ACTION). 실행 요청의 주문안은 작업 결과(`ai_job_events.result`)에만 남음. 회귀 시험만 계좌 없음(CHECK). 내용 4,000자 이내. 질문에 단 답은 앞 작업(parent)을 가리킴 |
+| ai_job_events | id, job_date, job_no, status, message, result, acted_by, acted_at | 작업 이력(AI_JOB_STATUS, 행이 없으면 대기). 순서는 트리거(처리 중은 대기에서, 끝은 처리 중에서, 취소는 대기에서). result는 명세·대응표·질문·블록 요청·답 |
+| ai_calls | id, job_date, job_no, model, prompt_name, effort, rounds, tools, sent, masked, input_tokens, output_tokens, cache_read_tokens, cost_usd, cost_won, elapsed_ms, outcome, error, worker_id, called_at | 모델 호출 기록. 결과 AI_CALL_OUTCOME(OK · ERROR · REFUSED · BLOCKED). sent는 마스킹한 뒤 밖으로 나간 내용 |
+| ai_job_reviews | id, job_date, job_no, verdict, note, reviewed_by, reviewed_at | 질문·실행 요청 검토(AI_REVIEW: ADOPT · HOLD · DISMISS, 기각은 사유 CHECK) |
+| ai_company_settings | id, company_id, ai_enabled, external_llm, mask_accounts, mask_names, attach_files, mandates_allowed, reason, set_by, set_at | 법인 AI 설정(R-130). AI를 끄면 외부 반출도 끔(CHECK). 행이 없으면 꺼짐 |
+| ai_kill_switch | id, active, reason, set_by, set_at | 킬 스위치 이력 |
+| ai_model_settings | id, job_kind, model, effort, max_tokens, reason, set_by, set_at | 작업 종류별 모델·노력 수준(AI_EFFORT)·출력 한도(1,024~64,000) |
+| ai_limits | id, scope, scope_key, daily_calls, daily_cost_won, reason, set_by, set_at | 하루 한도(AI_LIMIT_SCOPE: ALL · COMPANY · USER · KIND). 전체는 대상 빈 글자(CHECK), 둘 다 비면 한도를 푼 행 |
+| ai_worker_events | id, worker_id, host, event, note, at | 작업자 시작·살아 있음·멈춤(AI_WORKER_EVENT) |
+| block_requests | request_id, block_code, block_kind, summary, created_by, created_at | 블록 요청서(R-131). ID K + 3자리, 블록 코드 하나에 한 장(UNIQUE), 종류 BLOCK_KIND |
+| block_request_links | id, request_id, strategy_id, job_date, job_no, quote, linked_by, linked_at | 요청서에 모인 문장(전략·작업) |
+| block_request_events | id, request_id, status, note, acted_by, acted_at | 처리 이력(BLOCK_REQUEST_STATUS, 없으면 접수). 범위 밖·데이터 필요는 사유(CHECK) |
+| strategy_mandates | mandate_id, strategy_id, version, account_id, daily_value, daily_orders, valid_from, valid_to, note, requested_by, requested_at | 자동 실행 위임(R-132). ID M + 3자리. 계좌 = 전략 계좌(트리거), 기간 1년 이내, 하루 주문 1~50 |
+| strategy_mandate_events | id, mandate_id, action, reason, acted_by, acted_at | 위임 이력(MANDATE_EVENT: APPROVE · REJECT · REVOKE). 순서와 승인자 ≠ 요청자·버전 작성자는 트리거, 반려·해제는 사유 |
+| mandate_orders | trade_date, request_no, mandate_id, amount, approved_by, created_at | 위임으로 승인까지 간 주문지. 전략 주문이 있어야 하고 위임 승인자와 같은 이름(트리거) |
+| mandate_confirmations | trade_date, request_no, note, confirmed_by, confirmed_at | 위임 주문 사후 확인(주문지 하나에 한 번) |
+| strategy_backtests | run_id, strategy_id, version, spec_hash, date_from, date_to, capital, result, run_by, run_at | 실험(R-131). ID L + 4자리, 해시 = 그 버전 해시(트리거), 결과 JSON |
+
 ## 원장 무결성 점검 (v1.11)
 
 `python -m ministp verify`는 저장된 원장이 이벤트를 처음부터 다시 계산한 결과와 같은지 읽기 전용으로 확인한다. 쓰기 잠금을 잡지 않으므로 `run`이 떠 있어도 실행할 수 있다. 하나라도 어긋나면 종료 코드 1을 돌려준다.
