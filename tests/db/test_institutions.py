@@ -517,3 +517,48 @@ def test_a_homepage_domain_is_asked_first_and_a_written_one_is_remembered(conn, 
     with pytest.raises(OpsError, match="도메인은"):
         logos.parse_domains(["FA00001=not a domain"])
     assert logos.parse_domains(["005930=www.Samsung.com/sec"]) == {"005930": "samsung.com"}
+
+
+def _master(conn, *rows):
+    """A 종목 마스터 load with (code, name, market, group, preferred, 전일 거래량) rows."""
+    load = conn.execute("insert into master_loads (base_date, fetched_at, kospi_sha256, kosdaq_sha256, rows_total,"
+                        " rows_new, rows_changed, rows_delisted) values (%s, now(), %s, %s, %s, 0, 0, 0)"
+                        " returning load_id", (DAY, "a" * 64, "b" * 64, len(rows))).fetchone()[0]
+    for code, name, market, group, pref, volume in rows:
+        conn.execute("insert into instrument_master (symbol, valid_from, load_id, listed, isin, name, market, sec_group,"
+                     " lot, par_value, listed_shares_k, preferred, spac, halted, liquidation, managed, warning)"
+                     " values (%s, %s, %s, true, %s, %s, %s, %s, 1, 100, 1, %s, false, false, false, false, '')",
+                     (code, DAY, load, f"KR7{code}00".ljust(12, "0")[:12], name, market, group, pref))
+        conn.execute("insert into master_volumes (load_id, symbol, prev_volume) values (%s, %s, %s)", (load, code, volume))
+
+
+def test_the_whole_master_comes_most_traded_first_by_company_and_etf_brand(conn, tmp_path):
+    from ministp import logos
+    _master(conn, ("005930", "삼성전자", "KOSPI", "ST", "0", 9), ("005935", "삼성전자우", "KOSPI", "ST", "1", 8),
+            ("035720", "카카오", "KOSPI", "ST", "0", 5), ("012345", "작은회사", "KOSPI", "ST", "0", 50),
+            ("247540", "에코프로비엠", "KOSDAQ", "ST", "0", 900),
+            ("069500", "KODEX 200", "KOSPI", "EF", "0", 7), ("102110", "TIGER 200", "KOSPI", "EF", "0", 6),
+            ("379800", "KODEX 미국S&P500", "KOSPI", "EF", "0", 3), ("999001", "ZETA 어느ETF", "KOSPI", "EF", "0", 1),
+            ("580001", "어느 ETN", "KOSPI", "EN", "0", 1))
+    ts = logos.targets(conn, DAY, master=True)
+    keys = [t.key for t in ts]
+    # 등록 종목 먼저(KODEX 200은 기관이 없어 브랜드로), 그다음 ETF 브랜드, 코스피 거래 많은 순, 코스닥
+    assert keys == ["000660", "005930", "999990", "E-KODEX", "E-TIGER", "012345", "035720", "247540"]
+    kodex = next(t for t in ts if t.key == "E-KODEX")
+    assert [s for s, *_ in kodex.symbols] == ["069500", "379800"] and kodex.queries() == [("name", "삼성자산운용")]
+    root = tmp_path / "logos"
+    api = FakeLogoDev({"삼성자산운용": "k", "005930.KS": "s", "012345.KS": "x", "000660.KS": "h"})
+    out = logos.fetch(conn, root, DAY, "sk_test", master=True, limit=4, http=api, wait=lambda s: None)
+    assert [(o.target.key, o.state) for o in out] == [
+        ("000660", "GOT"), ("005930", "GOT"), ("999990", "MISS"), ("E-KODEX", "GOT"),
+        ("E-TIGER", "LATER"), ("012345", "LATER"), ("035720", "LATER"), ("247540", "LATER")]
+    assert (root / "brands" / "KODEX.png").is_file()
+    # 화면: 우선주는 보통주 그림, ETF는 브랜드 그림, 브랜드 표에 없는 ETF·ETN은 글자 배지
+    m = inst.logo_map(conn, root, DAY)["symbol"]
+    assert {k: m.get(k) for k in ("005935", "069500", "379800", "102110", "999001", "580001")} == {
+        "005935": "005930", "069500": "E-KODEX", "379800": "E-KODEX", "102110": None, "999001": None, "580001": None}
+    assert inst.any_logo_file(root, "E-KODEX") == root / "brands" / "KODEX.png"
+    assert inst.any_logo_file(root, "E-../x") is None
+    # 이어서: 받아 둔 곳은 건너뛰고 다음 곳부터
+    out = logos.fetch(conn, root, DAY, "sk_test", master=True, limit=2, http=api, wait=lambda s: None)
+    assert [o.target.key for o in out if o.state not in ("KEPT", "LATER")] == ["999990", "E-TIGER"]

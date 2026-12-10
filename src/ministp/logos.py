@@ -42,6 +42,7 @@ META_FILE = "logo-dev.json"          # what came from Logo.dev (key → query, e
 DOMAINS = "_domains"                 # in the same file: 사람이 적은 홈페이지 도메인 (key → domain), kept for later runs
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9-]{1,63}\.)+[a-z]{2,63}$")
 SUFFIX = {"KOSPI": "KS", "KOSDAQ": "KQ"}
+MASTER_LIMIT = 240                   # --master 한 번에 물어볼 곳: 로고 $0.02 × 240 ≈ 무료 크레딧 $5
 SIZE = 128                           # 화면 배지는 20px 안팎: 128px png면 선명하고 작아요
 PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -86,13 +87,26 @@ class Target:
 @dataclass
 class Outcome:
     target: Target
-    state: str                # GOT 받음 | KEPT 이미 있음 | MISS 못 찾음 | SKIP 사람이 넣은 그림
+    state: str                # GOT 받음 | KEPT 이미 있음 | MISS 못 찾음 | SKIP 사람이 넣은 그림 | LATER 다음에
     query: str = ""
     note: str = ""
 
 
-def targets(conn: psycopg.Connection, day: dt.date, symbols: list[str] | None = None) -> list[Target]:
-    """The registered instruments grouped by the file their logo goes into."""
+# ETF 브랜드 → 운용사 (DART 회사명). 브랜드 하나에 그림 하나라 ETF 1,200여 개를 열댓 곳으로 채워요.
+# 표에 없는 브랜드는 --domain E-브랜드=도메인 으로 받아요.
+ETF_BRANDS = {
+    "KODEX": "삼성자산운용", "TIGER": "미래에셋자산운용", "ACE": "한국투자신탁운용", "RISE": "케이비자산운용",
+    "SOL": "신한자산운용", "KIWOOM": "키움투자자산운용", "PLUS": "한화자산운용", "HANARO": "엔에이치아문디자산운용",
+    "KOACT": "삼성액티브자산운용", "TIMEFOLIO": "타임폴리오자산운용", "1Q": "하나자산운용", "WON": "우리자산운용",
+    "BNK": "비엔케이자산운용", "UNICORN": "현대자산운용", "TRUSTON": "트러스톤자산운용", "HK": "흥국자산운용",
+    "DAISHIN343": "대신자산운용",
+}
+
+
+def targets(conn: psycopg.Connection, day: dt.date, symbols: list[str] | None = None,
+            master: bool = False) -> list[Target]:
+    """The registered instruments grouped by the file their logo goes into; with `master`, then every listed
+    company of the 종목 마스터 (by its common stock code, most traded first) and every ETF brand."""
     wanted = [s.strip().upper() for s in symbols] if symbols else None
     rows = conn.execute("""
         select s.symbol, s.name, s.market, s.asset_type, coalesce(
@@ -111,14 +125,45 @@ def targets(conn: psycopg.Connection, day: dt.date, symbols: list[str] | None = 
             raise LogoError(f"등록 종목이 아니에요: {', '.join(missing)}")
     out: dict[str, Target] = {}
     for symbol, name, market, asset_type, inst_id in rows:
+        if asset_type == "ETF" and not inst_id and master and inst.etf_brand(name) in ETF_BRANDS:
+            continue                      # 기관이 없는 ETF는 아래 브랜드 그림으로
         key = inst_id or symbol
         t = out.get(key) or out.setdefault(key, Target(key, inst.name_on(conn, inst_id, day) if inst_id else None))
         t.symbols.append((symbol, name, market, asset_type))
+    if not master or wanted:
+        return list(out.values())
+    covered = {s for t in out.values() for s, *_ in t.symbols}
+    listed = conn.execute("""
+        select m.symbol, m.name, m.market, m.sec_group, m.preferred
+          from instrument_master_current_v m
+          left join master_volumes v on v.symbol = m.symbol
+                                    and v.load_id = (select max(load_id) from master_volumes)
+         where m.listed and m.sec_group in ('ST', 'EF')
+         order by (m.sec_group = 'EF') desc, (m.market = 'KOSPI') desc, coalesce(v.prev_volume, 0) desc, m.symbol"""
+                          ).fetchall()
+    codes = {r[0] for r in listed}
+    for symbol, name, market, group, preferred in listed:
+        if symbol in covered:
+            continue
+        if group == "EF":
+            brand = inst.etf_brand(name)
+            if brand in ETF_BRANDS:
+                t = out.setdefault("E-" + brand, Target("E-" + brand, ETF_BRANDS[brand]))
+                t.symbols.append((symbol, name, market, "ETF"))
+            continue
+        code = inst.common_code(symbol, preferred)
+        if code in covered or code not in codes:
+            continue
+        t = out.setdefault(code, Target(code, None))
+        if not t.symbols:
+            t.symbols.append((code, name, market, "STOCK"))
     return list(out.values())
 
 
 def existing(root: Path, key: str) -> Path | None:
-    return inst.logo_file(root, key) if inst.INST_ID_RE.match(key) else inst.symbol_logo_file(root, key)
+    if inst.INST_ID_RE.match(key):
+        return inst.logo_file(root, key)
+    return inst.brand_logo_file(root, key) if inst.BRAND_LOGO_RE.match(key) else inst.symbol_logo_file(root, key)
 
 
 def read_meta(root: Path) -> dict:
@@ -171,7 +216,10 @@ def _download(http: Http, signed: str) -> bytes:
 
 
 def _save(root: Path, key: str, data: bytes) -> Path:
-    folder = root if inst.INST_ID_RE.match(key) else root / "symbols"
+    if inst.BRAND_LOGO_RE.match(key):
+        folder, key = root / "brands", key[2:]
+    else:
+        folder = root if inst.INST_ID_RE.match(key) else root / "symbols"
     folder.mkdir(parents=True, exist_ok=True)
     for ext in inst.LOGO_TYPES:
         (folder / f"{key}{ext}").unlink(missing_ok=True)
@@ -196,8 +244,9 @@ def parse_domains(items: list[str] | None) -> dict[str, str]:
     for item in items or []:
         k, sep, v = item.partition("=")
         k, d = k.strip().upper(), domain_of(v)
-        if not sep or not d or not (inst.INST_ID_RE.match(k) or inst.SYMBOL_LOGO_RE.match(k)):
-            raise LogoError(f"도메인은 기관ID=도메인 또는 종목코드=도메인 모양이에요 (예 FA00002=miraeasset.com): {item}")
+        if not sep or not d or not (inst.INST_ID_RE.match(k) or inst.SYMBOL_LOGO_RE.match(k) or inst.BRAND_LOGO_RE.match(k)):
+            raise LogoError("도메인은 기관ID=도메인, 종목코드=도메인, E-ETF브랜드=도메인 모양이에요 "
+                            f"(예 FA00002=miraeasset.com, E-TIGER=miraeasset.com): {item}")
         out[k] = d
     return out
 
@@ -227,7 +276,7 @@ def dart_homepage(conn: psycopg.Connection, day: dt.date, key: str, root: Path, 
 
 
 def fetch(conn: psycopg.Connection, root: Path, day: dt.date, key: str, *, symbols: list[str] | None = None,
-          refresh: bool = False, domains: dict[str, str] | None = None, homepage: Homepage | None = None,
+          master: bool = False, limit: int | None = None, refresh: bool = False, domains: dict[str, str] | None = None, homepage: Homepage | None = None,
           http: Http = urllib_http, wait: Callable[[float], None] = time.sleep,
           now: Callable[[], dt.datetime] = dt.datetime.now) -> list[Outcome]:
     """Fill the logo folder for the registered instruments. Reads the DB only."""
@@ -238,7 +287,8 @@ def fetch(conn: psycopg.Connection, root: Path, day: dt.date, key: str, *, symbo
     domains = {k.strip().upper(): domain_of(v) or v for k, v in (domains or {}).items()}
     known.update(domains)
     out: list[Outcome] = []
-    for t in targets(conn, day, symbols):
+    asked = 0
+    for t in targets(conn, day, symbols, master):
         t.domain = known.get(t.key) or next((known[s] for s, *_ in t.symbols if s in known), None)
         have = existing(root, t.key)
         if have and t.key not in meta:
@@ -248,6 +298,10 @@ def fetch(conn: psycopg.Connection, root: Path, day: dt.date, key: str, *, symbo
         if have and not refresh and not asked_now:       # 이번에 도메인을 적은 곳은 다시 물어요
             out.append(Outcome(t, "KEPT", meta[t.key].get("query", "")))
             continue
+        if limit is not None and asked >= limit:         # 크레딧: 나머지는 다음에 (받아 둔 곳은 건너뛰니 이어서 채워져요)
+            out.append(Outcome(t, "LATER"))
+            continue
+        asked += 1
         if not t.domain and homepage:
             t.domain = homepage(t)
         got = None
@@ -257,8 +311,8 @@ def fetch(conn: psycopg.Connection, root: Path, day: dt.date, key: str, *, symbo
                 got = (f"{kind}={value}", data)
                 break
         if got is None:
-            asked = ", ".join(v for _, v in t.queries()) or "물어볼 값 없음"
-            out.append(Outcome(t, "MISS", note=asked))
+            tried = ", ".join(v for _, v in t.queries()) or "물어볼 값 없음"
+            out.append(Outcome(t, "MISS", note=tried))
             continue
         query, data = got
         if have and meta.get(t.key, {}).get("etag") == data.get("etag"):

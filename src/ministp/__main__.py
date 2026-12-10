@@ -353,34 +353,44 @@ def _logo_fetch(conn, args, today: dt.date, environ) -> int:
     if args.dry_run:
         meta = logos.read_meta(root)
         known = {**meta.get(logos.DOMAINS, {}), **domains}
-        ts = logos.targets(conn, today, args.symbols)
-        for t in ts:
+        ts = logos.targets(conn, today, args.symbols, args.master)
+        for t in ts[:200]:
             t.domain = known.get(t.key) or next((known[s] for s, *_ in t.symbols if s in known), None)
             have = logos.existing(root, t.key)
             state = ("사람이 넣은 그림" if t.key not in meta else "받아 둠") if have else "받을 것"
-            print(f"  {t.key:8} {state:8} {', '.join(s for s, *_ in t.symbols)} · 찾기: "
+            codes = ", ".join(s for s, *_ in t.symbols[:3]) + (f" 외 {len(t.symbols) - 3}" if len(t.symbols) > 3 else "")
+            print(f"  {t.key:8} {state:8} {codes} · 찾기: "
                   + (", ".join(v for _, v in t.queries()) or "물어볼 값 없음"))
-        print(f"대상 {len(ts)}곳 (로고 폴더 {root}). 홈페이지 도메인은 실행할 때 DART 기업개황에서 찾아요"
+        todo = sum(not logos.existing(root, t.key) for t in ts)
+        if len(ts) > 200:
+            print(f"  ... (앞 200곳만 보였어요)")
+        print(f"대상 {len(ts)}곳, 아직 그림 없는 곳 {todo}곳 (로고 한 장 약 $0.02, 성공한 것만). 로고 폴더 {root}. 홈페이지 도메인은 실행할 때 DART 기업개황에서 찾아요"
               f"({dart.KEY_ENV} 있을 때). 받으려면 --dry-run 없이 다시 돌려 주세요.")
         return 0
     dart_key = environ.get(dart.KEY_ENV, "")
     homepage = logos.dart_homepage(conn, today, dart_key, dart.default_dir(environ), today) if dart_key else None
     if not dart_key:
         print(f"{dart.KEY_ENV}가 없어서 홈페이지 도메인은 --domain으로 적은 것만 써요. 나머지는 티커·이름으로 찾아요.")
-    out = logos.fetch(conn, root, today, environ.get(logos.KEY_ENV, ""), symbols=args.symbols, refresh=args.refresh,
-                      domains=domains, homepage=homepage)
-    names = {"GOT": "받음", "KEPT": "이미 있음", "SKIP": "사람이 넣은 그림 그대로", "MISS": "못 찾음"}
+    limit = args.limit if args.limit is not None else (logos.MASTER_LIMIT if args.master else None)
+    out = logos.fetch(conn, root, today, environ.get(logos.KEY_ENV, ""), symbols=args.symbols, master=args.master,
+                      limit=limit, refresh=args.refresh, domains=domains, homepage=homepage)
+    names = {"GOT": "받음", "KEPT": "이미 있음", "SKIP": "사람이 넣은 그림 그대로", "MISS": "못 찾음", "LATER": "다음에"}
     for o in out:
-        codes = ", ".join(f"{s} {n}" for s, n, *_ in o.target.symbols)
+        if o.state in ("KEPT", "LATER") and args.master:
+            continue                       # 종목정보 전체: 이번에 물어본 곳만 줄로
+        codes = ", ".join(f"{s} {n}" for s, n, *_ in o.target.symbols[:2]) + (
+            f" 외 {len(o.target.symbols) - 2}" if len(o.target.symbols) > 2 else "")
         print(f"  {names[o.state]:6} {o.target.key:8} {codes}" + (f" · {o.query}" if o.query else "")
               + (f" · {o.note}" if o.note else ""))
     asked = [o for o in out if o.state in ("GOT", "MISS")]
     hit = sum(o.state == "GOT" for o in asked)
-    print(f"대상 {len(out)}곳: " + ", ".join(f"{names[k]} {sum(o.state == k for o in out)}" for k in names)
+    print(f"대상 {len(out)}곳: " + ", ".join(f"{names[k]} {n}" for k in names if (n := sum(o.state == k for o in out)))
           + (f". 이번에 물어본 {len(asked)}곳 중 {hit}곳 찾음 ({hit / len(asked):.0%})" if asked else "")
           + f". 로고 폴더 {root}. 화면을 다시 열면 보여요.")
     if any(o.state == "MISS" for o in out):
         print("못 찾은 곳은 글자 배지 그대로예요.")
+    if any(o.state == "LATER" for o in out):
+        print(f"한 번에 {limit}곳까지만 물었어요. 다시 돌리면 받아 둔 곳은 건너뛰고 이어서 받아요 (--limit으로 조절).")
     print("엉뚱한 회사면 --domain 기관ID=홈페이지도메인 으로 다시, 모양이 마음에 안 들면 회사 공식 CI 파일을 "
           "inst logo 기관ID 파일 로 넣어 주세요 (사람이 넣은 그림은 이 명령이 바꾸지 않아요).")
     return 0
@@ -1198,6 +1208,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 종목만 (기본 등록 종목 모두)")
     q.add_argument("--refresh", action="store_true", help="Logo.dev에서 받아 둔 그림도 다시 물어봐요 (사람이 넣은 그림은 그대로)")
     q.add_argument("--dry-run", action="store_true", help="받지 않고 대상과 찾을 값만 보여요 (키 필요 없음)")
+    q.add_argument("--master", action="store_true",
+                   help="종목정보(종목 마스터)의 상장 회사 전부와 ETF 브랜드(운용사)까지 (거래 많은 순, 한 번에 --limit곳)")
+    q.add_argument("--limit", type=int, metavar="N", help="이번에 Logo.dev에 물어볼 최대 곳 수 (--master 기본 240, 무료 크레딧 $5에 맞춤)")
     q.add_argument("--domain", action="append", metavar="기관ID=도메인",
                    help="이 회사는 이 홈페이지 도메인으로 찾아요 (예 FA00002=miraeasset.com, 로고 폴더에 기억, 여러 번 가능)")
     q = what.add_parser("issuer", help="등록 종목을 발행사(ETF는 운용사) 기관에 연결해요")
