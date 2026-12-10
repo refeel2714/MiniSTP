@@ -68,14 +68,16 @@ def press(client, tx: str, **params):
 def test_the_screens_are_in_the_menu_and_have_their_buttons():
     screens = load_screens()
     s81, s83 = screens["STP-8100"], screens["STP-8300"]
-    assert [b.label for g in s81.grids for b in g.actions] == ["추가", "버전 추가", "승인 요청", "승인", "반려", "중지"]
+    assert [b.label for g in s81.grids for b in g.actions] == ["추가", "버전 추가", "AI 번역", "승인 요청", "승인", "반려",
+                                                               "중지"]
     assert [b.label for g in s83.grids for b in g.actions] == ["결재 요청"]
 
 
 
 def test_the_sample_has_a_running_strategy_and_one_waiting_for_the_pc_user(ctx):
     listed = {x["strategy_id"]: (x["state"], x["created_by"]) for x in rows(run_tx("STP8100R01", ctx, {}))}
-    assert listed == {"T001": ("운용 중", "kim.trader"), "T002": ("승인 요청", "kim.trader")}
+    assert listed == {"T001": ("운용 중", "kim.trader"), "T002": ("승인 요청", "kim.trader"),
+                      "T003": ("작성 중", "kim.trader"), "T004": ("작성 중", "kim.trader")}   # T003은 AI 초안, T004는 블록 대기
     assert [g["strategy_id"] for g in rows(run_tx("STP8300R01", ctx, {}))] == ["T001"]
 
 def test_a_strategy_goes_from_a_version_to_a_requested_basket(sample, conn, ctx, monkeypatch):

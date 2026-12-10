@@ -16,7 +16,7 @@ from . import approval, audit
 from .ops import OpsError
 
 KINDS = {"TRANSLATE": "전략 번역", "ASK": "질문", "OPINION": "추천 의견", "CHECK": "회귀 시험"}
-EVENTS = {"RUNNING": "처리 중", "DONE": "끝남", "QUESTION": "질문 있음", "FAILED": "실패", "CANCELED": "취소"}
+EVENTS = {"RUNNING": "처리 중", "DONE": "완료", "QUESTION": "질문 있음", "FAILED": "실패", "CANCELED": "취소"}
 STATUSES = {"QUEUED": "대기", **EVENTS}
 EFFORTS = {"low": "낮음", "medium": "보통", "high": "높음", "xhigh": "매우 높음", "max": "최대"}
 OUTCOMES = {"OK": "정상", "ERROR": "오류", "REFUSED": "거절", "BLOCKED": "막음"}

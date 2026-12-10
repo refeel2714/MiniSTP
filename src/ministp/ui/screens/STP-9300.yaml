@@ -1,0 +1,223 @@
+id: STP-9300
+title: AI 통제
+purpose: AI를 업무에 쓸지와 그 범위를 정하는 업무 통제예요(R-130, R-132, D11). 모델·비용 같은 운영은 AI 운영(STP-9400)에서 AI 운영 권한자가 하고, 여기는 권한 관리 권한자가 해요(직무 분리). 법인 설정 탭은 법인마다 AI 사용, 외부 반출(Claude API로 내보내기), 계좌번호·사업자번호 가림, 이름 가림(법인·사용자·계좌 별칭을 ID로), 첨부 허용, 자동 실행 위임 허용이에요. 행이 없으면 AI는 꺼져 있고 가림은 켜져 있어요. AI를 끈 법인은 외부 반출도 꺼야 해요. 바꿀 때마다 사유와 함께 새 행이 쌓여요. 킬 스위치 탭의 '중지'를 누르면 모든 AI 호출과 위임 자동 실행이 바로 멈춰요(사람의 업무는 그대로). '재개'로 다시 켜요. 위임 탭은 운용 중인 전략 버전마다 자동 실행 위임이에요. 운용역이 하루 금액·주문 수 한도와 기간을 붙여 '추가'하면, 요청자도 그 버전 작성자도 아닌 이 계좌의 주문 승인 권한자가 '승인'해요(1건 승인 한도 안, DB도 막아요). 위임 중이면 장 마감 뒤 신호가 승인자 이름으로 결재까지 가고 run이 보내요. 지침·묶음 검증은 그대로 돌아요. 위임으로 나간 주문지는 다음 영업일에 사람이 '사후 확인'하고, 확인 안 한 것이 3건 쌓이면 위임이 '정지'돼요. 버전이 바뀌면 위임은 풀리고(버전 바뀜) 새 버전은 다시 위임받아요. 기간이 지나면 만료, '해제'로 언제든 거둬요. 위임 탭은 위쪽에서 고른 계좌의 위임이에요. 같은 일을 `ai setting`, `ai kill`, `mandate request`, `mandate approve`, `mandate reject`, `mandate revoke`, `mandate confirm` 명령으로도 해요.
+summary: 법인별 AI 사용·반출·가림, 킬 스위치, 전략 버전의 자동 실행 위임을 정해요.
+guide:
+  - target: grid.settings
+    title: 법인 설정
+    text: 법인마다 AI 사용·외부 반출·가림·위임 허용이에요. 행이 없으면 AI는 꺼져 있어요. 권한 관리 권한자가 **수정**으로 사유와 함께 바꿔요.
+    rule: R-130
+  - target: grid.kill
+    title: 킬 스위치
+    text: '**중지**를 누르면 모든 AI 호출과 위임 자동 실행이 바로 멈춰요. 사람의 업무는 그대로예요.'
+    rule: R-130
+  - target: grid.mandates
+    title: 자동 실행 위임
+    text: 운용 중인 전략 버전에 한도·기간을 붙여 위임해요. 요청자·버전 작성자가 아닌 승인권자가 **승인**해요. 버전이 바뀌면 풀리고, 사후 확인을 안 한 주문이 쌓이면 정지돼요.
+    rule: R-132
+  - target: grid.mandate_orders
+    title: 위임 주문
+    text: 위임으로 결재까지 간 주문지예요. 다음 영업일에 **사후 확인**을 남겨요.
+    rule: R-132
+layout: split
+left: 58
+tabs:
+  - {id: settings, title: 법인 설정}
+  - {id: kill, title: 킬 스위치, layout: stack}
+  - {id: mandates, title: 위임}
+grids:
+  - id: settings
+    tab: settings
+    title: 법인 설정
+    tx: STP9300R01
+    load: open
+    key: company_id
+    live: true
+    meta: {kill: 킬 스위치}
+    columns:
+      - {name: company_id, source: ai_company_settings.company_id, format: code}
+      - {name: alias, source: companies.alias}
+      - {name: state, label: AI, display: pill, color: status}
+      - {name: ai_enabled, source: ai_company_settings.ai_enabled}
+      - {name: external_llm, source: ai_company_settings.external_llm}
+      - {name: mask_accounts, source: ai_company_settings.mask_accounts}
+      - {name: mask_names, source: ai_company_settings.mask_names}
+      - {name: attach_files, source: ai_company_settings.attach_files}
+      - {name: mandates_allowed, source: ai_company_settings.mandates_allowed}
+      - {name: reason, source: ai_company_settings.reason}
+      - {name: set_by, source: ai_company_settings.set_by}
+      - {name: set_at, source: ai_company_settings.set_at, format: datetime}
+    actions:
+      - id: edit
+        label: 수정
+        tx: STP9300U01
+        lock: lock
+        needs_row: true
+        shows: [company_id, alias]
+        note: 체크한 것만 켜져요. 새 행이 쌓이고 사유가 꼭 있어요. AI를 끄면 외부 반출도 꺼요.
+        fields:
+          - {name: company_id, source: ai_company_settings.company_id, column: company_id, readonly: true}
+          - {name: ai_enabled, source: ai_company_settings.ai_enabled, type: bool, column: ai_enabled}
+          - {name: external_llm, source: ai_company_settings.external_llm, type: bool, column: external_llm}
+          - {name: mask_accounts, source: ai_company_settings.mask_accounts, type: bool, column: mask_accounts}
+          - {name: mask_names, source: ai_company_settings.mask_names, type: bool, column: mask_names}
+          - {name: attach_files, source: ai_company_settings.attach_files, type: bool, column: attach_files}
+          - {name: mandates_allowed, source: ai_company_settings.mandates_allowed, type: bool, column: mandates_allowed}
+          - {name: reason, source: ai_company_settings.reason}
+  - id: setting_history
+    tab: settings
+    title: 변경 이력
+    tx: STP9300R02
+    load: master
+    master: settings
+    link: {company_id: company_id}
+    columns:
+      - {name: company_id, source: ai_company_settings.company_id, hidden: true}
+      - {name: alias, source: companies.alias, hidden: true}
+      - {name: state, label: AI, display: pill, color: status}
+      - {name: ai_enabled, source: ai_company_settings.ai_enabled, hidden: true}
+      - {name: external_llm, source: ai_company_settings.external_llm}
+      - {name: mask_accounts, source: ai_company_settings.mask_accounts}
+      - {name: mask_names, source: ai_company_settings.mask_names}
+      - {name: attach_files, source: ai_company_settings.attach_files, hidden: true}
+      - {name: mandates_allowed, source: ai_company_settings.mandates_allowed}
+      - {name: reason, source: ai_company_settings.reason}
+      - {name: set_by, source: ai_company_settings.set_by}
+      - {name: set_at, source: ai_company_settings.set_at, format: datetime}
+  - id: kill
+    tab: kill
+    title: 킬 스위치
+    tx: STP9300R03
+    load: open
+    live: true
+    meta: {now: 지금}
+    columns:
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: reason, source: ai_kill_switch.reason}
+      - {name: set_by, source: ai_kill_switch.set_by}
+      - {name: set_at, source: ai_kill_switch.set_at, format: datetime}
+    actions:
+      - id: stop
+        label: 중지
+        tx: STP9300U02
+        lock: on_lock
+        note: 모든 AI 호출과 위임 자동 실행이 바로 멈춰요. 처리 중인 호출은 끝나고, 다음 호출부터 막아요. 사람의 업무는 그대로예요.
+        fields:
+          - {name: reason, source: ai_kill_switch.reason}
+      - id: resume
+        label: 재개
+        tx: STP9300U03
+        lock: off_lock
+        note: AI 호출과 위임 자동 실행을 다시 켜요. 정지된 위임은 상태를 다시 계산해요.
+        fields:
+          - {name: reason, source: ai_kill_switch.reason}
+  - id: mandates
+    tab: mandates
+    title: 자동 실행 위임
+    tx: STP9300R04
+    load: open
+    key: mandate_id
+    live: true
+    columns:
+      - {name: mandate_id, source: strategy_mandates.mandate_id, format: code}
+      - {name: strategy_id, source: strategy_mandates.strategy_id, format: code}
+      - {name: name, source: strategies.name}
+      - {name: version_text, label: 버전}
+      - {name: status, label: 상태, display: pill, color: status}
+      - {name: why, label: 까닭, help: "정지·버전 바뀜·만료의 까닭"}
+      - {name: daily_value, source: strategy_mandates.daily_value, format: money}
+      - {name: daily_orders, source: strategy_mandates.daily_orders, format: number}
+      - {name: valid_from, source: strategy_mandates.valid_from, format: date}
+      - {name: valid_to, source: strategy_mandates.valid_to, format: date}
+      - {name: orders, label: 위임 주문, format: number}
+      - {name: unconfirmed, label: 미확인, format: number, help: "지난 영업일까지 사후 확인 안 한 위임 주문. 3건이면 정지"}
+      - {name: requested_by, source: strategy_mandates.requested_by}
+      - {name: approved_by, label: 승인자}
+      - {name: note, source: strategy_mandates.note, hidden: true}
+      - {name: requested_at, source: strategy_mandates.requested_at, format: datetime, hidden: true}
+    actions:
+      - id: add
+        label: 추가
+        tx: STP9300U04
+        note: 운용 중인 전략 버전에 위임을 요청해요(그 계좌의 주문 작성 권한). 법인이 위임을 허용해야 하고, 한 버전에 열린 위임은 하나예요. 기간은 1년까지예요.
+        fields:
+          - {name: strategy_id, source: strategy_mandates.strategy_id, lookup: strategy}
+          - {name: daily_value, source: strategy_mandates.daily_value, type: number}
+          - {name: daily_orders, source: strategy_mandates.daily_orders, type: number, default: "1"}
+          - {name: valid_from, source: strategy_mandates.valid_from, type: date, default: today}
+          - {name: valid_to, source: strategy_mandates.valid_to, type: date}
+          - {name: note, source: strategy_mandates.note}
+      - id: approve
+        label: 승인
+        tx: STP9300U05
+        needs_row: true
+        when: {status: [승인 대기]}
+        shows: [mandate_id, strategy_id, version_text, daily_value, daily_orders, requested_by]
+        note: 요청자도 그 버전 작성자도 아닌 이 계좌의 주문 승인 권한자가 승인해요. 하루 금액 한도가 내 1건 승인 한도 안이어야 해요.
+        fields:
+          - {name: mandate_id, source: strategy_mandates.mandate_id, column: mandate_id, readonly: true}
+          - {name: reason, source: strategy_mandate_events.reason}
+      - id: reject
+        label: 반려
+        tx: STP9300U06
+        needs_row: true
+        when: {status: [승인 대기]}
+        shows: [mandate_id, strategy_id, version_text, requested_by]
+        note: 사유가 꼭 있어요.
+        fields:
+          - {name: mandate_id, source: strategy_mandates.mandate_id, column: mandate_id, readonly: true}
+          - {name: reason, source: strategy_mandate_events.reason}
+      - id: revoke
+        label: 해제
+        tx: STP9300U07
+        needs_row: true
+        when: {status: [위임 중, 시작 전, 정지]}
+        shows: [mandate_id, strategy_id, version_text, status]
+        note: 위임을 거둬요. 이미 올라간 결재 요청은 그대로라 주문 승인(STP-5100)에서 반려하거나 취소해요. 사유가 꼭 있어요.
+        fields:
+          - {name: mandate_id, source: strategy_mandates.mandate_id, column: mandate_id, readonly: true}
+          - {name: reason, source: strategy_mandate_events.reason}
+  - id: mandate_history
+    tab: mandates
+    title: 위임 이력
+    tx: STP9300R05
+    load: master
+    master: mandates
+    link: {mandate_id: mandate_id}
+    columns:
+      - {name: action_name, label: 처리}
+      - {name: reason, source: strategy_mandate_events.reason}
+      - {name: acted_by, source: strategy_mandate_events.acted_by}
+      - {name: acted_at, source: strategy_mandate_events.acted_at, format: datetime}
+  - id: mandate_orders
+    tab: mandates
+    title: 위임 주문
+    tx: STP9300R06
+    load: master
+    master: mandates
+    link: {mandate_id: mandate_id}
+    weight: 2
+    columns:
+      - {name: trade_date, source: mandate_orders.trade_date, format: date}
+      - {name: request_no, source: mandate_orders.request_no, hidden: true}
+      - {name: request_text, label: 주문지 번호}
+      - {name: status, label: 요청 상태, display: pill, color: status}
+      - {name: lines, label: 줄 수, format: number}
+      - {name: approved_by, source: mandate_orders.approved_by}
+      - {name: confirmed, label: 확인}
+      - {name: confirmed_by, source: mandate_confirmations.confirmed_by}
+      - {name: confirmed_at, source: mandate_confirmations.confirmed_at, format: datetime, hidden: true}
+      - {name: note, source: mandate_confirmations.note}
+      - {name: created_at, source: mandate_orders.created_at, format: datetime, hidden: true}
+    actions:
+      - id: confirm
+        label: 사후 확인
+        tx: STP9300U08
+        needs_row: true
+        when: {confirmed: [false]}
+        shows: [trade_date, request_text, status, approved_by]
+        note: 위임으로 나간 주문을 사람이 확인했다고 남겨요(그 계좌의 주문 승인 권한). 확인 안 한 것이 3건 쌓이면 위임이 정지돼요.
+        fields:
+          - {name: trade_date, source: mandate_orders.trade_date, type: date, column: trade_date, readonly: true}
+          - {name: request_no, source: mandate_orders.request_no, column: request_no, readonly: true}
+          - {name: note, source: mandate_confirmations.note}

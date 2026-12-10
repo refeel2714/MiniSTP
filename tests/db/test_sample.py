@@ -94,9 +94,11 @@ def test_the_sample_shows_a_suspension_that_refuses_orders_but_not_the_close(con
     # R-85: the refused orders are in no order table; the audit log is where they are kept, as the generator's rows
     refused = audit.rows(conn, limit=1000, account_id=third.account_id, action="ORDER", outcome="REFUSED")
     assert len(refused) == third.refused and {r.detail["reason"] for r in refused} == {"ACCOUNT_NOT_OPEN"}
-    # 주문 결재 샘플(R-99~101)의 행은 그 일을 한 가상 사용자의 이름으로 남아요
+    # 주문 결재 샘플(R-99~101)의 행은 그 일을 한 가상 사용자의 이름으로 남아요. AI 샘플(R-129)의 질문·회귀 시험·한도는
+    # 이 PC 사용자가 맡긴 일이라(작업함에서 답해 볼 수 있게) 그 이름이에요
     assert {(r.channel, r.actor) for r in audit.rows(conn, limit=5000)} == {
-        ("SYSTEM", "sample"), ("SYSTEM", "choi.cfo"), ("SYSTEM", "kim.trader"), ("SYSTEM", "lee.fin")}
+        ("SYSTEM", "sample"), ("SYSTEM", "choi.cfo"), ("SYSTEM", "kim.trader"), ("SYSTEM", "lee.fin"),
+        ("SYSTEM", audit.os_user())}
     assert audit.chain_problems(conn)[2] == []
     assert conn.execute("select count(*) from oms_orders where account_id = 'A0003' and trade_date >= %s"
                         " and trade_date < %s", (suspended_from, reopened)).fetchone()[0] == 0
@@ -156,9 +158,11 @@ def test_every_screen_still_answers_on_the_three_account_sample(conn, tmp_path):
     from ministp.ui.definitions import load_screens
     from ministp.ui.transactions import TxContext, output_problems
     s = build_sample(conn, CAL, FEES, days=8, seed=5, accounts=3)
+    from ministp import audit
     ctx = TxContext(conn, CAL, FEES, s.last_day, dart_key="K", dart_dir=tmp_path,   # 공시 화면(R-117)은 가짜 DART로
                     dart_download=FakeDart(filings_near(s.last_day)))
-    assert output_problems(load_screens(), ctx) == []
+    with audit.acting_as("UI"):     # 화면 서버처럼 이 PC 사용자로
+        assert output_problems(load_screens(), ctx) == []
 
 
 def test_the_sample_has_money_coming_in_and_going_out(conn):

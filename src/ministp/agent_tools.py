@@ -328,6 +328,13 @@ TITLES = {
     "disclosures": "보유 종목 공시·권리 감시", "find_instrument": "종목 찾기", "guide_limits": "투자 지침 한도",
     "strategies": "전략 목록",
 }
+# 예정 도구 (R-131): 블록 요청서가 모이면 만들어요. 데이터부터 들여야 해서 아직 도구가 없어요 (STP-9200).
+PLANNED = {
+    "pair_spread": ("페어 괴리", "롱숏 페어 테이블과 두 종목 괴리율. 페어 정의 데이터가 먼저 필요해요"),
+    "financials": ("재무 지표", "PER·PBR·업종 평균. DART 재무제표와 업종 코드를 먼저 들여야 해요"),
+    "excel_sheet": ("엑셀 장표 읽기", "운용역이 첨부한 엑셀의 셀·수식 읽기 (매크로는 실행하지 않아요). 첨부 기능 뒤"),
+    "price_history": ("가격 이력", "기간 시가·종가 이력. 지금은 원장 평가 종가만 있어 실험실이 다음 날 종가로 체결해요"),
+}
 OPEN_WORLD = {"disclosures"}     # asks DART on the internet; every other tool reads only the local DB
 
 INSTRUCTIONS = """MiniSTP: 법인 주식투자 원장("체결이 곧 전표다")의 읽기 전용 도구입니다.

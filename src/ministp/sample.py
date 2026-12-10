@@ -181,6 +181,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
     _sample_institutions(conn, summary.first_day, summary.last_day)
     _sample_disclosures(conn, calendar, summary.first_day, summary.last_day)
     _sample_strategies(conn, summary.last_day)
+    _sample_ai(conn, calendar, fees, summary.first_day, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
     for x in others:
         x.summary.streak = clean_streak(conn, calendar, summary.last_day, x.spec.account_id)
@@ -247,6 +248,126 @@ def _sample_strategies(conn, day: dt.date) -> None:
         so.request(conn, t2, day)
     with audit.acting_as("SYSTEM", "choi.cfo"):
         so.approve(conn, t1, day, reason="샘플")
+
+
+# AI 지원 (R-129~R-132): 녹화 답(ReplayProvider)으로 AI 작업자를 한 번 돌려 둬요. 밖으로 나간 것은 없어요.
+# 법인 C0001은 AI·외부 반출·위임을 켜고, 김운용이 맡긴 번역(초안 T003 v1)·블록이 없어 멈춘 번역(T004 → 블록 요청 K001)·
+# 추천 의견 둘(하나는 최재무가 보류), 이 PC 사용자가 맡긴 질문 하나(답함)와 모호한 번역 하나(질문 있음, STP-9100에서 답해 볼 수
+# 있음)·회귀 시험 하나가 있어요. T001에는 최재무가 승인한 자동 실행 위임 M001과 실험 L0001이 있어요.
+AI_TRANSLATE_T003 = "투자 지침 종목 한도 안에서 삼성전자 편입비를 최대로 채우고, 종가로 한도를 넘으면 다음 날 시가에 넘은 만큼 판다."
+AI_TRANSLATE_PAIR = "삼성전자와 KODEX 200의 가격 괴리가 평소보다 1% 넘게 벌어지면 비싼 쪽을 팔고 싼 쪽을 산다."
+AI_TRANSLATE_VAGUE = "삼성전자 비중이 너무 커지면 적당히 줄인다."
+AI_OPINION_1 = "기본 법인 보유 종목 가운데 투자 지침 한도에 가까운 것을 점검해 줘."   # 법인 이름은 C0001로 가려서 나가요
+AI_OPINION_2 = "KODEX 200 최대 편입 전략(T001)을 지금 한도로 계속 운용해도 될지 의견을 줘."
+AI_ASK = "기본 계좌 오늘 순자산이 어제보다 왜 바뀌었어?"   # 계좌 별칭은 A0001로
+
+
+def _tool(name, args, i=1):
+    return {"type": "tool_use", "id": f"s{i}", "name": name, "input": args}
+
+
+def _text(t):
+    return {"type": "text", "text": t}
+
+
+AI_SCRIPT = (   # (첫 메시지에 든 말, 차례로 줄 답)
+    ("삼성전자 편입비를 최대로", [
+        {"content": [_text("종목을 확인할게요."), _tool("find_instrument", {"query": "삼성전자"})]},
+        {"content": [_tool("submit_translation", {
+            "status": "draft", "spec": {"kind": "MAX_WEIGHT", "symbol": "005930", "cap": "GUIDE"},
+            "mapping": [{"quote": "투자 지침 종목 한도", "field": "cap", "value": "GUIDE"},
+                        {"quote": "삼성전자", "field": "symbol", "value": "005930"},
+                        {"quote": "편입비를 최대로 채우고", "field": "kind", "value": "MAX_WEIGHT"},
+                        {"quote": "종가로 한도를 넘으면 다음 날 시가에 넘은 만큼 판다", "field": "execute",
+                         "value": "NEXT_OPEN"}],
+            "note": "여유는 기본 0.5%p로 뒀어요. 다르면 알려 주세요."}, 2)], "output_tokens": 640},
+        {"content": [_text("T003 초안을 저장했어요. 여유 0.5%p는 기본값이라 확인해 주세요.")], "output_tokens": 40}]),
+    ("가격 괴리가", [
+        {"content": [_tool("submit_translation", {
+            "status": "blocked", "missing_blocks": [
+                {"block_code": "pair_spread", "block_kind": "METRIC", "summary": "두 종목 가격 괴리율 (평소 대비)",
+                 "quote": "삼성전자와 KODEX 200의 가격 괴리가 평소보다 1% 넘게 벌어지면"}]})], "output_tokens": 420},
+        {"content": [_text("괴리율 블록이 없어 번역하지 않았어요. 블록 요청서에 모았어요.")], "output_tokens": 30}]),
+    ("너무 커지면", [
+        {"content": [_tool("submit_translation", {
+            "status": "questions", "questions": ["'너무 커지면'은 총자산 대비 몇 %를 넘을 때인가요?",
+                                                 "'적당히 줄인다'는 몇 %까지 줄이나요?"]})], "output_tokens": 210},
+        {"content": [_text("두 가지를 확인해 주세요.")], "output_tokens": 20}]),
+    ("투자 지침 한도에 가까운", [
+        {"content": [_tool("guide_limits", {}), _tool("holdings", {}, 2)]},
+        {"content": [_text("지침 종목 비중 한도에 가까운 종목은 없어요. 가장 비중이 큰 종목도 한도의 절반 아래예요.\n"
+                           "다만 현금 비중이 높아 T001(KODEX 200 25%)이 계속 매수 신호를 낼 수 있어요. "
+                           "주문가능금액과 함께 오늘의 신호(STP-8300)에서 확인해 주세요.\n"
+                           "근거: 투자 지침(STP-5300), 보유(STP-1100).")], "output_tokens": 380}]),
+    ("계속 운용해도 될지", [
+        {"content": [_tool("strategies", {}), _tool("price_alerts", {}, 2)]},
+        {"content": [_text("T001은 승인된 v1로 운용 중이고 시세 점검에 걸린 것은 없어요. 지금 한도(25%)로 계속 운용해도 "
+                           "무리는 없어 보이지만, 지수 변동이 커지는 날에는 여유를 1%p로 넓히는 새 버전을 검토해 볼 만해요.\n"
+                           "근거: 전략(STP-8100), 시세 점검(STP-2300).")], "output_tokens": 300}]),
+    ("순자산이 어제보다", [
+        {"content": [_tool("nav_change", {})]},
+        {"content": [_text("순자산 변동은 대부분 보유 종목 평가손익이에요. 입출금은 수익률에 섞이지 않아요.\n"
+                           "자세한 항목은 순자산 변동(STP-2210)에서 볼 수 있어요.")], "output_tokens": 160}]),
+    ("KODEX 200 편입비를 25%", [
+        {"content": [_tool("submit_translation", {
+            "status": "draft", "spec": {"kind": "MAX_WEIGHT", "symbol": "069500", "cap": "25"}}, 3)]},
+        {"content": [_text("번역했어요.")], "output_tokens": 10}]),
+)
+
+
+def _sample_reply(system, messages, tools):
+    first = messages[0]["content"]
+    rounds = sum(1 for m in messages if m["role"] == "assistant")
+    for key, steps in AI_SCRIPT:
+        if key in first:
+            return steps[min(rounds, len(steps) - 1)]
+    return {"content": [_text("샘플에 녹화한 답이 없어요.")]}
+
+
+def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
+    from psycopg.conninfo import make_conninfo
+
+    from . import ai_ops, ai_worker, approval, blocks, mandates, strategy_lab
+    from . import strategy_ops as so
+    from .agent_tools import ReadTools
+    me = audit.os_user()
+    with audit.acting_as("SYSTEM", "choi.cfo"):     # 업무 통제는 권한 관리 (R-130)
+        approval.grant(conn, me, "AI_ADMIN", day, reason="샘플: 이 PC 사용자가 AI 운영 화면(STP-9400)을 써 볼 수 있게")
+        ai_ops.set_company(conn, "C0001", day, reason="샘플: 시범 운영", ai_enabled=True, external_llm=True,
+                           mandates_allowed=True)
+    with audit.acting_as("SYSTEM", me):             # 운영은 AI 운영 권한
+        ai_ops.set_limit(conn, "ALL", "", 200, 50_000, "샘플: 하루 상한", day)
+        ai_ops.set_model(conn, "ASK", "claude-sonnet-5-5", "medium", 8000, "샘플: 질문은 단가 낮은 모델로", day)
+    with audit.acting_as("SYSTEM", "kim.trader"):
+        t3 = so.add(conn, DEFAULT_ACCOUNT, "삼성전자 최대 편입 (AI 번역)", day)
+        t4 = so.add(conn, DEFAULT_ACCOUNT, "삼성전자·KODEX 200 페어", day)
+        ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_T003, day, strategy_id=t3, screen_id="STP-8100")
+        ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_PAIR, day, strategy_id=t4, screen_id="STP-8100")
+        ai_ops.submit(conn, "OPINION", AI_OPINION_1, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-8400")
+        o2 = ai_ops.submit(conn, "OPINION", AI_OPINION_2, day, account_id=DEFAULT_ACCOUNT, strategy_id="T001",
+                           screen_id="STP-8400")
+    with audit.acting_as("SYSTEM", me):
+        ai_ops.submit(conn, "ASK", AI_ASK, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
+        ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_VAGUE, day, strategy_id=t3, screen_id="STP-9100")
+        ai_ops.submit(conn, "CHECK", "claude-sonnet-5-5", day, screen_id="STP-9400")
+    tools = ReadTools(make_conninfo(conn.info.dsn, password=conn.info.password or None), calendar, fees,
+                      today=lambda: day)
+    ai_worker.serve(conn, ai_worker.ReplayProvider(_sample_reply), read_tools=tools, once=True, wid="sample-worker",
+                    today=lambda: day, log=lambda *_: None)
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        ai_ops.review(conn, o2.job_date, o2.job_no, "HOLD", "샘플: 다음 주 변동성 보고 다시 봐요", day)
+    with audit.acting_as("SYSTEM", me):
+        rid = blocks.requests(conn)[0].request_id
+        blocks.set_status(conn, rid, "REVIEW", "샘플: 페어 정의(두 종목·기준 기간)부터 정해야 해요", day)
+    with audit.acting_as("SYSTEM", "kim.trader"):
+        m = mandates.request(conn, "T001", day, daily_value=5_000_000, daily_orders=2, valid_from=day,
+                             valid_to=day + dt.timedelta(days=90), note="샘플: 석 달 시범 위임")
+        try:    # 원장에 그 종목 종가(평가)가 없는 짧은 샘플이면 실험은 건너뛰어요
+            strategy_lab.run(conn, "T001", day, date_from=first, date_to=day, capital=100_000_000)
+        except strategy_lab.LabError:
+            pass
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        mandates.approve(conn, m.mandate_id, day, "샘플: 하루 500만 원, 두 건까지")
 
 
 def _sample_allocation(conn, calendar, fees, day: dt.date) -> None:

@@ -3157,6 +3157,582 @@ def _strategy_orders(c: TxContext, p) -> TxResult:
                                      rows)})
 
 
+# ---------- AI 지원 (R-129~R-132): 9100 작업함 · 9200 도구·블록 · 9300 AI 통제 · 9310 호출 기록 · 9400 AI 운영 ·
+#            8200 실험실 · 8400 추천 의견. 모두 읽기만 해요. 처리는 actions.py가 같은 모듈 함수를 불러요 ----------
+AI_WRAP = 90        # 결과·보낸 내용의 긴 글은 이 길이로 끊어 줄마다 한 행 (칸 안에서 줄바꿈하지 않아요)
+
+
+def coded(mapping: dict, name: str | None) -> str | None:
+    """화면 선택 상자의 한글 이름 → 코드. 비면 None(전체). 코드를 그대로 넣어도 돼요."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    return {v: k for k, v in mapping.items()}.get(name, name)
+
+
+def _period(c: TxContext, p) -> tuple[dt.date, dt.date]:
+    start, end = p.get("date_from") or c.today, p.get("date_to") or c.today
+    if end < start:
+        raise TxError("조회기간 끝이 시작보다 앞이에요")
+    return start, end
+
+
+def _wrapped(text: str) -> list[str]:
+    import textwrap
+    out = []
+    for line in (text or "").splitlines():
+        line = " ".join(line.split())
+        if line:
+            out += textwrap.wrap(line, AI_WRAP) or [line]
+    return out
+
+
+def _lines(item: str, text: str) -> list[tuple[str, str]]:
+    """긴 글 하나를 (항목, 한 줄) 행들로: 항목은 첫 줄에만."""
+    return [(item if i == 0 else "", line) for i, line in enumerate(_wrapped(text))]
+
+
+def _ai_viewer(c: TxContext):
+    """(사용자, 모든 계좌 권한, 계좌 → 그 계좌에 권한이 있나)."""
+    from .. import approval
+    user = approval.actor()
+    every = set(approval.rights_of(c.conn, user, None, c.today))
+    seen: dict[str, bool] = {}
+
+    def can(account_id: str | None) -> bool:
+        if not account_id:
+            return False
+        if account_id not in seen:
+            seen[account_id] = bool(approval.rights_of(c.conn, user, account_id, c.today))
+        return seen[account_id]
+    return user, every, can
+
+
+def _seen(c: TxContext, rows, requester, account):
+    """작업함·호출 기록에 보이는 행: 권한 관리·AI 운영 권한자는 모두, 아니면 내가 맡긴 일과 권한이 있는 계좌의 일."""
+    user, every, can = _ai_viewer(c)
+    if every & {"RIGHTS_ADMIN", "AI_ADMIN"}:
+        return list(rows)
+    return [r for r in rows if requester(r) == user or can(account(r))]
+
+
+JOB_COLS = ("job_date", "job_no", "job_text", "kind_name", "status", "account_id", "strategy_id", "prompt", "message",
+            "model", "calls", "cost_won", "verdict", "requested_by", "requested_at", "parent_text", "can_answer",
+            "can_cancel", "can_review")
+
+
+def _job_rows(c: TxContext, found) -> tuple:
+    from .. import ai_ops
+    user, every, _ = _ai_viewer(c)
+    answered = set(c.conn.execute("select parent_date, parent_no from ai_jobs where parent_no is not null").fetchall())
+    rows = []
+    for j in found:
+        rows.append((j.job_date, j.job_no, j.label, ai_ops.KINDS[j.kind], ai_ops.STATUSES[j.status], j.account_id or "",
+                     j.strategy_id or "", " ".join(j.prompt.split()), " ".join(j.message.split()), j.model or "",
+                     j.calls, j.cost_won, ai_ops.REVIEWS.get(j.verdict or "", ""), j.requested_by, j.requested_at,
+                     j.parent_label,
+                     j.status == "QUESTION" and j.requested_by == user and (j.job_date, j.job_no) not in answered,
+                     j.status == "QUEUED" and (j.requested_by == user or "RIGHTS_ADMIN" in every),
+                     j.kind in ("ASK", "OPINION") and j.status == "DONE"))
+    return tuple(rows)
+
+
+def _ai_jobs(c: TxContext, p) -> TxResult:
+    """STP-9100 왼쪽: 맡긴 일, 새 것부터. 조회기간은 요청일이에요."""
+    from .. import ai_ops
+    start, end = _period(c, p)
+    found = ai_ops.jobs(c.conn, day_from=start, day_to=end, kind=coded(ai_ops.KINDS, p.get("kind")),
+                        status=coded(ai_ops.STATUSES, p.get("status")))
+    found = _seen(c, found, lambda j: j.requested_by, lambda j: j.account_id)
+    queued = sum(1 for j in ai_ops.jobs(c.conn, status="QUEUED"))
+    return TxResult({"main": Dataset(JOB_COLS, _job_rows(c, found))},
+                    {"queue": f"{queued}건" if queued else "", "workers": _alive_text(c)})
+
+
+def _alive_text(c: TxContext) -> str:
+    from .. import ai_ops
+    alive = [w for w in ai_ops.workers(c.conn) if w[5]]
+    return f"{len(alive)}개 떠 있음" if alive else "떠 있지 않음 (ai worker)"
+
+
+def _job_of(c: TxContext, p):
+    from .. import ai_ops
+    if not p.get("job_date") or not p.get("job_no"):
+        return None
+    j = ai_ops.get_job(c.conn, p["job_date"], int(p["job_no"]))
+    return j if _seen(c, [j], lambda x: x.requested_by, lambda x: x.account_id) else None
+
+
+def job_result_rows(c: TxContext, j) -> list[tuple[str, str]]:
+    """작업 하나를 (항목, 내용) 행으로: 앞 작업부터 이어진 요청·질문·답, 그리고 이 작업의 결과."""
+    from .. import ai_ops
+    from .. import strategy_ops as so
+    rows: list[tuple[str, str]] = []
+    for i, x in enumerate(ai_ops.chain(c.conn, j)):
+        rows += _lines(f"{x.label} {'요청' if i == 0 else '운용역 답'}", x.prompt)
+        if x is not j and x.status == "QUESTION":
+            for q in x.result.get("questions") or [x.message]:
+                rows += _lines(f"{x.label} AI 질문", q)
+    r = j.result or {}
+    rows.append(("상태", ai_ops.STATUSES[j.status] + (f" · {' '.join(j.message.split())}" if j.message else "")))
+    for q in r.get("questions") or []:
+        rows += _lines("AI 질문", q)
+    if r.get("spec"):
+        for block, item, value in so.rules(r["spec"]):
+            rows.append((f"명세 {block}", f"{item}: {value}"))
+        rows.append(("명세 해시", f"{r['spec_hash'][:4]}…{r['spec_hash'][-2:]}" if r.get("spec_hash") else ""))
+    if r.get("version"):
+        rows.append(("저장한 버전", f"{j.strategy_id} v{r['version']} (작성 중, 승인 요청은 운용역이 STP-8100에서)"))
+    for m in r.get("mapping") or []:
+        rows += _lines("대응", f"“{m.get('quote', '')}” → {m.get('field', '')}"
+                              + (f" = {m['value']}" if m.get("value") not in (None, "") else ""))
+    for b in r.get("missing") or []:
+        rows += _lines("없는 블록", f"{b.get('block_code')} ({b.get('block_kind')}): {b.get('quote', '')}")
+    if r.get("requests"):
+        rows.append(("블록 요청", f"{', '.join(r['requests'])} (STP-9200 블록 요청서)"))
+    if j.kind == "CHECK" and "same" in r:
+        rows.append(("같음", f"{r['same']}개 전략"))
+        for d in r.get("different") or []:
+            got = d.get("got_hash") or d.get("got")
+            rows.append(("다름", f"{d['strategy']} v{d['version']}: 승인 {d['approved_hash']} → 다시 번역 {got}"))
+        for s in r.get("skipped") or []:
+            rows.append(("건너뜀", f"{s['strategy']} v{s['version']}: {s['why']}"))
+    if r.get("text"):
+        rows += _lines("AI 답", r["text"])
+    for verdict, note, by, at in ai_ops.reviews(c.conn, j.job_date, j.job_no):
+        rows.append(("검토", f"{ai_ops.REVIEWS[verdict]} · {by} {at:%m-%d %H:%M}" + (f" · {note}" if note else "")))
+    return rows
+
+
+def _ai_job_result(c: TxContext, p) -> TxResult:
+    """STP-9100 오른쪽: 고른 작업의 요청·질문·답과 결과."""
+    j = _job_of(c, p)
+    rows = job_result_rows(c, j) if j else []
+    return TxResult({"main": Dataset(("item", "value"), tuple(rows))})
+
+
+CALL_COLS = ("call_id", "job_date", "job_text", "kind_name", "account_id", "requested_by", "model", "effort_name",
+             "rounds", "tool_count", "masked", "input_tokens", "output_tokens", "cache_read_tokens", "cost_usd",
+             "cost_won", "elapsed_ms", "outcome", "error", "worker_id", "called_at")
+
+
+def _call_rows(found) -> tuple:
+    from .. import ai_ops
+    return tuple((cid, jd, ai_ops.job_label(no), ai_ops.KINDS[kind], acct or "", by, model,
+                  ai_ops.EFFORTS.get(effort, effort), rounds, len(tools or []), masked, i, o, cache, usd, won, ms,
+                  ai_ops.OUTCOMES[outcome], " ".join((error or "").split()), worker, at)
+                 for cid, jd, no, kind, acct, by, model, _, effort, rounds, tools, masked, i, o, cache, usd, won, ms,
+                 outcome, error, worker, at, _ in found)
+
+
+def _ai_job_calls(c: TxContext, p) -> TxResult:
+    """STP-9100 오른쪽: 고른 작업의 모델 호출."""
+    from .. import ai_ops
+    j = _job_of(c, p)
+    found = ai_ops.calls(c.conn, job=(j.job_date, j.job_no)) if j else []
+    return TxResult({"main": Dataset(CALL_COLS, _call_rows(found))})
+
+
+def _ai_calls(c: TxContext, p) -> TxResult:
+    """STP-9310 왼쪽: 모델 호출 기록, 새 것부터. 조회기간은 작업 요청일이에요."""
+    from .. import ai_ops
+    start, end = _period(c, p)
+    found = ai_ops.calls(c.conn, day_from=start, day_to=end, outcome=coded(ai_ops.OUTCOMES, p.get("outcome")))
+    kind = coded(ai_ops.KINDS, p.get("kind"))
+    found = [r for r in found if not kind or r[3] == kind]
+    found = _seen(c, found, lambda r: r[5], lambda r: r[4])
+    return TxResult({"main": Dataset(CALL_COLS, _call_rows(found))})
+
+
+def _call_of(c: TxContext, p):
+    from .. import ai_ops
+    if not p.get("call_id"):
+        return None
+    row = c.conn.execute("select job_date, job_no from ai_calls where id = %s", (int(p["call_id"]),)).fetchone()
+    if row is None:
+        return None
+    found = _seen(c, ai_ops.calls(c.conn, job=row), lambda r: r[5], lambda r: r[4])
+    return next((r for r in found if r[0] == int(p["call_id"])), None)
+
+
+def _ai_call_sent(c: TxContext, p) -> TxResult:
+    """STP-9310 오른쪽: 그 호출에 밖으로 보낸 내용 (마스킹한 뒤의 글). 시스템 프롬프트는 이름만 남겨요."""
+    import json
+    call = _call_of(c, p)
+    rows: list[tuple] = []
+    if call:
+        sent = call[-1] or {}
+        head = [("보낸 곳", sent.get("provider", "")), ("프롬프트", sent.get("system", "")),
+                ("출력 한도", f"{sent.get('max_tokens', ''):,} 토큰" if sent.get("max_tokens") else "")]
+        if sent.get("strategy"):
+            head.append(("회귀 시험 전략", sent["strategy"]))
+        if sent.get("fallback_model"):
+            head.append(("대체 모델", sent["fallback_model"]))
+        if sent.get("trimmed"):
+            head.append(("잘림", "길어서 가운데 일부를 빼고 남겼어요"))
+        rows += [(k, v) for k, v in head if v]
+        who = {"user": "보냄", "assistant": "AI", "tool": "도구 결과"}
+        for t in sent.get("turns") or []:
+            label = who.get(t.get("role"), t.get("role", ""))
+            if t.get("role") == "tool":
+                label = f"{label} {t.get('name', '')}" + (" (오류)" if t.get("error") else "")
+                rows += _lines(f"{t.get('name', '')} 입력", json.dumps(t.get("input") or {}, ensure_ascii=False))
+            rows += _lines(label, t.get("text", ""))
+    return TxResult({"main": Dataset(("seq", "part", "text"), tuple((i, a, b) for i, (a, b) in enumerate(rows, 1)))})
+
+
+def _ai_call_tools(c: TxContext, p) -> TxResult:
+    """STP-9310 오른쪽: 그 호출에서 모델이 부른 도구."""
+    call = _call_of(c, p)
+    rows = tuple((n, *_tool_info(n)[:2]) for n in (call[10] if call else []) or [])
+    return TxResult({"main": Dataset(("name", "title", "access"), rows)})
+
+
+def _tool_info(name: str) -> tuple[str, str, str]:
+    """(이름, 읽기·쓰기, 설명 첫 문장)."""
+    from .. import agent_tools
+    if name == "submit_translation":
+        return "번역 결과 내기", "쓰기 (작성 중 초안만)", "AI 작업자만 써요. 맡긴 사람 이름의 '작성 중' 버전을 저장하고 승인은 다른 사람이 해요"
+    if name in agent_tools.PLANNED:
+        title, why = agent_tools.PLANNED[name]
+        return title, "읽기", why
+    doc = " ".join((getattr(agent_tools.ReadTools, name, None).__doc__ or "").split())
+    return agent_tools.TITLES.get(name, name), "읽기", doc.split(". ")[0][:200]
+
+
+# ---------- STP-9200 도구·블록 (R-131) ----------
+
+def _ai_tools(c: TxContext, p) -> TxResult:
+    """MCP 읽기 서버와 AI 작업자가 쓰는 도구, 그리고 블록 요청을 기다리는 예정 도구."""
+    from .. import agent_tools, ai_worker
+    rows = []
+    for name in (*agent_tools.TOOL_NAMES, "submit_translation", *agent_tools.PLANNED):
+        title, access, note = _tool_info(name)
+        planned = name in agent_tools.PLANNED
+        kinds = sum(1 for k, names in ai_worker.READ_FOR.items() if name in names)
+        if name == "submit_translation":
+            kinds, where = 2, "AI 작업자 전용"
+        else:
+            where = "-" if planned else ("MCP 서버 (DART 인터넷)" if name in agent_tools.OPEN_WORLD else "MCP 서버·AI 작업자")
+        rows.append((name, title, "예정" if planned else "운영", access, where, kinds, note))
+    return TxResult({"main": Dataset(("name", "title", "state", "access", "used_where", "kinds", "note"),
+                                     tuple(rows))})
+
+
+def _ai_tool_kinds(c: TxContext, p) -> TxResult:
+    """고른 도구를 어느 작업에 주나 (작업 종류마다 Y/N)."""
+    from .. import agent_tools, ai_ops, ai_worker
+    name = p.get("name") or ""
+    rows = [("MCP 읽기 서버 (Claude 데스크톱·Claude Code)", name in agent_tools.TOOL_NAMES)]
+    for kind, title in ai_ops.KINDS.items():
+        given = name in ai_worker.READ_FOR[kind] or (name == "submit_translation" and kind in ("TRANSLATE", "CHECK"))
+        rows.append((f"AI 작업자 · {title}", given))
+    return TxResult({"main": Dataset(("user", "given"), tuple(rows))})
+
+
+def _ai_blocks(c: TxContext, p) -> TxResult:
+    """블록 카탈로그: 전략 명세를 이루는 블록과 그 블록을 쓰는 버전·운용 중 전략 수."""
+    from .. import blocks
+    used = blocks.usage(c.conn)
+    rows = tuple((b.code, blocks.KINDS[b.kind], b.name, b.spec, len(b.kinds), *used[b.code], b.note)
+                 for b in blocks.CATALOG)
+    return TxResult({"main": Dataset(("block_code", "kind_name", "name", "spec", "kinds", "versions", "active",
+                                      "note"), rows)})
+
+
+def _ai_block_users(c: TxContext, p) -> TxResult:
+    """고른 블록을 쓰는 전략 (가장 새 버전 기준)."""
+    from .. import blocks
+    from .. import strategy_ops as so
+    code = p.get("block_code") or ""
+    rows = []
+    for s in so.load(c.conn):
+        v = s.active or s.latest
+        if v and code in blocks.uses(v.spec):
+            rows.append((s.strategy_id, s.name, s.account_id, f"v{v.version}", so.STATUSES[s.status]))
+    return TxResult({"main": Dataset(("strategy_id", "name", "account_id", "version_text", "state"), tuple(rows))})
+
+
+def _ai_admin_lock(c: TxContext) -> str:
+    """AI 운영 권한(모든 계좌)이 없으면 모델·한도·블록 요청 처리 버튼이 잠겨요."""
+    from .. import approval
+    user = approval.actor()
+    return "" if "AI_ADMIN" in approval.rights_of(c.conn, user, None, c.today) else f"{user}에게 AI 운영 권한이 없어요"
+
+
+def _ai_rights_lock(c: TxContext) -> str:
+    """법인 AI 설정·킬 스위치: 모든 계좌의 권한 관리 권한."""
+    from .. import approval
+    user = approval.actor()
+    return "" if "RIGHTS_ADMIN" in approval.rights_of(c.conn, user, None, c.today) \
+        else f"{user}에게 모든 계좌의 권한 관리 권한이 없어요"
+
+
+def _block_requests(c: TxContext, p) -> TxResult:
+    """블록 요청서: 기다리는 전략이 많은 것부터, 끝난 것은 뒤로."""
+    from .. import blocks
+    rows = tuple((r.request_id, r.block_code, blocks.KINDS[r.block_kind], r.summary, blocks.STATUSES[r.status],
+                  r.strategies, r.links, " ".join(r.note.split()), r.created_by, r.created_at, r.acted_at)
+                 for r in blocks.requests(c.conn, status=coded(blocks.STATUSES, p.get("status"))))
+    return TxResult({"main": Dataset(("request_id", "block_code", "kind_name", "summary", "status", "strategies",
+                                      "links", "note", "created_by", "created_at", "acted_at"), rows)},
+                    {"lock": _ai_admin_lock(c)})
+
+
+def _block_links(c: TxContext, p) -> TxResult:
+    """고른 요청서에 모인 문장 (어느 전략·작업에서)."""
+    from .. import ai_ops, blocks
+    rows = tuple((sid or "", name or "", f"{jd:%Y%m%d}-{ai_ops.job_label(no)}" if jd else "", " ".join(quote.split()),
+                  by, at) for sid, name, jd, no, quote, by, at in blocks.links(c.conn, p.get("request_id") or ""))
+    return TxResult({"main": Dataset(("strategy_id", "name", "job_text", "quote", "linked_by", "linked_at"), rows)})
+
+
+def _block_history(c: TxContext, p) -> TxResult:
+    from .. import blocks
+    rows = tuple((blocks.STATUSES[st], note, by, at) for st, note, by, at in blocks.history(c.conn, p.get("request_id") or ""))
+    return TxResult({"main": Dataset(("status", "note", "acted_by", "acted_at"), rows)})
+
+
+# ---------- STP-9300 AI 통제 (R-130, R-132: 권한 관리) ----------
+SETTING_COLS = ("company_id", "alias", "state", "ai_enabled", "external_llm", "mask_accounts", "mask_names",
+                "attach_files", "mandates_allowed", "reason", "set_by", "set_at")
+
+
+def _ai_settings(c: TxContext, p) -> TxResult:
+    """법인마다 지금 AI 설정. 행이 없으면 모두 꺼짐(마스킹은 켜짐)이에요."""
+    from .. import ai_ops
+    alias = dict(c.conn.execute("select company_id, alias from companies").fetchall())
+    kill = ai_ops.kill_switch(c.conn)
+    rows = tuple((s.company_id, alias.get(s.company_id, ""), "켜짐" if s.ai_enabled else "꺼짐", s.ai_enabled,
+                  s.external_llm, s.mask_accounts, s.mask_names, s.attach_files, s.mandates_allowed, s.reason, s.set_by,
+                  s.set_at) for s in ai_ops.company_settings(c.conn))
+    return TxResult({"main": Dataset(SETTING_COLS, rows)},
+                    {"lock": _ai_rights_lock(c), "kill": "멈춤 (모든 AI 호출·자동 실행)" if kill.active else ""})
+
+
+def _ai_setting_history(c: TxContext, p) -> TxResult:
+    from .. import ai_ops
+    cid = p.get("company_id") or ""
+    alias = dict(c.conn.execute("select company_id, alias from companies").fetchall())
+    rows = tuple((x, alias.get(x, ""), "켜짐" if on else "꺼짐", on, ext, ma, mn, af, md, reason, by, at)
+                 for x, on, ext, ma, mn, af, md, reason, by, at in ai_ops.setting_history(c.conn, cid))
+    return TxResult({"main": Dataset(SETTING_COLS, rows)})
+
+
+def _ai_kill(c: TxContext, p) -> TxResult:
+    """킬 스위치 이력. 켜면 모든 AI 호출과 위임 자동 실행이 멈추고 사람 업무는 그대로예요."""
+    from .. import ai_ops
+    now = ai_ops.kill_switch(c.conn)
+    lock = _ai_rights_lock(c)
+    rows = tuple(("멈춤" if on else "재개", reason, by, at) for on, reason, by, at in ai_ops.kill_history(c.conn))
+    return TxResult({"main": Dataset(("state", "reason", "set_by", "set_at"), rows)},
+                    {"now": "멈춤" if now.active else "정상",
+                     "on_lock": lock or ("이미 멈춰 있어요" if now.active else ""),
+                     "off_lock": lock or ("" if now.active else "멈춰 있지 않아요")})
+
+
+MANDATE_COLS = ("mandate_id", "strategy_id", "name", "version_text", "status", "why", "daily_value", "daily_orders",
+                "valid_from", "valid_to", "orders", "unconfirmed", "requested_by", "approved_by", "note", "requested_at")
+
+
+def _mandates(c: TxContext, p) -> TxResult:
+    """이 계좌의 자동 실행 위임, 새 것부터. 상태는 승인 이력·기간·운용 버전·사후 확인·법인 설정·킬 스위치로 정해져요."""
+    from .. import mandates
+    from .. import strategy_ops as so
+    names = {s.strategy_id: s.name for s in so.load(c.conn, account_id=c.account_id)}
+    rows = tuple((m.mandate_id, m.strategy_id, names.get(m.strategy_id, ""), f"v{m.version}",
+                  mandates.STATUSES[m.status], m.why, m.daily_value, m.daily_orders, m.valid_from, m.valid_to, m.orders,
+                  m.unconfirmed, m.requested_by, m.approved_by or "", m.note, m.requested_at)
+                 for m in mandates.load(c.conn, c.today, account_id=c.account_id))
+    return TxResult({"main": Dataset(MANDATE_COLS, rows)})
+
+
+def _mandate_history(c: TxContext, p) -> TxResult:
+    from .. import mandates
+    mid = p.get("mandate_id") or ""
+    found = mandates.load(c.conn, c.today, account_id=c.account_id, mandate_id=mid) if mid else []
+    rows = [(mandates.EVENTS[a], reason, by, at) for a, reason, by, at in mandates.history(c.conn, mid)] if found else []
+    if found:
+        rows.append(("요청", found[0].note, found[0].requested_by, found[0].requested_at))
+    return TxResult({"main": Dataset(("action_name", "reason", "acted_by", "acted_at"), tuple(rows))})
+
+
+def _mandate_orders(c: TxContext, p) -> TxResult:
+    """고른 위임으로 결재까지 간 주문지와 사후 확인."""
+    from .. import approval, mandates
+    from ..numbering import request_number
+    mid = (p.get("mandate_id") or "").strip().upper()
+    found = mandates.orders(c.conn, c.today, account_id=c.account_id, mandate_id=mid) if mid else []
+    rows = tuple((td, no, request_number(no), approval.STATUSES.get(st, st), n, by, confirmed is not None,
+                  confirmed or "", cat, note, at)
+                 for td, no, _, _, _, by, st, n, confirmed, cat, note, at in found)
+    return TxResult({"main": Dataset(("trade_date", "request_no", "request_text", "status", "lines", "approved_by",
+                                      "confirmed", "confirmed_by", "confirmed_at", "note", "created_at"), rows)})
+
+
+# ---------- STP-9400 AI 운영 (R-130: AI 운영 권한) ----------
+
+def _ai_models(c: TxContext, p) -> TxResult:
+    """작업 종류마다 모델·노력 수준·출력 한도와 단가, 마지막 회귀 시험."""
+    from .. import ai_ops
+    rows = []
+    for m in ai_ops.model_settings(c.conn):
+        info = ai_ops.MODELS.get(m.model)
+        check = ai_ops.last_check(c.conn, m.model, c.today - dt.timedelta(days=ai_ops.CHECK_DAYS)) \
+            if m.kind == "TRANSLATE" else None
+        rows.append((m.kind, ai_ops.KINDS[m.kind], m.model, ai_ops.EFFORTS[m.effort], m.max_tokens,
+                     info.input_usd if info else None, info.output_usd if info else None,
+                     f"{check.job_date:%Y%m%d}-{check.label} {check.message.split(':')[-1].strip()}" if check else "",
+                     m.reason, m.set_by, m.set_at))
+    return TxResult({"main": Dataset(("kind", "kind_name", "model", "effort_name", "max_tokens", "input_usd",
+                                      "output_usd", "last_check", "reason", "set_by", "set_at"), tuple(rows))},
+                    {"lock": _ai_admin_lock(c)})
+
+
+def _ai_model_history(c: TxContext, p) -> TxResult:
+    from .. import ai_ops
+    kind = p.get("kind") or ""
+    rows = tuple((model, ai_ops.EFFORTS[effort], tokens, reason, by, at)
+                 for k, model, effort, tokens, reason, by, at in ai_ops.model_history(c.conn) if k == kind)
+    return TxResult({"main": Dataset(("model", "effort_name", "max_tokens", "reason", "set_by", "set_at"), rows)})
+
+
+def _ai_checks(c: TxContext, p) -> TxResult:
+    """회귀 시험 작업, 새 것부터."""
+    from .. import ai_ops
+    rows = tuple((j.job_date, j.job_no, j.label, j.prompt, ai_ops.STATUSES[j.status], " ".join(j.message.split()),
+                  j.calls, j.cost_won, j.requested_by, j.requested_at) for j in ai_ops.jobs(c.conn, kind="CHECK"))
+    return TxResult({"main": Dataset(("job_date", "job_no", "job_text", "model", "status", "message", "calls",
+                                      "cost_won", "requested_by", "requested_at"), rows)},
+                    {"lock": _ai_admin_lock(c)})
+
+
+def _ai_check_rows(c: TxContext, p) -> TxResult:
+    """고른 회귀 시험의 전략별 결과: 같음·다름·건너뜀. 다른 전략은 운용역이 확인하고 승인된 명세는 그대로예요."""
+    from .. import ai_ops
+    rows = []
+    if p.get("job_date") and p.get("job_no"):
+        r = ai_ops.get_job(c.conn, p["job_date"], int(p["job_no"])).result or {}
+        rows += [(x["strategy"], f"v{x['version']}", "같음", x["approved_hash"], x["approved_hash"], "")
+                 for x in r.get("checked") or []]
+        rows += [(x["strategy"], f"v{x['version']}", "다름", x["approved_hash"], x.get("got_hash") or "",
+                  "운용역 확인 (승인된 명세는 그대로)") for x in r.get("different") or []]
+        rows += [(x["strategy"], f"v{x['version']}", "건너뜀", "", "", x["why"]) for x in r.get("skipped") or []]
+    return TxResult({"main": Dataset(("strategy_id", "version_text", "result", "approved_hash", "got_hash", "note"),
+                                     tuple(rows))})
+
+
+def _ai_limits(c: TxContext, p) -> TxResult:
+    """하루 한도와 오늘 쓴 양. 걸린 한도 중 하나라도 넘으면 보내기 전에 막아요(막은 호출은 세지 않아요)."""
+    from .. import ai_ops
+    rows = []
+    for lim in ai_ops.limits(c.conn):
+        calls, won = ai_ops.used(c.conn, c.today, lim.scope, lim.scope_key)
+        rates = [Decimal(calls * 100) / lim.daily_calls if lim.daily_calls else None,
+                 Decimal(won * 100) / lim.daily_cost_won if lim.daily_cost_won else None]
+        rate = max(x for x in rates if x is not None)
+        rows.append((lim.scope, ai_ops.LIMIT_SCOPES[lim.scope], lim.scope_key, lim.daily_calls, lim.daily_cost_won,
+                     calls, won, rate.quantize(Decimal("0.01")), lim.reason, lim.set_by, lim.set_at))
+    return TxResult({"main": Dataset(("scope", "scope_name", "scope_key", "daily_calls", "daily_cost_won", "used_calls",
+                                      "used_won", "use_rate", "reason", "set_by", "set_at"), tuple(rows))},
+                    {"lock": _ai_admin_lock(c), "day": f"{c.today:%Y%m%d}"})
+
+
+def _ai_usage(c: TxContext, p) -> TxResult:
+    """작업 종류별 호출·토큰·비용 (조회기간은 작업 요청일)."""
+    from .. import ai_ops
+    start, end = _period(c, p)
+    rows = tuple((ai_ops.KINDS[k], n, blocked, i, o, usd, won) for k, n, blocked, i, o, usd, won
+                 in ai_ops.usage(c.conn, start, end))
+    return TxResult({"main": Dataset(("kind_name", "calls", "blocked", "input_tokens", "output_tokens", "cost_usd",
+                                      "cost_won"), rows)}, {"rate": f"$1 = {ai_ops.USD_KRW:,}원 (추정)"})
+
+
+def _ai_workers(c: TxContext, p) -> TxResult:
+    """작업자 프로세스: 마지막 소식이 3분 넘게 없으면 멈춘 것으로 봐요."""
+    from .. import ai_ops
+    rows = tuple((wid, host, start, last, ai_ops.WORKER_EVENTS[ev], "정상" if alive else "멈춤", done)
+                 for wid, host, start, last, ev, alive, done in ai_ops.workers(c.conn))
+    queued = len(ai_ops.jobs(c.conn, status="QUEUED"))
+    return TxResult({"main": Dataset(("worker_id", "host", "started_at", "last_at", "last_event", "alive", "done"),
+                                     rows)}, {"queue": f"{queued}건"})
+
+
+def _ai_keys(c: TxContext, p) -> TxResult:
+    """키·설치 상태: 키 값은 읽지도 보여 주지도 않고 있는지만 봐요 (화면 서버가 뜬 PC 기준)."""
+    from .. import ai_ops
+    return TxResult({"main": Dataset(("item", "state", "note"), tuple(ai_ops.key_status()))})
+
+
+# ---------- STP-8200 실험실 (R-131) ----------
+
+def _lab_runs(c: TxContext, p) -> TxResult:
+    """이 계좌 전략의 실험, 새 것부터."""
+    from .. import strategy_lab as lab
+    rows = []
+    for rid, sid, name, ver, d0, d1, capital, r, digest, by, at in lab.runs(c.conn, account_id=c.account_id):
+        rows.append((rid, sid, name, f"v{ver}", d0, d1, capital, r.get("end"), Decimal(r.get("return_pct", "0")),
+                     Decimal(r.get("max_drawdown_pct", "0")), r.get("trades", 0), r.get("fees", 0),
+                     f"{digest[:4]}…{digest[-2:]}", by, at))
+    return TxResult({"main": Dataset(("run_id", "strategy_id", "name", "version_text", "date_from", "date_to",
+                                      "capital", "end_value", "return_pct", "mdd_pct", "trades", "fees", "hash_text",
+                                      "run_by", "run_at"), tuple(rows))})
+
+
+def _lab_of(c: TxContext, p) -> dict:
+    from .. import strategy_lab as lab
+    rid = (p.get("run_id") or "").strip().upper()
+    found = [r for r in lab.runs(c.conn, account_id=c.account_id) if r[0] == rid] if rid else []
+    return found[0][7] if found else {}
+
+
+def _lab_navs(c: TxContext, p) -> TxResult:
+    """고른 실험의 날마다 순자산 (그래프)."""
+    r = _lab_of(c, p)
+    rows = tuple((dt.date.fromisoformat(x["date"]), x["nav"], x["cash"]) for x in r.get("navs") or [])
+    return TxResult({"main": Dataset(("date", "nav", "cash"), rows)},
+                    {"fill": r.get("fill", ""), "cost": f"{r['cost_bps']}bp" if r.get("cost_bps") else "",
+                     "skipped": f"{len(r['skipped'])}일" if r.get("skipped") else ""})
+
+
+def _lab_fills(c: TxContext, p) -> TxResult:
+    """고른 실험의 체결 (신호 다음 영업일 종가)."""
+    r = _lab_of(c, p)
+    names = dict(c.conn.execute("select symbol, name from instruments").fetchall())
+    kinds = dict(c.conn.execute("select symbol, asset_type from instruments").fetchall())
+    rows = tuple((dt.date.fromisoformat(x["date"]), x["symbol"], names.get(x["symbol"], x["symbol"]),
+                  kinds.get(x["symbol"], "STOCK"), x["side"], x["qty"], x["price"], x["qty"] * x["price"], x["fee"])
+                 for x in r.get("fills") or [])
+    return TxResult({"main": Dataset(("date", "symbol", "instrument_name", "asset_type", "side", "qty", "price",
+                                      "amount", "fee"), rows)})
+
+
+# ---------- STP-8400 추천 의견 (R-129) ----------
+
+def _opinions(c: TxContext, p) -> TxResult:
+    """이 계좌의 추천 의견 작업, 새 것부터. 의견은 주문을 만들지 않고 사람이 채택·보류·기각해요."""
+    from .. import ai_ops
+    start, end = _period(c, p)
+    found = ai_ops.jobs(c.conn, day_from=start, day_to=end, account_id=c.account_id, kind="OPINION")
+    found = _seen(c, found, lambda j: j.requested_by, lambda j: j.account_id)
+    return TxResult({"main": Dataset(JOB_COLS, _job_rows(c, found))}, {"workers": _alive_text(c)})
+
+
+def _opinion_text(c: TxContext, p) -> TxResult:
+    """고른 의견의 요청·답과 부른 도구."""
+    j = _job_of(c, p)
+    rows = job_result_rows(c, j) if j and j.kind == "OPINION" else []
+    return TxResult({"main": Dataset(("item", "value"), tuple(rows))})
+
+
+def _opinion_reviews(c: TxContext, p) -> TxResult:
+    from .. import ai_ops
+    j = _job_of(c, p)
+    rows = tuple((ai_ops.REVIEWS[v], note, by, at) for v, note, by, at in
+                 (ai_ops.reviews(c.conn, j.job_date, j.job_no) if j else []))
+    return TxResult({"main": Dataset(("verdict", "note", "reviewed_by", "reviewed_at"), rows)})
+
+
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),
     Tx("STP1100R02", "예수금·주문가능금액", {}, _cash),
@@ -3313,6 +3889,40 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5101R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5200R01", "사용자", {}, _app_users),
     Tx("STP5200R02", "권한 이력", {"user_id": "text"}, _user_rights),
+    Tx("STP8200R01", "전략 실험", {}, _lab_runs),
+    Tx("STP8200R02", "실험 순자산", {"run_id": "text"}, _lab_navs),
+    Tx("STP8200R03", "실험 체결", {"run_id": "text"}, _lab_fills),
+    Tx("STP8400R01", "추천 의견", {"date_from": "date", "date_to": "date"}, _opinions),
+    Tx("STP8400R02", "의견 내용", {"job_date": "date", "job_no": "int"}, _opinion_text),
+    Tx("STP8400R03", "의견 검토 이력", {"job_date": "date", "job_no": "int"}, _opinion_reviews),
+    Tx("STP9100R01", "AI 작업", {"date_from": "date", "date_to": "date", "kind": "text", "status": "text"}, _ai_jobs),
+    Tx("STP9100R02", "AI 작업 결과", {"job_date": "date", "job_no": "int"}, _ai_job_result),
+    Tx("STP9100R03", "AI 작업의 호출", {"job_date": "date", "job_no": "int"}, _ai_job_calls),
+    Tx("STP9200R01", "AI 도구", {}, _ai_tools),
+    Tx("STP9200R02", "도구를 주는 작업", {"name": "text"}, _ai_tool_kinds),
+    Tx("STP9200R03", "블록 카탈로그", {}, _ai_blocks),
+    Tx("STP9200R04", "블록을 쓰는 전략", {"block_code": "text"}, _ai_block_users),
+    Tx("STP9200R05", "블록 요청서", {"status": "text"}, _block_requests),
+    Tx("STP9200R06", "요청서에 모인 문장", {"request_id": "text"}, _block_links),
+    Tx("STP9200R07", "요청서 처리 이력", {"request_id": "text"}, _block_history),
+    Tx("STP9300R01", "법인 AI 설정", {}, _ai_settings),
+    Tx("STP9300R02", "법인 AI 설정 이력", {"company_id": "text"}, _ai_setting_history),
+    Tx("STP9300R03", "킬 스위치", {}, _ai_kill),
+    Tx("STP9300R04", "자동 실행 위임", {}, _mandates),
+    Tx("STP9300R05", "위임 이력", {"mandate_id": "text"}, _mandate_history),
+    Tx("STP9300R06", "위임 주문", {"mandate_id": "text"}, _mandate_orders),
+    Tx("STP9310R01", "AI 호출 기록", {"date_from": "date", "date_to": "date", "kind": "text", "outcome": "text"},
+       _ai_calls),
+    Tx("STP9310R02", "보낸 내용", {"call_id": "int"}, _ai_call_sent),
+    Tx("STP9310R03", "부른 도구", {"call_id": "int"}, _ai_call_tools),
+    Tx("STP9400R01", "작업 종류별 모델", {}, _ai_models),
+    Tx("STP9400R02", "모델 변경 이력", {"kind": "text"}, _ai_model_history),
+    Tx("STP9400R03", "회귀 시험", {}, _ai_checks),
+    Tx("STP9400R04", "회귀 시험 결과", {"job_date": "date", "job_no": "int"}, _ai_check_rows),
+    Tx("STP9400R05", "AI 한도", {}, _ai_limits),
+    Tx("STP9400R06", "AI 사용량", {"date_from": "date", "date_to": "date"}, _ai_usage),
+    Tx("STP9400R07", "AI 작업자", {}, _ai_workers),
+    Tx("STP9400R08", "키·설치", {}, _ai_keys),
 ]}
 
 

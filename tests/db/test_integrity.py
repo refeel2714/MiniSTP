@@ -389,16 +389,22 @@ def _an_ai_flow(conn, tmp):
     provider = ai_worker.ReplayProvider(script)
     ai_worker.serve(conn, provider, once=True, wid="check", today=lambda: day, log=lambda *_: None)
     from ministp import blocks
-    with audit.acting_as("CLI", admin):
-        blocks.set_status(conn, "K001", "REVIEW", "", day)
+    with audit.acting_as("CLI", admin):     # 샘플이 이미 검토 중으로 둔 요청서일 수 있어요
+        blocks.set_status(conn, "K001", "BUILDING" if blocks.get(conn, "K001").status != "BUILDING" else "REVIEW",
+                          "", day)
     with audit.acting_as("CLI", "park"):
         ai_ops.review(conn, opinion.job_date, opinion.job_no, "HOLD", "", day)
         strategy_lab.run(conn, sid, day, date_from=day - dt.timedelta(days=10), date_to=day, capital=10_000_000)
-    with audit.acting_as("CLI", "lee"):
-        m = mandates.request(conn, sid, day, daily_value=10_000_000, daily_orders=5, valid_from=day,
-                             valid_to=day + dt.timedelta(days=30))
-    with audit.acting_as("CLI", admin if admin != "lee" else "park"):
-        mandates.approve(conn, m.mandate_id, day)
+    found = [x for x in mandates.load(conn, day, strategy_id=sid) if x.status in mandates.OPEN]   # 샘플의 M001
+    if found:
+        m = found[0]
+    else:
+        with audit.acting_as("CLI", "lee"):
+            m = mandates.request(conn, sid, day, daily_value=10_000_000, daily_orders=5, valid_from=day,
+                                 valid_to=day + dt.timedelta(days=30))
+    if m.approved_by is None:
+        with audit.acting_as("CLI", admin if admin != "lee" else "park"):
+            mandates.approve(conn, m.mandate_id, day)
     approver = mandates.get(conn, m.mandate_id, day).approved_by
     sym, price = min(approval.account_state(books, day).prices.items())
     with audit.acting_as("CLI", "lee"):

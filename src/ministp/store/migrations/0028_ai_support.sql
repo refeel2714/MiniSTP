@@ -498,7 +498,7 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('AI_JOB_KIND', 'CHECK', '회귀 시험', '모델을 바꾸기 전 승인된 원문을 다시 번역해 명세가 같은지 봄', 4),
     ('AI_JOB_STATUS', 'QUEUED', '대기', '작업자가 아직 집지 않음', 1),
     ('AI_JOB_STATUS', 'RUNNING', '처리 중', '작업자가 처리하고 있음', 2),
-    ('AI_JOB_STATUS', 'DONE', '끝남', '결과가 나옴', 3),
+    ('AI_JOB_STATUS', 'DONE', '완료', '결과가 나옴', 3),
     ('AI_JOB_STATUS', 'QUESTION', '질문 있음', '문장이 모호해 AI가 되물음. 답을 달면 이어서 새 작업이 돼요', 4),
     ('AI_JOB_STATUS', 'FAILED', '실패', '호출 오류, 한도 초과, 킬 스위치 등으로 끝내지 못함', 5),
     ('AI_JOB_STATUS', 'CANCELED', '취소', '시작 전에 맡긴 사람이 거둠', 6),

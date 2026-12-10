@@ -1,0 +1,217 @@
+id: STP-9400
+title: AI 운영
+purpose: AI 작업의 모델·비용·작업자를 운영해요(R-130). AI 운영 권한자가 하고, 업무 통제(법인 설정·킬 스위치·위임)는 AI 통제(STP-9300)에서 권한 관리 권한자가 해요(직무 분리). 모델 탭은 작업 종류마다 쓸 모델·노력 수준·출력 한도예요. 사용자가 고르지 않고 여기서 정하고, 정확한 모델 ID로 고정해요. 전략 번역 모델을 바꾸려면 30일 안에 그 모델로 회귀 시험을 끝냈어야 해요(운용 중인 전략이 없으면 그냥 바꿔요). 회귀 시험 탭의 '추가'는 운용 중인 전략 원문을 시험할 모델로 다시 번역해 명세 해시가 같은지 봐요. 다른 전략은 운용역이 확인하고, 승인된 명세는 그대로예요. 한도 탭은 전체·법인·사용자·작업 종류마다 하루 호출 수와 비용(원) 한도예요. 걸린 한도 중 하나라도 넘으면 보내기 전에 막고 '막음'으로 남겨요(막은 호출은 세지 않아요). '삭제'는 그 범위의 한도를 풀어요. 사용량 탭은 기간의 작업 종류별 호출·토큰·비용이에요(단가로 계산한 추정, 원화는 추정 환율). 작업자·키 탭은 떠 있는 AI 작업자(1분마다 소식, 3분 넘게 없으면 멈춤)와 이 PC의 키·설치 상태예요. 키 값은 읽지도 보여 주지도 않고 있는지만 봐요. 키는 이 PC 환경 변수(ANTHROPIC_API_KEY)나 `ant auth login`으로만 두고 DB에 저장하지 않아요. 같은 일을 `ai model`, `ai limit`, `ai submit CHECK`, `ai status` 명령으로도 해요.
+summary: 작업 종류별 모델·회귀 시험, 하루 호출·비용 한도와 사용량, 작업자·키 상태를 관리해요.
+guide:
+  - target: grid.models
+    title: 모델
+    text: 작업 종류마다 모델·노력 수준·출력 한도예요. 번역 모델을 바꾸려면 먼저 그 모델로 회귀 시험을 끝내요.
+    rule: R-130
+  - target: grid.checks
+    title: 회귀 시험
+    text: '**추가**로 시험할 모델을 고르면 운용 중인 전략 원문을 다시 번역해 명세가 같은지 봐요. 승인된 명세는 바뀌지 않아요.'
+    rule: R-130
+  - target: grid.limits
+    title: 한도
+    text: 하루 호출 수·비용 한도와 오늘 쓴 양이에요. 하나라도 넘으면 보내기 전에 막아요.
+    rule: R-130
+  - target: grid.workers
+    title: 작업자
+    text: '`ai worker`로 띄운 작업자예요. 3분 넘게 소식이 없으면 멈춤이에요.'
+layout: split
+left: 58
+tabs:
+  - {id: models, title: 모델}
+  - {id: checks, title: 회귀 시험}
+  - {id: limits, title: 한도, layout: stack}
+  - {id: usage, title: 사용량, layout: stack}
+  - {id: workers, title: 작업자·키, layout: row}
+conditions:
+  - {name: date_from, type: date, label: 시작일, default: today, tab: usage}
+  - {name: date_to, type: date, label: 종료일, default: today, tab: usage}
+grids:
+  - id: models
+    tab: models
+    title: 작업 종류별 모델
+    tx: STP9400R01
+    load: open
+    key: kind
+    columns:
+      - {name: kind, source: ai_model_settings.job_kind, hidden: true}
+      - {name: kind_name, label: 작업 종류}
+      - {name: model, source: ai_model_settings.model, format: code}
+      - {name: effort_name, label: 노력}
+      - {name: max_tokens, source: ai_model_settings.max_tokens, format: number}
+      - {name: input_usd, label: 입력 $/MTok, format: rate}
+      - {name: output_usd, label: 출력 $/MTok, format: rate}
+      - {name: last_check, label: 회귀 시험, help: "번역 모델로 30일 안에 끝낸 회귀 시험"}
+      - {name: reason, source: ai_model_settings.reason}
+      - {name: set_by, source: ai_model_settings.set_by}
+      - {name: set_at, source: ai_model_settings.set_at, format: datetime}
+    actions:
+      - id: edit
+        label: 수정
+        tx: STP9400U01
+        lock: lock
+        needs_row: true
+        shows: [kind_name, model, effort_name, max_tokens]
+        note: 정확한 모델 ID로 고정해요. 전략 번역 모델을 바꾸려면 30일 안에 그 모델로 회귀 시험을 끝냈어야 해요. 사유가 꼭 있어요.
+        fields:
+          - {name: kind, label: 작업 종류, column: kind_name, readonly: true}
+          - {name: model, source: ai_model_settings.model, type: select, column: model,
+             options: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, claude-fable-5-2]}
+          - {name: effort, label: 노력, type: select, column: effort_name, options: [낮음, 보통, 높음, 매우 높음, 최대]}
+          - {name: max_tokens, source: ai_model_settings.max_tokens, type: number, column: max_tokens}
+          - {name: reason, source: ai_model_settings.reason}
+  - id: model_history
+    tab: models
+    title: 변경 이력
+    tx: STP9400R02
+    load: master
+    master: models
+    link: {kind: kind}
+    columns:
+      - {name: model, source: ai_model_settings.model, format: code}
+      - {name: effort_name, label: 노력}
+      - {name: max_tokens, source: ai_model_settings.max_tokens, format: number}
+      - {name: reason, source: ai_model_settings.reason}
+      - {name: set_by, source: ai_model_settings.set_by}
+      - {name: set_at, source: ai_model_settings.set_at, format: datetime}
+  - id: checks
+    tab: checks
+    title: 회귀 시험
+    tx: STP9400R03
+    load: open
+    key: job_text
+    live: true
+    columns:
+      - {name: job_date, source: ai_jobs.job_date, format: date}
+      - {name: job_no, source: ai_jobs.job_no, hidden: true}
+      - {name: job_text, label: 작업 번호, format: code}
+      - {name: model, label: 시험 모델, format: code}
+      - {name: status, label: 상태, display: pill, color: status}
+      - {name: message, label: 결과 요약}
+      - {name: calls, label: 호출 수, format: number}
+      - {name: cost_won, label: 비용(원), format: money}
+      - {name: requested_by, source: ai_jobs.requested_by}
+      - {name: requested_at, source: ai_jobs.requested_at, format: datetime, hidden: true}
+    actions:
+      - id: add
+        label: 추가
+        tx: STP9400U02
+        lock: lock
+        note: 운용 중인 전략 원문을 이 모델로 다시 번역해 명세 해시가 같은지 봐요. 전략마다 호출 한 번씩이라 비용이 들어요.
+        fields:
+          - {name: prompt, label: 시험 모델, type: select,
+             options: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, claude-fable-5-2]}
+  - id: check_rows
+    tab: checks
+    title: 전략별 결과
+    tx: STP9400R04
+    load: master
+    master: checks
+    link: {job_date: job_date, job_no: job_no}
+    columns:
+      - {name: strategy_id, source: strategies.strategy_id, format: code}
+      - {name: version_text, label: 버전}
+      - {name: result, label: 결과, display: pill, color: status}
+      - {name: approved_hash, label: 승인 해시, format: code}
+      - {name: got_hash, label: 다시 번역 해시, format: code}
+      - {name: note, label: 비고}
+  - id: limits
+    tab: limits
+    title: 하루 한도
+    tx: STP9400R05
+    load: open
+    key: scope_key
+    live: true
+    meta: {day: 기준일}
+    columns:
+      - {name: scope, source: ai_limits.scope, hidden: true}
+      - {name: scope_name, label: 범위}
+      - {name: scope_key, source: ai_limits.scope_key, format: code}
+      - {name: daily_calls, source: ai_limits.daily_calls, format: number}
+      - {name: daily_cost_won, source: ai_limits.daily_cost_won, format: money}
+      - {name: used_calls, label: 오늘 호출, format: number}
+      - {name: used_won, label: 오늘 비용, format: money}
+      - {name: use_rate, label: 사용률(%), format: rate, display: meter, help: "호출·비용 가운데 큰 쪽의 사용률"}
+      - {name: reason, source: ai_limits.reason}
+      - {name: set_by, source: ai_limits.set_by}
+      - {name: set_at, source: ai_limits.set_at, format: datetime}
+    actions:
+      - id: add
+        label: 추가
+        tx: STP9400U03
+        lock: lock
+        note: 범위와 대상(법인 ID·사용자 ID·작업 종류 코드, 전체는 비워요)에 하루 호출 수나 비용(원) 한도를 걸어요. 같은 범위에 다시 넣으면 새 값으로 바뀌어요.
+        fields:
+          - {name: scope, label: 범위, type: select, options: [전체, 법인, 사용자, 작업 종류]}
+          - {name: scope_key, source: ai_limits.scope_key}
+          - {name: daily_calls, source: ai_limits.daily_calls, type: number}
+          - {name: daily_cost_won, source: ai_limits.daily_cost_won, type: number}
+          - {name: reason, source: ai_limits.reason}
+      - id: edit
+        label: 수정
+        tx: STP9400U04
+        lock: lock
+        needs_row: true
+        shows: [scope_name, scope_key, daily_calls, daily_cost_won]
+        note: 고른 범위의 한도를 바꿔요. 새 행이 쌓여요.
+        fields:
+          - {name: scope, label: 범위, column: scope_name, readonly: true}
+          - {name: scope_key, source: ai_limits.scope_key, column: scope_key, readonly: true}
+          - {name: daily_calls, source: ai_limits.daily_calls, type: number, column: daily_calls}
+          - {name: daily_cost_won, source: ai_limits.daily_cost_won, type: number, column: daily_cost_won}
+          - {name: reason, source: ai_limits.reason}
+      - id: clear
+        label: 삭제
+        tx: STP9400U05
+        lock: lock
+        needs_row: true
+        shows: [scope_name, scope_key]
+        note: 고른 범위의 한도를 풀어요(둘 다 빈 새 행). 이력은 남아요.
+        fields:
+          - {name: scope, label: 범위, column: scope_name, readonly: true}
+          - {name: scope_key, source: ai_limits.scope_key, column: scope_key, readonly: true}
+          - {name: reason, source: ai_limits.reason}
+  - id: usage
+    tab: usage
+    title: 작업 종류별 사용량
+    tx: STP9400R06
+    load: search
+    totals: [calls, blocked, input_tokens, output_tokens, cost_usd, cost_won]
+    meta: {rate: 환산}
+    columns:
+      - {name: kind_name, label: 작업 종류}
+      - {name: calls, label: 호출, format: number, help: "보낸 호출 (막음 빼고)"}
+      - {name: blocked, label: 막음, format: number, help: "보내기 전에 막은 호출. 밖으로 나간 것 없음"}
+      - {name: input_tokens, source: ai_calls.input_tokens, format: number}
+      - {name: output_tokens, source: ai_calls.output_tokens, format: number}
+      - {name: cost_usd, source: ai_calls.cost_usd, format: rate}
+      - {name: cost_won, source: ai_calls.cost_won, format: money}
+  - id: workers
+    tab: workers
+    title: 작업자
+    tx: STP9400R07
+    load: open
+    live: true
+    weight: 3
+    meta: {queue: 대기}
+    columns:
+      - {name: worker_id, source: ai_worker_events.worker_id, format: code}
+      - {name: host, source: ai_worker_events.host}
+      - {name: alive, label: 상태, display: pill, color: status}
+      - {name: last_event, label: 마지막 기록}
+      - {name: last_at, label: 마지막 소식, format: datetime}
+      - {name: started_at, label: 시작, format: datetime}
+      - {name: done, label: 처리, format: number}
+  - id: keys
+    tab: workers
+    title: 키·설치 (이 PC)
+    tx: STP9400R08
+    load: open
+    weight: 2
+    columns:
+      - {name: item, label: 항목, format: code}
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: note, label: 설명}

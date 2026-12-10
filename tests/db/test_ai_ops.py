@@ -348,7 +348,7 @@ def test_ai_mandate_block_and_lab_commands(ai, broker, capsys, tmp_path):  # noq
     capsys.readouterr()
     assert cli.run(["ai", "worker", "--once", "--replay", str(replay)], **kw) == 0
     out = capsys.readouterr().out
-    assert "녹화 답" in out and "J0001 질문: 끝남" in out and "처리한 작업 1건" in out
+    assert "녹화 답" in out and "J0001 질문: 완료" in out and "처리한 작업 1건" in out
     assert cli.run(["ai", "show", "J0001"], **kw) == 0
     assert "069500 1주를 보유해요" in capsys.readouterr().out
     assert cli.run(["ai", "jobs"], **kw) == 0 and cli.run(["ai", "calls"], **kw) == 0

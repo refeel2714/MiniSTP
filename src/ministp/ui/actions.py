@@ -630,6 +630,143 @@ def _strategy_signal_request(c: ActionContext, p) -> str:
             f" ({keys[0].trade_date} 시가, 시장가): 요청 {_numbers(keys)}. 다른 승인자가 주문 승인(STP-5100)에서 승인하면"
             " 그날 run이 보내요.")
 
+
+# ---------- AI 지원 (R-129~R-132): the `ai`, `block`, `mandate` and `strategy lab` commands ----------
+
+def _job_text(j) -> str:
+    return f"{j.job_date:%Y%m%d}-{j.label}"
+
+
+def _ai_submit(kind: str | None, screen: str):
+    """AI에게 일을 맡겨요. 처리는 따로 떠 있는 작업자(`ai worker`)가 해요. 화면은 기다리지 않아요."""
+    def run(c: ActionContext, p) -> str:
+        from .. import ai_ops
+        from .transactions import coded
+        k = kind or coded(ai_ops.KINDS, p.get("kind")) or ""
+        prompt = p.get("prompt") or p.get("source_text") or ""
+        j = ai_ops.submit(c.conn, k, prompt, c.today, account_id=c.account_id, strategy_id=p.get("strategy_id"),
+                          screen_id=screen)
+        tail = {"TRANSLATE": " 번역되면 '작성 중' 버전이 생기고, 모르는 말이 있으면 질문이 돌아와요(AI 작업함 STP-9100에서 답해요).",
+                "CHECK": " 운용 중인 전략 원문을 이 모델로 다시 번역해 명세가 같은지 봐요.",
+                "OPINION": " 의견은 주문을 만들지 않아요. 읽고 채택·보류·기각해요."}.get(j.kind, "")
+        return f"{ai_ops.KINDS[j.kind]}을 {_job_text(j)}로 맡겼어요. AI 작업자가 차례로 처리해요.{tail}"
+    return run
+
+
+def _ai_answer(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    j = ai_ops.answer(c.conn, p["job_date"], p["job_no"], p["text"], c.today)
+    return f"답을 달아 {_job_text(j)}로 이어서 맡겼어요 ({j.parent_label}의 질문에 대한 답)."
+
+
+def _ai_cancel(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    j = ai_ops.cancel(c.conn, p["job_date"], p["job_no"], c.today)
+    return f"{_job_text(j)}을 거뒀어요 (취소)."
+
+
+def _ai_review(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    from .transactions import coded
+    j = ai_ops.review(c.conn, p["job_date"], p["job_no"], coded(ai_ops.REVIEWS, p["verdict"]) or "",
+                      p.get("note") or "", c.today)
+    return (f"{_job_text(j)}: {ai_ops.REVIEWS[j.verdict]}로 남겼어요."
+            + (" 주문은 사람이 따로 써요." if j.verdict == "ADOPT" else ""))
+
+
+def _block_status(c: ActionContext, p) -> str:
+    from .. import blocks
+    from .transactions import coded
+    r = blocks.set_status(c.conn, p["request_id"], coded(blocks.STATUSES, p["status"]) or "", p.get("note") or "",
+                          c.today)
+    return f"{r.request_id} {r.block_code}: {blocks.STATUSES[r.status]}로 남겼어요."
+
+
+SWITCHES = ("ai_enabled", "external_llm", "mask_accounts", "mask_names", "attach_files", "mandates_allowed")
+
+
+def _ai_setting(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    s = ai_ops.set_company(c.conn, p["company_id"], c.today, reason=p["reason"],
+                           **{k: bool(p.get(k, False)) for k in SWITCHES})
+    return (f"{s.company_id} AI 설정을 바꿨어요: AI 사용 {'Y' if s.ai_enabled else 'N'}, 외부 반출 "
+            f"{'Y' if s.external_llm else 'N'}, 위임 허용 {'Y' if s.mandates_allowed else 'N'}.")
+
+
+def _ai_kill(active: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import ai_ops
+        ai_ops.set_kill(c.conn, active, p["reason"], c.today)
+        return ("킬 스위치를 켰어요. 모든 AI 호출과 위임 자동 실행이 멈춰요 (사람 업무는 그대로)." if active
+                else "킬 스위치를 껐어요. AI 호출과 위임이 다시 돌아요 (정지된 위임은 상태가 다시 계산돼요).")
+    return run
+
+
+def _mandate_request(c: ActionContext, p) -> str:
+    from .. import mandates
+    m = mandates.request(c.conn, p["strategy_id"], c.today, daily_value=p["daily_value"],
+                         daily_orders=p["daily_orders"], valid_from=p.get("valid_from") or c.today,
+                         valid_to=p["valid_to"], note=p.get("note") or "")
+    return (f"{m.mandate_id}: {m.strategy_id} v{m.version} 위임을 요청했어요 ({m.period}). 요청자·버전 작성자가 아닌"
+            " 승인권자가 승인해요.")
+
+
+def _mandate_act(action: str):
+    def run(c: ActionContext, p) -> str:
+        from .. import mandates
+        fn = {"APPROVE": mandates.approve, "REJECT": mandates.reject, "REVOKE": mandates.revoke}[action]
+        m = fn(c.conn, p["mandate_id"], c.today, p.get("reason") or "") if action == "APPROVE" \
+            else fn(c.conn, p["mandate_id"], p.get("reason") or "", c.today)
+        tail = {"APPROVE": " 운용 중인 이 버전의 신호가 장 마감 뒤 당신 이름으로 결재까지 가요(한도 안). 다음 영업일에 사후 확인해요.",
+                "REVOKE": " 이제 신호는 사람이 결재 요청해요."}.get(action, "")
+        return f"{m.mandate_id}: {mandates.STATUSES[m.status]}.{tail}"
+    return run
+
+
+def _mandate_confirm(c: ActionContext, p) -> str:
+    from .. import mandates
+    from ..numbering import request_number
+    mandates.confirm(c.conn, p["trade_date"], p["request_no"], p.get("note") or "", c.today)
+    return f"{p['trade_date']:%Y%m%d} {request_number(p['request_no'])} 위임 주문을 사후 확인했어요."
+
+
+def _ai_model(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    from .transactions import coded
+    m = ai_ops.set_model(c.conn, coded(ai_ops.KINDS, p["kind"]) or "", p["model"],
+                         coded(ai_ops.EFFORTS, p["effort"]) or "", p["max_tokens"], p["reason"], c.today)
+    return f"{ai_ops.KINDS[m.kind]}: {m.model} · {ai_ops.EFFORTS[m.effort]} · 출력 {m.max_tokens:,} 토큰으로 바꿨어요."
+
+
+def _ai_limit(clear: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import ai_ops
+        from .transactions import coded
+        scope = coded(ai_ops.LIMIT_SCOPES, p["scope"]) or ""
+        calls, won = (None, None) if clear else (p.get("daily_calls"), p.get("daily_cost_won"))
+        if not clear and calls is None and won is None:
+            raise ActionError("하루 호출 수나 비용(원) 한도를 넣어 주세요 (풀려면 '삭제')")
+        ai_ops.set_limit(c.conn, scope, p.get("scope_key") or "", calls, won, p["reason"], c.today)
+        name = ai_ops.LIMIT_SCOPES[scope] + (f" {p['scope_key']}" if p.get("scope_key") else "")
+        return f"{name} 한도를 풀었어요." if clear else f"{name} 하루 한도를 정했어요 (호출 {calls or '-'}, 비용 {won or '-'}원)."
+    return run
+
+
+def _lab_run(c: ActionContext, p) -> str:
+    from decimal import Decimal, InvalidOperation
+
+    from .. import strategy_lab as lab
+    try:
+        bps = Decimal(str(p.get("cost_bps") or "10"))
+    except InvalidOperation:
+        raise ActionError(f"거래 비용(bp)은 숫자예요: {p.get('cost_bps')}") from None
+    rid = lab.run(c.conn, p["strategy_id"], c.today, date_from=p["date_from"], date_to=p["date_to"],
+                  capital=p["capital"], version=p.get("version"), cost_bps=bps)
+    r = lab.get(c.conn, rid)[7]
+    return (f"실험 {rid}: {r['days']}일, 수익률 {r['return_pct']}%, 최대 낙폭 {r['max_drawdown_pct']}%, 체결 {r['trades']}건"
+            f" ({r['fill']}). 원장 종가로 돌린 것이라 실제 주문과 다를 수 있어요.")
+
+
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP2100U01", "불일치 원인 판단", {"result_id": "int", "cause": "text", "note": "text"}, _resolve,
            audit="RESOLVE", target=("result_id",)),
@@ -805,6 +942,55 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            target=("strategy_id", "version"), writer=False),
     Action("STP8300U01", "전략 신호 결재 요청", {"strategy_id": "text"}, _strategy_signal_request,
            audit="STRATEGY_ORDER", target=("strategy_id",), writer=False),
+    Action("STP8100U07", "AI 번역 맡기기", {"strategy_id": "text", "source_text": "text"},
+           _ai_submit("TRANSLATE", "STP-8100"), audit="AI_REQUEST", target=("strategy_id",), writer=False),
+    Action("STP8200U01", "전략 실험", {"strategy_id": "text", "version": "int", "date_from": "date", "date_to": "date",
+                                   "capital": "int", "cost_bps": "text"}, _lab_run,
+           optional=("version", "cost_bps"), audit="STRATEGY_BACKTEST", target=("strategy_id",), writer=False),
+    Action("STP8400U01", "추천 의견 맡기기", {"prompt": "text", "strategy_id": "text"}, _ai_submit("OPINION", "STP-8400"),
+           optional=("strategy_id",), audit="AI_REQUEST", writer=False),
+    Action("STP8400U02", "추천 의견 검토", {"job_date": "date", "job_no": "int", "verdict": "text", "note": "text"},
+           _ai_review, optional=("note",), audit="AI_REVIEW", target=("job_date", "job_no"), writer=False),
+    Action("STP9100U01", "AI에게 맡기기", {"kind": "text", "prompt": "text", "strategy_id": "text"},
+           _ai_submit(None, "STP-9100"), optional=("strategy_id",), audit="AI_REQUEST", writer=False),
+    Action("STP9100U02", "AI 질문에 답 달기", {"job_date": "date", "job_no": "int", "text": "text"}, _ai_answer,
+           audit="AI_REQUEST", target=("job_date", "job_no"), writer=False),
+    Action("STP9100U03", "AI 작업 취소", {"job_date": "date", "job_no": "int"}, _ai_cancel,
+           audit="AI_CANCEL", target=("job_date", "job_no"), writer=False),
+    Action("STP9100U04", "AI 결과 검토", {"job_date": "date", "job_no": "int", "verdict": "text", "note": "text"},
+           _ai_review, optional=("note",), audit="AI_REVIEW", target=("job_date", "job_no"), writer=False),
+    Action("STP9200U01", "블록 요청 처리", {"request_id": "text", "status": "text", "note": "text"}, _block_status,
+           optional=("note",), audit="BLOCK_STATUS", target=("request_id",), writer=False),
+    Action("STP9300U01", "법인 AI 설정", {"company_id": "text", **{k: "bool" for k in SWITCHES}, "reason": "text"},
+           _ai_setting, optional=SWITCHES, audit="AI_SETTING", target=("company_id",), writer=False),
+    Action("STP9300U02", "킬 스위치 켜기", {"reason": "text"}, _ai_kill(True), audit="AI_KILL", writer=False),
+    Action("STP9300U03", "킬 스위치 끄기", {"reason": "text"}, _ai_kill(False), audit="AI_KILL", writer=False),
+    Action("STP9300U04", "위임 요청", {"strategy_id": "text", "daily_value": "int", "daily_orders": "int",
+                                   "valid_from": "date", "valid_to": "date", "note": "text"}, _mandate_request,
+           optional=("valid_from", "note"), audit="MANDATE_REQUEST", target=("strategy_id",), writer=False),
+    Action("STP9300U05", "위임 승인", {"mandate_id": "text", "reason": "text"}, _mandate_act("APPROVE"),
+           optional=("reason",), audit="MANDATE_APPROVE", target=("mandate_id",), writer=False),
+    Action("STP9300U06", "위임 반려", {"mandate_id": "text", "reason": "text"}, _mandate_act("REJECT"),
+           audit="MANDATE_REJECT", target=("mandate_id",), writer=False),
+    Action("STP9300U07", "위임 해제", {"mandate_id": "text", "reason": "text"}, _mandate_act("REVOKE"),
+           audit="MANDATE_REVOKE", target=("mandate_id",), writer=False),
+    Action("STP9300U08", "위임 주문 사후 확인", {"trade_date": "date", "request_no": "int", "note": "text"},
+           _mandate_confirm, optional=("note",), audit="MANDATE_CONFIRM", target=("trade_date", "request_no"),
+           writer=False),
+    Action("STP9400U01", "모델 변경", {"kind": "text", "model": "text", "effort": "text", "max_tokens": "int",
+                                   "reason": "text"}, _ai_model, audit="AI_MODEL", target=("kind",), writer=False),
+    Action("STP9400U02", "회귀 시험 맡기기", {"prompt": "text"}, _ai_submit("CHECK", "STP-9400"),
+           audit="AI_REQUEST", target=("prompt",), writer=False),
+    Action("STP9400U03", "AI 한도 추가", {"scope": "text", "scope_key": "text", "daily_calls": "int",
+                                      "daily_cost_won": "int", "reason": "text"}, _ai_limit(False),
+           optional=("scope_key", "daily_calls", "daily_cost_won"), audit="AI_LIMIT", target=("scope", "scope_key"),
+           writer=False),
+    Action("STP9400U04", "AI 한도 수정", {"scope": "text", "scope_key": "text", "daily_calls": "int",
+                                      "daily_cost_won": "int", "reason": "text"}, _ai_limit(False),
+           optional=("scope_key", "daily_calls", "daily_cost_won"), audit="AI_LIMIT", target=("scope", "scope_key"),
+           writer=False),
+    Action("STP9400U05", "AI 한도 풀기", {"scope": "text", "scope_key": "text", "reason": "text"}, _ai_limit(True),
+           optional=("scope_key",), audit="AI_LIMIT", target=("scope", "scope_key"), writer=False),
 ]}
 
 

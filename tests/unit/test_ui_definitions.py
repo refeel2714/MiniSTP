@@ -538,9 +538,11 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     assert menu_problems(menu, screens) == []
     tree = menu_tree(menu, screens)
     assert [(a["id"], a["name"]) for a in tree] == [("1", "주문·잔고"), ("8", "전략 운용"), ("2", "대사·평가"), ("3", "원장·회계"),
-                                                    ("4", "기준정보"), ("7", "시장 데이터"), ("5", "운용 통제"), ("6", "성과")]
+                                                    ("4", "기준정보"), ("7", "시장 데이터"), ("5", "운용 통제"), ("6", "성과"),
+                                                    ("9", "AI 지원")]
     # the order a trade flows in; 7 sits next to 4: what I set (4) and what the market sets (7) are both inputs
     # 8 전략 운용 sits right after 1: a strategy's signal becomes an order request there (R-128)
+    # 9 AI 지원 comes last: the work given to AI and its controls, outside the trade flow (R-129~R-132)
     placed = [s["id"] for a in tree for g in a["groups"] for s in g["screens"]]
     subs = [x["id"] for a in tree for g in a["groups"] for s in g["screens"] for x in s["subs"]]
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each

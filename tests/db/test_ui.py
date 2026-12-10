@@ -50,9 +50,11 @@ def test_shipped_definitions_match_the_schema(conn):
 
 def test_every_grid_column_comes_from_its_transaction(conn, sample, tmp_path):
     from fake_dart import FakeDart, filings_near
+    from ministp import audit
     ctx = TxContext(conn, CAL, FEES, sample.last_day, dart_key="K", dart_dir=tmp_path,
                     dart_download=FakeDart(filings_near(sample.last_day)))
-    assert output_problems(load_screens(), ctx) == []
+    with audit.acting_as("UI"):     # 화면 서버처럼 이 PC 사용자로 (AI 작업함은 보는 사람의 권한만큼 보여요)
+        assert output_problems(load_screens(), ctx) == []
 
 
 def test_committed_screen_docs_are_current(conn):
