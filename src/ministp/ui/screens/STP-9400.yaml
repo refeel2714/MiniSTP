@@ -87,7 +87,7 @@ grids:
     columns:
       - {name: job_date, source: ai_jobs.job_date, format: date}
       - {name: job_no, source: ai_jobs.job_no, hidden: true}
-      - {name: job_text, label: 작업 번호, format: code}
+      - {name: job_text, label: LLM 요청번호, format: code}
       - {name: model, label: 시험 모델, format: code}
       - {name: status, label: 상태, display: pill, color: status}
       - {name: message, label: 결과 요약}

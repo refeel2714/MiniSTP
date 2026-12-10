@@ -35,7 +35,7 @@ grids:
     columns:
       - {name: call_id, source: ai_calls.id, hidden: true}
       - {name: job_date, source: ai_calls.job_date, format: date}
-      - {name: job_text, label: 작업 번호, format: code}
+      - {name: job_text, label: LLM 요청번호, format: code}
       - {name: kind_name, label: 종류}
       - {name: account_id, source: ai_jobs.account_id, format: code}
       - {name: requested_by, source: ai_jobs.requested_by}

@@ -129,7 +129,9 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             facts.append(f"- 표시: 문서 (행 하나가 글 한 덩어리, 누가 `{d['who']}`, 글 `{d['text']}`"
                          + (f", 머리 `{d['head']}`" if d.get("head") else "")
                          + "). 사람이 쓴 글은 쓴 그대로, AI·시스템 글은 마크다운(제목·문단·목록·굵게·코드·표·인용)으로 그려요."
-                         " 그리드 머리의 `내보내기`로 Markdown 파일(.md), 인쇄(PDF로 저장), Markdown 복사를 해요")
+                         " 그리드 머리의 `내보내기`로 Markdown 파일(.md), 인쇄(PDF로 저장), Markdown 복사를 해요"
+                         + (f". 데이터셋 열 `{d['sheets']}`에 표가 있으면 엑셀(.xlsx)도 받아요(표마다 시트 하나, 숫자는 숫자로,"
+                            " 맨 앞 시트는 요청·답)" if d.get("sheets") else ""))
         if g.view == "taccount":
             t = g.taccount
             facts.append(f"- 표시: T계정 (계정 `{t['account']}`마다 T 하나, 차변 `{t['debit']}`은 왼쪽, 대변 `{t['credit']}`은 오른쪽)."

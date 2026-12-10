@@ -3264,7 +3264,8 @@ def _job_of(c: TxContext, p):
     return j if _seen(c, [j], lambda x: x.requested_by, lambda x: x.account_id) else None
 
 
-DOC_COLS = ("who", "head", "text")
+DOC_COLS = ("who", "head", "text", "sheets")
+TABLE_PREVIEW = 10      # 문서에 보이는 붙인 표의 줄 수 (나머지는 엑셀로)
 
 
 def _cell(v) -> str:
@@ -3315,6 +3316,8 @@ def _job_facts(c: TxContext, j) -> list[str]:
         out.append(f"**옮기지 못한 까닭** {' '.join(r['reason'].split())}")
     if r.get("note"):
         out.append(f"**AI 메모** {' '.join(r['note'].split())}")
+    for t in r.get("tables") or []:
+        out += _table_lines(t)
     if j.kind == "CHECK" and "same" in r:
         out += ["", f"**같음** {r['same']}개 전략", ""]
         out += [f"- 다름: {d['strategy']} v{d['version']} 승인 `{d['approved_hash']}` → 다시 번역 "
@@ -3325,7 +3328,45 @@ def _job_facts(c: TxContext, j) -> list[str]:
     return out
 
 
-def job_doc(c: TxContext, j) -> list[tuple[str, str, str]]:
+def _num_text(v, as_: str = "number") -> str:
+    """붙인 표의 숫자 칸을 문서에 보일 때: 천 단위 쉼표, 비율은 % (엑셀에는 숫자 그대로 들어가요)."""
+    from decimal import Decimal, InvalidOperation
+    try:
+        d = Decimal(str(v))
+    except (InvalidOperation, ValueError):
+        return str(v)
+    if as_ == "percent":
+        return f"{d * 100:,.2f}%"
+    return f"{d:,.0f}" if d == d.to_integral_value() else f"{d:,.2f}" if abs(d) >= 1 else f"{d:,}"
+
+
+def _table_lines(t: dict) -> list[str]:
+    """AI가 붙인 표 (attach_table): 출처와 앞 몇 줄. 숫자는 원장 조회 결과 그대로이고 엑셀로 전부 받아요."""
+    cols, rows = t["columns"], t["rows"]
+    out = ["", f"**표** {t['title']} · {len(rows):,}행 · 출처 {t.get('screen') or ''} (`{t['tool']}`)"
+           + (f" · 기준일 {t['as_of']}" if t.get("as_of") else "")
+           + (f" · {' '.join(t['note'].split())}" if t.get("note") else ""), "",
+           "| " + " | ".join(_cell(c["label"]) for c in cols) + " |",
+           "|" + "|".join("---:" if c.get("number") else "---" for c in cols) + "|"]
+    out += ["| " + " | ".join(_cell("" if v is None else _num_text(v, c.get("as") or "number") if c.get("number") else v)
+                              for c, v in zip(cols, row)) + " |" for row in rows[:TABLE_PREVIEW]]
+    if len(rows) > TABLE_PREVIEW:
+        out += ["", f"앞 {TABLE_PREVIEW}행만 보여요. 나머지 {len(rows) - TABLE_PREVIEW:,}행은 내보내기의 엑셀로 받아요."]
+    out.append("")
+    return out
+
+
+def _sheets(j) -> list[dict] | None:
+    """엑셀 내보내기용: 붙인 표마다 시트 하나 (머리, 숫자 칸, 행). 숫자는 도구 결과 그대로 (AI가 옮겨 적지 않음)."""
+    tables = (j.result or {}).get("tables") or []
+    return [{"name": t["title"], "note": " · ".join(x for x in (f"기준일 {t['as_of']}" if t.get("as_of") else "",
+                                                                  t.get("note") or "") if x),
+             "source": f"{t.get('screen') or ''} {t['tool']}".strip(),
+             "head": [c["label"] for c in t["columns"]], "number": [bool(c.get("number")) for c in t["columns"]],
+             "percent": [c.get("as") == "percent" for c in t["columns"]], "rows": t["rows"]} for t in tables] or None
+
+
+def job_doc(c: TxContext, j) -> list[tuple]:
     """작업 하나를 문서로 (12/10 사용자: 결과는 표가 아니라 LLM이 답하듯 줄글로): (누가, 머리, 글).
     앞 작업부터 이어진 요청·AI 질문·운용역 답, 이 작업의 AI 답, 결과(시스템 글), 검토."""
     from .. import ai_ops
@@ -3344,7 +3385,7 @@ def job_doc(c: TxContext, j) -> list[tuple[str, str, str]]:
                     + "\n".join(f"- {q}" for q in qs) + "\n\n'답 달기'로 알려 주시면 이어서 할게요."))
     elif r.get("text"):
         out.append(("ai", head, r["text"]))
-    out.append(("system", "결과", "\n".join(_job_facts(c, j))))
+    out.append(("system", "결과", "\n".join(_job_facts(c, j)), _sheets(j)))
     reviews = ai_ops.reviews(c.conn, j.job_date, j.job_no)
     if reviews:
         out.append(("system", "검토", "\n".join(f"- **{ai_ops.REVIEWS[v]}** · {by} · {_at(at)}" + (f" · {note}" if note else "")
@@ -3356,7 +3397,8 @@ def _job_doc_result(c: TxContext, j) -> TxResult:
     from .. import ai_ops
     rows = job_doc(c, j) if j else []
     title = f"AI 작업 {j.job_date:%Y%m%d}-{j.label} {ai_ops.KINDS[j.kind]}" if j else None
-    return TxResult({"main": Dataset(DOC_COLS, tuple(rows))}, {"title": title})
+    rows = tuple(r + (None,) * (len(DOC_COLS) - len(r)) for r in rows)
+    return TxResult({"main": Dataset(DOC_COLS, rows)}, {"title": title})
 
 
 def _ai_job_result(c: TxContext, p) -> TxResult:

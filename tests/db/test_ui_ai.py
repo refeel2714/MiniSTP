@@ -90,7 +90,7 @@ def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
     assert {k: (j["kind_name"], j["status"]) for k, j in jobs.items()} == {
         "J0001": ("전략 번역", "완료"), "J0002": ("전략 번역", "완료"), "J0003": ("질문", "완료"),
         "J0004": ("질문", "완료"), "J0005": ("질문", "완료"), "J0006": ("전략 번역", "질문 있음"),
-        "J0007": ("회귀 시험", "완료"), "J0008": ("실행 요청", "완료")}
+        "J0007": ("회귀 시험", "완료"), "J0008": ("실행 요청", "완료"), "J0009": ("질문", "완료")}
     assert jobs["J0006"]["can_answer"] is True and jobs["J0006"]["requested_by"] == ME   # 이 PC 사용자가 답해 볼 수 있어요
     assert jobs["J0001"]["can_answer"] is False and jobs["J0005"]["can_review"] is True
     assert jobs["J0004"]["verdict"] == "보류"
@@ -110,9 +110,29 @@ def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
     assert len(calls) == 1 and calls[0]["tool_count"] == 2 and calls[0]["outcome"] == "정상"
 
 
+def test_a_question_for_an_excel_gets_tables_copied_from_the_tools(ctx):
+    """엑셀 자료 뽑기 (12/10 사용자): 샘플 J0009. 표는 도구 결과 행 그대로라 보유 현황(STP-1100)과 같은 숫자예요."""
+    doc = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 9}))
+    result = next(d for d in doc if d["head"] == "결과")
+    assert all(d["sheets"] is None for d in doc if d is not result)
+    sheets = result["sheets"]
+    assert [s["name"] for s in sheets] == ["보유 종목", "지침 한도"]
+    held = rows(run_tx("STP1100R01", ctx, {}))
+    assert sheets[0]["head"] == ["종목코드", "종목명", "수량", "장부금액", "현재가", "평가금액", "평가손익", "비중"]
+    assert sheets[0]["percent"] == [False] * 7 + [True] and sheets[0]["note"].startswith(f"기준일 {ctx.today.isoformat()}")
+    assert [r[0] for r in sheets[0]["rows"]] == [h["symbol"] for h in held]
+    assert [r[5] for r in sheets[0]["rows"]] == [str(h["market_value"]) if not isinstance(h["market_value"], (int, float))
+                                                 else h["market_value"] for h in held]
+    assert sheets[0]["number"] == [False, False, True, True, True, True, True, True]
+    assert sheets[1]["source"] == "STP-5300 guide_limits" and sheets[1]["number"] == [False, False, True, False]
+    assert "**표** 보유 종목 ·" in result["text"] and "| 종목코드 | 종목명 | 수량 |" in result["text"]
+    ai = next(d for d in doc if d["who"] == "ai")
+    assert "내보내기 → 엑셀" in ai["text"]
+
+
 def test_the_call_log_shows_what_went_out_after_masking(ctx):
     calls = rows(run_tx("STP9310R01", ctx, {}))
-    assert len(calls) == 8 and {c["outcome"] for c in calls} == {"정상"}
+    assert len(calls) == 9 and {c["outcome"] for c in calls} == {"정상"}
     opinion = next(c for c in calls if c["job_text"] == "J0003")
     assert opinion["masked"] >= 1
     sent = [r["text"] for r in rows(run_tx("STP9310R02", ctx, {"call_id": opinion["call_id"]}))]
@@ -128,7 +148,7 @@ def test_a_person_without_rights_sees_only_their_own_jobs(conn, sample):
         assert rows(run_tx("STP9100R01", c, {})) == [] and rows(run_tx("STP9310R01", c, {})) == []
     with audit.acting_as("UI", "kim.trader"):       # 계좌 권한이 있으면 그 계좌의 일은 보여요 (회귀 시험은 계좌 없음)
         c = TxContext(conn, CAL, FEES, sample.last_day)
-        assert {j["job_text"] for j in rows(run_tx("STP9100R01", c, {}))} == {f"J000{n}" for n in (1, 2, 3, 4, 5, 6, 8)}
+        assert {j["job_text"] for j in rows(run_tx("STP9100R01", c, {}))} == {f"J000{n}" for n in (1, 2, 3, 4, 5, 6, 8, 9)}
 
 
 def test_tools_blocks_and_the_block_request(ctx, sample, conn):
@@ -159,15 +179,15 @@ def test_tools_blocks_and_the_block_request(ctx, sample, conn):
 def test_a_question_is_answered_and_a_job_is_queued_then_canceled(ctx, sample, conn):
     client = writer(sample)
     r = press(client, "STP9100U02", job_date=ctx.today, job_no=6, text="10%를 넘으면 8%까지 줄여요")
-    assert r.status_code == 200 and "J0009" in r.json()["message"], r.json()
+    assert r.status_code == 200 and "J0010" in r.json()["message"], r.json()
     jobs = {j["job_text"]: j for j in rows(run_tx("STP9100R01", ctx, {}))}
-    assert jobs["J0009"]["status"] == "대기" and jobs["J0009"]["parent_text"] == "J0006"
+    assert jobs["J0010"]["status"] == "대기" and jobs["J0010"]["parent_text"] == "J0006"
     assert jobs["J0006"]["can_answer"] is False                       # 한 번만 답해요
-    talk = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 9}))
+    talk = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 10}))
     assert [(t["who"], t["head"].split(" · ")[0]) for t in talk] == [
-        ("person", "J0006 요청"), ("ai", "J0006 AI 질문"), ("person", "J0009 답"), ("system", "결과")]
+        ("person", "J0006 요청"), ("ai", "J0006 AI 질문"), ("person", "J0010 답"), ("system", "결과")]
     assert talk[2]["text"] == "10%를 넘으면 8%까지 줄여요" and "**상태** 대기" in talk[3]["text"]
-    assert press(client, "STP9100U03", job_date=ctx.today, job_no=9).status_code == 200
+    assert press(client, "STP9100U03", job_date=ctx.today, job_no=10).status_code == 200
     long = "삼성전자 비중이 한도에 얼마나 가까운지 봐 줘.\n\n넘을 것 같으면 얼마나 팔아야 하는지,\n근거와 화면 번호도 같이."
     r = press(client, "STP9100U01", kind="질문", prompt=long)               # 요청 상자의 줄글: 줄바꿈 그대로
     assert r.status_code == 200, r.json()
@@ -226,7 +246,7 @@ def test_operations_models_checks_limits_and_workers(ctx, sample, conn):
     assert r.status_code == 400 and "회귀 시험" in r.json()["error"]
     assert press(client, "STP9400U02", prompt="claude-haiku-5-5").status_code == 200
     lims = rows(run_tx("STP9400R05", ctx, {}))
-    assert [(x["scope_name"], x["daily_calls"], x["used_calls"]) for x in lims] == [("전체", 200, 8)]
+    assert [(x["scope_name"], x["daily_calls"], x["used_calls"]) for x in lims] == [("전체", 200, 9)]
     assert press(client, "STP9400U03", scope="사용자", scope_key="kim.trader", daily_cost_won="1000",
                  reason="시범").status_code == 200
     assert press(client, "STP9400U04", scope="사용자", scope_key="kim.trader", daily_calls="5",
@@ -237,7 +257,7 @@ def test_operations_models_checks_limits_and_workers(ctx, sample, conn):
     usage = {u["kind_name"]: u for u in rows(run_tx("STP9400R06", ctx, {}))}
     assert usage["전략 번역"]["calls"] == 3 and usage["회귀 시험"]["blocked"] == 0
     workers = rows(run_tx("STP9400R07", ctx, {}))
-    assert workers[0]["worker_id"] == "sample-worker" and workers[0]["alive"] == "멈춤" and workers[0]["done"] == 8
+    assert workers[0]["worker_id"] == "sample-worker" and workers[0]["alive"] == "멈춤" and workers[0]["done"] == 9
     keys = {k["item"]: k["state"] for k in rows(run_tx("STP9400R08", ctx, {}))}
     assert set(keys) == {"ANTHROPIC_API_KEY", "ant auth login", "anthropic SDK"}
 

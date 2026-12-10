@@ -262,6 +262,8 @@ AI_OPINION_2 = "KODEX 200 최대 편입 전략(T001)을 지금 한도로 계속 
 AI_ASK = "기본 계좌 오늘 순자산이 어제보다 왜 바뀌었어?"   # 계좌 별칭은 A0001로
 AI_ACTION = ("삼성전자는 총자산의 10%까지 늘리고, TIGER 미국S&P500은 5%로 줄여 줘.\n"
              "다른 종목은 그대로 두고, 지침 한도는 넘지 않게.")
+AI_EXCEL = ("보유 종목별로 수량, 장부금액, 현재가, 평가금액, 평가손익, 비중을 엑셀로 뽑아 줘.\n"
+            "투자 지침 한도도 다른 시트로 같이 붙여 주고, 월말 보고에 붙일 거라 기준일도 적어 줘.")   # 12/10 사용자: 엑셀 자료 뽑기 샘플
 
 
 def _tool(name, args, i=1):
@@ -329,6 +331,26 @@ AI_SCRIPT = (   # (첫 메시지에 든 말, 차례로 줄 답)
             "status": "plan", "spec": {"kind": "TARGET_WEIGHTS", "weights": {"005930": "10", "360750": "5"}},
             "summary": "삼성전자 10%로 매수, TIGER 미국S&P500 5%로 매도",
             "note": "허용 폭은 말이 없어 0으로 뒀어요. KODEX 200은 말이 없어 넣지 않았어요. 두 목표 모두 지침 종목 한도 안이에요."}, 3)], "output_tokens": 420}]),
+    ("엑셀로 뽑아", [     # 숫자는 모델이 옮겨 적지 않고 attach_table로 도구 결과 행을 그대로 붙여요
+        {"content": [_tool("holdings", {"limit": 500}), _tool("guide_limits", {}, 2)]},
+        {"content": [_tool("attach_table", {
+            "title": "보유 종목", "tool": "holdings", "note": "종가 평가, 비중은 보유 평가금액 합계 대비",
+            "columns": [{"key": "symbol", "label": "종목코드"}, {"key": "instrument_name", "label": "종목명"},
+                        {"key": "qty", "label": "수량"}, {"key": "book_cost", "label": "장부금액"},
+                        {"key": "price", "label": "현재가"}, {"key": "market_value", "label": "평가금액"},
+                        {"key": "unrealized_pnl", "label": "평가손익"},
+                        {"key": "weight", "label": "비중", "as": "percent"}]}, 3),
+                     _tool("attach_table", {
+            "title": "지침 한도", "tool": "guide_limits", "note": "계좌에 매핑된 투자 지침 (STP-5300)",
+            "columns": [{"key": "guide_name", "label": "지침"}, {"key": "kind_name", "label": "한도 종류"},
+                        {"key": "value", "label": "한도 (비중 %, 금액 원)"},
+                        {"key": "effective_from", "label": "적용 시작일"}]}, 4)]},
+        {"content": [_text("엑셀로 받을 표 두 개를 붙였어요. 결과 머리의 **내보내기 → 엑셀 (.xlsx)** 로 받으세요.\n\n"
+                           "- **보유 종목**: 종목별 수량·장부금액·현재가·평가금액·평가손익·비중 (보유 현황 STP-1100과 같은 숫자)\n"
+                           "- **지침 한도**: 계좌에 매핑된 투자 지침의 한도 (투자 지침 STP-5300)\n\n"
+                           "기준일은 표마다 적혀 있고(원장 기준일), 평가는 기준일 종가예요. 비중은 보유 평가금액 합계 대비예요. "
+                           "숫자는 제가 옮겨 적지 않았고 원장 조회 결과를 그대로 붙였어요. 맨 앞 '요청·답' 시트에 이 요청과 "
+                           "출처가 함께 들어가요.")], "output_tokens": 520}]),
     ("KODEX 200 편입비를 25%", [
         {"content": [_tool("submit_translation", {
             "status": "draft", "spec": {"kind": "MAX_WEIGHT", "symbol": "069500", "cap": "25"}}, 3)]},
@@ -372,6 +394,7 @@ def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
         ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_VAGUE, day, strategy_id=t3, screen_id="STP-9100")
         ai_ops.submit(conn, "CHECK", "claude-sonnet-5-5", day, screen_id="STP-9400")
         ai_ops.submit(conn, "ACTION", AI_ACTION, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
+        ai_ops.submit(conn, "ASK", AI_EXCEL, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
     tools = ReadTools(make_conninfo(conn.info.dsn, password=conn.info.password or None), calendar, fees,
                       today=lambda: day)
     ai_worker.serve(conn, ai_worker.ReplayProvider(_sample_reply), read_tools=tools, once=True, wid="sample-worker",

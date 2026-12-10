@@ -258,6 +258,39 @@ def test_an_action_request_leaves_only_a_plan_and_a_person_hands_it_to_the_order
     assert silent.status == "FAILED" and "submit_order_plan" in silent.message
 
 
+def test_a_table_for_excel_is_copied_from_a_tool_result_never_typed_by_the_model(ai):
+    """엑셀 자료 (12/10 사용자): attach_table은 이미 부른 도구의 결과 표에서 열만 골라요. 행은 시스템이 그대로 붙여요."""
+    conn = ai
+    with as_("lee"):
+        ai_ops.submit(conn, "ASK", "보유를 엑셀로", DAY, account_id="A0001")
+    cols = [{"key": "symbol", "label": "종목코드"}, {"key": "qty", "label": "수량"}]
+    steps = [
+        {"content": [tool("attach_table", {"title": "보유", "tool": "holdings", "columns": cols})]},     # 아직 안 부름
+        {"content": [tool("ledger_events", {"limit": 1}, 2)]},
+        {"content": [tool("attach_table", {"title": "원장", "tool": "ledger_events",                  # 1행에서 잘림
+                                           "columns": [{"key": "seq", "label": "순번"}]}, 3)]},
+        {"content": [tool("holdings", {}, 4)]},
+        {"content": [tool("attach_table", {"title": "보유", "tool": "holdings",
+                                           "columns": [{"key": "nope", "label": "x"}]}, 5)]},
+        {"content": [tool("attach_table", {"title": "보유", "tool": "holdings",                        # 코드는 %가 안 돼요
+                                           "columns": [{"key": "symbol", "label": "코드", "as": "percent"}]}, 6)]},
+        {"content": [tool("attach_table", {"title": "보유", "tool": "holdings", "columns": cols,
+                                           "note": "기준일 종가"}, 7)]},
+        {"content": [text("붙였어요")]},
+    ]
+    done = _run(conn, External(steps))
+    assert done.status == "DONE" and done.result["text"] == "붙였어요"
+    [call] = ai_ops.calls(conn, job=(done.job_date, done.job_no))
+    errors = [t["text"] for t in call[-1]["turns"] if t.get("error")]
+    assert len(errors) == 4, errors
+    assert ["아직 부르지 않은" in errors[0], "잘렸어요" in errors[1], "nope" in errors[2], "text만" in errors[3]] == [True] * 4
+    (t,) = done.result["tables"]
+    held = ReadTools(URL, CAL, FEES, today=lambda: DAY, account_id="A0001").holdings()["results"][0]["data"]["main"]
+    assert t["title"] == "보유" and t["note"] == "기준일 종가" and t["screen"] == "STP-1100"
+    assert t["rows"] == [[r["symbol"], r["qty"]] for r in held["rows"]] and t["rows"]
+    assert [c["number"] for c in t["columns"]] == [False, True]                  # 엑셀에서 수량은 숫자, 종목코드는 글자
+
+
 def test_jobs_cancel_only_while_waiting_and_answers_are_reviewed(ai):
     conn = ai
     with as_("lee"):

@@ -315,20 +315,20 @@ end $$;
 
 comment on table ai_jobs is 'AI 작업 (사람이 맡긴 일, 날마다 번호, 수정·삭제 불가)';
 comment on column ai_jobs.job_date is '요청일';
-comment on column ai_jobs.job_no is '작업 번호';
+comment on column ai_jobs.job_no is 'LLM 요청번호';
 comment on column ai_jobs.kind is '작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청)';
 comment on column ai_jobs.screen_id is '출발 화면';
 comment on column ai_jobs.account_id is '계좌 ID';
 comment on column ai_jobs.strategy_id is '전략 ID';
 comment on column ai_jobs.prompt is '요청 (원문·질문)';
 comment on column ai_jobs.parent_date is '앞 작업 요청일';
-comment on column ai_jobs.parent_no is '앞 작업 번호';
+comment on column ai_jobs.parent_no is '앞 LLM 요청번호';
 comment on column ai_jobs.requested_by is '요청자';
 comment on column ai_jobs.requested_at is '요청 시각';
 comment on table ai_job_events is 'AI 작업 이력 (시작·완료·질문·실패·취소, 마지막 행이 상태, 수정·삭제 불가)';
 comment on column ai_job_events.id is '이력 번호';
 comment on column ai_job_events.job_date is '요청일';
-comment on column ai_job_events.job_no is '작업 번호';
+comment on column ai_job_events.job_no is 'LLM 요청번호';
 comment on column ai_job_events.status is '상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소)';
 comment on column ai_job_events.message is '메시지';
 comment on column ai_job_events.result is '결과 (답·명세 초안·주문안·질문, JSON)';
@@ -337,7 +337,7 @@ comment on column ai_job_events.acted_at is '처리 시각';
 comment on table ai_calls is 'AI 호출 기록 (모델·도구·밖으로 나간 내용·토큰·비용, 수정·삭제 불가)';
 comment on column ai_calls.id is '호출 번호';
 comment on column ai_calls.job_date is '요청일';
-comment on column ai_calls.job_no is '작업 번호';
+comment on column ai_calls.job_no is 'LLM 요청번호';
 comment on column ai_calls.model is '모델';
 comment on column ai_calls.prompt_name is '프롬프트';
 comment on column ai_calls.effort is '노력 수준';
@@ -358,7 +358,7 @@ comment on column ai_calls.called_at is '호출 시각';
 comment on table ai_job_reviews is 'AI 의견 검토 (채택·보류·기각, 마지막 행이 판단, 수정·삭제 불가)';
 comment on column ai_job_reviews.id is '검토 번호';
 comment on column ai_job_reviews.job_date is '요청일';
-comment on column ai_job_reviews.job_no is '작업 번호';
+comment on column ai_job_reviews.job_no is 'LLM 요청번호';
 comment on column ai_job_reviews.verdict is '판단 (ADOPT 채택 / HOLD 보류 / DISMISS 기각)';
 comment on column ai_job_reviews.note is '메모';
 comment on column ai_job_reviews.reviewed_by is '검토자';
@@ -418,7 +418,7 @@ comment on column block_request_links.id is '번호';
 comment on column block_request_links.request_id is '요청서 ID';
 comment on column block_request_links.strategy_id is '전략 ID';
 comment on column block_request_links.job_date is '요청일';
-comment on column block_request_links.job_no is '작업 번호';
+comment on column block_request_links.job_no is 'LLM 요청번호';
 comment on column block_request_links.quote is '원문에서';
 comment on column block_request_links.linked_by is '연결한 사람';
 comment on column block_request_links.linked_at is '연결 시각';
@@ -543,7 +543,7 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('MANDATE_STATUS', 'EXPIRED', '만료', '끝일이 지남', 6),
     ('MANDATE_STATUS', 'REVOKED', '해제', '승인권자가 거둠', 7),
     ('MANDATE_STATUS', 'REJECTED', '반려', '승인하지 않음', 8),
-    ('AUDIT_ACTION', 'AI_REQUEST', 'AI 작업 요청', '사람이 AI에게 일을 맡김 (작업 번호는 날마다 J + 순번)', 84),
+    ('AUDIT_ACTION', 'AI_REQUEST', 'AI 작업 요청', '사람이 AI에게 일을 맡김 (LLM 요청번호는 날마다 J + 순번)', 84),
     ('AUDIT_ACTION', 'AI_CANCEL', 'AI 작업 취소', '작업자가 시작하기 전에 맡긴 일을 거둠', 85),
     ('AUDIT_ACTION', 'AI_REVIEW', 'AI 결과 검토', 'AI의 답·주문안을 채택·보류·기각함', 86),
     ('AUDIT_ACTION', 'AI_SETTING', 'AI 법인 설정', '법인의 AI 사용·외부 반출·마스킹·위임 허용을 바꿈 (사유)', 87),

@@ -51,7 +51,9 @@ ASK = """지금 할 일: 질문에 답하기. 사실을 묻는 질문(무엇·�
 필요한 도구만 불러 근거를 찾고, 답 끝에 사람이 같은 숫자를 볼 화면 번호를 적어. 답은 마크다운(소제목·목록·표)으로 써도 돼.
 판단을 묻는 질문이면 결론을 먼저 쓰고, 의견마다 근거(도구 결과와 화면 번호) / 확신(높음·보통·낮음) / 사람이 할 일을 적어.
 - 주문을 만들지 마. 시킨 대로 주문하길 바라면 '실행 요청'으로 맡기라고 안내해. 답은 사람이 읽고 채택·보류·기각을 남겨.
-- 지침 한도와 어긋나는 의견은 내지 마. 의견이 없으면 '의견 없음'과 까닭을 적어."""
+- 지침 한도와 어긋나는 의견은 내지 마. 의견이 없으면 '의견 없음'과 까닭을 적어.
+- 표나 엑셀로 자료를 달라고 하면, 필요한 도구를 (행이 잘리지 않게 limit을 넉넉히) 부른 뒤 attach_table로 그 결과 표를 붙여.
+  숫자를 답에 옮겨 적지 마. 시스템이 도구 결과 행을 그대로 엑셀 시트로 만들어. 답에는 무엇을 붙였는지와 기준(기준일·평가 기준)을 짧게 적어."""
 
 ACTION = """지금 할 일: 사람이 시킨 일회성 실행(주문, 편입비 조정)을 주문안으로 옮기기. 너는 주문을 내지 않아. 주문안은
 사람이 주문 화면(STP-1210)으로 넘겨 결재 요청하고, 승인은 다른 사람이 해. 수량·비중·지침 검사는 시스템이 지금 가격·보유·
@@ -126,6 +128,32 @@ PLAN_TOOL = {
             "note": {"type": "string"},
         },
         "required": ["status"],
+    },
+}
+
+
+MAX_TABLES = 5               # 답 하나에 붙이는 표 (엑셀 시트) 수
+TABLE_TOOL = {
+    "name": "attach_table",
+    "description": "답에 엑셀로 받을 표를 붙인다(사람이 표·엑셀·자료로 달라고 할 때). 숫자를 옮겨 적지 않는다: 이 작업에서 "
+                   "이미 부른 읽기 도구의 결과 표에서 열만 고르면, 시스템이 그 결과 행을 그대로 엑셀 시트로 만든다. "
+                   f"시트마다 한 번({MAX_TABLES}개까지). 같은 도구를 두 번 불렀으면 마지막 결과를 쓴다.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": "시트 이름 (31자까지, \\ / ? * [ ] : 없이. 예: 보유 종목)"},
+            "tool": {"type": "string", "description": "이미 부른 읽기 도구 이름 (예: holdings)"},
+            "tx": {"type": "string", "description": "결과 results[]의 tx (여러 화면을 읽는 도구일 때. 비우면 첫 번째)"},
+            "data": {"type": "string", "description": "그 결과 data의 표 이름 (비우면 main)"},
+            "columns": {"type": "array", "description": "고를 필드와 한글 머리, 보일 순서대로", "items": {
+                "type": "object", "properties": {
+                    "key": {"type": "string"}, "label": {"type": "string"},
+                    "as": {"type": "string", "enum": ["number", "percent", "text"],
+                           "description": "엑셀 표시만 정함 (값은 그대로): percent는 0.25를 25%로, text는 코드처럼 글자로"}},
+                "required": ["key", "label"]}},
+            "note": {"type": "string", "description": "이 표의 기준 한 줄 (예: 2026-10-26 종가 평가)"},
+        },
+        "required": ["title", "tool", "columns"],
     },
 }
 
@@ -254,6 +282,8 @@ class Session:
     source_text: str = ""
     outcome: tuple | None = None            # (상태, 메시지, 결과) — submit_translation·submit_order_plan이 받아들였을 때
     used: list[str] = field(default_factory=list)
+    raw: dict = field(default_factory=dict)       # 읽기 도구 이름 → 마지막 결과 (가리기 전, 붙일 표의 출처)
+    tables: list = field(default_factory=list)    # attach_table로 붙인 표 (엑셀 시트)
 
     def names(self) -> tuple[str, ...]:
         return READ_FOR[self.job.kind] if self.read_tools is not None else ()
@@ -264,6 +294,8 @@ class Session:
             defs.append(SUBMIT_TOOL)
         if self.job.kind == "ACTION":
             defs.append(PLAN_TOOL)
+        if self.job.kind == "ASK" and self.read_tools is not None:
+            defs.append(TABLE_TOOL)
         return defs
 
     def call(self, name: str, args: dict) -> tuple[object, bool]:
@@ -280,12 +312,68 @@ class Session:
                 return self.submit_plan(args or {}), False
             except (so.StrategyError, ValueError) as e:
                 return {"error": str(e)}, True
+        if name == "attach_table" and self.job.kind == "ASK":
+            try:
+                return self.attach(args or {}), False
+            except ValueError as e:
+                return {"error": str(e)}, True
         if name not in self.names():
             return {"error": f"이 작업에서 쓸 수 없는 도구예요: {name}"}, True
         try:
-            return getattr(self.read_tools, name)(**(args or {})), False
+            out = getattr(self.read_tools, name)(**(args or {}))
         except (ToolFailure, TypeError) as e:
             return {"error": str(e)}, True
+        self.raw[name] = out
+        return out, False
+
+    def attach(self, args: dict) -> dict:
+        """답에 붙일 표: 이미 부른 도구의 결과 행을 그대로 (모델이 숫자를 옮겨 적지 않아요). 엑셀 시트 하나가 돼요."""
+        from .agent_tools import MAX_ROWS
+        title = " ".join(str(args.get("title") or "").split())
+        if not title or len(title) > 31 or any(ch in title for ch in "\\/?*[]:"):
+            raise ValueError("title(시트 이름)은 31자까지, \\ / ? * [ ] : 없이 적어요")
+        if any(t["title"] == title for t in self.tables):
+            raise ValueError(f"같은 시트 이름이 벌써 있어요: {title}")
+        if len(self.tables) >= MAX_TABLES:
+            raise ValueError(f"표는 {MAX_TABLES}개까지 붙여요")
+        name = str(args.get("tool") or "")
+        out = self.raw.get(name)
+        if out is None:
+            raise ValueError(f"{name or '(빈 이름)'}은 이 작업에서 아직 부르지 않은 도구예요. 먼저 불러 결과를 본 뒤 붙여요")
+        results = out.get("results") or []
+        tx = args.get("tx")
+        res = next((r for r in results if r.get("tx") == tx), None) if tx else (results[0] if results else None)
+        if res is None:
+            raise ValueError(f"{name} 결과에 {tx}가 없어요 (있는 것: {', '.join(r.get('tx', '') for r in results)})")
+        key = args.get("data") or "main"
+        tab = (res.get("data") or {}).get(key)
+        if tab is None:
+            raise ValueError(f"{res.get('tx')} 결과에 표 {key}가 없어요 (있는 것: {', '.join(res.get('data') or {})})")
+        if tab.get("truncated"):
+            raise ValueError(f"결과가 {len(tab['rows'])}행에서 잘렸어요(전체 {tab['row_count']}행). "
+                             f"limit을 늘려({MAX_ROWS}까지) 다시 부른 뒤 붙여요")
+        picked = [c for c in args.get("columns") or [] if isinstance(c, dict)]
+        pairs = [(str(c.get("key") or ""), " ".join(str(c.get("label") or "").split())) for c in picked]
+        if not 1 <= len(pairs) <= 30:
+            raise ValueError("columns에 고를 필드를 1~30개 적어요")
+        missing = [k for k, _ in pairs if k not in tab["columns"]]
+        if missing:
+            raise ValueError(f"결과에 없는 필드예요: {', '.join(missing)} (있는 것: {', '.join(tab['columns'])})")
+        if any(not label for _, label in pairs):
+            raise ValueError("label(한글 머리)을 모두 적어요")
+        numeric = set(tab.get("numeric") or ())
+        shown = [c.get("as") or ("number" if k in numeric else "text") for c, (k, _) in zip(picked, pairs)]
+        wrong = [k for (k, _), a in zip(pairs, shown) if a not in ("number", "percent", "text")
+                 or (a != "text" and k not in numeric)]
+        if wrong:
+            raise ValueError(f"as는 number·percent·text 중 하나이고, 숫자가 아닌 필드는 text만 돼요: {', '.join(wrong)}")
+        self.tables.append({
+            "title": title, "tool": name, "tx": res.get("tx"), "screen": res.get("screen"), "data": key,
+            "as_of": out.get("as_of"), "note": _clip(" ".join(str(args.get("note") or "").split()), 200),
+            "columns": [{"key": k, "label": label, "number": a != "text", "as": a}
+                        for (k, label), a in zip(pairs, shown)],
+            "rows": [[r.get(k) for k, _ in pairs] for r in tab["rows"]]})
+        return {"ok": True, "attached": title, "rows": len(tab["rows"]), "columns": [label for _, label in pairs]}
 
     def ask_back(self, args: dict) -> dict:
         qs = [str(q).strip() for q in args.get("questions") or [] if str(q).strip()]
@@ -499,6 +587,8 @@ def run_job(conn, job: Job, provider, *, read_tools=None, worker_id: str = "work
             result = result | {"text": text}
     else:
         status, message, result = "DONE", _clip(" ".join(text.split()), 200), {"text": text}
+    if session.tables:      # 질문에 붙인 표 (엑셀 시트): 도구 결과 행 그대로
+        result = result | {"tables": session.tables}
     with conn.transaction():
         ai_ops.record_call(conn, job, call, worker_id)
         return ai_ops.finish(conn, job, status, message, result, worker_id)

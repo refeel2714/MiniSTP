@@ -44,7 +44,9 @@ PILL_COLORS = {"status", "side", "verdict", "check"}
 VIEWS = {"grid", "cards", "calendar", "taccount", "map", "doc"}
 VIEW_NAMES = {"cards": "카드", "calendar": "달력", "taccount": "T계정", "map": "구성 지도", "doc": "문서"}
 DOC_NEEDS = {"who", "text"}           # who: 누가 쓴 글인지(DOC_WHO) 열 · text: 글 열
-DOC_KEYS = DOC_NEEDS | {"head", "title"}   # head: 글 머리 열 · title: 내보낼 때 문서 제목이 되는 트랜잭션 meta 키
+DOC_KEYS = DOC_NEEDS | {"head", "title", "sheets"}   # head: 글 머리 열 · title: 내보낼 때 문서 제목이 되는 트랜잭션 meta 키
+# · sheets: 엑셀 시트가 든 데이터셋 열 ([{name, head, number, rows, note, source}], 보이지 않아 그리드 열로는 적지 않아요):
+#   그 열에 표가 있으면 내보내기에 엑셀이 생겨요(시트마다 표 하나)
 DOC_WHO = {"person": "사람이 쓴 글 (쓴 그대로)", "ai": "AI 글 (마크다운)", "system": "시스템 글 (마크다운, 흐리게)"}
 MAP_NEEDS = {"label", "size"}       # map: 타일의 이름 열, 면적이 되는 열
 MAP_KEYS = MAP_NEEDS | {"tone"}     # tone: 색이 되는 열 (크기 대비 +는 빨강, -는 파랑)
@@ -303,7 +305,7 @@ class Grid:
     view: str = "grid"          # VIEWS: grid | cards (one-row summaries) | calendar (a cell a day) | taccount
     calendar: dict | None = None  # view: calendar: {date: column, state: column}; the rest show on hover
     taccount: dict | None = None  # view: taccount: {account, debit, credit[, name][, entry]}: columns of this grid
-    doc: dict | None = None       # view: doc: {who, text[, head][, title]} (DOC_KEYS)
+    doc: dict | None = None       # view: doc: {who, text[, head][, title][, sheets]} (DOC_KEYS)
     map: dict | None = None       # 구성 지도: {label, size[, tone]}. With view: grid it is a second view next to the table
     meta: dict[str, str] = field(default_factory=dict)   # tx meta key -> label
     drill: dict | None = None   # {screen: STP-xxxx, params: {cond: column}, account: column}
@@ -794,7 +796,8 @@ def _doc_problems(g: Grid, s: Screen, gw: str) -> list[str]:
         return [f"{gw}: doc는 문서 보기(view: doc)에만 써요"] if g.doc else []
     d = g.doc or {}
     if not DOC_NEEDS <= set(d) <= DOC_KEYS:
-        return [f"{gw}: 문서 보기는 doc에 who(누가 쓴 글인지 열)와 text(글 열)를 적어요 (head 머리 열, title 제목 meta 키는 있으면)"]
+        return [f"{gw}: 문서 보기는 doc에 who(누가 쓴 글인지 열)와 text(글 열)를 적어요"
+                " (head 머리 열, title 제목 meta 키, sheets 엑셀 시트 열은 있으면)"]
     cols = {c.name for c in g.columns}
     errs = [f"{gw}: 문서의 {role} 열 {d[role]}가 이 그리드에 없어요" for role in ("who", "text", "head")
             if role in d and d[role] not in cols]

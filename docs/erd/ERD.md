@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.28 · 스키마 해시: `dddea12d82b0`
+ERD 버전: v2.28 · 스키마 해시: `9004c023d2d6`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -839,21 +839,21 @@ erDiagram
     }
     ai_jobs {
         date job_date PK "요청일"
-        integer job_no PK "작업 번호"
+        integer job_no PK "LLM 요청번호"
         text kind "작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청)"
         text screen_id "출발 화면"
         text account_id FK "계좌 ID"
         text strategy_id FK "전략 ID"
         text prompt "요청 (원문·질문)"
         date parent_date FK "앞 작업 요청일"
-        integer parent_no FK "앞 작업 번호"
+        integer parent_no FK "앞 LLM 요청번호"
         text requested_by "요청자"
         timestamptz requested_at "요청 시각"
     }
     ai_job_events {
         bigint id PK "이력 번호"
         date job_date FK "요청일"
-        integer job_no FK "작업 번호"
+        integer job_no FK "LLM 요청번호"
         text status "상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소)"
         text message "메시지"
         jsonb result "결과 (답·명세 초안·주문안·질문, JSON)"
@@ -863,7 +863,7 @@ erDiagram
     ai_calls {
         bigint id PK "호출 번호"
         date job_date FK "요청일"
-        integer job_no FK "작업 번호"
+        integer job_no FK "LLM 요청번호"
         text model "모델"
         text prompt_name "프롬프트"
         text effort "노력 수준"
@@ -885,7 +885,7 @@ erDiagram
     ai_job_reviews {
         bigint id PK "검토 번호"
         date job_date FK "요청일"
-        integer job_no FK "작업 번호"
+        integer job_no FK "LLM 요청번호"
         text verdict "판단 (ADOPT 채택 / HOLD 보류 / DISMISS 기각)"
         text note "메모"
         text reviewed_by "검토자"
@@ -952,7 +952,7 @@ erDiagram
         text request_id FK "요청서 ID"
         text strategy_id FK "전략 ID"
         date job_date FK "요청일"
-        integer job_no FK "작업 번호"
+        integer job_no FK "LLM 요청번호"
         text quote "원문에서"
         text linked_by "연결한 사람"
         timestamptz linked_at "연결 시각"
@@ -2239,14 +2239,14 @@ erDiagram
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `job_date` | 요청일 | date | Y | PK |
-| `job_no` | 작업 번호 | integer | Y | PK |
+| `job_no` | LLM 요청번호 | integer | Y | PK |
 | `kind` | 작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청) | text | Y |  |
 | `screen_id` | 출발 화면 | text | Y |  |
 | `account_id` | 계좌 ID | text |  | FK → trading_accounts.account_id |
 | `strategy_id` | 전략 ID | text |  | FK → strategies.strategy_id |
 | `prompt` | 요청 (원문·질문) | text | Y |  |
 | `parent_date` | 앞 작업 요청일 | date |  | FK → ai_jobs.job_date |
-| `parent_no` | 앞 작업 번호 | integer |  | FK → ai_jobs.job_no |
+| `parent_no` | 앞 LLM 요청번호 | integer |  | FK → ai_jobs.job_no |
 | `requested_by` | 요청자 | text | Y |  |
 | `requested_at` | 요청 시각 | timestamp with time zone | Y |  |
 
@@ -2256,7 +2256,7 @@ erDiagram
 |---|---|---|---|---|
 | `id` | 이력 번호 | bigint | Y | PK |
 | `job_date` | 요청일 | date | Y | FK → ai_jobs.job_date |
-| `job_no` | 작업 번호 | integer | Y | FK → ai_jobs.job_no |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
 | `status` | 상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소) | text | Y |  |
 | `message` | 메시지 | text | Y |  |
 | `result` | 결과 (답·명세 초안·주문안·질문, JSON) | jsonb | Y |  |
@@ -2269,7 +2269,7 @@ erDiagram
 |---|---|---|---|---|
 | `id` | 호출 번호 | bigint | Y | PK |
 | `job_date` | 요청일 | date | Y | FK → ai_jobs.job_date |
-| `job_no` | 작업 번호 | integer | Y | FK → ai_jobs.job_no |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
 | `model` | 모델 | text | Y |  |
 | `prompt_name` | 프롬프트 | text | Y |  |
 | `effort` | 노력 수준 | text | Y |  |
@@ -2294,7 +2294,7 @@ erDiagram
 |---|---|---|---|---|
 | `id` | 검토 번호 | bigint | Y | PK |
 | `job_date` | 요청일 | date | Y | FK → ai_jobs.job_date |
-| `job_no` | 작업 번호 | integer | Y | FK → ai_jobs.job_no |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
 | `verdict` | 판단 (ADOPT 채택 / HOLD 보류 / DISMISS 기각) | text | Y |  |
 | `note` | 메모 | text | Y |  |
 | `reviewed_by` | 검토자 | text | Y |  |
@@ -2382,7 +2382,7 @@ erDiagram
 | `request_id` | 요청서 ID | text | Y | FK → block_requests.request_id |
 | `strategy_id` | 전략 ID | text |  | FK → strategies.strategy_id |
 | `job_date` | 요청일 | date |  | FK → ai_jobs.job_date |
-| `job_no` | 작업 번호 | integer |  | FK → ai_jobs.job_no |
+| `job_no` | LLM 요청번호 | integer |  | FK → ai_jobs.job_no |
 | `quote` | 원문에서 | text | Y |  |
 | `linked_by` | 연결한 사람 | text | Y |  |
 | `linked_at` | 연결 시각 | timestamp with time zone | Y |  |

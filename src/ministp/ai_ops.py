@@ -550,7 +550,7 @@ def submit(conn, kind: str, prompt: str, today: dt.date, *, account_id: str | No
         conn.execute("select pg_advisory_xact_lock(hashtext('ministp.ai_job:' || %s))", (str(today),))
         no = conn.execute("select coalesce(max(job_no), 0) + 1 from ai_jobs where job_date = %s", (today,)).fetchone()[0]
         if no > 9999:
-            raise AiError("오늘 작업 번호를 다 썼어요 (J9999까지)")
+            raise AiError("오늘 LLM 요청번호를 다 썼어요 (J9999까지)")
         conn.execute("insert into ai_jobs (job_date, job_no, kind, screen_id, account_id, strategy_id, prompt,"
                      " parent_date, parent_no, requested_by) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                      (today, no, kind, screen_id, account_id, strategy_id, prompt,

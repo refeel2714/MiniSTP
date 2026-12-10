@@ -153,7 +153,7 @@
 | `ai_job_reviews.note` | 메모 | STP-9100 jobs 버튼 review |
 | `ai_jobs.account_id` | 계좌 ID | STP-9100 jobs, STP-9310 calls |
 | `ai_jobs.job_date` | 요청일 | STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
-| `ai_jobs.job_no` | 작업 번호 | STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
+| `ai_jobs.job_no` | LLM 요청번호 | STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
 | `ai_jobs.prompt` | 요청 | STP-9100 jobs, STP-9100 jobs 버튼 ask |
 | `ai_jobs.requested_at` | 요청 시각 | STP-9100 jobs, STP-9400 checks |
 | `ai_jobs.requested_by` | 요청자 | STP-9100 jobs, STP-9310 calls, STP-9400 checks |

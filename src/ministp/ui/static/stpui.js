@@ -2080,32 +2080,46 @@
     const end = new Uint8Array([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(size), ...u32(at), ...u16(0)]);
     return new Blob([...parts, ...dir, end], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   }
-  function xlsx(sheetName, head, cells) {
+  // 시트 여럿: [{ name, head, cells[, fmt][, wrap] }]. fmt[열]: 2 천 단위 정수, 3 천 단위 소수 둘째 자리, 5 백분율 (숫자 칸만).
+  // wrap: 긴 글을 칸 안에서 줄바꿈해 보여요 (문서 내보내기의 요청·답 시트).
+  function xlsxBook(sheets) {
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))
       .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
     const col = i => { let s = ""; for (i++; i; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
-    const cell = (v, r, c, bold) => {
-      const ref = col(c) + r;
-      if (v == null || v === "") return "";
-      if (typeof v === "number" && isFinite(v)) return `<c r="${ref}"${bold ? ' s="1"' : ""}><v>${v}</v></c>`;
-      return `<c r="${ref}" t="inlineStr"${bold ? ' s="1"' : ""}><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
+    const sheetXml = ({ head, cells, fmt = [], wrap }) => {
+      const cell = (v, r, c, top) => {
+        const ref = col(c) + r, s = top ? 1 : typeof v === "number" ? (fmt[c] || 0) : wrap ? 4 : 0;
+        if (v == null || v === "") return "";
+        if (typeof v === "number" && isFinite(v)) return `<c r="${ref}"${s ? ` s="${s}"` : ""}><v>${v}</v></c>`;
+        return `<c r="${ref}" t="inlineStr"${s ? ` s="${s}"` : ""}><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
+      };
+      const rowsXml = [head, ...cells].map((row, i) => `<row r="${i + 1}">${row.map((v, c) => cell(v, i + 1, c, i === 0)).join("")}</row>`).join("");
+      const widths = head.map((t, c) => Math.min(wrap ? 90 : 60, Math.max(8, ...[t, ...cells.slice(0, 500).map(r => r[c])]
+        .map(v => Math.max(...String(v ?? "").split("\n").map(x => x.length)) * 1.6 + 2 + (typeof v === "number" ? 2 : 0)))));
+      if (wrap && widths.length > 1) widths[0] = Math.min(widths[0], 34);   // 요청·답 시트: 구분 칸은 좁게, 글 칸을 넓게
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+        + `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+        + `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join("")}</cols>`
+        + `<sheetData>${rowsXml}</sheetData></worksheet>`;
     };
-    const rowsXml = [head, ...cells].map((row, i) => `<row r="${i + 1}">${row.map((v, c) => cell(v, i + 1, c, i === 0)).join("")}</row>`).join("");
-    const widths = head.map((t, c) => Math.min(60, Math.max(8, ...[t, ...cells.slice(0, 500).map(r => r[c])].map(v => String(v ?? "").length * 1.6 + 2))));
-    const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
-      + `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
-      + `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join("")}</cols>`
-      + `<sheetData>${rowsXml}</sheetData></worksheet>`;
-    const name = esc(sheetName.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet1");
+    const used = new Set();
+    const names = sheets.map((sh, i) => {   // 엑셀 시트 이름: 31자, \ / ? * [ ] : 없이, 겹치지 않게
+      let n = String(sh.name || "").replace(/[\\/?*[\]:]/g, " ").trim().slice(0, 31) || `Sheet${i + 1}`;
+      for (let k = 2; used.has(n.toLowerCase()); k++) n = `${n.slice(0, 28)} (${k})`;
+      used.add(n.toLowerCase());
+      return esc(n);
+    });
+    const ids = sheets.map((_, i) => i + 1);
     return zip([
-      { name: "[Content_Types].xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+      { name: "[Content_Types].xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${ids.map(i => `<Override PartName="/xl/worksheets/sheet${i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
       { name: "_rels/.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
-      { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets></workbook>` },
-      { name: "xl/_rels/workbook.xml.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
-      { name: "xl/styles.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` },
-      { name: "xl/worksheets/sheet1.xml", text: sheet },
+      { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${ids.map(i => `<sheet name="${names[i - 1]}" sheetId="${i}" r:id="rId${i}"/>`).join("")}</sheets></workbook>` },
+      { name: "xl/_rels/workbook.xml.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${ids.map(i => `<Relationship Id="rId${i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i}.xml"/>`).join("")}<Relationship Id="rId${ids.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+      { name: "xl/styles.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="10" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` },
+      ...sheets.map((sh, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text: sheetXml(sh) })),
     ]);
   }
+  function xlsx(sheetName, head, cells) { return xlsxBook([{ name: sheetName, head, cells }]); }
   function download(blob, name) {
     const a = h("a", { href: URL.createObjectURL(blob), download: name });
     document.body.append(a); a.click(); a.remove();
@@ -2416,7 +2430,33 @@
       const go = () => { if (done) return; done = true; w.focus(); w.print(); };
       link.addEventListener("load", go); setTimeout(go, 1200);
     }
-    const docBtn = dc ? h("button", { type: "button", class: "act", title: "이 문서를 Markdown 파일·인쇄(PDF)·복사로 내보내요",
+    // 엑셀: 붙인 표(sheets 열)마다 시트 하나, 숫자는 숫자로. 맨 앞 시트는 요청·답(글은 마크다운 표시를 걷어 내요).
+    const docSheets = () => dc && dc.sheets ? rows.flatMap(r => Array.isArray(r[dc.sheets]) ? r[dc.sheets] : []) : [];
+    function docExcel(name) {
+      const tables = docSheets();
+      const bare = t => String(t ?? "").split("\n").filter(x => !/^\s*\|/.test(x))
+        .map(x => x.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      const who = { person: "사람", ai: "AI", system: "시스템" };
+      const label = r => { const w = who[r[dc.who]] || r[dc.who], hd = dc.head ? String(r[dc.head] || "") : "";
+        return hd.startsWith(w) ? hd : [w, hd].filter(Boolean).join(" · "); };
+      const cover = rows.map(r => [label(r), bare(r[dc.text])]);
+      cover.push(["", ""], ...tables.map(t => [`시트 ${t.name}`, [`${nf.format(t.rows.length)}행`, t.source && `출처 ${t.source}`, t.note]
+        .filter(Boolean).join(" · ")]), ["", ""], ["내보냄", `${screenId} · ${new Date().toLocaleString("ko-KR")}`]);
+      const sheets = [{ name: "요청·답", head: ["구분", docTitle()], cells: cover, wrap: true },
+        ...tables.map(t => {
+          const cells = t.rows.map(r => r.map((v, c) => {
+            if (!t.number[c] || v == null || v === "") return v ?? "";
+            const n = Number(v);
+            return isFinite(n) ? n : v;
+          }));
+          const fmt = t.number.map((isNum, c) => !isNum ? 0 : (t.percent || [])[c] ? 5
+            : cells.every(r => typeof r[c] !== "number" || Number.isInteger(r[c])) ? 2 : 3);
+          return { name: t.name, head: t.head, cells, fmt };
+        })];
+      download(xlsxBook(sheets), name + ".xlsx");
+      toast(`엑셀로 내보냈어요 (시트 ${sheets.length}개)`);
+    }
+    const docBtn = dc ? h("button", { type: "button", class: "act", title: "이 문서를 Markdown 파일·엑셀·인쇄(PDF)·복사로 내보내요",
       onclick: e => {
         if (!rows.length) return toast("내보낼 글이 없어요. 목록에서 행을 먼저 고르세요");
         const r = e.currentTarget.getBoundingClientRect();
@@ -2424,6 +2464,7 @@
         popMenu(r.left, r.bottom + 4, [
           { label: "Markdown 파일 (.md)", icon: "⤓", hint: "문서 도구·위키에 붙여요", on: () => {
             download(new Blob([docMarkdown()], { type: "text/markdown;charset=utf-8" }), name + ".md"); toast("Markdown 파일로 내보냈어요"); } },
+          ...(docSheets().length ? [{ label: "엑셀 (.xlsx)", icon: "▦", hint: `붙인 표 ${docSheets().length}개 · 시트마다 하나`, on: () => docExcel(name) }] : []),
           { label: "인쇄·PDF", icon: "⎙", hint: "인쇄 창에서 PDF로 저장", on: docPrint },
           { label: "Markdown 복사", icon: "⧉", on: () => copyText(docMarkdown()) },
         ], { label: "내보내기", back: e.currentTarget, above: r.height + 8 });

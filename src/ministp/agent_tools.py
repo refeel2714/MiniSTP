@@ -52,9 +52,17 @@ def plain(v):
     return str(v)
 
 
+def numeric(columns, rows) -> list[str]:
+    """숫자 칸 (Decimal은 글자로 나가니 여기서 알려요. AI 답에 붙인 표를 엑셀로 만들 때 숫자로 넣어요)."""
+    def num(v):
+        return isinstance(v, (int, float, decimal.Decimal)) and not isinstance(v, bool)
+    return [c for i, c in enumerate(columns) if any(num(r[i]) for r in rows) and all(r[i] is None or num(r[i]) for r in rows)]
+
+
 def table(ds: Dataset, limit: int) -> dict:
     rows = [{k: plain(v) for k, v in r.items()} for r in ds.records()[:limit]]
-    return {"columns": list(ds.columns), "rows": rows, "row_count": len(ds), "truncated": len(ds) > limit}
+    return {"columns": list(ds.columns), "rows": rows, "row_count": len(ds), "truncated": len(ds) > limit,
+            "numeric": numeric(ds.columns, ds.rows[:limit])}
 
 
 def _limit(n: int | None) -> int:
@@ -274,7 +282,8 @@ class ReadTools:
         return {"as_of": today.isoformat(), "read_only": True,
                 "results": [{"tx": f"STP{screen[4:]}R00", "screen": screen, "params": {}, "meta": {},
                              "data": {"main": {"columns": list(columns), "rows": data, "row_count": len(rows),
-                                               "truncated": len(rows) > limit}}}]}
+                                               "truncated": len(rows) > limit,
+                                               "numeric": numeric(columns, rows[:limit])}}}]}
 
     def find_instrument(self, query: str, limit: int | None = None) -> dict:
         """종목 이름이나 코드로 종목코드를 찾아요(등록 종목과 종목 마스터, 이름 일부도 돼요). 같은 목록은 STP-7100 종목정보.
