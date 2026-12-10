@@ -3531,7 +3531,7 @@ def coded(mapping: dict, name: str | None) -> str | None:
     return {v: k for k, v in mapping.items()}.get(name, name)
 
 
-def _period(c: TxContext, p) -> tuple[dt.date, dt.date]:
+def _ai_period(c: TxContext, p) -> tuple[dt.date, dt.date]:
     start, end = p.get("date_from") or c.today, p.get("date_to") or c.today
     if end < start:
         raise TxError("조회기간 끝이 시작보다 앞이에요")
@@ -3601,7 +3601,7 @@ def _job_rows(c: TxContext, found) -> tuple:
 def _ai_jobs(c: TxContext, p) -> TxResult:
     """STP-9100 왼쪽: 맡긴 일, 새 것부터. 조회기간은 요청일이에요."""
     from .. import ai_ops
-    start, end = _period(c, p)
+    start, end = _ai_period(c, p)
     found = ai_ops.jobs(c.conn, day_from=start, day_to=end, kind=coded(ai_ops.KINDS, p.get("kind")),
                         status=coded(ai_ops.STATUSES, p.get("status")))
     found = _seen(c, found, lambda j: j.requested_by, lambda j: j.account_id)
@@ -3851,7 +3851,7 @@ def _ai_job_calls(c: TxContext, p) -> TxResult:
 def _ai_calls(c: TxContext, p) -> TxResult:
     """STP-9310 왼쪽: 모델 호출 기록, 새 것부터. 조회기간은 작업 요청일이에요."""
     from .. import ai_ops
-    start, end = _period(c, p)
+    start, end = _ai_period(c, p)
     found = ai_ops.calls(c.conn, day_from=start, day_to=end, outcome=coded(ai_ops.OUTCOMES, p.get("outcome")))
     kind = coded(ai_ops.KINDS, p.get("kind"))
     found = [r for r in found if not kind or r[3] == kind]
@@ -4162,7 +4162,7 @@ def _ai_limits(c: TxContext, p) -> TxResult:
 def _ai_usage(c: TxContext, p) -> TxResult:
     """작업 종류별 호출·토큰·비용 (조회기간은 작업 요청일)."""
     from .. import ai_ops
-    start, end = _period(c, p)
+    start, end = _ai_period(c, p)
     rows = tuple((ai_ops.KINDS[k], n, blocked, i, o, usd, won) for k, n, blocked, i, o, usd, won
                  in ai_ops.usage(c.conn, start, end))
     return TxResult({"main": Dataset(("kind_name", "calls", "blocked", "input_tokens", "output_tokens", "cost_usd",
