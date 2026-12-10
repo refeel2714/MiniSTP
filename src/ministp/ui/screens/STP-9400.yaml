@@ -111,6 +111,7 @@ grids:
     load: master
     master: checks
     link: {job_date: job_date, job_no: job_no}
+    about: [job_text, model]
     columns:
       - {name: strategy_id, source: strategies.strategy_id, format: code}
       - {name: version_text, label: 버전}

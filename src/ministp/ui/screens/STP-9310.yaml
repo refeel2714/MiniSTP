@@ -72,6 +72,7 @@ grids:
     load: master
     master: calls
     link: {call_id: call_id}
+    about: [job_text, model]
     columns:
       - {name: name, label: 도구, format: code}
       - {name: title, label: 이름}

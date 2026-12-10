@@ -115,6 +115,7 @@ grids:
     load: master
     master: jobs
     link: {job_date: job_date, job_no: job_no}
+    about: [job_text, kind_name]
     totals: [cost_won]
     drill: {screen: STP-9310, params: {date_from: job_date, date_to: job_date}}
     columns:

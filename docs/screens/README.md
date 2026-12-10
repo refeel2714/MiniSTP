@@ -218,6 +218,7 @@
 | `block_request_events.acted_at` | 처리 시각 | STP-9200 request_history |
 | `block_request_events.acted_by` | 처리자 | STP-9200 request_history |
 | `block_request_events.note` | 메모 | STP-9200 requests 버튼 status, STP-9200 request_history |
+| `block_request_links.job_date` | 요청일 | STP-9200 links |
 | `block_request_links.linked_at` | 연결 시각 | STP-9200 links |
 | `block_request_links.linked_by` | 연결한 사람 | STP-9200 links |
 | `block_request_links.quote` | 원문에서 | STP-9200 links |

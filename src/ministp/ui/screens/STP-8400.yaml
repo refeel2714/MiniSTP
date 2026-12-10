@@ -83,6 +83,7 @@ grids:
     load: master
     master: opinions
     link: {job_date: job_date, job_no: job_no}
+    about: [job_text]
     columns:
       - {name: verdict, label: 검토, display: pill, color: status}
       - {name: note, source: ai_job_reviews.note}

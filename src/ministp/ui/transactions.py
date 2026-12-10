@@ -3160,6 +3160,7 @@ def _strategy_orders(c: TxContext, p) -> TxResult:
 # ---------- AI 지원 (R-129~R-132): 9100 작업함 · 9200 도구·블록 · 9300 AI 통제 · 9310 호출 기록 · 9400 AI 운영 ·
 #            8200 실험실 · 8400 추천 의견. 모두 읽기만 해요. 처리는 actions.py가 같은 모듈 함수를 불러요 ----------
 AI_WRAP = 90        # 결과·보낸 내용의 긴 글은 이 길이로 끊어 줄마다 한 행 (칸 안에서 줄바꿈하지 않아요)
+SEOUL = dt.timezone(dt.timedelta(hours=9))   # 글 안의 시각도 화면(stpui.js)처럼 서울 시각. 서머타임이 없어 고정 오프셋
 
 
 def coded(mapping: dict, name: str | None) -> str | None:
@@ -3246,7 +3247,7 @@ def _ai_jobs(c: TxContext, p) -> TxResult:
     found = _seen(c, found, lambda j: j.requested_by, lambda j: j.account_id)
     queued = sum(1 for j in ai_ops.jobs(c.conn, status="QUEUED"))
     return TxResult({"main": Dataset(JOB_COLS, _job_rows(c, found))},
-                    {"queue": f"{queued}건" if queued else "", "workers": _alive_text(c)})
+                    {"queue": f"{queued}건" if queued else None, "workers": _alive_text(c)})
 
 
 def _alive_text(c: TxContext) -> str:
@@ -3300,7 +3301,8 @@ def job_result_rows(c: TxContext, j) -> list[tuple[str, str]]:
     if r.get("text"):
         rows += _lines("AI 답", r["text"])
     for verdict, note, by, at in ai_ops.reviews(c.conn, j.job_date, j.job_no):
-        rows.append(("검토", f"{ai_ops.REVIEWS[verdict]} · {by} {at:%m-%d %H:%M}" + (f" · {note}" if note else "")))
+        rows.append(("검토", f"{ai_ops.REVIEWS[verdict]} · {by} {at.astimezone(SEOUL):%m-%d %H:%M}"
+                     + (f" · {note}" if note else "")))
     return rows
 
 
@@ -3482,9 +3484,10 @@ def _block_requests(c: TxContext, p) -> TxResult:
 def _block_links(c: TxContext, p) -> TxResult:
     """고른 요청서에 모인 문장 (어느 전략·작업에서)."""
     from .. import ai_ops, blocks
-    rows = tuple((sid or "", name or "", f"{jd:%Y%m%d}-{ai_ops.job_label(no)}" if jd else "", " ".join(quote.split()),
+    rows = tuple((sid or "", name or "", jd, ai_ops.job_label(no) if jd else "", " ".join(quote.split()),
                   by, at) for sid, name, jd, no, quote, by, at in blocks.links(c.conn, p.get("request_id") or ""))
-    return TxResult({"main": Dataset(("strategy_id", "name", "job_text", "quote", "linked_by", "linked_at"), rows)})
+    return TxResult({"main": Dataset(("strategy_id", "name", "job_date", "job_text", "quote", "linked_by", "linked_at"),
+                                     rows)})
 
 
 def _block_history(c: TxContext, p) -> TxResult:
@@ -3507,7 +3510,7 @@ def _ai_settings(c: TxContext, p) -> TxResult:
                   s.external_llm, s.mask_accounts, s.mask_names, s.attach_files, s.mandates_allowed, s.reason, s.set_by,
                   s.set_at) for s in ai_ops.company_settings(c.conn))
     return TxResult({"main": Dataset(SETTING_COLS, rows)},
-                    {"lock": _ai_rights_lock(c), "kill": "멈춤 (모든 AI 호출·자동 실행)" if kill.active else ""})
+                    {"lock": _ai_rights_lock(c), "kill": "멈춤 (모든 AI 호출·자동 실행)" if kill.active else None})
 
 
 def _ai_setting_history(c: TxContext, p) -> TxResult:
@@ -3691,8 +3694,8 @@ def _lab_navs(c: TxContext, p) -> TxResult:
     r = _lab_of(c, p)
     rows = tuple((dt.date.fromisoformat(x["date"]), x["nav"], x["cash"]) for x in r.get("navs") or [])
     return TxResult({"main": Dataset(("date", "nav", "cash"), rows)},
-                    {"fill": r.get("fill", ""), "cost": f"{r['cost_bps']}bp" if r.get("cost_bps") else "",
-                     "skipped": f"{len(r['skipped'])}일" if r.get("skipped") else ""})
+                    {"fill": r.get("fill") or None, "cost": f"{r['cost_bps']}bp" if r.get("cost_bps") else None,
+                     "skipped": f"{len(r['skipped'])}일" if r.get("skipped") else None})
 
 
 def _lab_fills(c: TxContext, p) -> TxResult:

@@ -160,7 +160,7 @@ def test_a_question_is_answered_and_a_job_is_queued_then_canceled(ctx, sample, c
 
 def test_controls_kill_switch_and_a_mandate(ctx, sample, conn, monkeypatch):
     settings = run_tx("STP9300R01", ctx, {})
-    assert settings.meta["lock"] == "" and settings.meta["kill"] == ""
+    assert settings.meta["lock"] == "" and settings.meta["kill"] is None
     c1 = rows(settings)[0]
     assert (c1["company_id"], c1["state"], c1["external_llm"], c1["mandates_allowed"]) == ("C0001", "켜짐", True, True)
     m = rows(run_tx("STP9300R04", ctx, {}))

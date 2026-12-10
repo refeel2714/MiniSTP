@@ -116,6 +116,7 @@ grids:
     columns:
       - {name: strategy_id, source: block_request_links.strategy_id, format: code}
       - {name: name, source: strategies.name}
+      - {name: job_date, source: block_request_links.job_date, format: date}
       - {name: job_text, label: 작업 번호, format: code}
       - {name: quote, source: block_request_links.quote}
       - {name: linked_by, source: block_request_links.linked_by}
