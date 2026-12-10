@@ -29,6 +29,13 @@ EVENT_TYPES = {cls.__name__: cls for cls in
 DATE_FIELDS = {"date", "trade_date", "booked_on", "effective"}
 DEFAULT_ACCOUNT = "A0001"    # the account every pre-v2.0 row belongs to
 DEFAULT_COMPANY = "C0001"
+# The 0033 migration's seed (R-125): each account's company and each book's account as their first mapping rows.
+SEED_MAPS_SQL = """
+insert into account_company_history (account_id, company_id, reason, actor, at)
+select account_id, company_id, '계좌 등록 (ERD v2.33 전)', 'migration', created_at from trading_accounts order by account_id;
+insert into account_book_maps (account_id, book_id, mapped, reason, actor, at)
+select account_id, book_id, true, '장부 등록 (ERD v2.33 전)', created_by, created_at from ledger_books order by book_id;
+"""
 
 
 class SchemaError(RuntimeError):
@@ -170,6 +177,8 @@ class PostgresLedgerStore:
                 "insert into ledger_books (book_id, company_id, account_id, purpose, fund_source, name, is_default,"
                 " opened_on, created_by) values ('B0001', %s, %s, 'FVPL', 'GENERAL', '기본 장부', true,"
                 " coalesce(%s, current_date), 'migration')", (DEFAULT_COMPANY, DEFAULT_ACCOUNT, opened_on))
+            # Its company and book mappings, as the 0033 migration leaves them (R-125).
+            self.conn.execute(SEED_MAPS_SQL)
             # The default company and the broker as institutions, as the 0023 migration leaves them (R-113).
             from ..institutions import SEED_EXISTING_SQL
             self.conn.execute(SEED_EXISTING_SQL)

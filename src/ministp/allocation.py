@@ -3,6 +3,8 @@
 - 장부(book) = 법인 × 보유 목적(FVPL·FVOCI) × 자금 출처·사업부. 주문·체결·증권사 대사는 계좌 단위로 그대로 하고,
   보유·평단·분개·전표를 장부 단위로 나누려고 둬요(체결 배분과 장부별 원장은 다음 단계).
 - 장부는 한 법인 소속이고 그 법인 명의 계좌 하나로 거래해요. 다른 법인 몫은 그 법인 계좌로 주문 전에 나눠요(그룹 바스켓, 뒤 단계).
+  v2.33(R-125, 12/5 사용자): 장부는 법인 아래 만들어 같은 법인 계좌에 매핑해요(`account_book_maps`, 한 번에 계좌 하나).
+  그 계좌에서 주문 요청 배분·체결 배분·배분 정정이 생기면 빼지 못해요. 지금 매핑은 `ledger_books_v`로 읽어요.
 - 계좌마다 기본 장부(FVPL)가 하나 있어서, 장부 배분 없이 낸 요청은 지금처럼 기본 장부 몫이에요.
 - 장부 배분은 요청 줄마다 장부별 수량이고 합계가 줄 수량과 같아야 결재를 올릴 수 있어요. 결재 요청 뒤에는 바꾸지 못해요
   (체결 뒤 몰아주기 금지, DB 트리거).
@@ -42,7 +44,7 @@ class AllocationError(OpsError):
 class Book:
     book_id: str
     company_id: str
-    account_id: str
+    account_id: str | None     # 지금 매핑된 계좌 (매핑 안 됐으면 None)
     purpose: str
     fund_source: str
     name: str
@@ -60,18 +62,18 @@ def books(conn: psycopg.Connection, *, account_id: str | None = None, company_id
             where.append(cond)
             args.append(val)
     cond = (" where " + " and ".join(where)) if where else ""
-    return [Book(*r) for r in conn.execute(f"select {_COLS} from ledger_books{cond} order by book_id", args)]
+    return [Book(*r) for r in conn.execute(f"select {_COLS} from ledger_books_v{cond} order by book_id", args)]
 
 
 def get_book(conn: psycopg.Connection, book_id: str) -> Book:
-    row = conn.execute(f"select {_COLS} from ledger_books where book_id = %s", (book_id,)).fetchone()
+    row = conn.execute(f"select {_COLS} from ledger_books_v where book_id = %s", (book_id,)).fetchone()
     if row is None:
         raise AllocationError(f"없는 장부예요: {book_id}")
     return Book(*row)
 
 
 def default_book(conn: psycopg.Connection, account_id: str) -> Book | None:
-    row = conn.execute(f"select {_COLS} from ledger_books where account_id = %s and is_default", (account_id,)).fetchone()
+    row = conn.execute(f"select {_COLS} from ledger_books_v where account_id = %s and is_default", (account_id,)).fetchone()
     return Book(*row) if row else None
 
 
@@ -83,25 +85,39 @@ def _next_id(conn) -> str:
     return f"B{n:04d}"
 
 
-def add_default_book(conn: psycopg.Connection, account_id: str, opened_on: dt.date, created_by: str) -> str:
-    """새 계좌의 기본 장부 (계좌 등록과 같은 트랜잭션에서)."""
+def _map_row(conn, account_id: str, book_id: str, mapped: bool, reason: str | None, actor: str) -> None:
+    conn.execute("insert into account_book_maps (account_id, book_id, mapped, reason, actor) values (%s, %s, %s, %s, %s)",
+                 (account_id, book_id, mapped, (reason or "").strip() or None, actor))
+
+
+def add_default_book(conn: psycopg.Connection, account_id: str, opened_on: dt.date, created_by: str) -> str | None:
+    """계좌의 기본 장부를 매핑해요(계좌 등록·법인 매핑과 같은 트랜잭션에서). 그 법인으로 전에 만든 이 계좌의 기본 장부가
+    있으면 다시 매핑하고, 없으면 새로 만들어요. 법인이 없는 계좌는 기본 장부도 없어요(None)."""
     company = conn.execute("select company_id from trading_accounts where account_id = %s", (account_id,)).fetchone()[0]
+    if company is None:
+        return None
+    old = conn.execute("select book_id from ledger_books where account_id = %s and company_id = %s and is_default",
+                       (account_id, company)).fetchone()
+    if old:
+        _map_row(conn, account_id, old[0], True, "법인 매핑", created_by)
+        return old[0]
     book_id = _next_id(conn)
     conn.execute("insert into ledger_books (book_id, company_id, account_id, purpose, fund_source, name, is_default,"
                  " opened_on, created_by) values (%s, %s, %s, 'FVPL', %s, %s, true, %s, %s)",
                  (book_id, company, account_id, DEFAULT_SOURCE, DEFAULT_NAME, opened_on, created_by))
+    _map_row(conn, account_id, book_id, True, "기본 장부", created_by)
     return book_id
 
 
-def add_book(conn: psycopg.Connection, account_id: str, purpose: str, name: str, *, opened_on: dt.date,
-             fund_source: str = DEFAULT_SOURCE, book_id: str | None = None) -> Book:
-    """계좌에 장부를 하나 더 만들어요. 법인은 계좌의 법인이에요."""
-    purpose = purpose.upper()
+def create_book(conn: psycopg.Connection, company_id: str, purpose: str, name: str, *, opened_on: dt.date,
+                fund_source: str = DEFAULT_SOURCE, book_id: str | None = None, account_id: str | None = None) -> Book:
+    """법인 아래 장부를 만들어요(R-125). 계좌를 주면 같은 트랜잭션에서 그 계좌에 매핑해요(같은 법인, 배분 여부 Y)."""
+    purpose = (purpose or "").upper()
     if purpose not in PURPOSES:
         raise AllocationError(f"보유 목적은 {', '.join(PURPOSES)} 가운데 하나예요: {purpose}")
-    if not name.strip():
+    if not (name or "").strip():
         raise AllocationError("장부명을 넣어 주세요.")
-    fund_source = fund_source.upper()
+    fund_source = (fund_source or DEFAULT_SOURCE).upper()
     if not SOURCE_RE.match(fund_source):
         raise AllocationError("자금 출처·사업부 코드는 영문 대문자로 시작하는 대문자·숫자·밑줄 20자 이내예요 (예: DIV_NEW).")
     known = {code: in_use for code, _, _, in_use in conn.execute(
@@ -112,12 +128,11 @@ def add_book(conn: psycopg.Connection, account_id: str, purpose: str, name: str,
                               f" 먼저 더하거나 켜 주세요 (명령: code add FUND_SOURCE {fund_source} 이름).")
     if book_id is not None and not BOOK_ID_RE.match(book_id):
         raise AllocationError(f"장부 ID는 B와 숫자 4자리예요 (예: B0002). 받은 값: {book_id}")
-    acct = conn.execute("select company_id from trading_accounts where account_id = %s", (account_id,)).fetchone()
-    if acct is None:
-        raise AllocationError(f"등록되지 않은 계좌예요: {account_id}")
-    if not uses_allocation(conn, account_id):
-        raise AllocationError(f"계좌 {account_id}의 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾼 뒤 장부를 더해요"
-                              f" (명령: account allocation {account_id} Y --reason 사유).")
+    if conn.execute("select 1 from companies where company_id = %s", (company_id,)).fetchone() is None:
+        raise AllocationError(f"등록되지 않은 법인이에요: {company_id}")
+    if account_id is not None:
+        _check_map(conn, account_id, company_id, None)
+    actor = audit.origin()[1]
     with conn.transaction():
         if book_id is None:
             book_id = _next_id(conn)
@@ -125,10 +140,94 @@ def add_book(conn: psycopg.Connection, account_id: str, purpose: str, name: str,
             raise AllocationError(f"이미 있는 장부예요: {book_id}")
         conn.execute("insert into ledger_books (book_id, company_id, account_id, purpose, fund_source, name,"
                      " opened_on, created_by) values (%s, %s, %s, %s, %s, %s, %s, %s)",
-                     (book_id, acct[0], account_id, purpose, fund_source, name.strip(), opened_on, audit.origin()[1]))
+                     (book_id, company_id, account_id, purpose, fund_source, name.strip(), opened_on, actor))
+        if account_id is not None:
+            _map_row(conn, account_id, book_id, True, "장부 등록", actor)
         audit.record(conn, "BOOK_ADD", account_id=account_id, target=book_id,
-                     detail={"company_id": acct[0], "purpose": purpose, "fund_source": fund_source,
+                     detail={"company_id": company_id, "purpose": purpose, "fund_source": fund_source,
                              "name": name.strip(), "opened_on": opened_on})
+    return get_book(conn, book_id)
+
+
+def add_book(conn: psycopg.Connection, account_id: str, purpose: str, name: str, *, opened_on: dt.date,
+             fund_source: str = DEFAULT_SOURCE, book_id: str | None = None) -> Book:
+    """계좌에 장부를 하나 더 만들어요. 법인은 계좌의 법인이고, 만들면서 그 계좌에 매핑해요."""
+    acct = conn.execute("select company_id from trading_accounts where account_id = %s", (account_id,)).fetchone()
+    if acct is None:
+        raise AllocationError(f"등록되지 않은 계좌예요: {account_id}")
+    if acct[0] is None:
+        raise AllocationError(f"계좌 {account_id}는 법인이 없어요. 매핑 관리(STP-4420)에서 법인에 먼저 매핑해요.")
+    return create_book(conn, acct[0], purpose, name, opened_on=opened_on, fund_source=fund_source, book_id=book_id,
+                       account_id=account_id)
+
+
+def _check_map(conn: psycopg.Connection, account_id: str, company_id: str, book: "Book | None") -> None:
+    """장부를 계좌에 매핑해도 되는지 사람이 읽을 말로 (DB 트리거 ministp_book_map이 한 번 더 지켜요)."""
+    acct = conn.execute("select company_id from trading_accounts where account_id = %s", (account_id,)).fetchone()
+    if acct is None:
+        raise AllocationError(f"등록되지 않은 계좌예요: {account_id}")
+    if acct[0] is None:
+        raise AllocationError(f"계좌 {account_id}는 법인이 없어요. 먼저 법인에 매핑해요.")
+    if acct[0] != company_id:
+        raise AllocationError(f"장부는 같은 법인 계좌에만 매핑해요: 계좌 {account_id}는 {acct[0]}, 장부는 {company_id} 소속이에요.")
+    if book is not None and book.account_id is not None:
+        where = "이미 이 계좌" if book.account_id == account_id else f"계좌 {book.account_id}"
+        raise AllocationError(f"장부 {book.book_id}는 {where}에 매핑돼 있어요."
+                              + ("" if book.account_id == account_id else " 그 계좌에서 먼저 빼요."))
+    if book is not None and book.is_default:
+        raise AllocationError(f"{book.book_id}는 계좌 기본 장부라 다른 계좌에 매핑하지 않아요.")
+    if not uses_allocation(conn, account_id):
+        raise AllocationError(f"계좌 {account_id}의 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾼 뒤 장부를 매핑해요"
+                              f" (명령: account allocation {account_id} Y --reason 사유).")
+
+
+def book_usage(conn: psycopg.Connection, book_id: str, account_id: str) -> list[str]:
+    """장부를 계좌에서 빼지 못하게 하는 기록 (주문 요청 배분, 체결 배분, 배분 정정, 사용 중인 비율표)."""
+    out = []
+    for label, sql in (
+            ("주문 요청 배분", "select count(*) from order_request_allocations a join order_requests q"
+                          " using (trade_date, request_no) where a.book_id = %(b)s and q.account_id = %(a)s"),
+            ("체결 배분", "select count(*) from execution_allocations where book_id = %(b)s and account_id = %(a)s"),
+            ("배분 정정", "select count(*) from allocation_fixes where account_id = %(a)s and %(b)s in (from_book, to_book)")):
+        n = conn.execute(sql, {"a": account_id, "b": book_id}).fetchone()[0]
+        if n:
+            out.append(f"{label} {n}건")
+    ratios = [r for (r,) in conn.execute(
+        "select r.ratio_id from allocation_ratio_books x join allocation_ratios r using (ratio_id)"
+        " where x.book_id = %s and r.account_id = %s and not exists (select 1 from allocation_ratio_events e"
+        " where e.ratio_id = r.ratio_id and e.event = 'STOP') order by r.ratio_id", (book_id, account_id))]
+    if ratios:
+        out.append(f"사용 중인 비율표 {', '.join(ratios)}")
+    return out
+
+
+def map_book(conn: psycopg.Connection, account_id: str, book_id: str, reason: str | None = None) -> Book:
+    """법인 장부를 같은 법인 계좌에 매핑해요(R-125). 장부는 한 번에 계좌 하나예요."""
+    b = get_book(conn, book_id)
+    _check_map(conn, account_id, b.company_id, b)
+    with conn.transaction():
+        _map_row(conn, account_id, book_id, True, reason, audit.origin()[1])
+        audit.record(conn, "BOOK_MAP", account_id=account_id, target=book_id,
+                     detail={"mapped": True, "company_id": b.company_id, "reason": (reason or "").strip() or None})
+    return get_book(conn, book_id)
+
+
+def unmap_book(conn: psycopg.Connection, account_id: str, book_id: str, reason: str | None = None) -> Book:
+    """계좌에서 장부를 빼요. 그 계좌에서 배분·정정 기록이 없고 사용 중인 비율표에 없을 때만, 기본 장부는 빼지 않아요."""
+    b = get_book(conn, book_id)
+    if b.account_id != account_id:
+        raise AllocationError(f"장부 {book_id}는 계좌 {account_id}에 매핑돼 있지 않아요"
+                              + (f" (지금 {b.account_id})." if b.account_id else "."))
+    if b.is_default:
+        raise AllocationError(f"{book_id}는 계좌 {account_id}의 기본 장부라 빼지 않아요. 장부 배분이 없는 주문 줄이 여기에 담겨요.")
+    used = book_usage(conn, book_id, account_id)
+    if used:
+        raise AllocationError(f"장부 {book_id}는 계좌 {account_id}에 기록이 있어 뺄 수 없어요: {', '.join(used)}."
+                              + (" 비율표는 사용 중지하면 빠져요." if any("비율표" in u for u in used) else ""))
+    with conn.transaction():
+        _map_row(conn, account_id, book_id, False, reason, audit.origin()[1])
+        audit.record(conn, "BOOK_MAP", account_id=account_id, target=book_id,
+                     detail={"mapped": False, "company_id": b.company_id, "reason": (reason or "").strip() or None})
     return get_book(conn, book_id)
 
 
@@ -795,6 +894,8 @@ def assign_book_guide(conn: psycopg.Connection, book_id: str, guide_id: str | No
     b = get_book(conn, book_id)
     if b.book_id == UNALLOCATED:
         raise AllocationError("미배분 자리는 장부가 아니에요.")
+    if b.account_id is None:
+        raise AllocationError(f"장부 {book_id}는 계좌에 매핑돼 있지 않아요. 매핑 관리(STP-4420)에서 계좌에 매핑한 뒤 지침을 정해요.")
     with conn.transaction():
         _lock(conn)
         by = _admin(conn, b.account_id, today)

@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.32 · 스키마 해시: `7c76639a90f1`
+ERD 버전: v2.33 · 스키마 해시: `41bd44de6d6d`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -21,7 +21,7 @@ erDiagram
     }
     trading_accounts {
         text account_id PK "계좌 ID"
-        text company_id FK "법인 ID"
+        text company_id FK "법인 ID (비면 법인 미지정, 거래 전까지만 바꿈)"
         text alias "계좌 별칭"
         text broker "증권사 (KIS)"
         text env "환경 (PAPER 모의 / LIVE 실전)"
@@ -430,15 +430,32 @@ erDiagram
     }
     ledger_books {
         text book_id PK "장부 ID (B와 숫자 4자리)"
-        text company_id FK "법인 ID (계좌의 법인과 같아야 함)"
-        text account_id FK,UK "거래 계좌 ID"
+        text company_id FK "법인 ID"
+        text account_id FK "처음 매핑한 계좌 ID (기본 장부는 그 계좌의 것, 지금 매핑은 ledger_books_v)"
         text purpose "보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함)"
         text fund_source "자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL)"
         text name "장부명"
-        boolean is_default "기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)"
+        boolean is_default "기본 장부 여부 (계좌·법인마다 하나, 장부 배분 없는 줄의 몫)"
         date opened_on "개설일"
         text created_by "만든 사람"
         timestamptz created_at "기록 시각"
+    }
+    account_company_history {
+        bigint id PK "이력 순번"
+        text account_id FK "계좌 ID"
+        text company_id FK "법인 ID (비면 법인에서 뺌)"
+        text reason "사유"
+        text actor "한 사람"
+        timestamptz at "기록 시각"
+    }
+    account_book_maps {
+        bigint id PK "이력 순번"
+        text account_id FK "계좌 ID"
+        text book_id FK "장부 ID"
+        boolean mapped "매핑 여부 (거짓이면 매핑 해제)"
+        text reason "사유"
+        text actor "한 사람"
+        timestamptz at "기록 시각"
     }
     allocation_ratios {
         text ratio_id PK "비율표 ID (P와 숫자 4자리)"
@@ -931,6 +948,10 @@ erDiagram
     trading_accounts ||--o{ account_allocation_history : "account_id"
     companies ||--o{ ledger_books : "company_id"
     trading_accounts ||--o{ ledger_books : "account_id"
+    trading_accounts ||--o{ account_company_history : "account_id"
+    companies ||--o{ account_company_history : "company_id"
+    trading_accounts ||--o{ account_book_maps : "account_id"
+    ledger_books ||--o{ account_book_maps : "book_id"
     trading_accounts ||--o{ allocation_ratios : "account_id"
     allocation_ratios ||--o{ allocation_ratio_books : "ratio_id"
     ledger_books ||--o{ allocation_ratio_books : "book_id"
@@ -1026,7 +1047,7 @@ erDiagram
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `account_id` | 계좌 ID | text | Y | PK |
-| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `company_id` | 법인 ID (비면 법인 미지정, 거래 전까지만 바꿈) | text |  | FK → companies.company_id |
 | `alias` | 계좌 별칭 | text | Y |  |
 | `broker` | 증권사 (KIS) | text | Y |  |
 | `env` | 환경 (PAPER 모의 / LIVE 실전) | text | Y |  |
@@ -1556,20 +1577,43 @@ erDiagram
 | `actor` | 바꾼 사람 | text | Y |  |
 | `at` | 기록 시각 | timestamp with time zone | Y |  |
 
-### ledger_books — 배분 장부 (법인 × 보유 목적 × 자금 출처·사업부, 그 법인 계좌 하나로 거래, 수정·삭제 불가) (테이블)
+### ledger_books — 배분 장부 (법인 × 보유 목적 × 자금 출처·사업부, 그 법인 계좌 하나에 매핑해 거래, 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `book_id` | 장부 ID (B와 숫자 4자리) | text | Y | PK |
-| `company_id` | 법인 ID (계좌의 법인과 같아야 함) | text | Y | FK → companies.company_id |
-| `account_id` | 거래 계좌 ID | text | Y | UK, FK → trading_accounts.account_id |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `account_id` | 처음 매핑한 계좌 ID (기본 장부는 그 계좌의 것, 지금 매핑은 ledger_books_v) | text |  | FK → trading_accounts.account_id |
 | `purpose` | 보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함) | text | Y |  |
 | `fund_source` | 자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL) | text | Y |  |
 | `name` | 장부명 | text | Y |  |
-| `is_default` | 기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫) | boolean | Y |  |
+| `is_default` | 기본 장부 여부 (계좌·법인마다 하나, 장부 배분 없는 줄의 몫) | boolean | Y |  |
 | `opened_on` | 개설일 | date | Y |  |
 | `created_by` | 만든 사람 | text | Y |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### account_company_history — 계좌 법인 매핑 이력 (마지막 행이 지금 법인, 거래 전까지만 바뀜, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 순번 | bigint | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `company_id` | 법인 ID (비면 법인에서 뺌) | text |  | FK → companies.company_id |
+| `reason` | 사유 | text |  |  |
+| `actor` | 한 사람 | text | Y |  |
+| `at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### account_book_maps — 장부 계좌 매핑 이력 (장부마다 마지막 행이 지금 상태, 한 번에 계좌 하나, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 순번 | bigint | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `book_id` | 장부 ID | text | Y | FK → ledger_books.book_id |
+| `mapped` | 매핑 여부 (거짓이면 매핑 해제) | boolean | Y |  |
+| `reason` | 사유 | text |  |  |
+| `actor` | 한 사람 | text | Y |  |
+| `at` | 기록 시각 | timestamp with time zone | Y |  |
 
 ### allocation_ratios — 배분 비율표 (계좌마다 여러 개, 장부를 정하지 않은 매수 줄을 기본 비율표로 나눔, 수정·삭제 불가) (테이블)
 
@@ -2501,6 +2545,23 @@ erDiagram
 | `ended_by` | 처리한 사람 | text |  |  |
 | `reason` | 사유 | text |  |  |
 
+### ledger_books_v — 장부와 지금 매핑된 계좌 (매핑 안 됐으면 계좌 비움) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `book_id` | 장부 ID | text |  |  |
+| `company_id` | 법인 ID | text |  |  |
+| `account_id` | 매핑 계좌 ID | text |  |  |
+| `purpose` | 보유 목적 | text |  |  |
+| `fund_source` | 자금 출처·사업부 | text |  |  |
+| `name` | 장부명 | text |  |  |
+| `is_default` | 기본 장부 여부 | boolean |  |  |
+| `opened_on` | 개설일 | date |  |  |
+| `created_by` | 만든 사람 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone |  |  |
+| `map_by` | 마지막 매핑 변경한 사람 | text |  |  |
+| `map_at` | 마지막 매핑 변경 시각 | timestamp with time zone |  |  |
+
 ### order_line_books_v — 요청 줄의 장부별 수량 (장부 배분이 없으면 계좌 기본 장부에 전부) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -2589,3 +2650,4 @@ erDiagram
 | v2.30 | 2026-12-05 | 장부 간 자금 대체(스펙 R-120 v1.85, 결함 5의 다음 단계, 마이그레이션 `0030_book_cash_moves`). 원장 이벤트 `BookCashMoveEvent`(대체 번호 move_id, 보내는 장부, 받는 장부, 금액, 메모): 같은 계좌의 한 장부 예치금을 다른 장부로 옮긴다. 증권사에서는 움직이지 않아 계좌 전표·예수금·기준가는 그대로이고, 장부별 원장에 보내는 장부(차 3010 / 대 1010)와 받는 장부(차 1010 / 대 3010) 전표 한 쌍(분개 모형 JT-42·JT-43). 부분 유일 인덱스 `ledger_events_book_cash_move_key`(대체 번호 하나에 이벤트 하나), 트리거 `ledger_events_book_cash_move`(그 계좌의 서로 다른 두 장부, 금액 > 0). 공통코드 셋(EVENT_TYPE `BookCashMoveEvent`, JOURNAL_KIND `BOOK_CASH_MOVE`, AUDIT_ACTION `BOOK_CASH_MOVE`). 테이블 변경 없음. |
 | v2.31 | 2026-12-05 | 장부 간 자금 대체 승인(스펙 R-120 v1.87, 12/5 사용자 결정 '승인 거치기', 마이그레이션 `0031_book_cash_move_requests`). v2.30의 대체는 명령 한 번으로 원장에 바로 기록됐다. 이제 요청 `book_cash_move_requests`(대체일·대체 요청 번호(대체일마다 1부터, 화면 M0001), 계좌, 보내는 장부·받는 장부, 금액, 적요, 요청한 사람: 두 장부는 그 계좌의 서로 다른 장부(`ministp_book_cash_move_request`))와 결정 `book_cash_move_decisions`(승인·반려, 결정한 사람, 사유(반려는 필수), 승인이면 기록한 원장 대체 번호 `move_id`(유일): 승인은 요청한 사람이 아닌 사람만(`ministp_book_cash_move_decider`)) 신설, 둘 다 수정·삭제 금지(테이블 86개). 뷰 `book_cash_move_requests_v`(결정이 없으면 요청). 승인하는 트랜잭션에서 `BookCashMoveEvent`가 대체일 그대로 기록되고, 결정 전에는 그날 마감이 막힌다(MOVE_PENDING). 공통코드 그룹 BOOK_MOVE_STATUS와 감사 행위 `BOOK_CASH_MOVE_REQUEST`·`BOOK_CASH_MOVE_REJECT`(`BOOK_CASH_MOVE`는 이제 승인). 기존 행은 그대로. |
 | v2.32 | 2026-12-05 | 그룹 공동 매수(스펙 R-127 v1.88, 12/1 사용자 활용 ③, 12/5 사용자 결정 '전원 승인 뒤 함께 전송', 마이그레이션 `0032_group_orders`). 그룹 주문 `group_orders`(그룹 주문일·번호(화면 G0001), 매매구분, 총 주문금액, 작성자)와 계좌별 요청 `group_order_requests`(요청 키, 그룹, 계좌, 계좌 금액: 그룹·계좌마다 하나, 그 계좌의 바스켓 요청만(`ministp_group_order_request`)) 신설, 둘 다 수정·삭제 금지(테이블 88개). 뷰 `group_orders_v`(계좌 수, 승인 계좌 수, 그룹 상태: 반려·취소·만료가 있으면 막힘, 결재 대기가 있으면 승인 대기, 모두 보냈으면 전송, 그 밖은 전송 가능). 전송은 그룹이 전송 가능일 때만(프로그램). 공통코드 그룹 GROUP_ORDER_STATUS와 감사 행위 `GROUP_ORDER`. 기존 행은 그대로. |
+| v2.33 | 2026-12-10 | 법인·계좌·장부 매핑(R-125, 스펙 v1.89, 마이그레이션 `0033_book_maps`, 12/12 통합 때 v2.27에서 번호를 옮김. 리뷰 보완 0027~0032의 장부 확인 트리거와 장부 전표·입출금 장부 지정·장부 간 대체가 있는 장부의 매핑 해제 금지도 지금 매핑으로 맞춤, 12/5 사용자 결정 '매핑 테이블로 바꾸기', 초안). 계좌의 법인 `trading_accounts.company_id`는 비울 수 있고, 거래(원장 기록·주문 요청·주문)가 생기기 전까지만 바뀐다. 다른 칸은 늘 그대로, 행은 지우지 않는다(추가 전용 트리거를 `trading_accounts_guard`로 대체). 바뀔 때마다 `account_company_history`(계좌, 법인 또는 없음, 사유, 처리자, 시각)에 한 행. 장부 `ledger_books.account_id`도 비울 수 있고 처음 붙은 계좌로만 남는다. 지금 계좌는 `account_book_maps`(계좌, 장부, 매핑·해제, 사유, 처리자, 시각)의 마지막 행이 정하고 `ledger_books_v`가 보여 준다. 장부는 한 번에 계좌 하나, 같은 법인 계좌에만, 배분 여부 Y 계좌에만 붙는다. 기본 장부는 (계좌, 법인)마다 하나라 법인을 바꿨다 돌아오면 그 장부를 다시 쓴다. 주문 요청 배분·체결 배분·배분 정정·사용 중인 비율표가 있으면 빼지 못한다(트리거). 법인 없는 계좌는 주문 요청·주문을 받지 않는다. 두 테이블 다 수정·삭제 금지. 감사 행위 둘(계좌 법인 매핑, 장부 계좌 매핑). 기존 계좌·장부는 지금 매핑 그대로 첫 행을 넣는다. 마이그레이션 `0033_book_maps`. 테이블 83개(수정 금지 76개). |

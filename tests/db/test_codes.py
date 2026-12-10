@@ -82,7 +82,7 @@ def test_the_migration_leaves_the_same_codes_as_a_new_database(conn):
     _restore_v1_1()
     with psycopg.connect(URL, autocommit=True) as old:
         reports = mg.migrate(old)
-        assert [r.migration.version for r in reports] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32] and all(r.applied for r in reports)
+        assert [r.migration.version for r in reports] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33] and all(r.applied for r in reports)
         assert _rows(old) == fresh
         assert codes.check(old) == []                              # the codes a real ledger stored all have names
 
@@ -207,14 +207,14 @@ def test_the_code_screen_lists_the_chart_of_accounts_beside_the_common_codes(con
         "accounts_chart", "계정과목", "전용 테이블", 24)
     assert [g["group_id"] for g in groups[1:]] == sorted(g.group_id for g in codes.SEED)
     assert {g["store"] for g in groups[1:]} == {"공통코드", "공통코드 (운영자 관리)"}   # FUND_SOURCE (R-120)
-    # 쓰임 (12/4 사용자): 코드를 더하면 무엇이 되고 무엇은 개발이 따로 있어야 하나
+    # 목적·활용 (12/4 사용자, 12/5 두 열로): 코드를 더하면 무엇이 되고 무엇은 개발이 따로 있어야 하나
     usage = {g["group_id"]: (g["usage"], g["effect"]) for g in groups}
-    assert usage["ACCOUNT_STATUS"][0] == "프로그램 코드" and "개발" in usage["ACCOUNT_STATUS"][1]
-    assert usage["FUND_SOURCE"][0] == "운영 코드" and "장부 관리(STP-4410)" in usage["FUND_SOURCE"][1]
-    assert usage["accounts_chart"][0] == "계정과목"
+    assert usage["ACCOUNT_STATUS"][0] == "개발 필요" and "개발" in usage["ACCOUNT_STATUS"][1]
+    assert usage["FUND_SOURCE"][0] == "바로 사용" and "장부 관리(STP-4410)" in usage["FUND_SOURCE"][1]
+    assert usage["accounts_chart"][0] == "개발 필요"
     codes.add_group(conn, "MEMO_KIND", "메모 종류")
     usage = {g["group_id"]: (g["usage"], g["effect"]) for g in rows("STP4600R01")[0]}
-    assert usage["MEMO_KIND"][0] == "연결 안 됨" and "개발 요청" in usage["MEMO_KIND"][1]
+    assert usage["MEMO_KIND"][0] == "정보성" and "개발 요청" in usage["MEMO_KIND"][1]
 
     chart, _ = rows("STP4600R02", {"group_id": "accounts_chart"})
     assert chart[0] == {"code": "1010", "name": "증권예치금", "description": "정상잔액 차변", "in_use": "사용"}

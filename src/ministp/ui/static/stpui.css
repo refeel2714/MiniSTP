@@ -218,6 +218,19 @@ button.act.del:not(:disabled) { color: var(--bad); }
 .gutter.row::after, .gutter.grip::after { left: 0; right: 0; top: 5px; height: 2px; }
 .gutter.grip { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; cursor: row-resize; z-index: 3; }
 .gutter.grip::after { top: 6px; }
+/* 화살표 (12/5 사용자 STP-4420): 가로 칸의 두 그리드 사이 → ← (체크한 행을 넣고 빼기). 사이 칸은 막대로도 끌어요 */
+.gutter.col.xgap::after { left: 23px; }
+.xfer { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: 10px; z-index: 2; }
+.xbtn { position: relative; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; cursor: pointer;
+  color: var(--accent); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px;
+  transition: background-color 120ms var(--ease, ease), border-color 120ms var(--ease, ease); }
+.xbtn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.xbtn:hover:not(:disabled) { background: var(--sel); border-color: var(--sel-line); }
+.xbtn:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 2px; }
+.xbtn:disabled { color: var(--muted); border-color: var(--line); cursor: default; opacity: .55; }
+.xn { position: absolute; top: -7px; right: -7px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; box-sizing: border-box;
+  font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center; color: var(--accent-ink); background: var(--accent); }
+.xn:empty { display: none; }
 body.sizing-x, body.sizing-x * { cursor: col-resize !important; user-select: none; }
 body.sizing-y, body.sizing-y * { cursor: row-resize !important; user-select: none; }
 .split .panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
@@ -232,6 +245,10 @@ body.sizing-y, body.sizing-y * { cursor: row-resize !important; user-select: non
   .split { grid-template-columns: minmax(0, 1fr); height: auto; }
   .split.row { grid-template-columns: minmax(0, 1fr); }
   .gutter.col, .gutter.row { display: none; }
+  .gutter.col.xgap { display: block; height: 44px; cursor: default; }   /* 좁은 창: 위아래로 쌓인 두 그리드 사이에 ↓ ↑ */
+  .gutter.col.xgap::after { display: none; }
+  .xfer { flex-direction: row; }
+  .xfer .xbtn svg { transform: rotate(90deg); }
   .split .panel { flex: none; }
   .split .gbody { max-height: 360px; flex: none; }
 }

@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.32  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.33  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -18,7 +18,7 @@ create table if not exists companies (
 
 create table if not exists trading_accounts (
     account_id     text primary key check (account_id ~ '^A[0-9]{4}$'),
-    company_id     text not null references companies (company_id),
+    company_id     text references companies (company_id),
     alias          text not null,
     broker         text not null check (broker in ('KIS')),
     env            text not null check (env in ('PAPER', 'LIVE')),
@@ -593,11 +593,12 @@ create table if not exists account_allocation_history (
 create index if not exists account_allocation_history_account_idx on account_allocation_history (account_id, id);
 
 -- 배분 장부 (ERD v2.24, R-120): 법인 × 보유 목적 × 자금 출처·사업부. 주문·체결·대사는 계좌, 보유·평단·전표는 장부 단위.
--- 장부는 한 법인 소속이고 그 법인 명의 계좌 하나로 거래한다. 계좌마다 기본 장부가 하나 있고, 장부 배분이 없는 줄은 기본 장부 몫이다.
+-- 장부는 한 법인 소속이고 그 법인 명의 계좌 하나에 매핑해 거래한다(v2.33, R-125: 매핑은 account_book_maps, account_id는
+-- 처음 매핑한 계좌). 계좌마다 기본 장부가 하나 있고, 장부 배분이 없는 줄은 기본 장부 몫이다.
 create table if not exists ledger_books (
     book_id     text primary key check (book_id ~ '^B[0-9]{4}$'),
     company_id  text not null references companies (company_id),
-    account_id  text not null references trading_accounts (account_id),
+    account_id  text references trading_accounts (account_id),
     purpose     text not null check (purpose in ('FVPL', 'FVOCI')),
     fund_source text not null default 'GENERAL' check (fund_source ~ '^[A-Z][A-Z0-9_]{0,19}$'),
     name        text not null check (length(btrim(name)) > 0),
@@ -607,8 +608,32 @@ create table if not exists ledger_books (
     created_at  timestamptz not null default now(),
     check (not is_default or purpose = 'FVPL')
 );
-create unique index if not exists ledger_books_default_key on ledger_books (account_id) where is_default;
+create unique index if not exists ledger_books_default_key on ledger_books (account_id, company_id) where is_default;
 create index if not exists ledger_books_company_idx on ledger_books (company_id);
+
+-- v2.33 법인·계좌·장부 매핑 (R-125, 12/5 사용자 결정): 계좌의 법인은 거래 전까지만 바꾸고(이력), 장부는 법인 아래 만들어
+-- 같은 법인 계좌에 매핑한다(매핑·해제 행을 쌓고 장부마다 마지막 행이 지금 상태). 둘 다 수정·삭제 금지.
+create table if not exists account_company_history (
+    id          bigserial primary key,
+    account_id  text not null references trading_accounts (account_id),
+    company_id  text references companies (company_id),
+    reason      text check (reason is null or length(btrim(reason)) > 0),
+    actor       text not null check (actor <> ''),
+    at          timestamptz not null default now()
+);
+create index if not exists account_company_history_account_idx on account_company_history (account_id, id);
+
+create table if not exists account_book_maps (
+    id          bigserial primary key,
+    account_id  text not null references trading_accounts (account_id),
+    book_id     text not null references ledger_books (book_id),
+    mapped      boolean not null,
+    reason      text check (reason is null or length(btrim(reason)) > 0),
+    actor       text not null check (actor <> ''),
+    at          timestamptz not null default now()
+);
+create index if not exists account_book_maps_book_idx on account_book_maps (book_id, id);
+create index if not exists account_book_maps_account_idx on account_book_maps (account_id, id);
 
 -- 배분 비율표 (R-120, 12/1 사용자): 대부분의 주문은 늘 같은 비율로 장부에 나누므로 비율을 미리 정해 둔다.
 -- 계좌마다 여러 개, 그중 하나가 기본이고 장부를 정하지 않은 매수 줄은 기본 비율표로 나눈다. 고치지 않고 새로 만든다.
@@ -731,7 +756,7 @@ create index if not exists cash_allocations_book_idx on cash_allocations (book_i
 -- 장부는 그 계좌의 장부, 이벤트는 그 계좌의 입출금·대체·조정 이벤트여야 한다.
 create or replace function ministp_cash_allocation() returns trigger language plpgsql as $$
 begin
-    if not exists (select 1 from ledger_books b where b.book_id = new.book_id and b.account_id = new.account_id) then
+    if ministp_book_account(new.book_id) is distinct from new.account_id then
         raise exception 'cash allocation %: book % is not a book of account %', new.event_seq, new.book_id,
             new.account_id using errcode = 'check_violation';
     end if;
@@ -757,8 +782,8 @@ create or replace function ministp_book_cash_move() returns trigger language plp
 begin
     if new.payload ->> 'from_book' = new.payload ->> 'to_book'
        or coalesce((new.payload ->> 'amount')::bigint, 0) <= 0
-       or (select count(*) from ledger_books b where b.account_id = new.account_id
-            and b.book_id in (new.payload ->> 'from_book', new.payload ->> 'to_book')) <> 2 then
+       or ministp_book_account(new.payload ->> 'from_book') is distinct from new.account_id
+       or ministp_book_account(new.payload ->> 'to_book') is distinct from new.account_id then
         raise exception 'book cash move %: needs two different books of account % and a positive amount',
             new.payload ->> 'move_id', new.account_id using errcode = 'check_violation';
     end if;
@@ -808,8 +833,9 @@ create table if not exists book_cash_move_decisions (
 -- 요청의 두 장부는 그 계좌의 장부, 승인은 요청한 사람이 아닌 사람만.
 create or replace function ministp_book_cash_move_request() returns trigger language plpgsql as $$
 begin
-    if (select count(*) from ledger_books b where b.account_id = new.account_id
-         and b.book_id in (new.from_book, new.to_book)) <> 2 then
+    if new.from_book = new.to_book
+       or ministp_book_account(new.from_book) is distinct from new.account_id
+       or ministp_book_account(new.to_book) is distinct from new.account_id then
         raise exception 'book cash move request %-%: books must be two books of account %', new.move_date, new.move_no,
             new.account_id using errcode = 'check_violation';
     end if;
@@ -942,11 +968,11 @@ create table if not exists allocation_fix_decisions (
     check (decision = 'APPROVED' or reason is not null)
 );
 
--- 정정의 두 장부는 그 계좌의 장부, 옮겨 받는 장부는 FVOCI가 아니어야 한다. 승인은 요청한 사람이 아닌 사람만.
+-- 정정의 두 장부는 그 계좌에 매핑된 장부, 옮겨 받는 장부는 FVOCI가 아니어야 한다. 승인은 요청한 사람이 아닌 사람만.
 create or replace function ministp_fix_books() returns trigger language plpgsql as $$
 begin
-    if exists (select 1 from ledger_books b where b.book_id in (new.from_book, new.to_book)
-                and b.account_id <> new.account_id) then
+    if ministp_book_account(new.from_book) is distinct from new.account_id
+       or ministp_book_account(new.to_book) is distinct from new.account_id then
         raise exception 'allocation fix %-%: books must belong to account %', new.fix_date, new.fix_no, new.account_id
             using errcode = 'check_violation';
     end if;
@@ -1095,7 +1121,7 @@ begin
         raise exception 'book journal entry %-%: account % has no day close on %', new.event_seq, new.entry_no,
             new.account_id, new.closed_on using errcode = 'check_violation';
     end if;
-    if not exists (select 1 from ledger_books b where b.book_id = new.book_id and b.account_id = new.account_id) then
+    if ministp_book_account(new.book_id) is distinct from new.account_id then
         raise exception 'book journal entry %-%: book % is not a book of account %', new.event_seq, new.entry_no,
             new.book_id, new.account_id using errcode = 'check_violation';
     end if;
@@ -1499,7 +1525,7 @@ begin
     foreach t in array array['ledger_events', 'journal_entries', 'journal_lines',
                              'position_ledger', 'cash_ledger', 'instruments', 'oms_orders',
                              'oms_order_acks', 'broker_snapshots', 'recon_results',
-                             'companies', 'trading_accounts', 'account_status_history', 'day_closes',
+                             'companies', 'account_status_history', 'day_closes',
                              'audit_log', 'corporate_actions', 'master_loads', 'instrument_master',
                              'app_users', 'user_rights', 'order_requests', 'order_request_lines',
                              'order_approvals', 'order_sends', 'erp_exports', 'erp_export_docs',
@@ -1521,7 +1547,7 @@ begin
                              'company_hold_purposes', 'related_holdings', 'disclosure_events',
                              'disclosure_filings', 'book_journal_entries', 'book_journal_lines', 'cash_allocations',
                              'book_cash_move_requests', 'book_cash_move_decisions',
-                             'group_orders', 'group_order_requests'] loop
+                             'group_orders', 'group_order_requests', 'account_company_history', 'account_book_maps'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2189,7 +2215,7 @@ comment on column companies.created_at is '등록 시각';
 
 comment on table trading_accounts is '위탁계좌 (계좌번호·인증키는 DB에 없음)';
 comment on column trading_accounts.account_id is '계좌 ID';
-comment on column trading_accounts.company_id is '법인 ID';
+comment on column trading_accounts.company_id is '법인 ID (비면 법인 미지정, 거래 전까지만 바꿈)';
 comment on column trading_accounts.alias is '계좌 별칭';
 comment on column trading_accounts.broker is '증권사 (KIS)';
 comment on column trading_accounts.env is '환경 (PAPER 모의 / LIVE 실전)';
@@ -3004,8 +3030,15 @@ comment on column institution_loads_v.ended_by is '처리한 사람';
 comment on column institution_loads_v.reason is '사유';
 
 -- 장부의 법인은 그 계좌의 법인이어야 한다(명의 = 장부 주인, 12/1 사용자 결정: 다른 법인 몫은 그 법인 계좌로 주문 전에 나눔).
+-- v2.27: 계좌 없이 법인 아래 만든 장부는 계좌를 비우고, 기본 장부는 계좌가 있어야 한다.
 create or replace function ministp_book_company() returns trigger language plpgsql as $$
 begin
+    if new.account_id is null then
+        if new.is_default then
+            raise exception 'default book % needs its account', new.book_id using errcode = 'check_violation';
+        end if;
+        return new;
+    end if;
     if not exists (select 1 from trading_accounts a where a.account_id = new.account_id and a.company_id = new.company_id) then
         raise exception 'book %: account % does not belong to company %', new.book_id, new.account_id, new.company_id
             using errcode = 'check_violation';
@@ -3013,13 +3046,14 @@ begin
     return new;
 end $$;
 
--- 장부 배분의 장부는 요청 계좌의 장부여야 한다. FVOCI 장부로 사는 줄은 주식(지분상품)만 (v2.27, R-120:
+-- 장부 배분의 장부는 요청 계좌에 매핑된 장부여야 한다(v2.33, R-125). FVOCI 장부로 사는 줄은 주식(지분상품)만 (v2.27, R-120:
 -- ETF 같은 수익증권은 FVOCI로 지정할 수 없다, K-IFRS 1109 4.1.4·5.7.5. 프로그램 검사 `check_fvoci_eligible`의 DB 쪽).
 create or replace function ministp_allocation_book() returns trigger language plpgsql as $$
 declare kind text;
 begin
-    if not exists (select 1 from order_requests q join ledger_books b on b.account_id = q.account_id
-                    where q.trade_date = new.trade_date and q.request_no = new.request_no and b.book_id = new.book_id) then
+    if not exists (select 1 from order_requests q
+                    where q.trade_date = new.trade_date and q.request_no = new.request_no
+                      and q.account_id = ministp_book_account(new.book_id)) then
         raise exception 'order request %-%: book % is not a book of the request''s account', new.trade_date,
             new.request_no, new.book_id using errcode = 'check_violation';
     end if;
@@ -3075,6 +3109,14 @@ begin
     end if;
 end $$;
 
+-- 장부마다 지금 매핑된 계좌 (매핑 안 됐으면 비움).
+create or replace view ledger_books_v as
+select b.book_id, b.company_id, m.account_id, b.purpose, b.fund_source, b.name, b.is_default, b.opened_on,
+       b.created_by, b.created_at, m.actor as map_by, m.at as map_at
+  from ledger_books b
+  left join lateral (select case when x.mapped then x.account_id end as account_id, x.actor, x.at
+                       from account_book_maps x where x.book_id = b.book_id order by x.id desc limit 1) m on true;
+
 -- 줄마다 실제로 나눌 장부별 수량: 장부 배분이 있으면 그대로, 없으면 계좌 기본 장부에 줄 수량 전부.
 create or replace view order_line_books_v as
 select a.trade_date, a.request_no, a.line_no, a.book_id, a.qty, true as specified
@@ -3083,18 +3125,18 @@ union all
 select l.trade_date, l.request_no, l.line_no, b.book_id, l.qty, false
   from order_request_lines l
   join order_requests q using (trade_date, request_no)
-  join ledger_books b on b.account_id = q.account_id and b.is_default
+  join ledger_books_v b on b.account_id = q.account_id and b.is_default
  where not exists (select 1 from order_request_allocations a
                     where a.trade_date = l.trade_date and a.request_no = l.request_no and a.line_no = l.line_no);
 
-comment on table ledger_books is '배분 장부 (법인 × 보유 목적 × 자금 출처·사업부, 그 법인 계좌 하나로 거래, 수정·삭제 불가)';
+comment on table ledger_books is '배분 장부 (법인 × 보유 목적 × 자금 출처·사업부, 그 법인 계좌 하나에 매핑해 거래, 수정·삭제 불가)';
 comment on column ledger_books.book_id is '장부 ID (B와 숫자 4자리)';
-comment on column ledger_books.company_id is '법인 ID (계좌의 법인과 같아야 함)';
-comment on column ledger_books.account_id is '거래 계좌 ID';
+comment on column ledger_books.company_id is '법인 ID';
+comment on column ledger_books.account_id is '처음 매핑한 계좌 ID (기본 장부는 그 계좌의 것, 지금 매핑은 ledger_books_v)';
 comment on column ledger_books.purpose is '보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함)';
 comment on column ledger_books.fund_source is '자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL)';
 comment on column ledger_books.name is '장부명';
-comment on column ledger_books.is_default is '기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)';
+comment on column ledger_books.is_default is '기본 장부 여부 (계좌·법인마다 하나, 장부 배분 없는 줄의 몫)';
 comment on column ledger_books.opened_on is '개설일';
 comment on column ledger_books.created_by is '만든 사람';
 comment on column ledger_books.created_at is '기록 시각';
@@ -3215,8 +3257,8 @@ comment on column unallocated_executions.created_at is '기록 시각';
 -- 배분 비율표 (R-120): 비율표의 장부는 비율표 계좌의 장부, 비율 합계는 100(트랜잭션 끝에 확인), 이벤트의 비율표는 그 계좌 것.
 create or replace function ministp_ratio_book() returns trigger language plpgsql as $$
 begin
-    if not exists (select 1 from allocation_ratios r join ledger_books b on b.account_id = r.account_id
-                    where r.ratio_id = new.ratio_id and b.book_id = new.book_id) then
+    if not exists (select 1 from allocation_ratios r
+                    where r.ratio_id = new.ratio_id and r.account_id = ministp_book_account(new.book_id)) then
         raise exception 'allocation ratio %: book % is not a book of the ratio''s account', new.ratio_id, new.book_id
             using errcode = 'check_violation';
     end if;
@@ -3298,7 +3340,7 @@ comment on column allocation_ratios_v.created_by is '만든 사람';
 comment on column allocation_ratios_v.created_at is '기록 시각';
 
 
--- 기본 장부가 아닌 장부와 배분 비율표는 배분 여부가 Y인 계좌에만 (계좌 마스터에서 정함).
+-- 기본 장부가 아닌 장부와 배분 비율표는 배분 여부가 Y인 계좌에만 (계좌 마스터에서 정함). 장부 매핑은 ministp_book_map이 확인.
 create or replace function ministp_account_uses_books(acct text) returns boolean language sql stable as $$
     select coalesce((select uses_books from account_allocation_history where account_id = acct order by id desc limit 1), false)
 $$;
@@ -3306,7 +3348,7 @@ $$;
 create or replace function ministp_allocation_on() returns trigger language plpgsql as $$
 begin
     if TG_TABLE_NAME = 'ledger_books' then
-        if new.is_default then
+        if new.is_default or new.account_id is null then
             return new;
         end if;
     end if;
@@ -3326,6 +3368,159 @@ begin
             for each row execute function ministp_allocation_on();
     end if;
 end $$;
+
+-- v2.33 법인·계좌·장부 매핑 (R-125).
+-- 장부가 지금 매핑된 계좌 (없으면 null): 장부마다 마지막 매핑 행.
+create or replace function ministp_book_account(book text) returns text language sql stable as $$
+    select case when m.mapped then m.account_id end
+      from account_book_maps m where m.book_id = book order by m.id desc limit 1
+$$;
+
+-- 계좌에 거래가 있는지: 원장 이벤트, 주문 요청, 주문 가운데 하나라도.
+create or replace function ministp_account_traded(acct text) returns boolean language sql stable as $$
+    select exists (select 1 from ledger_events where account_id = acct)
+        or exists (select 1 from order_requests where account_id = acct)
+        or exists (select 1 from oms_orders where account_id = acct)
+$$;
+
+-- 계좌는 법인 칸만, 거래 전에만 바뀐다. 다른 칸 수정과 삭제는 금지.
+create or replace function ministp_guard_trading_accounts() returns trigger language plpgsql as $$
+begin
+    if tg_op = 'UPDATE'
+       and (new.account_id, new.alias, new.broker, new.env, new.account_type, new.credential_ref, new.opened_on,
+            new.created_at) is not distinct from (old.account_id, old.alias, old.broker, old.env, old.account_type,
+                                                  old.credential_ref, old.opened_on, old.created_at) then
+        if new.company_id is distinct from old.company_id and ministp_account_traded(old.account_id) then
+            raise exception 'account %: the company cannot change after the first trade', old.account_id
+                using errcode = 'check_violation';
+        end if;
+        return new;
+    end if;
+    raise exception 'trading_accounts: % is not allowed (only the company of an account without trades changes)',
+        lower(tg_op) using errcode = 'insufficient_privilege';
+end $$;
+
+-- 법인이 없는 계좌는 주문을 받지 않는다.
+create or replace function ministp_account_has_company() returns trigger language plpgsql as $$
+begin
+    if (select company_id from trading_accounts where account_id = new.account_id) is null then
+        raise exception 'account % belongs to no company: % refused', new.account_id, tg_table_name
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+-- 장부 매핑: 매핑은 매핑 안 된 장부를 같은 법인 계좌에(기본 장부는 처음 계좌에만, 계좌마다 하나; 다른 장부는 배분 여부 Y
+-- 계좌에만), 해제는 그 계좌에 매핑된 장부를 거래 기록과 사용 중인 비율표가 없을 때만(기본 장부는 계좌 법인이 바뀔 때만).
+create or replace function ministp_book_map() returns trigger language plpgsql as $$
+declare
+    b ledger_books%rowtype;
+    cur text := ministp_book_account(new.book_id);
+    co text := (select company_id from trading_accounts where account_id = new.account_id);
+begin
+    select * into b from ledger_books where book_id = new.book_id;
+    if new.mapped then
+        if cur is not null then
+            raise exception 'book % is already mapped to account %', new.book_id, cur using errcode = 'check_violation';
+        end if;
+        if co is distinct from b.company_id then
+            raise exception 'book %: account % does not belong to company %', new.book_id, new.account_id, b.company_id
+                using errcode = 'check_violation';
+        end if;
+        if b.is_default then
+            if b.account_id <> new.account_id then
+                raise exception 'default book % belongs to account %', new.book_id, b.account_id
+                    using errcode = 'check_violation';
+            end if;
+            if exists (select 1 from ledger_books d where d.is_default and d.account_id = new.account_id
+                          and ministp_book_account(d.book_id) = new.account_id) then
+                raise exception 'account % already has a default book', new.account_id using errcode = 'check_violation';
+            end if;
+        elsif not ministp_account_uses_books(new.account_id) then
+            raise exception 'account % does not use books (배분 여부 N): mapping % refused', new.account_id, new.book_id
+                using errcode = 'check_violation';
+        end if;
+    else
+        if cur is distinct from new.account_id then
+            raise exception 'book % is not mapped to account %', new.book_id, new.account_id
+                using errcode = 'check_violation';
+        end if;
+        if b.is_default and co is not distinct from b.company_id then
+            raise exception 'default book % stays with account % while it belongs to %', new.book_id, new.account_id, co
+                using errcode = 'check_violation';
+        end if;
+        if exists (select 1 from order_request_allocations a join order_requests q using (trade_date, request_no)
+                    where a.book_id = new.book_id and q.account_id = new.account_id)
+           or exists (select 1 from execution_allocations x where x.book_id = new.book_id and x.account_id = new.account_id)
+           or exists (select 1 from allocation_fixes f where f.account_id = new.account_id
+                         and new.book_id in (f.from_book, f.to_book))
+           or exists (select 1 from cash_allocations c where c.book_id = new.book_id and c.account_id = new.account_id)
+           or exists (select 1 from book_journal_entries j where j.book_id = new.book_id and j.account_id = new.account_id)
+           or exists (select 1 from book_cash_move_requests r where r.account_id = new.account_id
+                         and new.book_id in (r.from_book, r.to_book)) then
+            raise exception 'book % has allocations in account %: it stays mapped', new.book_id, new.account_id
+                using errcode = 'check_violation';
+        end if;
+        if exists (select 1 from allocation_ratio_books x join allocation_ratios r using (ratio_id)
+                    where x.book_id = new.book_id and r.account_id = new.account_id
+                      and not exists (select 1 from allocation_ratio_events e where e.ratio_id = r.ratio_id and e.event = 'STOP')) then
+            raise exception 'book % is in a ratio of account % still in use', new.book_id, new.account_id
+                using errcode = 'check_violation';
+        end if;
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    drop trigger if exists trading_accounts_append_only on trading_accounts;
+    if not exists (select 1 from pg_trigger where tgname = 'trading_accounts_guard') then
+        create trigger trading_accounts_guard before update or delete on trading_accounts
+            for each row execute function ministp_guard_trading_accounts();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'trading_accounts_no_truncate') then
+        create trigger trading_accounts_no_truncate before truncate on trading_accounts
+            for each statement execute function ministp_forbid_change();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'account_book_maps_check') then
+        create trigger account_book_maps_check before insert on account_book_maps
+            for each row execute function ministp_book_map();
+        create trigger order_requests_account_company before insert on order_requests
+            for each row execute function ministp_account_has_company();
+        create trigger oms_orders_account_company before insert on oms_orders
+            for each row execute function ministp_account_has_company();
+    end if;
+end $$;
+
+
+comment on table account_company_history is '계좌 법인 매핑 이력 (마지막 행이 지금 법인, 거래 전까지만 바뀜, 수정·삭제 불가)';
+comment on column account_company_history.id is '이력 순번';
+comment on column account_company_history.account_id is '계좌 ID';
+comment on column account_company_history.company_id is '법인 ID (비면 법인에서 뺌)';
+comment on column account_company_history.reason is '사유';
+comment on column account_company_history.actor is '한 사람';
+comment on column account_company_history.at is '기록 시각';
+comment on table account_book_maps is '장부 계좌 매핑 이력 (장부마다 마지막 행이 지금 상태, 한 번에 계좌 하나, 수정·삭제 불가)';
+comment on column account_book_maps.id is '이력 순번';
+comment on column account_book_maps.account_id is '계좌 ID';
+comment on column account_book_maps.book_id is '장부 ID';
+comment on column account_book_maps.mapped is '매핑 여부 (거짓이면 매핑 해제)';
+comment on column account_book_maps.reason is '사유';
+comment on column account_book_maps.actor is '한 사람';
+comment on column account_book_maps.at is '기록 시각';
+comment on view ledger_books_v is '장부와 지금 매핑된 계좌 (매핑 안 됐으면 계좌 비움)';
+comment on column ledger_books_v.book_id is '장부 ID';
+comment on column ledger_books_v.company_id is '법인 ID';
+comment on column ledger_books_v.account_id is '매핑 계좌 ID';
+comment on column ledger_books_v.purpose is '보유 목적';
+comment on column ledger_books_v.fund_source is '자금 출처·사업부';
+comment on column ledger_books_v.name is '장부명';
+comment on column ledger_books_v.is_default is '기본 장부 여부';
+comment on column ledger_books_v.opened_on is '개설일';
+comment on column ledger_books_v.created_by is '만든 사람';
+comment on column ledger_books_v.created_at is '기록 시각';
+comment on column ledger_books_v.map_by is '마지막 매핑 변경한 사람';
+comment on column ledger_books_v.map_at is '마지막 매핑 변경 시각';
 
 -- 계좌별 지금 배분 여부 (행이 없으면 N).
 create or replace view account_allocation_v as

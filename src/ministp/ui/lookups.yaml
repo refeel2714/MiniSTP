@@ -29,6 +29,7 @@ code:
     - {name: in_use, source: common_codes.in_use}
 company:
   title: 법인 찾기
+  jump: false   # 보유 명세 조건일 뿐, 바로 가기 창의 코드는 종목만 (계좌는 위쪽 막대에서 골라요)
   tx: STP1400R01
   value: company_id
   shows: alias
@@ -40,6 +41,7 @@ company:
     - {name: accounts, label: 계좌 수, format: number}
 account:
   title: 계좌 찾기
+  jump: false   # 보유 명세 조건일 뿐, 바로 가기 창의 코드는 종목만 (계좌는 위쪽 막대에서 골라요)
   tx: STP4400R01
   value: account_id
   shows: alias

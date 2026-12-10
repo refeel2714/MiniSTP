@@ -165,8 +165,10 @@ def generate(conn: psycopg.Connection, history: str, previous: str | None = None
 
 GROUPS = [
     ("법인과 계좌", "장부를 가진 법인(회사) 하나가 위탁계좌 여러 개를 가져요. 아래 모든 기록은 계좌 하나에 속해요. "
-     "법인 정보(법인명·사업자등록번호·결산월)와 ERP 회사코드는 바뀔 때마다 한 행씩 쌓여요. 계좌번호와 인증키는 DB에 없어요.",
-     ["companies", "company_profiles", "company_erp_codes", "trading_accounts", "account_status_history"]),
+     "법인 정보(법인명·사업자등록번호·결산월)와 ERP 회사코드는 바뀔 때마다 한 행씩 쌓여요. 계좌번호와 인증키는 DB에 없어요. "
+     "계좌의 법인은 거래 전까지만 바꾸고(법인 미지정도 됨), 바꿀 때마다 계좌 법인 매핑 이력에 한 행이 쌓여요.",
+     ["companies", "company_profiles", "company_erp_codes", "trading_accounts", "account_status_history",
+      "account_company_history"]),
     ("원장", "모든 기록의 원천. 이벤트가 쌓이면 분개·보유·예수금이 함께 남아요. 마감한 날로는 더 들어가지 않아요.",
      ["ledger_events", "journal_entries", "journal_lines", "position_ledger", "cash_ledger", "day_closes"]),
     ("기준정보", "계정과목, 등록 종목, 종목에 생긴 권리(현금배당), 시장 전 종목의 마스터 이력(바뀐 날에만 한 행)과 적재마다 전일 거래량.",
@@ -202,7 +204,7 @@ GROUPS = [
        "institution_industries", "instrument_issuers",
       "company_institutions", "institution_loads", "institution_load_items", "institution_load_ends"]),
     ("배분 장부", "법인 × 보유 목적(FVPL·FVOCI) × 자금 출처·사업부. 주문·체결·대사는 계좌 단위 그대로이고, 보유·평단·전표를 장부로 "
-     "나눠요. 장부는 그 법인 명의 계좌 하나로 거래하고 계좌마다 기본 장부가 하나 있어요. 결재 요청 줄마다 장부별 수량(장부 배분)을 "
+     "나눠요. 장부는 법인 아래 만들고 그 법인 명의 계좌 하나에 매핑해 거래해요(장부 계좌 매핑 이력, 거래 기록이 생기면 빼지 못함). 계좌마다 기본 장부가 하나 있어요. 결재 요청 줄마다 장부별 수량(장부 배분)을 "
      "남기고, 합계는 줄 수량과 같아야 하며 요청 뒤에는 바꾸지 못해요. 장부 배분이 없는 줄은 기본 장부 몫이에요. "
      "체결은 원장이 기록하는 순간 누적 목표 방식으로 장부에 나뉘어 체결 배분에 남아요. 배분 계좌에서 결재 요청 없이 낸 주문의 체결은 미배분 체결로 남고, 승인 권한자가 사유와 함께 장부를 지정하기 전엔 그날 마감이 막혀요. "
      "계좌 마스터에서 배분 여부를 Y로 정한 계좌만 장부를 더하고 비율표를 둬요. 배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어 수량이 고정돼요. "
@@ -210,7 +212,7 @@ GROUPS = [
      "장부에도 투자 지침을 매핑하면(장부 예산) 투자 합계·하루 매수 한도를 장부별로 검사해요. "
      "장부별 분개(장부 전표)는 마감 전에는 다시 계산하는 값이고, 일 마감 때 그날까지의 전표를 장부 전표 표에 확정해 남겨요. "
      "입금·출금·대체·조정은 기록할 때 장부 하나를 정해(고르지 않으면 기본 장부) 입출금 장부 지정에 남기고, 장부별 예치금이 거기서 나와요.",
-     ["account_allocation_history", "ledger_books", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
+     ["account_allocation_history", "ledger_books", "account_book_maps", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
       "order_request_allocations", "execution_allocations", "unallocated_executions", "allocation_fixes",
       "allocation_fix_decisions", "book_guides", "book_journal_entries", "book_journal_lines", "cash_allocations"]),
     ("목표 자산배분", "장부 배분과 다른 포트폴리오 층(R-122). 자산군·상세분류는 법인이 정하는 공통코드이고, 종목마다 자산군을 "
@@ -234,7 +236,8 @@ def _esc(s: str) -> str:
 
 # Bands of the diagram, each a list of four columns of tables (left to right = data flow).
 LAYOUT = [
-    ("법인과 계좌", [["companies"], ["company_profiles", "company_erp_codes", "trading_accounts"], ["account_status_history"], []]),
+    ("법인과 계좌", [["companies"], ["company_profiles", "company_erp_codes", "trading_accounts"],
+                  ["account_status_history", "account_company_history"], []]),
     ("원장 · 기준정보", [["ledger_events"], ["journal_entries", "position_ledger", "cash_ledger", "day_closes"],
                      ["journal_lines"], ["accounts_chart"]]),
     ("주문 · 권리", [["instruments"], ["oms_orders", "corporate_actions"], ["oms_order_acks"], []]),
@@ -252,7 +255,7 @@ LAYOUT = [
              ["institution_profiles", "institution_roles", "institution_ids", "institution_listings",
               "institution_industries"],
              ["institution_loads", "institution_load_items", "institution_load_ends"]]),
-    ("배분 장부", [["trading_accounts", "account_allocation_history"], ["ledger_books", "allocation_ratios", "book_guides"],
+    ("배분 장부", [["trading_accounts", "account_allocation_history"], ["ledger_books", "account_book_maps", "allocation_ratios", "book_guides"],
                ["order_request_allocations", "execution_allocations", "allocation_ratio_books"],
                ["order_request_lines", "allocation_ratio_events", "unallocated_executions", "allocation_fixes",
                 "allocation_fix_decisions"], ["book_journal_entries", "book_journal_lines", "cash_allocations"]]),

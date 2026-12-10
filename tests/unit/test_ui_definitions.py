@@ -523,7 +523,8 @@ def test_the_jump_box_offers_a_code_for_every_screen_that_takes_it():
     assert jump_targets(screen([], [Condition("day", "date", label="기준일")]), CATALOG, {"symbol": lk}) == []
 
     real = {j["name"]: [t["id"] for t in j["into"]] for j in jump_targets(load_screens(), CATALOG, load_lookups())}
-    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"]}    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회 (a tab condition is not offered)
+    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회 (a tab condition and a jump: false list are not offered)
+    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"]}
 
 
 # ---------- 화면 분류 (menu.yaml): 화면번호의 첫 자리 대분류, 둘째 자리까지 중분류 ----------
@@ -543,7 +544,7 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     placed = [s["id"] for a in tree for g in a["groups"] for s in g["screens"]]
     subs = [x["id"] for a in tree for g in a["groups"] for s in g["screens"] for x in s["subs"]]
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each
-    assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-1401", "STP-3301", "STP-4701", "STP-5101", "STP-7101"]   # 딸린 화면 under their parent
+    assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-3301", "STP-4421", "STP-4701", "STP-5101", "STP-7101"]   # 딸린 화면 under their parent
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
     assert placed[:8] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1320", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
     for a in tree:
@@ -795,7 +796,37 @@ def test_a_cell_opens_the_screen_of_what_it_holds():
                                                          "from": "account_id"}
     assert link("STP-1400", "units", "book_name") == {"kind": "장부", "screen": "STP-4410", "by": "row", "from": "book_id",
                                                      "account": "account_id"}
-    assert link("STP-1400", "units", "company_alias")["screen"] == "STP-1401"
+    assert link("STP-1400", "units", "company_alias")["screen"] == "STP-4421"
     assert link("STP-1400", "units", "cost") is None                       # 금액은 그리드의 drill
     assert link("STP-4400", "accounts", "account_id") is None              # 자기 화면: 그리드의 drill(계좌정보)
     assert link("STP-3100", "events", "seq")["screen"] == "STP-3200" and link("STP-3200", "events", "seq") is None
+
+
+def test_an_arrow_moves_checked_rows_between_neighbouring_grids_of_a_row_tab():
+    """화살표 (12/5 사용자 STP-4420): 가로 칸에서 바로 왼쪽 그리드와 이 그리드 사이 → ←. 두 그리드 다 체크박스가 있고,
+    처리는 체크한 행과 그리드가 열린 값만 받아요 (입력 창이 없어요)."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _transfer_problems, transfer_actions
+    s = load_screens()["STP-4420"]
+    g = {x.id: x for x in s.grids}
+    assert _transfer_problems(g["mapped_accounts"], s, "w") == [] and _transfer_problems(g["mapped_books"], s, "w") == []
+    assert transfer_actions(s, g["all_accounts"]) == ["STP4420U04"] and transfer_actions(s, g["mapped_accounts"]) == ["STP4420U05"]
+
+    def problems(grid_id, **change):
+        changed = replace(g[grid_id], **change)
+        return _transfer_problems(changed, replace(s, grids=[changed if x.id == grid_id else x for x in s.grids]), "w")
+
+    t = g["mapped_accounts"].transfer
+    assert "from(바로 왼쪽 그리드)" in problems("mapped_accounts", transfer={"from": "all_accounts", "add": "STP4420U04"})[0]
+    assert "바로 왼쪽 그리드여야" in problems("mapped_accounts", transfer={**t, "from": "companies"})[0]
+    assert "pick이 있어야" in problems("mapped_accounts", pick=None)[0]
+    assert any("다른 화면 것" in e for e in problems("mapped_accounts", transfer={**t, "add": "STP4400U01"}))
+    # 매핑 삭제가 받는 건 매핑 계좌에서 체크한 행이에요
+    assert any("체크한 행(map_accounts)을 받지 않아요" in e
+               for e in problems("mapped_accounts", transfer={**t, "add": "STP4420U05"}))
+    # 입력 창이 없으니 법인 장부 추가처럼 칸을 채워야 하는 처리는 화살표가 못 불러요
+    assert any("필수 입력 purpose" in e for e in problems("mapped_accounts", transfer={**t, "add": "STP4420U06"}))
+    assert "맨 왼쪽" in problems("companies", transfer=t)[0]
+    stacked = replace(s, tabs=[{**x, "layout": "stack"} for x in s.tabs])
+    assert "가로 칸 탭" in _transfer_problems(g["mapped_accounts"], stacked, "w")[0]

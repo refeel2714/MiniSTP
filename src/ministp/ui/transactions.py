@@ -985,10 +985,35 @@ def _company_positions(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.company_positions(c.conn, p.get("company_id") or None)})
 
 
-def _company_accounts(c: TxContext, p) -> TxResult:
-    if not p.get("company_id"):
-        raise TxError("법인 ID가 필요해요")
-    return TxResult({"main": q.company_accounts(c.conn, p["company_id"])})
+# ---------- STP-4420 매핑 관리 (R-125, 12/5 사용자: 1400 구조 탭을 44xx 관리 화면으로) ----------
+
+def _need(p, name: str, what: str) -> str:
+    if not p.get(name):
+        raise TxError(f"{what}을 골라 주세요")
+    return p[name]
+
+
+def _mapping_accounts(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.mapping_accounts(c.conn, _need(p, "company_id", "법인"))})
+
+
+def _mapped_accounts(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.mapped_accounts(c.conn, _need(p, "company_id", "법인"))})
+
+
+def _mapping_account_list(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.mapping_account_list(c.conn)})
+
+
+def _company_books(c: TxContext, p) -> TxResult:
+    acct = _need(p, "account_id", "계좌")
+    co = c.conn.execute("select company_id from trading_accounts where account_id = %s", (acct,)).fetchone()
+    note = "" if co and co[0] else "이 계좌는 법인이 없어요. 법인·계좌 탭에서 법인에 매핑하면 장부를 매핑할 수 있어요"
+    return TxResult({"main": q.company_books(c.conn, acct)}, {"note": note})
+
+
+def _account_books(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.account_books(c.conn, _need(p, "account_id", "계좌"))})
 
 
 def _institutions(c: TxContext, p) -> TxResult:
@@ -2597,7 +2622,7 @@ def _book_master(c: TxContext, p) -> TxResult:
     계좌 기본 비율표에서의 몫. 보유·평가는 보유 명세(STP-1400)에 있어요."""
     from ..allocation import book_guide_on, books as list_books, ratios as list_ratios, uses_allocation
     who = c.conn.execute("select a.company_id, c.alias, a.account_id, a.alias from trading_accounts a"
-                         " join companies c using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
+                         " left join companies c using (company_id) where a.account_id = %s", (c.account_id,)).fetchone()
     d = next((r for r in list_ratios(c.conn, c.account_id) if r.is_default and r.in_use), None)
     share = dict(d.books) if d else {}
     rows = tuple((*who, b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on,
@@ -2605,8 +2630,11 @@ def _book_master(c: TxContext, p) -> TxResult:
                  for b in list_books(c.conn, account_id=c.account_id))
     lock = "" if uses_allocation(c.conn, c.account_id) else \
         "이 계좌는 배분 여부가 N이에요. 계좌 관리(STP-4400)에서 Y로 바꾸면 장부를 더할 수 있어요"
+    if who[0] is None:
+        lock = "이 계좌는 법인이 없어요. 매핑 관리(STP-4420)에서 법인에 매핑하면 기본 장부가 생겨요"
     return TxResult({"main": Dataset(BOOK_MASTER_COLUMNS, rows)},
-                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}", "book_lock": lock})
+                    {"account": f"{who[2]} {who[3]}", "company": f"{who[0]} {who[1]}" if who[0] else "법인 없음",
+                     "book_lock": lock})
 
 
 # ---------- STP-1400 보유 명세 (12/4 사용자: 1400 법인별 보유와 1410 장부별 보유를 하나로) ----------
@@ -2632,7 +2660,7 @@ def _structure_rows(c: TxContext, p) -> list[tuple]:
           from trading_accounts t
           join companies co on co.company_id = t.company_id
           join account_status_v s on s.account_id = t.account_id
-          left join ledger_books b on b.account_id = t.account_id
+          left join ledger_books_v b on b.account_id = t.account_id
          where (%(c)s::text is null or t.company_id = %(c)s) and (%(a)s::text is null or t.account_id = %(a)s)
            and (%(b)s::text is null or b.book_id = %(b)s)
          order by t.company_id, t.account_id, b.is_default desc nulls last, b.book_id""",
@@ -3426,14 +3454,19 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP2120R01", "계좌와 장부 합 대사", {}, _book_recon),
     Tx("STP4410R01", "장부 등록 정보", {}, _book_master),
     Tx("STP4410R02", "배분 비율표", {}, _ratio_list),
-    Tx("STP1400R03", "법인의 계좌", {"company_id": "text"}, _company_accounts),
     Tx("STP1400R05", "법인·계좌·장부 구조", {"company_id": "text", "account_id": "text", "book_id": "text"},
        _holding_structure),
     Tx("STP1400R06", "보유 명세 단위 (법인·계좌·장부별 합계)", {"company_id": "text", "account_id": "text",
                                                           "book_id": "text", "level": "text"}, _holding_unit_list),
     Tx("STP1400R07", "보유 명세 (고른 단위의 종목별 보유)", {"company_id": "text", "account_id": "text",
                                                        "book_id": "text", "level": "text"}, _holding_detail),
-    Tx("STP1401R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),
+    Tx("STP4421R01", "법인 정보 이력", {"company_id": "text"}, _company_profiles),
+    Tx("STP4420R01", "법인 목록", {}, _companies),
+    Tx("STP4420R02", "전체 계좌 (지금 법인)", {"company_id": "text"}, _mapping_accounts),
+    Tx("STP4420R03", "법인에 매핑된 계좌", {"company_id": "text"}, _mapped_accounts),
+    Tx("STP4420R04", "계좌 목록 (법인·장부 수)", {}, _mapping_account_list),
+    Tx("STP4420R05", "계좌 법인의 전체 장부", {"account_id": "text"}, _company_books),
+    Tx("STP4420R06", "계좌에 매핑된 장부", {"account_id": "text"}, _account_books),
     Tx("STP4700R01", "기관 목록", {}, _institutions),
     Tx("STP4700R02", "기관 식별자 이력", {"inst_id": "text"}, _institution_part(q.institution_ids)),
     Tx("STP4700R03", "기관명·역할 이력", {"inst_id": "text"}, _institution_part(q.institution_history)),

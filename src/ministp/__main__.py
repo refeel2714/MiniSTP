@@ -171,6 +171,11 @@ def audited(args, today: dt.date):
     if cmd == "book" and what == "add":
         return "BOOK_ADD", args.account, args.book_id, {"purpose": args.purpose, "name": args.name,
                                                        "fund_source": args.source}
+    if cmd == "book" and what == "create":
+        return "BOOK_ADD", None, args.book_id, {"company_id": args.company_id, "purpose": args.purpose,
+                                               "name": args.name, "fund_source": args.source}
+    if cmd == "book" and what in ("map", "unmap"):
+        return "BOOK_MAP", args.account, args.book_id, {"mapped": what == "map", "reason": args.reason}
     if cmd == "book" and what == "ratio-add":
         return "RATIO_ADD", args.account, None, {"name": args.name, "books": args.spec, "default": args.default}
     if cmd == "book" and what == "ratio-default":
@@ -201,6 +206,8 @@ def audited(args, today: dt.date):
     if cmd == "account" and what == "allocation":
         return "ACCOUNT_ALLOCATION", args.account_id, args.account_id, {"uses_books": args.uses.upper(),
                                                                        "reason": args.reason}
+    if cmd == "account" and what == "company":
+        return "ACCOUNT_COMPANY", args.account_id, args.account_id, {"company_id": args.company_id, "reason": args.reason}
     if cmd == "account" and what == "status":
         return "ACCOUNT_STATUS", args.account_id, args.account_id, {"to": args.status, "reason": args.reason,
                                                                    "effective_from": args.effective_from}
@@ -1077,6 +1084,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q = what.add_parser("allocation", help="계좌 배분 여부 Y/N: Y인 계좌만 장부를 더하고 비율표를 둬요 (R-120)")
     q.add_argument("account_id", metavar="계좌ID"), q.add_argument("uses", choices=["Y", "N", "y", "n"], metavar="Y|N")
     q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("company", help="계좌를 법인에 매핑하거나(none이면) 빼요. 거래 전까지만 돼요 (R-125)")
+    q.add_argument("account_id", metavar="계좌ID"), q.add_argument("company_id", metavar="법인ID|none")
+    q.add_argument("--reason", metavar="사유")
     p = sub.add_parser("user", help="사용자 목록·등록 (주문을 쓰고 승인하는 사람, 지금은 PC 로그인 이름이 ID)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -1216,6 +1226,18 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--source", default="GENERAL", metavar="코드", help="자금 출처·사업부 코드 (기본 GENERAL, 예: DIV_NEW)")
     q.add_argument("--id", dest="book_id", metavar="장부ID", help="B와 숫자 4자리 (기본: 다음 번호)")
     q.add_argument("--from", dest="opened_on", type=dt.date.fromisoformat, help="개설일 (기본 오늘)")
+    q = what.add_parser("create", help="법인 아래 장부를 만들어요(계좌에는 아직 매핑 안 됨, book map으로 붙여요, R-125)")
+    q.add_argument("company_id", metavar="법인ID")
+    q.add_argument("purpose", choices=["FVPL", "FVOCI", "fvpl", "fvoci"], metavar="보유목적")
+    q.add_argument("name", metavar="장부명")
+    q.add_argument("--source", default="GENERAL", metavar="코드", help="자금 출처·사업부 코드 (기본 GENERAL)")
+    q.add_argument("--id", dest="book_id", metavar="장부ID", help="B와 숫자 4자리 (기본: 다음 번호)")
+    q.add_argument("--from", dest="opened_on", type=dt.date.fromisoformat, help="개설일 (기본 오늘)")
+    for name, said in (("map", "장부를 같은 법인 계좌에 매핑 (한 번에 계좌 하나, 기본 장부 아닌 장부는 배분 여부 Y 계좌에만)"),
+                       ("unmap", "장부를 계좌에서 빼요 (그 계좌에 배분·정정 기록이 없고 사용 중인 비율표에 없을 때만)")):
+        q = what.add_parser(name, parents=[by_account], help=said)
+        q.add_argument("book_id", metavar="장부ID")
+        q.add_argument("--reason", metavar="사유")
     what.add_parser("ratios", parents=[by_account], help="계좌의 배분 비율표 (장부별 %%, 사용 여부, 계좌 기본)")
     q = what.add_parser("ratio-add", parents=[by_account],
                         help="배분 비율표 등록: 장부를 정하지 않은 매수 줄을 이 비율로 나눠요 (합계 100%%)")
@@ -1989,6 +2011,14 @@ def _accounts(conn, args, today: dt.date) -> int:
               + ("장부 배분 주문(STP-1230)으로 주문하고, book add로 장부를 더해요." if on else
                  "주식 주문(STP-1210)으로 주문하고, 매수는 모두 기본 장부 몫이에요."))
         return 0
+    if args.what == "company":
+        from . import accounts as acc, allocation
+        to = None if args.company_id.lower() == "none" else args.company_id
+        a = acc.set_company(conn, args.account_id, to, reason=args.reason, today=today)
+        d = allocation.default_book(conn, a.account_id)
+        print(f"계좌 {a.account_id} 법인: " + (f"{a.company_id} (기본 장부 {d.book_id if d else '-'}). 거래가 생기면 법인은 그대로예요."
+                                              if a.company_id else "없음. 법인에 매핑하기 전까지 주문을 받지 않아요."))
+        return 0
     if args.what == "status":
         a = set_status(conn, args.account_id, args.status, args.effective_from or today, args.reason)
         print(f"계좌 {a.account_id} 상태: {a.status} ({a.status_from}부터). 이전 상태는 이력에 남아 있어요.")
@@ -1997,7 +2027,7 @@ def _accounts(conn, args, today: dt.date) -> int:
         n, cash = conn.execute(
             "select (select count(*) from ledger_events where account_id = %(a)s),"
             " (select balance from cash_balance_v where account_id = %(a)s)", {"a": a.account_id}).fetchone()
-        print(f"{a.account_id} {a.alias}: 법인 {a.company_id}, {a.broker} {a.env}, {a.status} ({a.status_from}부터), "
+        print(f"{a.account_id} {a.alias}: 법인 {a.company_id or '없음'}, {a.broker} {a.env}, {a.status} ({a.status_from}부터), "
               f"이벤트 {n:,}건, 예수금 {int(cash):,}원, 환경변수 {a.env_prefix}_*")
     return 0
 
@@ -2194,6 +2224,20 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
               f"{b.purpose} {allocation.PURPOSES[b.purpose]}, 자금 출처 {b.fund_source}, {b.opened_on}부터)")
         print("보유 목적은 바꾸지 못해요. 주문 요청 때 request add --alloc 으로 이 장부 몫을 적어요.")
         return 0
+    if args.what == "create":
+        b = allocation.create_book(conn, args.company_id.upper(), args.purpose, args.name,
+                                   opened_on=args.opened_on or today, fund_source=args.source, book_id=args.book_id)
+        print(f"장부 등록: {b.book_id} {b.name} (법인 {b.company_id}, {b.purpose} {allocation.PURPOSES[b.purpose]}, "
+              f"자금 출처 {b.fund_source}, {b.opened_on}부터). 계좌에는 book map {b.book_id} --account 계좌ID 로 매핑해요.")
+        return 0
+    if args.what == "map":
+        b = allocation.map_book(conn, args.account, args.book_id, args.reason)
+        print(f"장부 매핑: {b.book_id} {b.name} → 계좌 {b.account_id}. 이 계좌 주문의 장부 배분에 쓸 수 있어요.")
+        return 0
+    if args.what == "unmap":
+        b = allocation.unmap_book(conn, args.account, args.book_id, args.reason)
+        print(f"장부 매핑 해제: {b.book_id} {b.name}는 계좌 {args.account}에서 빠지고 법인 {b.company_id} 아래 그대로 있어요.")
+        return 0
     if args.what == "ratio-add":
         r = allocation.add_ratio(conn, args.account, args.name, allocation.parse_ratio(args.spec),
                                  make_default=args.default)
@@ -2222,7 +2266,7 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
     if not rows:
         print("장부가 없어요.")
     for b in rows:
-        print(f"{b.book_id} {b.name}: 계좌 {b.account_id}, 법인 {b.company_id}, {b.purpose}, 자금 출처 {b.fund_source}, "
+        print(f"{b.book_id} {b.name}: 계좌 {b.account_id or '매핑 안 됨'}, 법인 {b.company_id}, {b.purpose}, 자금 출처 {b.fund_source}, "
               f"{b.opened_on}부터" + (" · 기본 장부" if b.is_default else ""))
     return 0
 

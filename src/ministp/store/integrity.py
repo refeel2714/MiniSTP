@@ -27,7 +27,7 @@ from .postgres import DEFAULT_ACCOUNT, cash_rows, close_row, from_payload, posit
 # tests/unit/test_integrity_tables.py keeps the two in step.
 APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "position_ledger", "cash_ledger",
                       "instruments", "oms_orders", "oms_order_acks", "broker_snapshots", "recon_results",
-                      "companies", "trading_accounts", "account_status_history", "day_closes", "audit_log",
+                      "companies", "account_status_history", "day_closes", "audit_log",
                       "corporate_actions", "master_loads", "instrument_master",
                       "app_users", "user_rights", "order_requests", "order_request_lines", "order_approvals",
                       "order_sends", "erp_exports", "erp_export_docs", "erp_export_voids",
@@ -46,7 +46,8 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
                       "related_holdings", "disclosure_events", "disclosure_filings",
                       "book_journal_entries", "book_journal_lines", "cash_allocations",
-                      "book_cash_move_requests", "book_cash_move_decisions", "group_orders", "group_order_requests")
+                      "book_cash_move_requests", "book_cash_move_decisions", "group_orders", "group_order_requests",
+                      "account_company_history", "account_book_maps")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
                     "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
@@ -59,7 +60,9 @@ LATER_TRIGGERS = ("erp_export_docs_once", "close_steps_guard", "journal_lines_ac
                   "limit_kinds_guard", "guide_limits_unit", "book_journal_entries_book",
                   "cash_allocations_book", "ledger_events_book_cash_move",   # 입출금 장부 지정 (v2.29), 장부 간 자금 대체 (v2.30)
                   "book_cash_move_requests_books", "book_cash_move_decisions_decider",   # 장부 간 대체 승인 (v2.31)
-                  "group_order_requests_basket")   # 그룹 공동 매수 (v2.32)
+                  "group_order_requests_basket",   # 그룹 공동 매수 (v2.32)
+                  # 계좌는 거래 전에 법인 칸만 바뀜, 장부 매핑 규칙 (v2.33, R-125)
+                  "trading_accounts_guard", "trading_accounts_no_truncate", "account_book_maps_check")
 SHOWN = 3   # how many differing items a detail line names
 
 

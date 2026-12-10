@@ -96,7 +96,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
         out.append(f"| `{tx_id}` | {tx.title} | {params} | {', '.join(gids)} |")
     out.append("")
     buttons = [(g, b) for g in screen.grids for b in g.actions]
-    if buttons:
+    arrows = [(g, "→" if role == "add" else "←", g.transfer[role]) for g in screen.grids if g.transfer for role in ("add", "remove")]
+    if buttons or arrows:
         out += ["## 처리 트랜잭션", "",
                 "처리 버튼이 부르는 트랜잭션이에요. CLI 명령과 같은 함수를 부르고, 화면 서버를 처리 가능으로 열었을 때만 동작해요.",
                 "", "| 트랜잭션 | 이름 | 입력 | 부르는 버튼 |", "|---|---|---|---|"]
@@ -104,6 +105,10 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             a = ACTIONS[b.tx]
             params = ", ".join(f"`{k}` ({v}{'' if a.required(k) else ', 선택'})" for k, v in a.params.items())
             out.append(f"| `{b.tx}` | {a.title} | {params} | {g.id} · {b.label} |")
+        for g, arrow, tx in arrows:
+            a = ACTIONS[tx]
+            params = ", ".join(f"`{k}` ({v}{'' if a.required(k) else ', 선택'})" for k, v in a.params.items())
+            out.append(f"| `{tx}` | {a.title} | {params} | {g.transfer['from']} {arrow} {g.id} 화살표 |")
         out.append("")
     for g, gd in zip(screen.grids, r["grids"]):
         out += [f"## 그리드 `{g.id}` {g.title}", ""]
@@ -113,6 +118,10 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             facts.append(f"- 마스터: `{g.master}` ({link})")
         if g.weight != 1:
             facts.append(f"- 높이 비중: {g.weight} (좌우 구성에서 같은 쪽 그리드와 나눠 쓰는 높이)")
+        if g.transfer:
+            t = g.transfer
+            facts.append(f"- 화살표: `{t['from']}`과 이 그리드 사이. → 는 `{t['from']}`에서 체크한 행을 `{t['add']}`로 넣고,"
+                         f" ← 는 이 그리드에서 체크한 행을 `{t['remove']}`로 빼요. 입력 창 없이 바로 처리하고, 체크한 행이 없으면 고른 행 하나를 옮겨요")
         if g.view == "cards":
             facts.append("- 표시: 요약 카드")
         if g.view == "calendar":
@@ -266,7 +275,8 @@ def index_markdown(screens: dict[str, Screen], catalog: dict, menu=None) -> str:
     out += ["", "## 화면", "", "| 화면번호 | 화면명 | 그리드 | 트랜잭션 |", "|---|---|---|---|"]
     for s in screens.values():
         txs = ", ".join(dict.fromkeys([*(f"`{g.tx}`" for g in s.grids),
-                                       *(f"`{b.tx}`" for g in s.grids for b in g.actions)]))
+                                       *(f"`{b.tx}`" for g in s.grids for b in g.actions),
+                                       *(f"`{g.transfer[r]}`" for g in s.grids if g.transfer for r in ("add", "remove"))]))
         out.append(f"| [{s.id}]({s.id}.md) | {s.title} | {len(s.grids)} | {txs} |")
     out += ["", "## 바로 가기 창 (Ctrl+K)", "",
             "어느 화면에서나 Ctrl+K로 열어 화면번호나 화면명을 넣고 Enter로 옮겨 가요. "

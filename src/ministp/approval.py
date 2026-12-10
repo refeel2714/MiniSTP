@@ -349,6 +349,9 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
     if not lines:
         raise ApprovalError("요청할 주문 줄이 없어요")
     conn, user = books.conn, actor()
+    if conn.execute("select company_id from trading_accounts where account_id = %s",
+                    (books.account_id,)).fetchone()[0] is None:      # R-125: 법인 미지정 계좌는 주문을 받지 않아요
+        raise ApprovalError(f"계좌 {books.account_id}는 법인이 없어요. 매핑 관리(STP-4420)에서 법인에 매핑한 뒤 주문해요.")
     with conn.transaction():
         _lock(conn, books.account_id)
         require(conn, user, "ORDER_WRITE", books.account_id, today)
