@@ -325,8 +325,8 @@ select l.trade_date, l.request_no, l.line_no, b.book_id, l.qty, false
                     where a.trade_date = l.trade_date and a.request_no = l.request_no and a.line_no = l.line_no);
 
 insert into common_codes (group_id, code, name, description, sort_order) values
-    ('AUDIT_ACTION', 'ACCOUNT_COMPANY', '계좌 법인 매핑', '거래 전 계좌를 법인에 매핑하거나 뺌 (장부 매핑도 함께 바뀜)', 77),
-    ('AUDIT_ACTION', 'BOOK_MAP', '장부 계좌 매핑', '법인 장부를 같은 법인 계좌에 매핑하거나 뺌', 78);
+    ('AUDIT_ACTION', 'ACCOUNT_COMPANY', '계좌 법인 매핑', '거래 전 계좌를 법인에 매핑하거나 뺌 (장부 매핑도 함께 바뀜)', 81),
+    ('AUDIT_ACTION', 'BOOK_MAP', '장부 계좌 매핑', '법인 장부를 같은 법인 계좌에 매핑하거나 뺌', 82);
 
 comment on column trading_accounts.company_id is '법인 ID (비면 법인 미지정, 거래 전까지만 바꿈)';
 comment on table ledger_books is '배분 장부 (법인 × 보유 목적 × 자금 출처·사업부, 그 법인 계좌 하나에 매핑해 거래, 수정·삭제 불가)';

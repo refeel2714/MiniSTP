@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.33 · 스키마 해시: `41bd44de6d6d`
+ERD 버전: v2.33 · 스키마 해시: `d48a23c6cb65`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
