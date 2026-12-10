@@ -1575,8 +1575,10 @@
         h("button", { type: "button", class: "reset", title: "조회조건과 화면에서 쓴 값을 처음으로 되돌려요", onclick: resetScreen }, "초기화"),
         h("button", { type: "submit", class: "primary", title: "Ctrl+Enter" }, "조회"))) : null;
 
+    const countHooks = {};   // 오른쪽 탭(right: tabs)의 탭 머리 건수
     const panels = def.grids.map(g => {
       const grid = Grid(g, { onSelect: row => onSelect(g, row), onDrill: row => drill(g, row),
+        onCount: n => countHooks[g.id] && countHooks[g.id](n),
         onAction: (b, row) => onAction(g, b, row), onEdit: () => recalc(), lookups: def.lookups,
         onDraft: add => onDraft(g, add),
         onInsert: (b, values) => act(b.tx, Object.assign(insertExtra(g, b), values)),
@@ -1598,12 +1600,51 @@
       list.filter(g => (leads(g) || detail(g)) && g.view !== "cards")
         .forEach(g => { grids[g.id].el.style.flexGrow = g.weight; });   // share of the height (cards take what they need)
       const tab = list[0] && list[0].tab ? list[0].tab : "";
-      const sides = [h("div", { class: "side" }, pick(leads)), h("div", { class: "side" }, pick(detail))];
+      const dets = list.filter(detail);
+      const sides = [h("div", { class: "side" }, pick(leads)),
+        def.right === "tabs" && dets.length > 1 ? detailTabs(dets, tab) : h("div", { class: "side" }, pick(detail))];
       sides.forEach((side, i) => rowGutters(side, `${tab}.${i ? "right" : "left"}`));
       const split = h("div", { class: "split" });
       colGutters(split, sides, [def.left, 100 - def.left], tab + ".cols",
         fr => { split.style.setProperty("--left", fr[0] + "fr"); split.style.setProperty("--right", fr[1] + "fr"); });
       return [split, ...pick(g => !leads(g) && !detail(g))];
+    }
+    // 오른쪽 탭 (right: tabs, 12/10 사용자: 성격이 다른 표를 위아래로 쌓지 않기): 고른 행의 상세를 탭으로 하나씩,
+    // 보이는 상세가 오른쪽 높이를 다 써요. 탭 머리에 건수(표만), 고른 탭은 이 브라우저에 기억해요.
+    function detailTabs(dets, tab) {
+      const key = "dtab." + def.id + (tab ? "." + tab : ""), panes = {}, buttons = {}, counts = {};
+      const tid = g => `dtab-${tab || "main"}-${g.id}`;
+      const show = id => {
+        dets.forEach(g => {
+          panes[g.id].hidden = g.id !== id;
+          buttons[g.id].setAttribute("aria-selected", String(g.id === id));
+          buttons[g.id].tabIndex = g.id === id ? 0 : -1;
+        });
+        prefs.set(key, id);
+        window.dispatchEvent(new Event("resize"));
+      };
+      const strip = h("div", { class: "tabs dtabs", role: "tablist", "aria-label": "상세" },
+        dets.map(g => buttons[g.id] = h("button", { type: "button", role: "tab", class: "tab", id: tid(g), onclick: () => show(g.id) },
+          g.title, counts[g.id] = h("span", { class: "dcount" }))));
+      strip.addEventListener("keydown", e => {   // ←/→ move between tabs
+        const i = dets.findIndex(g => buttons[g.id] === document.activeElement);
+        if (i < 0 || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+        const next = dets[(i + (e.key === "ArrowRight" ? 1 : dets.length - 1)) % dets.length];
+        show(next.id);
+        buttons[next.id].focus();
+      });
+      dets.forEach(g => {
+        panes[g.id] = h("div", { class: "dpane", role: "tabpanel", "aria-labelledby": tid(g) },
+          [grids[g.id].pre, grids[g.id].el].filter(Boolean));
+        countHooks[g.id] = n => {
+          const shown = n != null && (g.view === "grid" || g.view === "taccount");
+          counts[g.id].textContent = shown ? nf.format(n) : "";
+          buttons[g.id].classList.toggle("none", shown && n === 0);
+        };
+      });
+      const saved = prefs.get(key);
+      show(dets.some(g => g.id === saved) ? saved : dets[0].id);
+      return h("div", { class: "side dtabbed" }, strip, dets.map(g => panes[g.id]));
     }
     // 그리드 크기 (12/5 사용자): 칸 사이 막대를 끌면 좌우 너비, 패널 사이 막대를 끌면 위아래 높이가 바뀌어요.
     // 두 번 누르면 처음 크기로. 화면마다 이 브라우저에 기억해요.
@@ -1792,9 +1833,12 @@
     }
     function guideRect(step) {
       let t = guideTarget(step.target);
-      const pane = (t.panel || t.els[0])?.closest(".tabpane");
-      if (pane && pane.hidden) {   // 탭 화면: 가리키는 곳이 있는 탭을 먼저 열어요
-        document.getElementById(pane.getAttribute("aria-labelledby"))?.click();
+      // 탭 화면·오른쪽 탭: 가리키는 곳이 있는 탭을 (바깥 탭부터) 먼저 열어요
+      const hiddenPanes = [];
+      for (let p = (t.panel || t.els[0])?.closest(".tabpane, .dpane"); p; p = p.parentElement?.closest(".tabpane, .dpane"))
+        if (p.hidden) hiddenPanes.unshift(p);
+      if (hiddenPanes.length) {
+        hiddenPanes.forEach(p => document.getElementById(p.getAttribute("aria-labelledby"))?.click());
         t = guideTarget(step.target);
       }
       let els = t.els.filter(Boolean);
@@ -2072,6 +2116,70 @@
     catch (e) { toast("복사하지 못했어요. 브라우저가 클립보드를 막았어요"); }
   }
 
+  // ---------- 문서 보기의 글 (마크다운 일부) ----------
+  // 12/10 사용자: AI의 답은 표가 아니라 LLM이 답하듯 줄글로. 흔한 모양만 그려요: 제목(#), 문단(한 줄 바꿈은 줄바꿈),
+  // 목록(-, 1.), 굵게(**), 기울임(*), 코드(`, ```), 표(| a | b |), 인용(>), 가로줄(---). HTML은 해석하지 않고 글자 그대로 둬요.
+  const MD_LIST = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
+  const MD_TABLE = (a, b) => /^\s*\|.*\|\s*$/.test(a || "") && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(b || "");
+  function mdInline(text) {
+    const out = [], re = /\*\*([^*]+?)\*\*|`([^`]+)`|(^|[\s(])\*([^*\s][^*]*?)\*(?=$|[\s).,!?])/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      const lead = m[3] || "";
+      if (m.index + lead.length > last) out.push(text.slice(last, m.index + lead.length));
+      out.push(m[1] != null ? h("strong", { text: m[1] }) : m[2] != null ? h("code", { text: m[2] }) : h("em", { text: m[4] }));
+      last = re.lastIndex;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  }
+  function mdBlocks(src) {
+    const lines = String(src ?? "").replace(/\r\n?/g, "\n").split("\n"), out = [];
+    const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(x => x.trim());
+    const starts = (l, next) => /^(#{1,4}\s|```|\s*>|\s*([-*_])\s*\2\s*\2[\s\-*_]*$)/.test(l) || MD_LIST.test(l) || MD_TABLE(l, next);
+    let i = 0, m;
+    while (i < lines.length) {
+      const l = lines[i];
+      if (!l.trim()) { i++; continue; }
+      if ((m = /^(#{1,4})\s+(.*)$/.exec(l))) { out.push(h("h" + (m[1].length + 2), {}, mdInline(m[2]))); i++; continue; }
+      if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(l)) { out.push(h("hr", {})); i++; continue; }
+      if (/^```/.test(l)) {
+        const buf = []; i++;
+        while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+        i++; out.push(h("pre", { text: buf.join("\n") })); continue;
+      }
+      if (MD_TABLE(l, lines[i + 1])) {
+        const head = cells(l), body = []; i += 2;
+        while (i < lines.length && /^\s*\|/.test(lines[i])) body.push(cells(lines[i++]));
+        out.push(h("div", { class: "mdtable" }, h("table", {},
+          h("thead", {}, h("tr", {}, head.map(c => h("th", {}, mdInline(c))))),
+          h("tbody", {}, body.map(r => h("tr", {}, head.map((_, k) => h("td", {}, mdInline(r[k] ?? "")))))))));
+        continue;
+      }
+      if (/^\s*>/.test(l)) {
+        const buf = [];
+        while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+        out.push(h("blockquote", {}, mdBlocks(buf.join("\n")))); continue;
+      }
+      if ((m = MD_LIST.exec(l))) {
+        const ordered = /\d/.test(m[2]), items = [];
+        while (i < lines.length && (m = MD_LIST.exec(lines[i])) && /\d/.test(m[2]) === ordered) {
+          const it = { deep: m[1].length >= 2, text: m[3] }; i++;
+          while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !MD_LIST.test(lines[i])) it.text += " " + lines[i++].trim();
+          items.push(it);
+        }
+        const first = ordered ? parseInt(MD_LIST.exec(l)[2], 10) : 1;
+        out.push(h(ordered ? "ol" : "ul", { start: ordered && first !== 1 ? first : null },
+          items.map(it => h("li", { class: it.deep ? "deep" : null }, mdInline(it.text)))));
+        continue;
+      }
+      const buf = [l]; i++;
+      while (i < lines.length && lines[i].trim() && !starts(lines[i], lines[i + 1])) buf.push(lines[i++]);
+      out.push(h("p", {}, buf.flatMap((x, k) => k ? [h("br", {}), ...mdInline(x)] : mdInline(x))));
+    }
+    return out;
+  }
+
   // ---------- 요청 상자 (compose) ----------
   // 12/10 사용자: 요청은 줄글로 풀어 쓸 수 있게, 자유도를 많이. 그리드의 처리 버튼 하나를 입력 창 대신 그리드 위 큰 글 상자로 써요.
   // 쓰던 글은 이 브라우저에 남겨 두었다가(다른 화면에 다녀와도) 보내면 지워요. 나머지 항목은 상자 아래 한 줄이에요.
@@ -2156,7 +2264,7 @@
     return { el, b, lock(reason) { if (reason !== why) { why = reason; sync(); } } };
   }
 
-  function Grid(g, { onSelect, onDrill, leads, onAction, onEdit, onDraft, onInsert, onInserted, onCompose, lookups }) {
+  function Grid(g, { onSelect, onDrill, leads, onAction, onEdit, onDraft, onInsert, onInserted, onCompose, onCount, lookups }) {
     let rows = [], view = [], sel = -1, sortCol = null, sortDir = 1;
     // 그리드 도구(표 보기): 값으로 거르기(화면을 다시 열면 풀림), 내가 숨긴 열·틀 고정(화면·그리드마다 브라우저가 기억)
     const screenId = DATA.screen ? DATA.screen.id : "";
@@ -2280,6 +2388,46 @@
       if (!lines.length) return toast("보낼 줄이 없어요 (수량이 있는 줄만 가요)");
       location.href = "/screen/" + ho.screen + "?" + new URLSearchParams({ [ho.param]: lines.join(",") });
     } }, ho.label + " →") : null;
+    // 문서 보기(view: doc)의 내보내기: Markdown 파일(.md), 인쇄(브라우저 인쇄 창에서 PDF로 저장), Markdown 복사
+    const dc = g.view === "doc" ? g.doc : null;
+    const docTitle = () => String((dc && dc.title && meta0[dc.title]) || `${g.title} ${aboutBox.textContent}`).trim();
+    function docMarkdown() {
+      const parts = [`# ${docTitle()}`, ""];
+      for (const r of rows) {
+        const head = dc.head ? r[dc.head] : "", text = String(r[dc.text] ?? "");
+        if (head) parts.push(`## ${head}`, "");
+        parts.push(r[dc.who] === "person" ? text.split("\n").map(x => "> " + x).join("\n") : text, "");
+      }
+      parts.push("---", `${screenId} · ${new Date().toLocaleString("ko-KR")} 내보냄`, "");
+      return parts.join("\n");
+    }
+    function docPrint() {
+      const w = window.open("", "_blank");
+      if (!w) return toast("팝업이 막혀 인쇄 창을 열지 못했어요. 이 화면의 팝업을 허용해 주세요");
+      const d = w.document, art = body.querySelector("article.doc");
+      d.title = docTitle(); d.documentElement.lang = "ko";
+      const link = d.createElement("link"); link.rel = "stylesheet"; link.href = location.origin + "/static/stpui.css";
+      d.head.append(link);
+      d.body.className = "docprint";
+      d.body.append(d.importNode(h("h1", { class: "dtitle", text: docTitle() }), true));
+      if (art) d.body.append(d.importNode(art, true));
+      d.body.append(d.importNode(h("p", { class: "dfoot", text: `${screenId} · ${new Date().toLocaleString("ko-KR")} 인쇄` }), true));
+      let done = false;
+      const go = () => { if (done) return; done = true; w.focus(); w.print(); };
+      link.addEventListener("load", go); setTimeout(go, 1200);
+    }
+    const docBtn = dc ? h("button", { type: "button", class: "act", title: "이 문서를 Markdown 파일·인쇄(PDF)·복사로 내보내요",
+      onclick: e => {
+        if (!rows.length) return toast("내보낼 글이 없어요. 목록에서 행을 먼저 고르세요");
+        const r = e.currentTarget.getBoundingClientRect();
+        const name = `${screenId}_${docTitle()}`.replace(/[\\/:*?"<>|]/g, " ").trim();
+        popMenu(r.left, r.bottom + 4, [
+          { label: "Markdown 파일 (.md)", icon: "⤓", hint: "문서 도구·위키에 붙여요", on: () => {
+            download(new Blob([docMarkdown()], { type: "text/markdown;charset=utf-8" }), name + ".md"); toast("Markdown 파일로 내보냈어요"); } },
+          { label: "인쇄·PDF", icon: "⎙", hint: "인쇄 창에서 PDF로 저장", on: docPrint },
+          { label: "Markdown 복사", icon: "⧉", on: () => copyText(docMarkdown()) },
+        ], { label: "내보내기", back: e.currentTarget, above: r.height + 8 });
+      } }, "내보내기") : null;
     // 입력 그리드: one column is typed in here. Nothing is saved; the values go to the grids that work them out.
     const ed = g.edit || null;
     let edits = new Map();     // row key -> typed text
@@ -2472,7 +2620,7 @@
         metaBox, count, finder,
         modes ? h("div", { class: "seg", role: "group", "aria-label": "보기" }, modes) : null,
         h("span", { class: "txid", title: "조회 트랜잭션", text: g.tx }),
-        toolbar.length || handBtn ? h("div", { class: "acts" }, toolbar, handBtn) : null),
+        toolbar.length || handBtn || docBtn ? h("div", { class: "acts" }, toolbar, handBtn, docBtn) : null),
       chips, chartBox, body);
 
     // A button is off, and says why, until it has what it works on.
@@ -2507,6 +2655,7 @@
     function about(text) { aboutBox.textContent = text || ""; }
     function clear(msg) {
       rows = []; view = []; sel = -1; loaded = false; count.textContent = ""; metaBox.replaceChildren(); about("");
+      if (onCount) onCount(null);
       if (chartBox) chartBox.replaceChildren();
       morph(body, () => body.replaceChildren(h("div", { class: "empty", text: msg })));
       syncActions();
@@ -2520,6 +2669,7 @@
     function busy(on) { el.classList.toggle("busy", on); el.setAttribute("aria-busy", on ? "true" : "false"); }
     function fail(msg) {
       busy(false); rows = []; view = []; sel = -1; loaded = false;
+      if (onCount) onCount(null);
       metaBox.replaceChildren();   // 지난 조회의 판단(예: 결재 가능 예)이 오류 옆에 남지 않게
       morph(body, () => body.replaceChildren(h("div", { class: "err", role: "alert", text: msg })));
       syncActions();
@@ -2560,6 +2710,7 @@
       finder.hidden = !(rows.length >= FILTER_FROM && (g.view === "grid" || g.view === "taccount"));
       if (finder.hidden && q) { finder.value = ""; q = ""; }
       renderMeta(meta || {});
+      if (onCount) onCount(rows.length);
       if (same) apply(); else morph(body, apply);
       loaded = true;
       sel = keep ? view.findIndex(r => rowKey(r) === keep) : -1;
@@ -2700,7 +2851,7 @@
         ? (narrowed ? `${nf.format(view.length)} / ${nf.format(rows.length)}건` : `${nf.format(rows.length)}건`) : "";
       renderChips();
       mode === "cards" ? renderCards() : mode === "calendar" ? renderCalendar() : mode === "taccount" ? renderTAccounts() : mode === "voucher" ? renderVouchers()
-        : mode === "map" ? renderMap() : renderTable();
+        : mode === "map" ? renderMap() : mode === "doc" ? renderDoc() : renderTable();
     }
 
     // 구성 지도: a tile a row. The area is the row's share of the size column, the colour is the tone
@@ -2888,6 +3039,20 @@
     function flashed(r, col) {
       const set = changed.get(rowKey(r));
       return !!set && (set.has("*") || set.has(col));
+    }
+
+    // 문서 보기: 행 하나가 글 한 덩어리. 사람이 쓴 글은 쓴 그대로(줄바꿈 그대로), AI·시스템 글은 마크다운으로.
+    function renderDoc() {
+      if (!rows.length) return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" }));
+      body.replaceChildren(h("article", { class: "doc" }, rows.map(r => {
+        const who = ["person", "ai", "system"].includes(r[dc.who]) ? r[dc.who] : "system";
+        const head = dc.head ? r[dc.head] : "";
+        return h("section", { class: "dmsg " + who },
+          head ? h("div", { class: "dhead" }, h("span", { class: "dwho", text: { person: "사람", ai: "AI", system: "시스템" }[who] }),
+            h("span", { text: head })) : null,
+          who === "person" ? h("div", { class: "dtext plain", text: String(r[dc.text] ?? "") })
+            : h("div", { class: "dtext md" }, mdBlocks(r[dc.text])));
+      })));
     }
 
     function renderCards() {

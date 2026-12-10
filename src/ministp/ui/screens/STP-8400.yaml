@@ -16,7 +16,7 @@ guide:
     rule: R-129
   - target: grid.text
     title: 의견
-    text: AI가 쓴 의견이에요. 근거는 읽기 도구 결과뿐이고, 숫자는 화면 번호와 함께 확인해요.
+    text: AI가 쓴 의견을 줄글로 읽어요. 근거는 읽기 도구 결과뿐이고, 숫자는 화면 번호와 함께 확인해요. **내보내기**로 Markdown 파일·인쇄(PDF)·복사를 해요.
 layout: split
 left: 52
 conditions:
@@ -88,9 +88,12 @@ grids:
     link: {job_date: job_date, job_no: job_no}
     about: [job_text]
     weight: 3
+    view: doc
+    doc: {who: who, head: head, text: text, title: title}
     columns:
-      - {name: item, label: 항목}
-      - {name: value, label: 내용}
+      - {name: who, label: 누가}
+      - {name: head, label: 머리}
+      - {name: text, label: 글}
   - id: reviews
     title: 검토 이력
     tx: STP8400R03

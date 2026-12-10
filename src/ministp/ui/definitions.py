@@ -38,8 +38,14 @@ PILL_COLORS = {"status", "side", "verdict", "check"}
 # 그리드 보기: grid 표 · cards 한 행 요약 카드 · calendar 달력(하루가 한 칸, 칸 색은 상태 열의 색 규칙)
 #            · taccount 분개(처음엔 전표 보기: ERP 전표처럼 차변 계정·과목·금액과 대변 계정·과목·금액을 나란히. T계정과 표로 바꿔 볼 수 있음)
 #            · map 구성 지도(행 하나가 타일 하나, 면적은 크기 열, 색은 부호 열. 표 보기의 그리드에 map만 적으면 바꿔 보는 보기로 붙음)
-VIEWS = {"grid", "cards", "calendar", "taccount", "map"}
-VIEW_NAMES = {"cards": "카드", "calendar": "달력", "taccount": "T계정", "map": "구성 지도"}
+#            · doc 문서(12/10 사용자 "결과값을 그리드로 표기하니 한계, LLM이 답하듯 줄글로, 문서화는 내보내기"): 행 하나가 글 한
+#              덩어리. 사람이 쓴 글은 쓴 그대로, AI·시스템 글은 마크다운(제목·문단·목록·굵게·코드·표·인용)으로 그려요.
+#              머리의 '내보내기'로 Markdown 파일·인쇄(PDF)·복사.
+VIEWS = {"grid", "cards", "calendar", "taccount", "map", "doc"}
+VIEW_NAMES = {"cards": "카드", "calendar": "달력", "taccount": "T계정", "map": "구성 지도", "doc": "문서"}
+DOC_NEEDS = {"who", "text"}           # who: 누가 쓴 글인지(DOC_WHO) 열 · text: 글 열
+DOC_KEYS = DOC_NEEDS | {"head", "title"}   # head: 글 머리 열 · title: 내보낼 때 문서 제목이 되는 트랜잭션 meta 키
+DOC_WHO = {"person": "사람이 쓴 글 (쓴 그대로)", "ai": "AI 글 (마크다운)", "system": "시스템 글 (마크다운, 흐리게)"}
 MAP_NEEDS = {"label", "size"}       # map: 타일의 이름 열, 면적이 되는 열
 MAP_KEYS = MAP_NEEDS | {"tone"}     # tone: 색이 되는 열 (크기 대비 +는 빨강, -는 파랑)
 TACCOUNT_NEEDS = {"account", "debit", "credit"}       # view: taccount 에 꼭 적는 열
@@ -92,6 +98,7 @@ def button_rank(label: str) -> int | None:
 TAB_LAYOUTS = ("split", "stack", "row")   # 탭마다: 좌우(기본) · 위아래 · 가로 칸
 MAX_ROW = 4
 LAYOUTS = {"stack", "split"}   # stack: grids one under another · split: 목록 왼쪽, 상세 오른쪽
+RIGHT_LAYOUTS = {"stack", "tabs"}   # split의 오른쪽: 상세를 위아래로 나눠 쌓기 · 탭으로 하나씩(탭 머리에 건수)
 MAX_DETAILS = 3                # a split screen shows at most this many detail grids next to its list
 CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
 # account: 화면이 보는 계좌(맨 위 계좌 선택과 같은 값)를 조회조건 맨 앞에 둬요. 트랜잭션 조건이 아니고 바꾸면 화면을 다시 열어요.
@@ -296,6 +303,7 @@ class Grid:
     view: str = "grid"          # VIEWS: grid | cards (one-row summaries) | calendar (a cell a day) | taccount
     calendar: dict | None = None  # view: calendar: {date: column, state: column}; the rest show on hover
     taccount: dict | None = None  # view: taccount: {account, debit, credit[, name][, entry]}: columns of this grid
+    doc: dict | None = None       # view: doc: {who, text[, head][, title]} (DOC_KEYS)
     map: dict | None = None       # 구성 지도: {label, size[, tone]}. With view: grid it is a second view next to the table
     meta: dict[str, str] = field(default_factory=dict)   # tx meta key -> label
     drill: dict | None = None   # {screen: STP-xxxx, params: {cond: column}, account: column}
@@ -373,6 +381,9 @@ class Screen:
     tabs: list[dict] = field(default_factory=list)
     summary: str = ""           # 제목 아래 한 줄. 있으면 purpose 대신 보이고, purpose는 화면정의서 본문으로 남아요
     guide: list[GuideStep] = field(default_factory=list)   # 설명 보기 단계
+    # split의 오른쪽 (RIGHT_LAYOUTS): stack 상세를 위아래로 나눠 쌓아요(weight만큼) · tabs 상세를 탭으로 하나씩 보여요.
+    # 성격이 다른 표(문서·주문안·호출)를 쌓지 않을 때 (12/3·12/10 사용자: 세로로 쌓지 말고 탭으로)
+    right: str = "stack"
 
 
 def _build(raw: dict, file: str) -> Screen:
@@ -386,7 +397,7 @@ def _build(raw: dict, file: str) -> Screen:
         guide = [GuideStep(**x) for x in raw.get("guide", [])]
         return Screen(raw["id"], raw["title"], raw.get("purpose", ""), conds, grids, file,
                       raw.get("layout", "stack"), raw.get("left", 45), raw.get("tabs", []),
-                      raw.get("summary", ""), guide)
+                      raw.get("summary", ""), guide, raw.get("right", "stack"))
     except (KeyError, TypeError) as e:
         raise DefinitionError(f"{file}: 형식 오류 {e}") from e
 
@@ -602,8 +613,10 @@ def _tab_problems(s: Screen, where: str) -> list[str]:
 def _layout_problems(s: Screen, where: str) -> list[str]:
     if s.layout not in LAYOUTS:
         return [f"{where}: layout은 {sorted(LAYOUTS)} 중 하나"]
+    if s.right not in RIGHT_LAYOUTS:
+        return [f"{where}: right(오른쪽 상세)는 {sorted(RIGHT_LAYOUTS)} 중 하나"]
     if s.layout != "split":
-        return []
+        return [f"{where}: right: tabs는 좌우 구성(layout: split)에만 써요"] if s.right == "tabs" else []
     errs = []
     for t, grids in tab_groups(s):
         if t and t.get("layout") == "stack":   # 좌우 화면의 한 탭만 위아래로 (상세가 딸리지 않은 넓은 목록, 예 1220 체결의 장부별 몫)
@@ -618,6 +631,8 @@ def _layout_problems(s: Screen, where: str) -> list[str]:
             errs.append(f"{at}: 좌우 구성(split)은 상세가 딸린 목록 그리드가 하나여야 해요 (지금 {len(left)}개)")
         if len(right) > MAX_DETAILS:
             errs.append(f"{at}: 좌우 구성의 상세 그리드는 {MAX_DETAILS}개까지예요 (지금 {len(right)}개). 화면을 나눠 주세요")
+        if s.right == "tabs" and len(right) < 2:
+            errs.append(f"{at}: right: tabs는 오른쪽 상세가 둘 이상일 때 써요 (지금 {len(right)}개)")
     if not isinstance(s.left, int) or not 25 <= s.left <= 75:
         errs.append(f"{where}: left(왼쪽 너비 %)는 25~75 사이 정수")
     return errs
@@ -771,6 +786,22 @@ def _calendar_problems(g: Grid, gw: str) -> list[str]:
         errs.append(f"{gw}: 달력은 하루가 한 칸이라 행 식별 열(key)이 날짜 열이어야 해요")
     if g.totals or g.chart or g.drill:
         errs.append(f"{gw}: 달력 보기에는 합계·차트·화면 이동을 쓰지 않아요")
+    return errs
+
+
+def _doc_problems(g: Grid, s: Screen, gw: str) -> list[str]:
+    if g.view != "doc":
+        return [f"{gw}: doc는 문서 보기(view: doc)에만 써요"] if g.doc else []
+    d = g.doc or {}
+    if not DOC_NEEDS <= set(d) <= DOC_KEYS:
+        return [f"{gw}: 문서 보기는 doc에 who(누가 쓴 글인지 열)와 text(글 열)를 적어요 (head 머리 열, title 제목 meta 키는 있으면)"]
+    cols = {c.name for c in g.columns}
+    errs = [f"{gw}: 문서의 {role} 열 {d[role]}가 이 그리드에 없어요" for role in ("who", "text", "head")
+            if role in d and d[role] not in cols]
+    if g.totals or g.chart or g.drill or g.edit or g.pick or g.draft or g.handoff or g.map:
+        errs.append(f"{gw}: 문서 보기에는 합계·차트·화면 이동·입력·체크·넘기기·지도를 쓰지 않아요")
+    if any(b.needs_row for b in g.actions) or any(x.master == g.id for x in s.grids):
+        errs.append(f"{gw}: 문서 보기는 행을 고르지 않아요. 고른 행에 쓰는 버튼이나 이 그리드를 목록으로 삼는 상세를 둘 수 없어요")
     return errs
 
 
@@ -1175,6 +1206,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                 errs.append(f"{gw}: view는 {sorted(VIEWS)} 중 하나")
             errs += _calendar_problems(g, gw)
             errs += _taccount_problems(g, s, gw)
+            errs += _doc_problems(g, s, gw)
             errs += _map_problems(g, gw)
             errs += _band_problems(g, gw)
             errs += _button_problems(g, s, gw, catalog, lookups)

@@ -94,11 +94,18 @@ def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
     assert jobs["J0006"]["can_answer"] is True and jobs["J0006"]["requested_by"] == ME   # 이 PC 사용자가 답해 볼 수 있어요
     assert jobs["J0001"]["can_answer"] is False and jobs["J0005"]["can_review"] is True
     assert jobs["J0004"]["verdict"] == "보류"
-    one = {k: v for k, v in (tuple(r.values()) for r in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today,
-                                                                                        "job_no": 1})))}
-    assert one["저장한 버전"].startswith("T003 v1") and "명세 지표" in one
-    blocked = [r["value"] for r in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 2}))]
-    assert any("K001" in v for v in blocked) and any("pair_spread" in v for v in blocked)
+    # 결과는 표가 아니라 대화처럼 읽는 문서 (12/10 사용자): 요청(사람) → AI 답 → 결과(시스템) 차례
+    one = run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 1})
+    doc = rows(one)
+    assert [d["who"] for d in doc] == ["person", "ai", "system"] and one.meta["title"].endswith("J0001 전략 번역")
+    assert doc[0]["head"].startswith("J0001 요청 · kim.trader") and "편입비를 최대로" in doc[0]["text"]
+    assert doc[1]["head"] == "AI · claude-opus-5-5" and "- **삼성전자** → 종목 `005930`" in doc[1]["text"]
+    assert "**저장한 버전** T003 v1" in doc[2]["text"] and "| 지표 | 종목 | 005930 |" in doc[2]["text"]
+    assert "| “삼성전자” | symbol | 005930 |" in doc[2]["text"]                       # 대응표도 마크다운 표
+    blocked = " ".join(d["text"] for d in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 2})))
+    assert "K001" in blocked and "`pair_spread`" in blocked
+    asked = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 6}))
+    assert asked[1]["who"] == "ai" and asked[1]["head"].endswith("· 질문") and "- '적당히 줄인다'는" in asked[1]["text"]
     calls = rows(run_tx("STP9100R03", ctx, {"job_date": ctx.today, "job_no": 3}))
     assert len(calls) == 1 and calls[0]["tool_count"] == 2 and calls[0]["outcome"] == "정상"
 
@@ -156,8 +163,10 @@ def test_a_question_is_answered_and_a_job_is_queued_then_canceled(ctx, sample, c
     jobs = {j["job_text"]: j for j in rows(run_tx("STP9100R01", ctx, {}))}
     assert jobs["J0009"]["status"] == "대기" and jobs["J0009"]["parent_text"] == "J0006"
     assert jobs["J0006"]["can_answer"] is False                       # 한 번만 답해요
-    talk = [r["item"] for r in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 9}))]
-    assert talk[:2] == ["J0006 요청", "J0006 AI 질문"] and "J0009 운용역 답" in talk
+    talk = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 9}))
+    assert [(t["who"], t["head"].split(" · ")[0]) for t in talk] == [
+        ("person", "J0006 요청"), ("ai", "J0006 AI 질문"), ("person", "J0009 답"), ("system", "결과")]
+    assert talk[2]["text"] == "10%를 넘으면 8%까지 줄여요" and "**상태** 대기" in talk[3]["text"]
     assert press(client, "STP9100U03", job_date=ctx.today, job_no=9).status_code == 200
     long = "삼성전자 비중이 한도에 얼마나 가까운지 봐 줘.\n\n넘을 것 같으면 얼마나 팔아야 하는지,\n근거와 화면 번호도 같이."
     r = press(client, "STP9100U01", kind="질문", prompt=long)               # 요청 상자의 줄글: 줄바꿈 그대로
@@ -244,8 +253,9 @@ def test_the_lab_and_opinions(ctx, sample, conn):
     assert r.status_code == 200 and "L0002" in r.json()["message"], r.json()
     opinions = rows(run_tx("STP8400R01", ctx, {}))
     assert [o["job_text"] for o in opinions] == ["J0004", "J0003"]
-    text = [r["value"] for r in rows(run_tx("STP8400R02", ctx, {"job_date": ctx.today, "job_no": 3}))]
-    assert any("지침 종목 비중 한도" in t for t in text)
+    text = rows(run_tx("STP8400R02", ctx, {"job_date": ctx.today, "job_no": 3}))
+    assert text[1]["who"] == "ai" and "지침 종목 비중 한도" in text[1]["text"] and "| 의견 | 확신 |" in text[1]["text"]
+    assert rows(run_tx("STP8400R02", ctx, {"job_date": ctx.today, "job_no": 5})) == []     # 의견이 아닌 작업
     r = press(client, "STP8400U02", job_date=ctx.today, job_no=3, verdict="기각")
     assert r.status_code == 400 and "사유" in r.json()["error"]
     r = press(client, "STP8400U02", job_date=ctx.today, job_no=3, verdict="기각", note="이미 본 내용")
@@ -259,8 +269,8 @@ def test_an_action_request_shows_a_plan_worked_out_now_and_hands_it_to_the_order
     """실행 요청 (12/10 사용자): AI는 주문안의 모양만, 수량·묶음 검증은 화면이 지금 모습으로. 사람이 1210으로 넘겨요."""
     jobs = {j["job_text"]: j for j in rows(run_tx("STP9100R01", ctx, {}))}
     assert jobs["J0008"]["can_review"] is True and jobs["J0008"]["account_id"] == "A0001"
-    talk = dict(tuple(r.values()) for r in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 8})))
-    assert talk["주문안"] == "비중 맞추기 · 삼성전자 10%, TIGER 미국S&P500 5%" and "STP-1210" in talk["다음"]
+    result = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 8}))[-1]["text"]
+    assert "**주문안** 비중 맞추기 · 삼성전자 10%, TIGER 미국S&P500 5%" in result and "STP-1210" in result
     plan = run_tx("STP9100R04", ctx, {"job_date": ctx.today, "job_no": 8})
     lines = rows(plan)
     want = {"005930": 10.0, "360750": 5.0}

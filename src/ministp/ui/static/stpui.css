@@ -199,6 +199,17 @@ button.act.del:not(:disabled) { color: var(--bad); }
 .tab:focus-visible { outline: 2px solid var(--sel-line); outline-offset: -2px; border-radius: 4px 4px 0 0; }
 .tabpane { display: flex; flex-direction: column; gap: 12px; }
 .tabpane[hidden] { display: none; }
+/* 오른쪽 탭 (right: tabs): 고른 행의 상세를 하나씩. 탭 이름이 패널 제목을 대신하고, 옆에 건수 */
+.split .side.dtabbed { gap: 8px; }
+.dtabs { flex: none; margin-bottom: 0; }
+.dtabs .tab { padding: 6px 14px 5px; }
+.dtabs .dcount { margin-left: 6px; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
+  padding: 0 6px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.dtabs .dcount:empty { display: none; }
+.dtabs .tab.none .dcount { background: none; color: var(--muted); font-weight: 500; }
+.dpane { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.dpane[hidden] { display: none; }
+.dpane .phead h2 { display: none; }
 .split { display: grid; grid-template-columns: minmax(0, var(--left, 45fr)) 12px minmax(0, var(--right, 55fr)); column-gap: 0; row-gap: 12px; height: var(--fit, 520px); }
 .split .side { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
 .split.row { grid-template-columns: var(--cols); }   /* 가로 칸 탭: 그리드마다 한 칸 (weight만큼 넓게), 사이는 12px 막대 */
@@ -226,7 +237,7 @@ body.sizing-y, body.sizing-y * { cursor: row-resize !important; user-select: non
   .split { grid-template-columns: minmax(0, 1fr); height: auto; }
   .split.row { grid-template-columns: minmax(0, 1fr); }
   .gutter.col, .gutter.row { display: none; }
-  .split .panel { flex: none; }
+  .split .panel, .dpane { flex: none; }
   .split .gbody { max-height: 360px; flex: none; }
 }
 .cards-panel .gbody { max-height: none; }
@@ -867,3 +878,39 @@ input.autokey.bad { border-color: var(--bad); }
 .datebox .datebtn:hover { background: var(--head); color: var(--ink); }
 .datebox .datebtn::before { content: ""; width: 12px; height: 11px; border: 1.5px solid currentColor; border-top-width: 3px; border-radius: 2px; box-sizing: border-box; }
 .datebox .datepick { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* 문서 보기 (view: doc, 12/10 사용자: 결과는 LLM이 답하듯 줄글로): 사람이 쓴 글은 쓴 그대로, AI·시스템 글은 마크다운 */
+.doc { padding: 14px 18px 22px; max-width: 980px; line-height: 1.7; font-size: 13.5px; color: var(--ink); }
+.dmsg { margin: 0 0 16px; }
+.dmsg .dhead { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; font-size: 12px; color: var(--muted); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.dmsg .dwho { flex: none; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 650; line-height: 18px; background: var(--head); color: var(--muted); }
+.dmsg.ai .dwho { background: var(--sel); color: var(--accent); }
+.dmsg.person .dtext { white-space: pre-wrap; padding: 10px 14px; border-radius: 10px; background: var(--hover); border: 1px solid var(--line); }
+.dmsg.ai .dtext { padding: 2px 2px 0; }
+.dmsg.system { padding: 10px 14px; border-left: 3px solid var(--line-strong); background: var(--hover); border-radius: 0 8px 8px 0; }
+.dmsg.system .dtext { font-size: 13px; color: var(--ink); }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 10px; }
+.md h3, .md h4, .md h5, .md h6 { margin: 14px 0 6px; font-size: 14px; font-weight: 700; }
+.md h3 { font-size: 15px; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md li { margin: 2px 0; }
+.md li.deep { margin-left: 18px; list-style-type: circle; }
+.md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 1px 5px; border-radius: 4px; background: var(--head); }
+.md pre { margin: 0 0 10px; padding: 10px 12px; border-radius: 6px; background: var(--head); white-space: pre-wrap; font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.md blockquote { margin: 0 0 10px; padding: 2px 12px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.md .mdtable { overflow-x: auto; margin: 0 0 10px; }
+.md table { border-collapse: collapse; font-size: 12.5px; line-height: 1.5; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; white-space: nowrap; }
+.md th { background: var(--head); font-weight: 650; }
+/* 인쇄 창 (내보내기 → 인쇄·PDF) */
+body.docprint { --bg: #fff; --panel: #fff; --ink: #1c2330; --muted: #5d6675; --line: #dde1e7; --line-strong: #c3c9d2; --head: #eef1f5;
+  --hover: #f5f8fc; --sel: #dfeafc; --accent: #1f5fbf; background: #fff; color: #1c2330; padding: 28px 36px; height: auto; overflow: visible; }
+body.docprint .dtitle { font-size: 20px; margin: 0 0 18px; }
+body.docprint .doc { max-width: none; padding: 0; }
+body.docprint .dfoot { margin-top: 24px; font-size: 11px; color: #5d6675; }
+@media print { body.docprint { padding: 0; } .dmsg { break-inside: avoid-page; } }

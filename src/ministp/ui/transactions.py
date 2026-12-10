@@ -3264,63 +3264,104 @@ def _job_of(c: TxContext, p):
     return j if _seen(c, [j], lambda x: x.requested_by, lambda x: x.account_id) else None
 
 
-def job_result_rows(c: TxContext, j) -> list[tuple[str, str]]:
-    """작업 하나를 (항목, 내용) 행으로: 앞 작업부터 이어진 요청·질문·답, 그리고 이 작업의 결과."""
+DOC_COLS = ("who", "head", "text")
+
+
+def _cell(v) -> str:
+    """마크다운 표 칸: 한 줄로, 칸을 가르는 | 는 전각으로."""
+    return " ".join(str("" if v is None else v).split()).replace("|", "｜")
+
+
+def _at(t) -> str:
+    return f"{t.astimezone(SEOUL):%m-%d %H:%M}" if t else ""
+
+
+def _job_facts(c: TxContext, j) -> list[str]:
+    """이 작업의 결과를 마크다운 줄로 (시스템 글): 상태, 명세·대응표·블록, 주문안, 회귀 시험."""
     from .. import ai_ops
     from .. import strategy_ops as so
-    rows: list[tuple[str, str]] = []
-    for i, x in enumerate(ai_ops.chain(c.conn, j)):
-        rows += _lines(f"{x.label} {'요청' if i == 0 else '운용역 답'}", x.prompt)
-        if x is not j and x.status == "QUESTION":
-            for q in x.result.get("questions") or [x.message]:
-                rows += _lines(f"{x.label} AI 질문", q)
     r = j.result or {}
-    rows.append(("상태", ai_ops.STATUSES[j.status] + (f" · {' '.join(j.message.split())}" if j.message else "")))
-    for q in r.get("questions") or []:
-        rows += _lines("AI 질문", q)
+    told = j.status == "DONE" and j.kind in ("ASK", "OPINION") and r.get("text")   # 요약은 AI 답과 같아요
+    out = [f"**상태** {ai_ops.STATUSES[j.status]}" + (f" · {' '.join(j.message.split())}" if j.message and not told else "")]
+    if j.status in ("QUEUED", "RUNNING"):
+        out.append("AI 작업자(`ai worker`)가 처리하면 여기에 답이 나와요. 화면은 기다리지 않아요.")
     if r.get("spec"):
-        for block, item, value in so.rules(r["spec"]):
-            rows.append((f"명세 {block}", f"{item}: {value}"))
-        rows.append(("명세 해시", f"{r['spec_hash'][:4]}…{r['spec_hash'][-2:]}" if r.get("spec_hash") else ""))
+        out += ["", f"**명세** {so.KINDS.get(r['spec'].get('kind'), r['spec'].get('kind'))}"
+                + (f" · 해시 `{r['spec_hash'][:4]}…{r['spec_hash'][-2:]}`" if r.get("spec_hash") else ""), "",
+                "| 블록 | 항목 | 값 |", "|---|---|---|"]
+        out += [f"| {_cell(block)} | {_cell(item)} | {_cell(value)} |" for block, item, value in so.rules(r["spec"])]
+        out.append("")
     if r.get("version"):
-        rows.append(("저장한 버전", f"{j.strategy_id} v{r['version']} (작성 중, 승인 요청은 운용역이 STP-8100에서)"))
-    for m in r.get("mapping") or []:
-        rows += _lines("대응", f"“{m.get('quote', '')}” → {m.get('field', '')}"
-                              + (f" = {m['value']}" if m.get("value") not in (None, "") else ""))
-    for b in r.get("missing") or []:
-        rows += _lines("없는 블록", f"{b.get('block_code')} ({b.get('block_kind')}): {b.get('quote', '')}")
+        out.append(f"**저장한 버전** {j.strategy_id} v{r['version']} (작성 중, 승인 요청은 운용역이 STP-8100에서)")
+    if r.get("mapping"):
+        out += ["", "**대응표** (원문 조각 → 명세 항목)", "", "| 원문 | 항목 | 값 |", "|---|---|---|"]
+        out += [f"| “{_cell(m.get('quote'))}” | {_cell(m.get('field'))} | {_cell(m.get('value'))} |"
+                for m in r["mapping"]]
+        out.append("")
+    if r.get("missing"):
+        out += ["", "**없는 블록** (지어내지 않고 돌려보냈어요)", ""]
+        out += [f"- `{b.get('block_code')}` ({b.get('block_kind')}): “{' '.join(str(b.get('quote', '')).split())}”"
+                for b in r["missing"]]
+        out.append("")
     if r.get("requests"):
-        rows.append(("블록 요청", f"{', '.join(r['requests'])} (STP-9200 블록 요청서)"))
+        out.append(f"**블록 요청** {', '.join(r['requests'])} (STP-9200 블록 요청서)")
     if r.get("plan"):
-        rows += _lines("주문안", so.plan_text(r["plan"], _master_names(c, so.plan_symbols(r["plan"]))))
+        out.append(f"**주문안** {so.plan_text(r['plan'], _master_names(c, so.plan_symbols(r['plan'])))}")
         if r.get("summary"):
-            rows += _lines("요약", r["summary"])
-        rows.append(("다음", f"주문안 표에서 계좌 {j.account_id}의 지금 모습으로 수량·묶음 검증을 다시 계산해요. "
-                           "'주문 줄로 보내기'로 STP-1210에 넘겨 결재 요청해요 (AI는 주문을 내지 않아요)"))
+            out.append(f"**요약** {' '.join(r['summary'].split())}")
+        out.append(f"수량·주문 뒤 비중·묶음 검증은 주문안 표가 계좌 {j.account_id}의 지금 모습으로 다시 계산해요. "
+                   "'주문 줄로 보내기'로 STP-1210에 넘겨 결재 요청해요 (AI는 주문을 내지 않아요).")
     if r.get("reason"):
-        rows += _lines("옮기지 못한 까닭", r["reason"])
+        out.append(f"**옮기지 못한 까닭** {' '.join(r['reason'].split())}")
     if r.get("note"):
-        rows += _lines("AI 메모", r["note"])
+        out.append(f"**AI 메모** {' '.join(r['note'].split())}")
     if j.kind == "CHECK" and "same" in r:
-        rows.append(("같음", f"{r['same']}개 전략"))
-        for d in r.get("different") or []:
-            got = d.get("got_hash") or d.get("got")
-            rows.append(("다름", f"{d['strategy']} v{d['version']}: 승인 {d['approved_hash']} → 다시 번역 {got}"))
-        for s in r.get("skipped") or []:
-            rows.append(("건너뜀", f"{s['strategy']} v{s['version']}: {s['why']}"))
-    if r.get("text"):
-        rows += _lines("AI 답", r["text"])
-    for verdict, note, by, at in ai_ops.reviews(c.conn, j.job_date, j.job_no):
-        rows.append(("검토", f"{ai_ops.REVIEWS[verdict]} · {by} {at.astimezone(SEOUL):%m-%d %H:%M}"
-                     + (f" · {note}" if note else "")))
-    return rows
+        out += ["", f"**같음** {r['same']}개 전략", ""]
+        out += [f"- 다름: {d['strategy']} v{d['version']} 승인 `{d['approved_hash']}` → 다시 번역 "
+                f"`{d.get('got_hash') or d.get('got')}`" for d in r.get("different") or []]
+        out += [f"- 건너뜀: {x['strategy']} v{x['version']} ({x['why']})" for x in r.get("skipped") or []]
+    while out and out[-1] == "":
+        out.pop()
+    return out
+
+
+def job_doc(c: TxContext, j) -> list[tuple[str, str, str]]:
+    """작업 하나를 문서로 (12/10 사용자: 결과는 표가 아니라 LLM이 답하듯 줄글로): (누가, 머리, 글).
+    앞 작업부터 이어진 요청·AI 질문·운용역 답, 이 작업의 AI 답, 결과(시스템 글), 검토."""
+    from .. import ai_ops
+    out: list[tuple[str, str, str]] = []
+    for i, x in enumerate(ai_ops.chain(c.conn, j)):
+        out.append(("person", f"{x.label} {'요청' if i == 0 else '답'} · {x.requested_by} · {_at(x.requested_at)}",
+                    x.prompt))
+        if x is not j and x.status == "QUESTION":
+            qs = x.result.get("questions") or [x.message]
+            out.append(("ai", f"{x.label} AI 질문", "확인할 것이 있어요.\n\n" + "\n".join(f"- {q}" for q in qs)))
+    r = j.result or {}
+    head = "AI" + (f" · {j.model}" if j.model else "")
+    if j.status == "QUESTION":
+        qs = r.get("questions") or [j.message]
+        out.append(("ai", f"{head} · 질문", (r.get("text") or "확인할 것이 있어요.") + "\n\n"
+                    + "\n".join(f"- {q}" for q in qs) + "\n\n'답 달기'로 알려 주시면 이어서 할게요."))
+    elif r.get("text"):
+        out.append(("ai", head, r["text"]))
+    out.append(("system", "결과", "\n".join(_job_facts(c, j))))
+    reviews = ai_ops.reviews(c.conn, j.job_date, j.job_no)
+    if reviews:
+        out.append(("system", "검토", "\n".join(f"- **{ai_ops.REVIEWS[v]}** · {by} · {_at(at)}" + (f" · {note}" if note else "")
+                                                for v, note, by, at in reviews)))
+    return out
+
+
+def _job_doc_result(c: TxContext, j) -> TxResult:
+    from .. import ai_ops
+    rows = job_doc(c, j) if j else []
+    title = f"AI 작업 {j.job_date:%Y%m%d}-{j.label} {ai_ops.KINDS[j.kind]}" if j else None
+    return TxResult({"main": Dataset(DOC_COLS, tuple(rows))}, {"title": title})
 
 
 def _ai_job_result(c: TxContext, p) -> TxResult:
-    """STP-9100 오른쪽: 고른 작업의 요청·질문·답과 결과."""
-    j = _job_of(c, p)
-    rows = job_result_rows(c, j) if j else []
-    return TxResult({"main": Dataset(("item", "value"), tuple(rows))})
+    """STP-9100 오른쪽: 고른 작업을 문서로 (요청·질문·답, AI 답, 결과, 검토)."""
+    return _job_doc_result(c, _job_of(c, p))
 
 
 def _master_names(c: TxContext, symbols: list[str]) -> dict[str, str]:
@@ -3777,8 +3818,7 @@ def _opinions(c: TxContext, p) -> TxResult:
 def _opinion_text(c: TxContext, p) -> TxResult:
     """고른 의견의 요청·답과 부른 도구."""
     j = _job_of(c, p)
-    rows = job_result_rows(c, j) if j and j.kind == "OPINION" else []
-    return TxResult({"main": Dataset(("item", "value"), tuple(rows))})
+    return _job_doc_result(c, j if j and j.kind == "OPINION" else None)
 
 
 def _opinion_reviews(c: TxContext, p) -> TxResult:

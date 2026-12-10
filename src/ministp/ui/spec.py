@@ -74,7 +74,8 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             left, right, below = split_sides(screen, grids)
             intro = ("좌우 구성이에요. 왼쪽에 입력하면 오른쪽이 그 값으로 다시 계산돼요." if any(g.edit for g in left)
                      else "좌우 구성이에요. 왼쪽 목록에서 행을 고르면 오른쪽이 그 행의 상세로 바뀌어요.")
-            out += [intro, "", f"- 왼쪽 (너비 {screen.left}%): {_names(left)}", f"- 오른쪽: {_names(right)}"]
+            tabs = " (탭으로 하나씩 보여요. 탭 머리에 건수)" if screen.right == "tabs" and len(right) > 1 else ""
+            out += [intro, "", f"- 왼쪽 (너비 {screen.left}%): {_names(left)}", f"- 오른쪽: {_names(right)}{tabs}"]
             if below:
                 out.append(f"- 아래 (고른 행과 무관): {_names(below)}")
             out.append("")
@@ -123,6 +124,12 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
             facts.append(f"- {'표시' if g.view == 'map' else '바꿔 보기'}: 구성 지도 (행 하나가 타일 하나, 이름 `{m['label']}`, 면적 `{m['size']}`"
                          + (f", 색 `{m['tone']}`: 면적 값 대비 +는 빨강, -는 파랑, 값이 없으면 빗금" if m.get("tone") else "")
                          + "). 그리드 머리의 버튼으로 표와 바꿔 보고, 타일을 누르면 그 행이 골라져요")
+        if g.view == "doc":
+            d = g.doc
+            facts.append(f"- 표시: 문서 (행 하나가 글 한 덩어리, 누가 `{d['who']}`, 글 `{d['text']}`"
+                         + (f", 머리 `{d['head']}`" if d.get("head") else "")
+                         + "). 사람이 쓴 글은 쓴 그대로, AI·시스템 글은 마크다운(제목·문단·목록·굵게·코드·표·인용)으로 그려요."
+                         " 그리드 머리의 `내보내기`로 Markdown 파일(.md), 인쇄(PDF로 저장), Markdown 복사를 해요")
         if g.view == "taccount":
             t = g.taccount
             facts.append(f"- 표시: T계정 (계정 `{t['account']}`마다 T 하나, 차변 `{t['debit']}`은 왼쪽, 대변 `{t['credit']}`은 오른쪽)."

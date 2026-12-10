@@ -274,42 +274,54 @@ def _text(t):
 
 AI_SCRIPT = (   # (첫 메시지에 든 말, 차례로 줄 답)
     ("삼성전자 편입비를 최대로", [
-        {"content": [_text("종목을 확인할게요."), _tool("find_instrument", {"query": "삼성전자"})]},
-        {"content": [_tool("submit_translation", {
+        {"content": [_tool("find_instrument", {"query": "삼성전자"})]},
+        {"content": [_text("문장을 네 조각으로 나눠 명세로 옮겼어요.\n\n"
+                           "- **삼성전자** → 종목 `005930`\n"
+                           "- **투자 지침 종목 한도** → 한도는 지침의 종목 비중 한도(`cap: GUIDE`)\n"
+                           "- **편입비를 최대로 채우고** → 최대 편입(`MAX_WEIGHT`), 한도에서 여유 0.5%p 아래까지 매수\n"
+                           "- **종가로 넘으면 다음 날 시가에 판다** → 종가 기준, 다음 영업일 시가 시장가 매도\n\n"
+                           "여유 0.5%p는 문장에 없어 기본값으로 뒀어요. 다르면 알려 주세요. 초안은 STP-8100에서 승인 요청해요."),
+                     _tool("submit_translation", {
             "status": "draft", "spec": {"kind": "MAX_WEIGHT", "symbol": "005930", "cap": "GUIDE"},
             "mapping": [{"quote": "투자 지침 종목 한도", "field": "cap", "value": "GUIDE"},
                         {"quote": "삼성전자", "field": "symbol", "value": "005930"},
                         {"quote": "편입비를 최대로 채우고", "field": "kind", "value": "MAX_WEIGHT"},
                         {"quote": "종가로 한도를 넘으면 다음 날 시가에 넘은 만큼 판다", "field": "execute",
                          "value": "NEXT_OPEN"}],
-            "note": "여유는 기본 0.5%p로 뒀어요. 다르면 알려 주세요."}, 2)], "output_tokens": 640},
-        {"content": [_text("T003 초안을 저장했어요. 여유 0.5%p는 기본값이라 확인해 주세요.")], "output_tokens": 40}]),
+            "note": "여유는 기본 0.5%p로 뒀어요. 다르면 알려 주세요."}, 2)], "output_tokens": 640}]),
     ("가격 괴리가", [
-        {"content": [_tool("submit_translation", {
+        {"content": [_text("이 문장은 지금 블록으로 옮길 수 없어요. '평소보다 1% 넘게 벌어진 괴리'를 계산할 **두 종목 가격 괴리율** "
+                           "블록이 카탈로그에 없어요.\n\n지어내지 않고 블록 요청서에 모았어요. 블록이 생기면 같은 문장으로 다시 번역해요."),
+                     _tool("submit_translation", {
             "status": "blocked", "missing_blocks": [
                 {"block_code": "pair_spread", "block_kind": "METRIC", "summary": "두 종목 가격 괴리율 (평소 대비)",
-                 "quote": "삼성전자와 KODEX 200의 가격 괴리가 평소보다 1% 넘게 벌어지면"}]})], "output_tokens": 420},
-        {"content": [_text("괴리율 블록이 없어 번역하지 않았어요. 블록 요청서에 모았어요.")], "output_tokens": 30}]),
+                 "quote": "삼성전자와 KODEX 200의 가격 괴리가 평소보다 1% 넘게 벌어지면"}]})], "output_tokens": 420}]),
     ("너무 커지면", [
-        {"content": [_tool("submit_translation", {
+        {"content": [_text("기준이 정해지지 않은 말이 두 곳 있어 추측하지 않고 여쭤볼게요."), _tool("submit_translation", {
             "status": "questions", "questions": ["'너무 커지면'은 총자산 대비 몇 %를 넘을 때인가요?",
-                                                 "'적당히 줄인다'는 몇 %까지 줄이나요?"]})], "output_tokens": 210},
-        {"content": [_text("두 가지를 확인해 주세요.")], "output_tokens": 20}]),
+                                                 "'적당히 줄인다'는 몇 %까지 줄이나요?"]})], "output_tokens": 210}]),
     ("투자 지침 한도에 가까운", [
         {"content": [_tool("guide_limits", {}), _tool("holdings", {}, 2)]},
-        {"content": [_text("지침 종목 비중 한도에 가까운 종목은 없어요. 가장 비중이 큰 종목도 한도의 절반 아래예요.\n"
-                           "다만 현금 비중이 높아 T001(KODEX 200 25%)이 계속 매수 신호를 낼 수 있어요. "
-                           "주문가능금액과 함께 오늘의 신호(STP-8300)에서 확인해 주세요.\n"
+        {"content": [_text("### 결론\n지침 종목 비중 한도에 가까운 종목은 **없어요**. 가장 비중이 큰 종목도 한도의 절반 아래예요.\n\n"
+                           "### 살펴볼 점\n"
+                           "1. 현금 비중이 높아 T001(KODEX 200 25%)이 계속 **매수 신호**를 낼 수 있어요.\n"
+                           "2. 신호가 나오면 주문가능금액과 함께 오늘의 신호(STP-8300)에서 확인해 주세요.\n\n"
+                           "| 의견 | 확신 | 사람이 할 일 |\n|---|---|---|\n"
+                           "| 지금 한도 안에서 운용 | 높음 | 없음 |\n"
+                           "| T001 매수 신호 점검 | 보통 | STP-8300에서 신호·묶음 검증 확인 |\n\n"
                            "근거: 투자 지침(STP-5300), 보유(STP-1100).")], "output_tokens": 380}]),
     ("계속 운용해도 될지", [
         {"content": [_tool("strategies", {}), _tool("price_alerts", {}, 2)]},
-        {"content": [_text("T001은 승인된 v1로 운용 중이고 시세 점검에 걸린 것은 없어요. 지금 한도(25%)로 계속 운용해도 "
-                           "무리는 없어 보이지만, 지수 변동이 커지는 날에는 여유를 1%p로 넓히는 새 버전을 검토해 볼 만해요.\n"
+        {"content": [_text("T001은 승인된 v1로 운용 중이고 시세 점검에 걸린 것은 없어요. 지금 한도(25%)로 **계속 운용해도 무리는 "
+                           "없어 보여요**.\n\n다만 지수 변동이 커지는 날에는 한도를 잠깐 넘었다 돌아오는 매도·매수가 잦을 수 있어요. "
+                           "여유를 1%p로 넓히는 새 버전을 STP-8200 실험실에서 먼저 돌려 보는 것을 권해요.\n\n"
+                           "- 확신: 보통\n- 사람이 할 일: 실험실에서 여유 1%p 버전 비교\n\n"
                            "근거: 전략(STP-8100), 시세 점검(STP-2300).")], "output_tokens": 300}]),
     ("순자산이 어제보다", [
         {"content": [_tool("nav_change", {})]},
-        {"content": [_text("순자산 변동은 대부분 보유 종목 평가손익이에요. 입출금은 수익률에 섞이지 않아요.\n"
-                           "자세한 항목은 순자산 변동(STP-2210)에서 볼 수 있어요.")], "output_tokens": 160}]),
+        {"content": [_text("순자산 변동은 대부분 **보유 종목 평가손익**이에요. 입출금은 수익률에 섞이지 않아요.\n\n"
+                           "- 평가손익: 보유 종목의 종가가 바뀐 몫\n- 실현손익·배당: 오늘은 없어요\n- 입출금: 순자산은 바뀌어도 수익률에는 빠져요\n\n"
+                           "종목별 몫은 순자산 변동(STP-2210)에서 볼 수 있어요.")], "output_tokens": 160}]),
     ("총자산의 10%", [
         {"content": [_tool("holdings", {}), _tool("guide_limits", {}, 2)]},
         {"content": [_text("주문안을 남겨요. 주문안 표에서 수량과 묶음 검증을 보고 STP-1210으로 넘겨 결재 요청해 주세요."),

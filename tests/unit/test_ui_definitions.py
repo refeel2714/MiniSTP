@@ -818,3 +818,35 @@ def test_compose_box_needs_a_new_work_button_and_a_textarea():
     assert any("type: textarea" in e for e in _compose_problems(replace(g, actions=[plain]), "g"))
     assert "형식은" in _compose_problems(replace(g, compose={"button": "ask"}), "g")[0]
     assert any("rows" in e for e in _compose_problems(replace(g, compose={**g.compose, "rows": 50}), "g"))
+
+
+def test_doc_view_shows_writing_not_a_table_and_picks_no_rows():
+    """문서 보기(12/10 사용자: 결과는 LLM이 답하듯 줄글로, 문서화는 내보내기): 누가·글 열이 있어야 하고 행을 고르지 않아요."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _doc_problems
+    screens = load_screens()
+    s = screens["STP-9100"]
+    g = next(x for x in s.grids if x.id == "result")
+    assert g.view == "doc" and _doc_problems(g, s, "g") == []
+    assert next(x for x in screens["STP-8400"].grids if x.id == "text").view == "doc"
+    assert "who(누가" in _doc_problems(replace(g, doc={"text": "text"}), s, "g")[0]
+    assert "열 nope가 이 그리드에 없어요" in _doc_problems(replace(g, doc={**g.doc, "head": "nope"}), s, "g")[0]
+    assert any("합계" in e for e in _doc_problems(replace(g, totals=["text"]), s, "g"))
+    assert any("행을 고르지 않아요" in e for e in _doc_problems(replace(g, id="jobs"), s, "g"))   # 상세의 목록이 될 수 없어요
+    assert "문서 보기(view: doc)에만" in _doc_problems(replace(g, view="grid"), s, "g")[0]
+
+
+def test_right_tabs_show_one_detail_at_a_time_instead_of_stacking():
+    """오른쪽 탭(12/10 사용자: 결과 문서·주문안·호출처럼 성격이 다른 표는 위아래로 쌓지 않고 탭으로)."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _layout_problems
+    screens = load_screens()
+    s = screens["STP-9100"]
+    assert s.right == "tabs" and _layout_problems(s, "s") == []
+    assert "right(오른쪽 상세)는" in _layout_problems(replace(s, right="side"), "s")[0]
+    assert "좌우 구성(layout: split)에만" in _layout_problems(replace(s, layout="stack"), "s")[0]
+    one = replace(s, grids=[g for g in s.grids if g.id in ("jobs", "result")])
+    assert any("둘 이상일 때" in e for e in _layout_problems(one, "s"))
+    assert all(x.right == "stack" for k, x in screens.items() if k != "STP-9100")
