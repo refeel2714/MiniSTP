@@ -602,7 +602,8 @@ def signals(books, pf, today: dt.date, calendar, now: dt.datetime, *, strategy_i
             continue
         for sym in ([v.spec["symbol"]] if v.kind == "MAX_WEIGHT" else list(v.spec["weights"])):
             if sym not in names:
-                row = conn.execute("select name from instrument_master where symbol = %s order by id desc limit 1",
+                row = conn.execute("select name from instrument_master where symbol = %s"
+                                   " order by valid_from desc, master_id desc limit 1",
                                    (sym,)).fetchone()
                 names[sym] = row[0] if row else sym
         if spec_hash(v.spec) != v.spec_hash:     # 승인한 명세와 다른 명세로는 계산하지 않아요

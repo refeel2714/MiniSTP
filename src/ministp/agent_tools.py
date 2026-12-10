@@ -88,6 +88,7 @@ class ReadTools:
     dart_key: str = ""                  # R-117: from MINISTP_DART_KEY, never saved or echoed
     dart_dir: Path = Path("data") / "dart"
     dart_download: Callable[[str], bytes] = dart.urllib_download
+    account_id: str | None = None       # R-129: AI 작업자는 맡긴 일의 계좌만 봐요 (None = 기본 계좌)
 
     # ---------- plumbing ----------
 
@@ -97,7 +98,8 @@ class ReadTools:
         out = {"as_of": today.isoformat(), "read_only": True, "results": []}
         try:
             with connect_read_only(self.dsn, self.connect) as conn:
-                ctx = TxContext(conn, self.calendar, self.fees, today, master_dir=self.master_dir)
+                ctx = TxContext(conn, self.calendar, self.fees, today, master_dir=self.master_dir,
+                                **({"account_id": self.account_id} if self.account_id else {}))
                 for tx_id, params in calls:
                     clean = {k: v for k, v in params.items() if v not in (None, "")}
                     res: TxResult = run_tx(tx_id, ctx, clean)
@@ -258,16 +260,73 @@ class ReadTools:
         return base | {"ok": True, "holdings": len(held)} | got.record(include_ownership)
 
 
+    # ---------- F. 전략 운용 (R-129) ----------
+
+    def _query(self, screen: str, sql: str, args: tuple, columns: tuple[str, ...], limit: int) -> dict:
+        today = self.today()
+        try:
+            with connect_read_only(self.dsn, self.connect) as conn:
+                rows = conn.execute(sql, args).fetchall()
+                conn.rollback()
+        except psycopg.Error as e:
+            raise ToolFailure(f"DB 오류: {e.diag.message_primary or type(e).__name__}") from e
+        data = [{c: plain(v) for c, v in zip(columns, r)} for r in rows[:limit]]
+        return {"as_of": today.isoformat(), "read_only": True,
+                "results": [{"tx": f"STP{screen[4:]}R00", "screen": screen, "params": {}, "meta": {},
+                             "data": {"main": {"columns": list(columns), "rows": data, "row_count": len(rows),
+                                               "truncated": len(rows) > limit}}}]}
+
+    def find_instrument(self, query: str, limit: int | None = None) -> dict:
+        """종목 이름이나 코드로 종목코드를 찾아요(등록 종목과 종목 마스터, 이름 일부도 돼요). 같은 목록은 STP-7100 종목정보.
+        전략 문장의 '삼성전자'를 명세의 005930으로 옮길 때 써요. 찾은 것이 여럿이면 지어내지 말고 운용역에게 물어요."""
+        q = (query or "").strip()
+        if not q:
+            raise ToolFailure("query에 종목 이름이나 코드를 넣어 주세요")
+        return self._query(
+            "STP-7100",
+            "select symbol, name, market, asset_type, registered from ("
+            " select symbol, name, market, asset_type, 'Y' registered from instruments"
+            " union all select m.symbol, m.name, m.market, m.sec_group, 'N' from ("
+            "   select distinct on (symbol) symbol, name, market, sec_group, listed from instrument_master"
+            "   order by symbol, valid_from desc, master_id desc) m"
+            "   where m.listed and not exists (select 1 from instruments i where i.symbol = m.symbol)"
+            ") x where symbol = upper(%s) or name ilike %s order by (symbol = upper(%s)) desc,"
+            " (name = %s) desc, registered desc, length(name), symbol",
+            (q, f"%{q}%", q, q), ("symbol", "name", "market", "asset_type", "registered"), _limit(limit))
+
+    def guide_limits(self, day: str | None = None) -> dict:
+        """계좌에 매핑된 투자 지침과 한도(종목 비중·총 주식·일일 매수 등). 같은 숫자는 STP-5300 투자 지침.
+        전략 문장의 '지침 한도 내'는 종목 비중 한도(WEIGHT)를 뜻해요. 명세에서는 cap: GUIDE로 써요."""
+        on = _day(day, "day") or self.today()
+        return self._query(
+            "STP-5300",
+            "with g as (select guide_id from account_guides where account_id = %s and effective_from <= %s"
+            "           order by effective_from desc, id desc limit 1)"
+            " select g.guide_id, i.name, k.kind_code, k.name, k.measure, l.limit_value, l.effective_from"
+            " from g join investment_guides i using (guide_id)"
+            " join lateral (select distinct on (limit_kind) limit_kind, limit_value, effective_from from guide_limits"
+            "   where guide_id = g.guide_id and effective_from <= %s order by limit_kind, effective_from desc, id desc) l"
+            "   on true join limit_kinds k on k.kind_code = l.limit_kind where l.limit_value is not null"
+            " order by k.sort_order",
+            (self.account_id or "A0001", on, on),
+            ("guide_id", "guide_name", "kind_code", "kind_name", "measure", "value", "effective_from"), MAX_ROWS)
+
+    def strategies(self) -> dict:
+        """계좌의 전략과 지금 상태(운용 중인 버전, 명세 해시). 같은 목록은 STP-8100 전략. 신호는 STP-8300."""
+        return self._run(("STP8100R01", {}))
+
+
 TOOL_NAMES = ("holdings", "account_overview", "ledger_events", "explain_event", "trial_balance", "order_blotter",
               "recon_status", "close_check", "integrity_check", "nav_change", "price_alerts", "erp_preview",
-              "disclosures")
+              "disclosures", "find_instrument", "guide_limits", "strategies")
 
 TITLES = {
     "holdings": "보유 현황", "account_overview": "계좌 요약", "ledger_events": "원장 이벤트",
     "explain_event": "이벤트 근거 추적", "trial_balance": "시산표", "order_blotter": "주문·체결 블로터",
     "recon_status": "증권사 대사·게이트", "close_check": "마감 점검", "integrity_check": "원장 내부 대사",
     "nav_change": "순자산 변동 원인", "price_alerts": "시세 점검", "erp_preview": "ERP 전표 미리보기",
-    "disclosures": "보유 종목 공시·권리 감시",
+    "disclosures": "보유 종목 공시·권리 감시", "find_instrument": "종목 찾기", "guide_limits": "투자 지침 한도",
+    "strategies": "전략 목록",
 }
 OPEN_WORLD = {"disclosures"}     # asks DART on the internet; every other tool reads only the local DB
 

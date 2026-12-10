@@ -114,6 +114,22 @@ ACTIONS = {
     "STRATEGY_REJECT": "전략 반려",
     "STRATEGY_STOP": "전략 중지",
     "STRATEGY_ORDER": "전략 신호 결재 요청",
+    "AI_REQUEST": "AI 작업 요청",
+    "AI_CANCEL": "AI 작업 취소",
+    "AI_REVIEW": "AI 결과 검토",
+    "AI_SETTING": "AI 법인 설정",
+    "AI_KILL": "AI 킬 스위치",
+    "AI_MODEL": "AI 모델 지정",
+    "AI_LIMIT": "AI 한도 지정",
+    "BLOCK_REQUEST": "블록 요청",
+    "BLOCK_STATUS": "블록 요청 처리",
+    "MANDATE_REQUEST": "자동 실행 위임 요청",
+    "MANDATE_APPROVE": "자동 실행 위임 승인",
+    "MANDATE_REJECT": "자동 실행 위임 반려",
+    "MANDATE_REVOKE": "자동 실행 위임 해제",
+    "MANDATE_ORDER": "위임 결재",
+    "MANDATE_CONFIRM": "위임 주문 사후 확인",
+    "STRATEGY_BACKTEST": "전략 실험",
 }
 MESSAGE_MAX = 500
 

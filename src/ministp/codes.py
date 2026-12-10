@@ -198,7 +198,8 @@ SEED: tuple[CodeGroup, ...] = (
     CodeGroup("USER_RIGHT", "결재 권한", "사용자가 주문에 대해 할 수 있는 일 (R-99).", "user_rights.right_code", (
         ("ORDER_WRITE", "주문 작성", "주문 요청을 쓰고 결재를 요청함"),
         ("ORDER_APPROVE", "주문 승인", "요청을 승인·반려함. 1건 한도와 셀프 승인 허용을 함께 둠"),
-        ("RIGHTS_ADMIN", "권한 관리", "사용자를 등록하고 권한을 주거나 거둠"))),
+        ("RIGHTS_ADMIN", "권한 관리", "사용자를 등록하고 권한을 주거나 거둠"),
+        ("AI_ADMIN", "AI 운영", "AI 모델·노력 수준·호출·비용 한도를 정함 (R-130). 업무 통제(위임·반출·킬 스위치)는 권한 관리가 해요"))),
     CodeGroup("APPROVAL_ACTION", "결재 행위", "주문 요청에 일어난 일. 순서는 DB가 지켜요 (R-100).",
               "order_approvals.action", (
                   ("REQUEST", "결재 요청", "작성자가 요청을 올림"),
@@ -493,7 +494,23 @@ SEED: tuple[CodeGroup, ...] = (
         ("STRATEGY_APPROVE", "전략 승인", "작성자가 아닌 승인권자가 전략 버전을 승인"),
         ("STRATEGY_REJECT", "전략 반려", "전략 버전을 승인하지 않음 (사유)"),
         ("STRATEGY_STOP", "전략 중지", "운용 중인 전략 버전을 멈춤 (사유)"),
-        ("STRATEGY_ORDER", "전략 신호 결재 요청", "승인된 전략 버전의 신호를 바스켓 결재 요청으로 올리고 근거를 남김"))),
+        ("STRATEGY_ORDER", "전략 신호 결재 요청", "승인된 전략 버전의 신호를 바스켓 결재 요청으로 올리고 근거를 남김"),
+        ("AI_REQUEST", "AI 작업 요청", "사람이 AI에게 일을 맡김 (작업 번호는 날마다 J + 순번)"),
+        ("AI_CANCEL", "AI 작업 취소", "작업자가 시작하기 전에 맡긴 일을 거둠"),
+        ("AI_REVIEW", "AI 결과 검토", "AI의 답·추천 의견을 채택·보류·기각함"),
+        ("AI_SETTING", "AI 법인 설정", "법인의 AI 사용·외부 반출·마스킹·위임 허용을 바꿈 (사유)"),
+        ("AI_KILL", "AI 킬 스위치", "모든 AI 호출과 자동 실행을 멈추거나 다시 켬 (사유)"),
+        ("AI_MODEL", "AI 모델 지정", "작업 종류별 모델·노력 수준·출력 한도를 바꿈 (사유)"),
+        ("AI_LIMIT", "AI 한도 지정", "하루 호출 수·비용 한도를 바꿈 (사유)"),
+        ("BLOCK_REQUEST", "블록 요청", "명세에 없는 블록을 요청서로 모으거나 문장을 잇댐"),
+        ("BLOCK_STATUS", "블록 요청 처리", "블록 요청서의 검토 결과를 남김"),
+        ("MANDATE_REQUEST", "자동 실행 위임 요청", "승인된 전략 버전에 한도·기간을 붙여 위임을 올림"),
+        ("MANDATE_APPROVE", "자동 실행 위임 승인", "요청자·버전 작성자가 아닌 승인권자가 위임함"),
+        ("MANDATE_REJECT", "자동 실행 위임 반려", "위임하지 않음 (사유)"),
+        ("MANDATE_REVOKE", "자동 실행 위임 해제", "위임을 거둠 (사유)"),
+        ("MANDATE_ORDER", "위임 결재", "위임된 전략 신호를 위임 승인자 이름으로 결재까지 올림"),
+        ("MANDATE_CONFIRM", "위임 주문 사후 확인", "위임으로 나간 주문을 다음 영업일에 사람이 확인함"),
+        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -559,6 +576,74 @@ SEED: tuple[CodeGroup, ...] = (
         ("REJECTED", "반려", "승인하지 않은 버전"),
         ("STOPPED", "중지", "운용하다 멈춘 버전"),
         ("SUPERSEDED", "끝남", "더 새 버전이 승인되어 물러난 버전"))),
+    CodeGroup("AI_JOB_KIND", "AI 작업 종류", "사람이 AI에게 맡기는 일 (R-129). 처리는 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요.",
+              "ai_jobs.kind", (
+        ("TRANSLATE", "전략 번역", "운용역 문장을 전략 명세 초안으로 옮김. 모르는 말은 질문으로 돌려주고, 없는 블록은 요청서로 모아요"),
+        ("ASK", "질문", "원장·대사·지침을 읽기 도구로 찾아 답함. 아무것도 바꾸지 않아요"),
+        ("OPINION", "추천 의견", "보유·지침·공시를 읽고 의견을 냄. 주문은 만들지 않고 사람이 채택·기각해요"),
+        ("CHECK", "회귀 시험", "모델을 바꾸기 전 승인된 원문을 다시 번역해 명세가 같은지 봄"))),
+    CodeGroup("AI_JOB_STATUS", "AI 작업 상태", "AI 작업의 지금 상태 (R-129). 작업 이력의 마지막 행이고, 행이 없으면 대기예요.",
+              None, (
+        ("QUEUED", "대기", "작업자가 아직 집지 않음"),
+        ("RUNNING", "처리 중", "작업자가 처리하고 있음"),
+        ("DONE", "끝남", "결과가 나옴"),
+        ("QUESTION", "질문 있음", "문장이 모호해 AI가 되물음. 답을 달면 이어서 새 작업이 돼요"),
+        ("FAILED", "실패", "호출 오류, 한도 초과, 킬 스위치 등으로 끝내지 못함"),
+        ("CANCELED", "취소", "시작 전에 맡긴 사람이 거둠"))),
+    CodeGroup("AI_EFFORT", "AI 노력 수준", "모델이 얼마나 깊이 생각할지 (R-130). 높을수록 느리고 비싸요.", "ai_calls.effort", (
+        ("low", "낮음", "짧은 요약·분류"),
+        ("medium", "보통", "질문 답 (기본)"),
+        ("high", "높음", "전략 번역·추천 의견"),
+        ("xhigh", "매우 높음", "어려운 번역"),
+        ("max", "최대", "가장 어려운 일. 비용이 가장 커요"))),
+    CodeGroup("AI_CALL_OUTCOME", "AI 호출 결과", "모델 호출 한 번의 결과 (R-129).", "ai_calls.outcome", (
+        ("OK", "정상", "답을 받음"),
+        ("ERROR", "오류", "연결·한도·서버 오류로 답을 못 받음"),
+        ("REFUSED", "거절", "모델이 안전 사유로 답하지 않음"),
+        ("BLOCKED", "막음", "보내기 전에 우리 통제(킬 스위치·법인 설정·한도)가 막음. 밖으로 나간 것 없음"))),
+    CodeGroup("AI_REVIEW", "AI 결과 검토", "AI의 답·추천 의견에 대한 사람의 판단 (R-129).", "ai_job_reviews.verdict", (
+        ("ADOPT", "채택", "의견대로 하기로 함 (주문은 사람이 따로 써요)"),
+        ("HOLD", "보류", "더 보기로 함"),
+        ("DISMISS", "기각", "받아들이지 않음"))),
+    CodeGroup("AI_LIMIT_SCOPE", "AI 한도 범위", "하루 호출 수·비용 한도를 거는 범위 (R-130). 걸린 한도 중 하나라도 넘으면 막아요.",
+              "ai_limits.scope", (
+        ("ALL", "전체", "모든 호출 합계"),
+        ("COMPANY", "법인", "법인 하나의 호출 합계"),
+        ("USER", "사용자", "사용자 한 명이 맡긴 일의 호출 합계"),
+        ("KIND", "작업 종류", "작업 종류 하나의 호출 합계"))),
+    CodeGroup("AI_WORKER_EVENT", "AI 작업자 기록", "작업자 프로세스의 시작·살아 있음·멈춤 (R-130).", "ai_worker_events.event", (
+        ("START", "시작", "작업자가 떴음"),
+        ("BEAT", "살아 있음", "1분마다 남기는 신호"),
+        ("STOP", "멈춤", "작업자가 내려감"))),
+    CodeGroup("BLOCK_KIND", "블록 종류", "전략 명세를 이루는 블록의 갈래 (R-131).", "block_requests.block_kind", (
+        ("SOURCE", "데이터 출처", "가격·재무·외부 파일 같은 입력"),
+        ("METRIC", "지표", "입력으로 계산하는 값 (비중, 괴리율, PER 등)"),
+        ("CONDITION", "조건", "지표를 비교하는 규칙"),
+        ("ACTION", "동작", "사기·팔기·맞추기"),
+        ("TIMING", "실행 시점", "언제 계산하고 언제 주문하나"))),
+    CodeGroup("BLOCK_REQUEST_STATUS", "블록 요청 상태", "블록 요청서의 지금 상태 (R-131). 처리 이력의 마지막 행이고, 행이 없으면 접수예요.",
+              None, (
+        ("OPEN", "접수", "아직 검토 전"),
+        ("REVIEW", "검토 중", "만들지 보는 중"),
+        ("NEED_DATA", "데이터 필요", "데이터를 먼저 들여야 함"),
+        ("OUT_OF_SCOPE", "범위 밖", "규제·구조상 만들지 않음 (사유)"),
+        ("BUILDING", "개발 중", "사람이 만들고 리뷰하는 중"),
+        ("DONE", "완료", "블록이 생겨 기다리던 전략을 다시 번역할 수 있음"))),
+    CodeGroup("MANDATE_EVENT", "위임 처리", "자동 실행 위임의 승인 이력 (R-132). 요청자·버전 작성자가 아닌 승인권자만 승인·반려해요.",
+              "strategy_mandate_events.action", (
+        ("APPROVE", "승인", "위임함. 이 버전의 신호가 승인자 이름으로 결재까지 가요"),
+        ("REJECT", "반려", "위임하지 않음 (사유)"),
+        ("REVOKE", "해제", "위임을 거둠 (사유)"))),
+    CodeGroup("MANDATE_STATUS", "위임 상태", "자동 실행 위임의 지금 상태 (R-132). 승인 이력·기간·전략 버전·사후 확인에서 정해져요.",
+              None, (
+        ("REQUESTED", "승인 대기", "승인권자의 승인·반려를 기다림"),
+        ("PENDING", "시작 전", "승인됐지만 시작일 전"),
+        ("ACTIVE", "위임 중", "신호가 결재까지 자동으로 가요"),
+        ("SUSPENDED", "정지", "사후 확인 안 한 위임 주문이 쌓였거나 법인이 위임을 껐거나 킬 스위치가 켜짐"),
+        ("RELEASED", "버전 바뀜", "위임한 버전이 운용 중이 아님. 새 버전은 다시 위임받아요"),
+        ("EXPIRED", "만료", "끝일이 지남"),
+        ("REVOKED", "해제", "승인권자가 거둠"),
+        ("REJECTED", "반려", "승인하지 않음"))),
 )
 
 
@@ -612,7 +697,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import allocation, asset_allocation, disclosures, strategy_ops, upload
+    from . import ai_ops, allocation, asset_allocation, blocks, disclosures, mandates, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -656,6 +741,17 @@ def program_codes() -> dict[str, set[str]]:
         "STRATEGY_KIND": set(strategy_ops.KINDS),
         "STRATEGY_EVENT": set(strategy_ops.EVENTS),
         "STRATEGY_STATUS": set(strategy_ops.STATUSES),
+        "AI_JOB_KIND": set(ai_ops.KINDS),
+        "AI_JOB_STATUS": set(ai_ops.STATUSES),
+        "AI_EFFORT": set(ai_ops.EFFORTS),
+        "AI_CALL_OUTCOME": set(ai_ops.OUTCOMES),
+        "AI_REVIEW": set(ai_ops.REVIEWS),
+        "AI_LIMIT_SCOPE": set(ai_ops.LIMIT_SCOPES),
+        "AI_WORKER_EVENT": set(ai_ops.WORKER_EVENTS),
+        "BLOCK_KIND": set(blocks.KINDS),
+        "BLOCK_REQUEST_STATUS": set(blocks.STATUSES),
+        "MANDATE_EVENT": set(mandates.EVENTS),
+        "MANDATE_STATUS": set(mandates.STATUSES),
     }
 
 
@@ -823,9 +919,12 @@ SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": 
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",
-              "allocation_targets.class_code": "ASSET_CLASS"}
+              "allocation_targets.class_code": "ASSET_CLASS",
+              "ai_model_settings.job_kind": "AI_JOB_KIND", "ai_model_settings.effort": "AI_EFFORT"}
 # Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
-SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE"}
+# 상태 그룹의 '대기'·'접수'는 이력 행이 없을 때라 이력 컬럼에는 없어요.
+SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",
+                "ai_job_events.status": "AI_JOB_STATUS", "block_request_events.status": "BLOCK_REQUEST_STATUS"}
 
 
 def check(conn: psycopg.Connection) -> list[str]:

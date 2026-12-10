@@ -43,7 +43,8 @@ def test_every_tool_answers_read_only_and_names_its_screen(tools, sample):
     calls = {"holdings": {}, "account_overview": {}, "ledger_events": {}, "explain_event": {"seq": seq},
              "trial_balance": {"day": day}, "order_blotter": {"day": day}, "recon_status": {},
              "close_check": {"date": day}, "integrity_check": {}, "nav_change": {"date": day},
-             "price_alerts": {}, "erp_preview": {"date_from": day}, "disclosures": {}}
+             "price_alerts": {}, "erp_preview": {"date_from": day}, "disclosures": {},
+             "find_instrument": {"query": "삼성"}, "guide_limits": {}, "strategies": {}}
     assert set(calls) == set(TOOL_NAMES)
     for name, args in calls.items():
         out = getattr(tools, name)(**args)
