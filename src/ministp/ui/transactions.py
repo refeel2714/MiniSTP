@@ -3004,6 +3004,159 @@ def _related_holdings(c: TxContext, p) -> TxResult:
                                       "effective_from", "reason", "set_by"), rows)}, {})
 
 
+# ---------- 전략 운용 (STP-8100 전략, STP-8300 오늘의 신호, R-125) ----------
+
+def _strategies(c: TxContext, p) -> TxResult:
+    """STP-8100 왼쪽: 이 계좌의 전략. 상태는 운용 중인 버전, 없으면 가장 새 버전의 상태예요."""
+    from .. import strategy_ops as so
+    rows = []
+    for s in so.load(c.conn, account_id=c.account_id):
+        act, last = s.active, s.latest
+        shown = act or last
+        rows.append((s.strategy_id, s.name, so.STATUSES[s.status], f"v{act.version}" if act else "",
+                     so.KINDS[shown.kind] if shown else "", len(s.versions), s.created_by, s.created_at))
+    return TxResult({"main": Dataset(("strategy_id", "name", "state", "active_version", "kind_name", "versions",
+                                      "created_by", "created_at"), tuple(rows))},
+                    {"rights": _strategy_rights(c)})
+
+
+def _strategy_rights(c: TxContext) -> str:
+    """버튼 잠금 사유: 이 계좌의 주문 작성 권한이 없으면 전략을 만들거나 버전을 쌓지 못해요."""
+    from .. import approval
+    user = approval.actor()
+    return "" if "ORDER_WRITE" in approval.rights_of(c.conn, user, c.account_id, c.today) \
+        else f"{user}에게 이 계좌의 주문 작성 권한이 없어요"
+
+
+def _strategy_of(c: TxContext, p):
+    from .. import strategy_ops as so
+    sid = (p.get("strategy_id") or "").strip().upper()
+    found = so.load(c.conn, account_id=c.account_id, strategy_id=sid) if sid else []
+    return found[0] if found else None
+
+
+def _strategy_versions(c: TxContext, p) -> TxResult:
+    """STP-8100 오른쪽: 고른 전략의 버전 (새 것부터)."""
+    from .. import strategy_ops as so
+    s = _strategy_of(c, p)
+    rows = tuple((v.strategy_id, v.version, f"v{v.version}", so.STATUSES[v.status], so.KINDS[v.kind], v.source_text,
+                  v.short_hash, v.note, v.written_by, v.written_at, v.approved_by or "", v.approved_at)
+                 for v in reversed(s.versions if s else ()))
+    return TxResult({"main": Dataset(("strategy_id", "version", "version_text", "state", "kind_name", "source_text",
+                                      "hash_text", "note", "written_by", "written_at", "approved_by", "approved_at"),
+                                     rows)})
+
+
+def _strategy_rules(c: TxContext, p) -> TxResult:
+    """STP-8100 오른쪽: 운용 중인 버전(없으면 가장 새 버전)의 명세를 규칙 표로."""
+    from .. import strategy_ops as so
+    s = _strategy_of(c, p)
+    v = (s.active or s.latest) if s else None
+    if v is None:
+        return TxResult({"main": Dataset(("block", "item", "value"), ())}, {"version": "", "hash": ""})
+    return TxResult({"main": Dataset(("block", "item", "value"), tuple(so.rules(v.spec)))},
+                    {"version": f"v{v.version} {so.STATUSES[v.status]}", "hash": v.short_hash})
+
+
+def _strategy_events(c: TxContext, p) -> TxResult:
+    """STP-8100 오른쪽: 고른 전략의 승인 이력 (새 것부터)."""
+    from .. import strategy_ops as so
+    s = _strategy_of(c, p)
+    rows = tuple((f"v{no}", so.EVENTS[action], reason, by, at)
+                 for _, no, action, reason, by, at in reversed(so.events(c.conn, s.strategy_id) if s else []))
+    return TxResult({"main": Dataset(("version_text", "action_name", "reason", "acted_by", "acted_at"), rows)})
+
+
+def _signals_now(c: TxContext):
+    from .. import strategy_ops as so
+    from ..basket import load_portfolio
+    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    pf = load_portfolio(c.books, c.conn, c.today, now)
+    return so.signals(c.books, pf, c.today, c.calendar, now), pf
+
+
+def _signal_state(sig) -> str:
+    if sig.problem:
+        return "계산 못 함"
+    if sig.requested:
+        return "요청함"
+    return "신호 있음" if sig.orders else "신호 없음"
+
+
+def _signals(c: TxContext, p) -> TxResult:
+    """STP-8300 왼쪽: 운용 중인 전략마다 오늘 신호. 계산만 하고 쓰지 않아요."""
+    from .. import strategy_ops as so
+    found, pf = _signals_now(c)
+    rows = tuple((g.strategy.strategy_id, g.strategy.name, f"v{g.version.version}", so.KINDS[g.version.kind],
+                  _signal_state(g), g.summary, len(g.orders), g.check or "", g.requested, g.can_request)
+                 for g in found)
+    intraday = bool(found) and found[0].intraday
+    nxt = c.calendar.add_business_days(c.today, 1)
+    return TxResult({"main": Dataset(("strategy_id", "name", "version_text", "kind_name", "state", "summary", "lines",
+                                      "check", "requested", "can_request"), rows)},
+                    {"day": str(c.today), "next": str(nxt), "basis": pf.price_basis or "가격 없음",
+                     "total": f"{pf.total_assets:,}",
+                     "verdict": "장중이에요. 결재 요청은 장 마감(15:30) 뒤에" if intraday else
+                     (f"신호 {sum(1 for g in found if g.orders)}개" if found else "운용 중인 전략 없음")})
+
+
+def _signal_of(c: TxContext, p, with_portfolio: bool = False):
+    sid = (p.get("strategy_id") or "").strip().upper()
+    found, pf = _signals_now(c)
+    g = next((g for g in found if g.strategy.strategy_id == sid), None)
+    return (g, pf) if with_portfolio else g
+
+
+def _signal_lines(c: TxContext, p) -> TxResult:
+    """STP-8300 오른쪽: 고른 전략의 주문안 (매도 먼저, 낼 수 없는 줄은 비고와 함께)."""
+    g, pf = _signal_of(c, p, with_portfolio=True)
+    kind = {s: i.asset_type.value for s, i in pf.instruments.items()}
+    rows = tuple((ln.symbol, ln.name, kind.get(ln.symbol, ""), ln.side or "", ln.qty, ln.price, ln.order_value, ln.held,
+                  None if ln.weight is None else float(ln.weight), None if ln.target is None else float(ln.target),
+                  None if ln.after is None else float(ln.after), ln.note) for ln in (g.lines if g else ()))
+    return TxResult({"main": Dataset(("symbol", "instrument_name", "asset_type", "side", "qty", "price", "order_value",
+                                      "held", "weight", "target", "after", "note"), rows)},
+                    {"problem": g.problem if g else ""})
+
+
+def _signal_inputs(c: TxContext, p) -> TxResult:
+    """STP-8300 오른쪽: 고른 전략 신호의 근거 (결재 요청 때 전략 주문에 그대로 남는 값)."""
+    from .. import strategy_ops as so
+    g = _signal_of(c, p)
+    if g is None:
+        return TxResult({"main": Dataset(("item", "value"), ())})
+    i = g.inputs
+    rows = [("명세 해시", f"{g.version.spec_hash[:12]}… (v{g.version.version})"),
+            ("신호일", i.get("signal_date", "")),
+            ("주문일", str(c.calendar.add_business_days(c.today, 1)) + " 시가 (시장가)"),
+            ("계산 기준", i.get("price_basis") or "가격 없음"),
+            ("총자산", f"{i.get('total_assets', 0):,}"),
+            ("결제 후 예수금", f"{i.get('projected_cash', 0):,}"),
+            ("주문가능금액", f"{i.get('available_cash', 0):,}"),
+            ("투자 지침", i.get("guide") or "없음")]
+    if "cap_pct" in i:
+        rows += [("한도", f"{i['cap_pct']}% ({i['cap_source']})"), ("목표 비중", f"{i['target_pct']}%")]
+    for sym, x in i.get("symbols", {}).items():
+        rows.append((f"{sym} 종가·보유", f"{(x.get('price') or 0):,} × {x.get('held', 0):,}주 = 비중 {x.get('weight')}%"))
+    rows += [(f"규칙 {block}", f"{item}: {value}") for block, item, value in so.rules(g.version.spec)
+             if block in ("조건", "동작")]
+    return TxResult({"main": Dataset(("item", "value"), tuple(rows))})
+
+
+def _strategy_orders(c: TxContext, p) -> TxResult:
+    """STP-8300 전략 주문 탭: 전략 신호로 올린 결재 요청과 그 상태 (새 것부터)."""
+    from .. import approval
+    from .. import strategy_ops as so
+    from ..numbering import request_number
+    names = {s.strategy_id: s.name for s in so.load(c.conn, account_id=c.account_id)}
+    rows = tuple((f"{td:%Y%m%d}-{no}", td, request_number(no), sid, names.get(sid, sid), f"v{ver}", sd,
+                  approval.STATUSES.get(status, status), n, f"{digest[:4]}…{digest[-2:]}", at)
+                 for td, no, sid, ver, digest, sd, status, n, _, at in so.orders(c.conn, account_id=c.account_id))
+    return TxResult({"main": Dataset(("request_key", "trade_date", "request_text", "strategy_id", "name",
+                                      "version_text", "signal_date", "status", "lines", "hash_text", "created_at"),
+                                     rows)})
+
+
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),
     Tx("STP1100R02", "예수금·주문가능금액", {}, _cash),
@@ -3115,6 +3268,14 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1120R02", "자산군에 담긴 종목", {"class_code": "text"}, _alloc_members),
     Tx("STP1120R03", "리밸런싱 주문안", {"scope": "text"}, _alloc_plan),
     Tx("STP4310R01", "자산군과 상세분류", {}, _asset_classes),
+    Tx("STP8100R01", "전략", {}, _strategies),
+    Tx("STP8100R02", "전략 버전", {"strategy_id": "text"}, _strategy_versions),
+    Tx("STP8100R03", "규칙", {"strategy_id": "text"}, _strategy_rules),
+    Tx("STP8100R04", "승인 이력", {"strategy_id": "text"}, _strategy_events),
+    Tx("STP8300R01", "오늘의 신호", {}, _signals),
+    Tx("STP8300R02", "주문안", {"strategy_id": "text"}, _signal_lines),
+    Tx("STP8300R03", "근거", {"strategy_id": "text"}, _signal_inputs),
+    Tx("STP8300R04", "전략 주문", {}, _strategy_orders),
     Tx("STP4310R02", "종목별 자산군", {}, _asset_symbols),
     Tx("STP4310R03", "종목의 자산군 이력", {"symbol": "text"}, _asset_history),
     Tx("STP4310R04", "자산군의 상세분류", {"class_code": "text"}, _asset_subclasses),

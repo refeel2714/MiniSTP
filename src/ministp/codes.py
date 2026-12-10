@@ -48,7 +48,7 @@ class CodeGroup:
 # 0012 the close check states (v2.12), 0014 the company audit actions (v2.14), 0015 one more (v2.15),
 # 0016 the investment limit measures and the guide actions (v2.16), 0017 one more measure (v2.17),
 # 0023 the institution groups and actions (v2.23).
-# 0026 the disclosure groups and actions (v2.26).
+# 0026 the disclosure groups and actions (v2.26), 0027 the strategy groups and actions (v2.27).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -486,7 +486,14 @@ SEED: tuple[CodeGroup, ...] = (
         ("RELATED_HOLDING_SET", "특별관계자 보유 입력", "법인의 특별관계자 보유 수량에 새 행을 더함"),
         ("DISCLOSE_SCAN", "공시 사건 찾기", "체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김"),
         ("DISCLOSE_FILE", "공시 보고 기록", "찾은 사건에 보고함(DART 접수번호)을 적음"),
-        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"))),
+        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"),
+        ("STRATEGY_ADD", "전략 등록", "계좌에 전략을 만듦 (전략 ID는 T + 순번)"),
+        ("STRATEGY_VERSION", "전략 버전 저장", "원문과 명세를 새 버전으로 쌓음 (명세 해시와 함께)"),
+        ("STRATEGY_REQUEST", "전략 승인 요청", "전략 버전을 승인권자에게 올림"),
+        ("STRATEGY_APPROVE", "전략 승인", "작성자가 아닌 승인권자가 전략 버전을 승인"),
+        ("STRATEGY_REJECT", "전략 반려", "전략 버전을 승인하지 않음 (사유)"),
+        ("STRATEGY_STOP", "전략 중지", "운용 중인 전략 버전을 멈춤 (사유)"),
+        ("STRATEGY_ORDER", "전략 신호 결재 요청", "승인된 전략 버전의 신호를 바스켓 결재 요청으로 올리고 근거를 남김"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -534,6 +541,24 @@ SEED: tuple[CodeGroup, ...] = (
     CodeGroup("FILING_STATUS", "공시 처리", "찾은 사건을 어떻게 닫았나 (R-123).", "disclosure_filings.status", (
         ("FILED", "보고함", "DART 접수번호와 제출일을 적음"),
         ("NOT_REQUIRED", "보고 불필요", "보고하지 않아도 되는 까닭을 적음"))),
+    CodeGroup("STRATEGY_KIND", "전략 종류", "전략 명세가 고르는 계산 (R-125). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요.",
+              "strategy_versions.kind", (
+        ("MAX_WEIGHT", "최대 편입", "한 종목을 한도(지침 종목 비중 또는 직접 정한 %)에서 여유만큼 아래까지 채우고, 넘으면 다음 영업일 시가에 팔아요"),
+        ("TARGET_WEIGHTS", "목표 비중", "여러 종목을 목표 비중(%)에 맞추고, 허용 폭을 벗어난 종목만 다음 영업일 시가에 사고팔아요"))),
+    CodeGroup("STRATEGY_EVENT", "전략 처리", "전략 버전의 승인 이력 (R-125). 승인·반려는 그 버전을 쓴 사람이 아닌 승인권자만 해요.",
+              "strategy_events.action", (
+        ("REQUEST", "승인 요청", "버전을 승인권자에게 올림 (처음 또는 중지 뒤)"),
+        ("APPROVE", "승인", "그 버전을 쓴 사람이 아닌 승인권자가 승인. 이 버전만 신호를 계산해요"),
+        ("REJECT", "반려", "승인하지 않음 (사유). 고쳐서 새 버전으로 올려요"),
+        ("STOP", "중지", "운용 중인 버전을 멈춤 (사유). 다시 승인 요청할 수 있어요"))),
+    CodeGroup("STRATEGY_STATUS", "전략 상태", "전략 버전의 지금 상태 (R-125). 승인 이력의 마지막 행과 더 새 승인 버전에서 정해져요.",
+              None, (
+        ("DRAFT", "작성 중", "아직 승인 요청하지 않은 버전"),
+        ("REQUESTED", "승인 요청", "승인권자의 승인·반려를 기다림"),
+        ("ACTIVE", "운용 중", "승인된 최신 버전. 매일 신호를 계산해요"),
+        ("REJECTED", "반려", "승인하지 않은 버전"),
+        ("STOPPED", "중지", "운용하다 멈춘 버전"),
+        ("SUPERSEDED", "끝남", "더 새 버전이 승인되어 물러난 버전"))),
 )
 
 
@@ -587,7 +612,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import allocation, asset_allocation, disclosures, upload
+    from . import allocation, asset_allocation, disclosures, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -628,6 +653,9 @@ def program_codes() -> dict[str, set[str]]:
         "HOLD_PURPOSE": set(disclosures.PURPOSES) | {"ANY"},
         "DISCLOSE_KIND": set(disclosures.KINDS),
         "FILING_STATUS": set(disclosures.FILING_STATUSES),
+        "STRATEGY_KIND": set(strategy_ops.KINDS),
+        "STRATEGY_EVENT": set(strategy_ops.EVENTS),
+        "STRATEGY_STATUS": set(strategy_ops.STATUSES),
     }
 
 

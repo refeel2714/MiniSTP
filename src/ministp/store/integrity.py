@@ -44,7 +44,8 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "account_allocation_history", "allocation_fixes", "allocation_fix_decisions", "book_guides",
                       "instrument_asset_classes", "allocation_target_sets", "allocation_targets",
                       "disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
-                      "related_holdings", "disclosure_events", "disclosure_filings")
+                      "related_holdings", "disclosure_events", "disclosure_filings",
+                      "strategies", "strategy_versions", "strategy_events", "strategy_orders")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced")
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
 CLOSED_DAY_TRIGGERS = ("journal_entries_closed_day", "cash_ledger_closed_day", "day_closes_closed_day")

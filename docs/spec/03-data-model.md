@@ -337,6 +337,17 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | allocation_target_sets | set_id, guide_id, effective_from, reason, set_by, created_at | R-122. 지침의 목표 한 벌(적용 시작일). G00 금지. 수정·삭제 금지 |
 | allocation_targets | set_id, class_code, target_pct, lower_pct, upper_pct, over_buy, rep_symbol | R-122. 자산군별 목표·하한·상한, 상한 초과 매수, 대표 종목. 한 벌 합계 100(트랜잭션 끝 트리거). 수정·삭제 금지 |
 
+## 전략 운용 (v1.75, ERD v2.27, 초안)
+
+R-125, D11. 넷 다 수정·삭제 금지(이력으로만 쌓음).
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| strategies | strategy_id, account_id, name, created_by, created_at | 전략. ID는 T + 숫자 3자리(저장할 때 다음 번호), 계좌 하나에 딸림, 이름 60자 이내 |
+| strategy_versions | strategy_id, version, kind, source_text, spec, spec_hash, note, written_by, written_at | 버전. 번호는 전략마다 1부터 다음 번호(트리거). 종류(공통코드 STRATEGY_KIND: MAX_WEIGHT 최대 편입 · TARGET_WEIGHTS 목표 비중) = 명세의 kind(CHECK). 원문 2,000자 이내, 명세는 JSON 객체, 해시는 소문자 16진 64자 |
+| strategy_events | id, strategy_id, version, action, reason, acted_by, acted_at | 승인 이력(공통코드 STRATEGY_EVENT: REQUEST · APPROVE · REJECT · STOP). 순서(요청은 처음이나 중지 뒤, 승인·반려는 요청 뒤, 중지는 승인 뒤)와 승인·반려자 ≠ 버전 작성자는 트리거. 반려·중지는 사유 필수(CHECK). 상태(STRATEGY_STATUS)는 저장하지 않고 이력에서 계산 |
+| strategy_orders | trade_date, request_no, strategy_id, version, spec_hash, signal_date, inputs | 전략 주문 근거: 결재 요청(`order_requests`) 하나에 한 행. 해시 = 그 버전의 해시, 요청 계좌 = 전략 계좌(트리거), 신호일 ≤ 주문일(CHECK). inputs는 계산에 쓴 가격·보유·총자산·한도·결과 |
+
 ## 원장 무결성 점검 (v1.11)
 
 `python -m ministp verify`는 저장된 원장이 이벤트를 처음부터 다시 계산한 결과와 같은지 읽기 전용으로 확인한다. 쓰기 잠금을 잡지 않으므로 `run`이 떠 있어도 실행할 수 있다. 하나라도 어긋나면 종료 코드 1을 돌려준다.

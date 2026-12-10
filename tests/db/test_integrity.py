@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "75개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "79개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -326,6 +326,38 @@ def _an_asset_allocation(conn, tmp):
         aa.set_targets(conn, "G07", aa.parse_targets("KR_EQ=60:50:70:WARN,CASH=40:30:50"), day, "점검용", day)
 
 
+def _a_strategy_order(conn, tmp):
+    """전략 운용 (R-125): lee가 쓰고 park이 승인한 전략 버전과, 그 버전을 근거로 남긴 결재 요청 한 건."""
+    from ministp import approval, audit
+    from ministp import strategy_ops as so
+    from ministp.ledger import Side
+    from ministp.ticks import tick_size
+    books = load_books(conn, CAL, FEES)
+    day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+    admin = conn.execute("select user_id from user_rights where right_code = 'RIGHTS_ADMIN' limit 1").fetchone()
+    with audit.acting_as("CLI", admin[0] if admin else "kim"):
+        if not admin:
+            approval.add_user(conn, "kim", "김", day)
+            approval.grant(conn, "kim", "RIGHTS_ADMIN", day)
+        for user, right in (("lee", "ORDER_WRITE"), ("park", "ORDER_APPROVE")):
+            if not conn.execute("select 1 from app_users where user_id = %s", (user,)).fetchone():
+                approval.add_user(conn, user, user, day)
+            approval.grant(conn, user, right, day)
+    sym, price = min(approval.account_state(books, day).prices.items())
+    with audit.acting_as("CLI", "lee"):
+        sid = so.add(conn, books.account_id, "점검용", day)
+        v = so.save_version(conn, sid, "점검용 문장", {"kind": "MAX_WEIGHT", "symbol": sym, "cap": 30}, day)
+        so.request(conn, sid, day)
+    with audit.acting_as("CLI", "park"):
+        so.approve(conn, sid, day)
+    with audit.acting_as("CLI", "lee"):
+        tick = tick_size(price, books.instruments[sym].asset_type)
+        [key], _ = approval.submit(books, day, day, [approval.Line(sym, Side.BUY, 1, price // tick * tick)],
+                                   basket=True, now=dt.datetime.combine(day, dt.time(16)))
+    conn.execute("insert into strategy_orders (trade_date, request_no, strategy_id, version, spec_hash, signal_date, inputs)"
+                 " values (%s, %s, %s, %s, %s, %s, '{}')", (key.trade_date, key.request_no, sid, v.version, v.spec_hash, day))
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -343,7 +375,9 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                                         "unallocated_executions", "allocation_fixes", "allocation_fix_decisions"),
                                        _an_allocation_flow),
                        **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),
-                                       _an_asset_allocation)}
+                                       _an_asset_allocation),
+                       **dict.fromkeys(("strategies", "strategy_versions", "strategy_events", "strategy_orders"),
+                                       _a_strategy_order)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)

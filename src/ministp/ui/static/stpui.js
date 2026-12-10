@@ -49,6 +49,10 @@
     "범위 안": "ok", "상한 초과": "bad", "하한 미달": "warn", "목표 없음": "info", "미분류": "miss",   // 목표 자산배분 (R-122)
     "지정": "ok", "자동(주권)": "info", "지난 목표": "miss",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
+    "운용 중": "ok", "승인 요청": "info", "반려": "bad", "중지": "warn", "끝남": "miss",   // 전략 버전 (R-125)
+    "신호 있음": "warn", "신호 없음": "ok", "요청함": "info", "계산 못 함": "bad",
+    "결재 대기": "info", "승인": "info", "전송": "ok", "전송 실패": "bad", "만료": "miss", "취소": "warn",
+    "결과 미확인": "bad",
   };
   // 검사 칸(check): 통과는 초록, 걸린 사유는 빨강, 아직 볼 것이 없는 칸은 색 없이
   const CHECK_QUIET = new Set(["", "선택 안 함", "보낸 요청", "없음"]);

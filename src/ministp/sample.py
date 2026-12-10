@@ -180,6 +180,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
     _sample_allocation(conn, calendar, fees, summary.last_day)
     _sample_institutions(conn, summary.first_day, summary.last_day)
     _sample_disclosures(conn, calendar, summary.first_day, summary.last_day)
+    _sample_strategies(conn, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
     for x in others:
         x.summary.streak = clean_streak(conn, calendar, summary.last_day, x.spec.account_id)
@@ -226,6 +227,26 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
     with audit.acting_as("SYSTEM", "choi.cfo"):
         approval.reject(conn, DEFAULT_ACCOUNT, day, rejected, "샘플: 한 번에 사지 말고 나눠서")
     _sample_limits(conn, calendar, fees, day)
+
+
+def _sample_strategies(conn, day: dt.date) -> None:
+    """전략 운용 (R-125): 기본 계좌에 김운용이 쓴 전략 둘. T001은 최재무가 승인해 운용 중(오늘의 신호 STP-8300에 나옴),
+    T002는 승인 요청 상태라 샘플을 만든 PC 사용자가 STP-8100에서 승인·반려를 눌러 볼 수 있어요. 결재 요청은 하지
+    않아요(장 마감 뒤 STP-8300에서)."""
+    from . import strategy_ops as so
+    with audit.acting_as("SYSTEM", "kim.trader"):
+        t1 = so.add(conn, DEFAULT_ACCOUNT, "KODEX 200 최대 편입", day)
+        so.save_version(conn, t1, "투자 지침 종목 한도 안에서 KODEX 200 편입비를 20%까지 채우고, 종가로 20%를 넘으면 "
+                        "다음 날 시가에 넘은 만큼 판다.", {"kind": "MAX_WEIGHT", "symbol": "069500", "cap": "20"},
+                        day, "샘플")
+        so.request(conn, t1, day)
+        t2 = so.add(conn, DEFAULT_ACCOUNT, "삼성전자·S&P500 목표 비중", day)
+        so.save_version(conn, t2, "삼성전자 10%, TIGER 미국S&P500 10%를 유지하고 1%p 넘게 벗어나면 맞춘다.",
+                        {"kind": "TARGET_WEIGHTS", "weights": {"005930": "10", "360750": "10"}, "band_pp": "1"},
+                        day, "샘플")
+        so.request(conn, t2, day)
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        so.approve(conn, t1, day, reason="샘플")
 
 
 def _sample_allocation(conn, calendar, fees, day: dt.date) -> None:

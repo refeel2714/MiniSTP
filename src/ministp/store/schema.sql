@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.26  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.27  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -1148,6 +1148,61 @@ create table if not exists disclosure_filings (
     check (status <> 'NOT_REQUIRED' or length(btrim(note)) > 0)
 );
 create index if not exists disclosure_filings_event_idx on disclosure_filings (event_id);
+
+-- 전략 운용 (ERD v2.27, R-125, 스펙 D11): 전략은 계좌 하나에 딸리고(T001부터), 버전마다 원문·명세·명세 해시를 쌓는다.
+-- 승인 이력의 마지막 행이 그 버전의 상태다(승인 요청 → 승인·반려, 승인 → 중지, 중지 → 승인 요청).
+-- 승인·반려는 그 버전을 쓴 사람이 아닌 사람만(직무 분리). 전략 주문은 결재 요청 한 건이 어느 전략 버전에서 나왔는지다.
+create table if not exists strategies (
+    strategy_id  text primary key check (strategy_id ~ '^T[0-9]{3}$'),
+    account_id   text not null references trading_accounts (account_id),
+    name         text not null check (length(btrim(name)) between 1 and 60),
+    created_by   text not null check (created_by <> ''),
+    created_at   timestamptz not null default now()
+);
+create index if not exists strategies_account_idx on strategies (account_id);
+
+create table if not exists strategy_versions (
+    strategy_id  text not null references strategies (strategy_id),
+    version      integer not null check (version > 0),
+    kind         text not null check (kind in ('MAX_WEIGHT', 'TARGET_WEIGHTS')),
+    source_text  text not null check (length(btrim(source_text)) between 1 and 2000),
+    spec         jsonb not null check (jsonb_typeof(spec) ~ '^object$'),
+    spec_hash    text not null check (spec_hash ~ '^[0-9a-f]{64}$'),
+    note         text not null default '',
+    written_by   text not null check (written_by <> ''),
+    written_at   timestamptz not null default now(),
+    primary key (strategy_id, version),
+    check (spec ->> 'kind' = kind)
+);
+
+create table if not exists strategy_events (
+    id           bigserial primary key,
+    strategy_id  text not null,
+    version      integer not null,
+    action       text not null check (action in ('REQUEST', 'APPROVE', 'REJECT', 'STOP')),
+    reason       text not null default '',
+    acted_by     text not null check (acted_by <> ''),
+    acted_at     timestamptz not null default now(),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (action not in ('REJECT', 'STOP') or length(btrim(reason)) > 0)
+);
+create index if not exists strategy_events_version_idx on strategy_events (strategy_id, version, id);
+
+create table if not exists strategy_orders (
+    trade_date   date not null,
+    request_no   integer not null,
+    strategy_id  text not null,
+    version      integer not null,
+    spec_hash    text not null check (spec_hash ~ '^[0-9a-f]{64}$'),
+    signal_date  date not null,
+    inputs       jsonb not null check (jsonb_typeof(inputs) ~ '^object$'),
+    created_at   timestamptz not null default now(),
+    primary key (trade_date, request_no),
+    foreign key (trade_date, request_no) references order_requests (trade_date, request_no),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (signal_date <= trade_date)
+);
+create index if not exists strategy_orders_strategy_idx on strategy_orders (strategy_id, signal_date);
 -- 공통코드 (v2.1): 코드와 코드명. 원장이 직접 참조하는 코드(계정과목)는 전용 테이블에 둔다.
 create table if not exists code_groups (
     group_id    text primary key check (group_id ~ '^[A-Z][A-Z0-9_]{1,39}$'),
@@ -1217,7 +1272,8 @@ begin
                              'allocation_target_sets', 'allocation_targets',
                              'disclosure_rules', 'disclosure_rule_versions', 'disclosure_dues',
                              'company_hold_purposes', 'related_holdings', 'disclosure_events',
-                             'disclosure_filings'] loop
+                             'disclosure_filings', 'strategies', 'strategy_versions', 'strategy_events',
+                             'strategy_orders'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1505,6 +1561,72 @@ begin
     if not exists (select 1 from pg_trigger where tgname = 'disclosure_rule_versions_step') then
         create trigger disclosure_rule_versions_step before insert on disclosure_rule_versions
             for each row execute function ministp_disclosure_step();
+    end if;
+end $$;
+
+-- R-125: 버전 번호는 1부터 빈칸 없이, 승인 이력은 차례대로, 승인·반려는 쓴 사람이 아닌 사람만.
+create or replace function ministp_strategy_version_next() returns trigger language plpgsql as $$
+declare last_no integer;
+begin
+    select max(version) into last_no from strategy_versions where strategy_id = new.strategy_id;
+    if new.version <> coalesce(last_no, 0) + 1 then
+        raise exception 'strategy %: next version is %, not %', new.strategy_id, coalesce(last_no, 0) + 1, new.version
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_strategy_event_order() returns trigger language plpgsql as $$
+declare
+    prev text;
+    author text;
+begin
+    select coalesce((select action from strategy_events where strategy_id = new.strategy_id and version = new.version
+                     order by id desc limit 1), '') into prev;
+    if not ((new.action = 'REQUEST' and prev in ('', 'STOP'))
+            or (new.action in ('APPROVE', 'REJECT') and prev = 'REQUEST')
+            or (new.action = 'STOP' and prev = 'APPROVE')) then
+        raise exception 'strategy % v%: % cannot follow %', new.strategy_id, new.version, new.action,
+            case prev when '' then 'nothing' else prev end
+            using errcode = 'check_violation';
+    end if;
+    if new.action in ('APPROVE', 'REJECT') then
+        select written_by into author from strategy_versions where strategy_id = new.strategy_id and version = new.version;
+        if author = new.acted_by then
+            raise exception 'strategy % v%: the author % cannot approve or reject it', new.strategy_id, new.version, author
+                using errcode = 'check_violation';
+        end if;
+    end if;
+    return new;
+end $$;
+
+-- R-125: 전략 주문은 그 버전의 명세 해시로, 전략 계좌의 결재 요청에만.
+create or replace function ministp_strategy_order_match() returns trigger language plpgsql as $$
+declare
+    want_hash text;
+    want_account text;
+    got_account text;
+begin
+    select v.spec_hash, s.account_id into want_hash, want_account
+      from strategy_versions v join strategies s using (strategy_id)
+     where v.strategy_id = new.strategy_id and v.version = new.version;
+    select account_id into got_account from order_requests where trade_date = new.trade_date and request_no = new.request_no;
+    if new.spec_hash <> want_hash or got_account <> want_account then
+        raise exception 'strategy order %-%: spec hash or account does not match strategy % v%',
+            new.trade_date, new.request_no, new.strategy_id, new.version using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'strategy_versions_next') then
+        create trigger strategy_versions_next before insert on strategy_versions
+            for each row execute function ministp_strategy_version_next();
+        create trigger strategy_events_order before insert on strategy_events
+            for each row execute function ministp_strategy_event_order();
+        create trigger strategy_orders_match before insert on strategy_orders
+            for each row execute function ministp_strategy_order_match();
     end if;
 end $$;
 
@@ -2976,3 +3098,36 @@ comment on column allocation_targets.lower_pct is '하한 (%)';
 comment on column allocation_targets.upper_pct is '상한 (%)';
 comment on column allocation_targets.over_buy is '상한 초과 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음)';
 comment on column allocation_targets.rep_symbol is '대표 종목 (리밸런싱 주문안에 쓰는 종목)';
+comment on table strategies is '전략 (계좌 하나에 딸림, 전략 ID는 T + 순번 3자리, 수정·삭제 불가)';
+comment on column strategies.strategy_id is '전략 ID';
+comment on column strategies.account_id is '계좌 ID';
+comment on column strategies.name is '전략명';
+comment on column strategies.created_by is '만든 사람';
+comment on column strategies.created_at is '만든 시각';
+comment on table strategy_versions is '전략 버전 (원문·명세·명세 해시, 1부터 빈칸 없이, 수정·삭제 불가)';
+comment on column strategy_versions.strategy_id is '전략 ID';
+comment on column strategy_versions.version is '버전';
+comment on column strategy_versions.kind is '전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중)';
+comment on column strategy_versions.source_text is '원문 (운용역 문장)';
+comment on column strategy_versions.spec is '명세 (검증한 규칙, JSON)';
+comment on column strategy_versions.spec_hash is '명세 해시 (SHA-256)';
+comment on column strategy_versions.note is '바뀐 점';
+comment on column strategy_versions.written_by is '작성자';
+comment on column strategy_versions.written_at is '작성 시각';
+comment on table strategy_events is '전략 승인 이력 (승인 요청·승인·반려·중지, 마지막 행이 버전 상태, 수정·삭제 불가)';
+comment on column strategy_events.id is '이력 번호';
+comment on column strategy_events.strategy_id is '전략 ID';
+comment on column strategy_events.version is '버전';
+comment on column strategy_events.action is '처리 (REQUEST 승인 요청 / APPROVE 승인 / REJECT 반려 / STOP 중지)';
+comment on column strategy_events.reason is '사유';
+comment on column strategy_events.acted_by is '처리자';
+comment on column strategy_events.acted_at is '처리 시각';
+comment on table strategy_orders is '전략 주문 (결재 요청 한 건의 전략 버전·명세 해시·입력, 수정·삭제 불가)';
+comment on column strategy_orders.trade_date is '주문일';
+comment on column strategy_orders.request_no is '요청 번호';
+comment on column strategy_orders.strategy_id is '전략 ID';
+comment on column strategy_orders.version is '버전';
+comment on column strategy_orders.spec_hash is '명세 해시';
+comment on column strategy_orders.signal_date is '신호일';
+comment on column strategy_orders.inputs is '근거 (가격·보유·총자산·한도·계산)';
+comment on column strategy_orders.created_at is '기록 시각';

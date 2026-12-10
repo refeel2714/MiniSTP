@@ -107,6 +107,13 @@ ACTIONS = {
     "DISCLOSE_SCAN": "공시 사건 찾기",
     "DISCLOSE_FILE": "공시 보고 기록",
     "DISCLOSE_SKIP": "공시 보고 불필요 기록",
+    "STRATEGY_ADD": "전략 등록",
+    "STRATEGY_VERSION": "전략 버전 저장",
+    "STRATEGY_REQUEST": "전략 승인 요청",
+    "STRATEGY_APPROVE": "전략 승인",
+    "STRATEGY_REJECT": "전략 반려",
+    "STRATEGY_STOP": "전략 중지",
+    "STRATEGY_ORDER": "전략 신호 결재 요청",
 }
 MESSAGE_MAX = 500
 

@@ -31,6 +31,7 @@ SEQ = {
     "company": ("companies", "company_id", "C", 4, "법인 ID"),
     "account": ("trading_accounts", "account_id", "A", 4, "계좌 ID"),
     "guide": ("investment_guides", "guide_id", "G", 2, "지침 ID"),
+    "strategy": ("strategies", "strategy_id", "T", 3, "전략 ID"),
 }
 
 

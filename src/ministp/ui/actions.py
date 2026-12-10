@@ -581,6 +581,55 @@ def _related_holding(c: ActionContext, p) -> str:
     return (f"{p['company_id']} {p['symbol']} 특별관계자 {p['holder']} {int(p['qty']):,}주를 넣었어요"
             f" ({p.get('effective_from') or c.today}부터). 지난 날이면 보고 사건의 '다시 찾기'로 그날을 다시 찾아요.")
 
+
+# ---------- 전략 운용 (STP-8100, STP-8300, R-125): the `strategy` command ----------
+SIDE_FIELD = {"사고팖": "BOTH", "사기만": "BUY", "팔기만": "SELL"}
+
+
+def _strategy_add(c: ActionContext, p) -> str:
+    from .. import strategy_ops as so
+    sid = so.add(c.conn, c.account_id, p["name"], c.today)
+    return f"전략 {sid} {p['name'].strip()}을 만들었어요. '버전 추가'로 원문과 명세를 넣어요."
+
+
+def _strategy_version(c: ActionContext, p) -> str:
+    from .. import strategy_ops as so
+    spec = so.from_fields(p["kind"], p["symbols"], p.get("cap"), p.get("buffer_pp"), p.get("band_pp"),
+                          SIDE_FIELD.get(p.get("side") or "사고팖", p.get("side")))
+    v = so.save_version(c.conn, p["strategy_id"], p["source_text"], spec, c.today, p.get("note") or "")
+    return (f"{v.strategy_id} v{v.version}을 저장했어요 ({so.KINDS[v.kind]}, 명세 해시 {v.short_hash}). 작성 중이에요."
+            " 확인했으면 '승인 요청'을 눌러요.")
+
+
+def _strategy_event(action: str):
+    def run(c: ActionContext, p) -> str:
+        from .. import strategy_ops as so
+        sid, ver, reason = p["strategy_id"], p.get("version"), p.get("reason") or ""
+        if action in ("REJECT", "STOP"):
+            v = {"REJECT": so.reject, "STOP": so.stop}[action](c.conn, sid, c.today, reason, version=ver)
+        else:
+            v = {"REQUEST": so.request, "APPROVE": so.approve}[action](c.conn, sid, c.today, version=ver, reason=reason)
+        tail = {"REQUESTED": " 그 버전을 쓴 사람이 아닌 승인권자가 승인해요.",
+                "ACTIVE": " 이제 이 버전만 오늘의 신호(STP-8300)에서 계산해요.",
+                "STOPPED": " 신호를 계산하지 않아요. 다시 쓰려면 승인 요청해요."}.get(v.status, "")
+        return f"{v.strategy_id} v{v.version}: {so.STATUSES[v.status]}.{tail}"
+    return run
+
+
+def _strategy_signal_request(c: ActionContext, p) -> str:
+    from .. import strategy_ops as so
+    from ..basket import load_portfolio
+    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    books = _books(c)
+    pf = load_portfolio(books, c.conn, c.today, now)
+    try:
+        keys, sig = so.request_signal(books, pf, p["strategy_id"], c.today, c.calendar, now)
+    except so.StrategyError as e:
+        raise ActionError(str(e)) from None
+    return (f"{sig.strategy.strategy_id} v{sig.version.version} 신호 {len(sig.orders)}줄을 바스켓 1건으로 결재 요청했어요"
+            f" ({keys[0].trade_date} 시가, 시장가): 요청 {_numbers(keys)}. 다른 승인자가 주문 승인(STP-5100)에서 승인하면"
+            " 그날 run이 보내요.")
+
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP2100U01", "불일치 원인 판단", {"result_id": "int", "cause": "text", "note": "text"}, _resolve,
            audit="RESOLVE", target=("result_id",)),
@@ -737,6 +786,25 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("effective_from",), audit="TARGET_SET", target=("guide_id",), writer=False),
     Action("STP1120U01", "리밸런싱 결재 요청", {"scope": "text"}, _rebalance_request,
            optional=("scope",), audit="ORDER_REQUEST", writer=False),
+    Action("STP8100U01", "전략 추가", {"name": "text"}, _strategy_add, audit="STRATEGY_ADD", target=("name",),
+           writer=False),
+    Action("STP8100U02", "버전 추가", {"strategy_id": "text", "source_text": "text", "kind": "text", "symbols": "text",
+                                   "cap": "text", "buffer_pp": "text", "band_pp": "text", "side": "text", "note": "text"},
+           _strategy_version, optional=("cap", "buffer_pp", "band_pp", "side", "note"), audit="STRATEGY_VERSION",
+           target=("strategy_id",), writer=False),
+    Action("STP8100U03", "전략 승인 요청", {"strategy_id": "text", "version": "int"}, _strategy_event("REQUEST"),
+           optional=("version",), audit="STRATEGY_REQUEST", target=("strategy_id", "version"), writer=False),
+    Action("STP8100U04", "전략 승인", {"strategy_id": "text", "version": "int", "reason": "text"},
+           _strategy_event("APPROVE"), optional=("version", "reason"), audit="STRATEGY_APPROVE",
+           target=("strategy_id", "version"), writer=False),
+    Action("STP8100U05", "전략 반려", {"strategy_id": "text", "version": "int", "reason": "text"},
+           _strategy_event("REJECT"), optional=("version",), audit="STRATEGY_REJECT",
+           target=("strategy_id", "version"), writer=False),
+    Action("STP8100U06", "전략 중지", {"strategy_id": "text", "version": "int", "reason": "text"},
+           _strategy_event("STOP"), optional=("version",), audit="STRATEGY_STOP",
+           target=("strategy_id", "version"), writer=False),
+    Action("STP8300U01", "전략 신호 결재 요청", {"strategy_id": "text"}, _strategy_signal_request,
+           audit="STRATEGY_ORDER", target=("strategy_id",), writer=False),
 ]}
 
 

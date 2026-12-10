@@ -132,6 +132,9 @@ DISCLOSE_ACTIONS = {"rule-add": "DISCLOSE_RULE_ADD", "rule-set": "DISCLOSE_RULE_
 CASH_ACTIONS = {"deposit": "CASH_DEPOSIT", "withdraw": "CASH_WITHDRAW", "transfer": "CASH_TRANSFER"}
 CODE_ACTIONS = {"rename": "CODE_RENAME", "group-add": "CODE_GROUP_ADD", "add": "CODE_ADD", "use": "CODE_USE"}
 REQUEST_ACTIONS = {"approve": "ORDER_APPROVE", "reject": "ORDER_REJECT", "cancel": "ORDER_REQUEST_CANCEL"}
+STRATEGY_ACTIONS = {"add": "STRATEGY_ADD", "save": "STRATEGY_VERSION", "request": "STRATEGY_REQUEST",
+                    "approve": "STRATEGY_APPROVE", "reject": "STRATEGY_REJECT", "stop": "STRATEGY_STOP",
+                    "signal": "STRATEGY_ORDER"}
 INST_ACTIONS = {"add": "INST_ADD", "rename": "INST_PROFILE", "role": "INST_ROLE", "id": "INST_ID", "issuer": "INST_LINK",
                 "listing": "INST_LISTING", "industry": "INST_INDUSTRY",
                 "stage": "INST_LOAD", "apply": "INST_LOAD_APPLY", "discard": "INST_LOAD_DISCARD"}
@@ -241,6 +244,10 @@ def audited(args, today: dt.date):
                                                    "effective_from": args.effective_from}
     if cmd == "alloc" and what == "rebalance" and args.request:
         return "ORDER_REQUEST", args.account, None, {"rebalance": True, "all": args.all or None}
+    if cmd == "strategy" and what in STRATEGY_ACTIONS and (what != "signal" or args.request):
+        target = args.request if what == "signal" else getattr(args, "strategy_id", None)
+        return STRATEGY_ACTIONS[what], getattr(args, "account", None), target, {
+            k: v for k, v in vars(args).items() if k in ("name", "note", "reason", "version") and v not in (None, "")}
     if cmd == "inst" and what in INST_ACTIONS:
         target = {"add": None, "issuer": getattr(args, "inst_id", None)}.get(what, getattr(args, "inst_id", None))
         if what in ("apply", "discard"):
@@ -1233,6 +1240,32 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                         help="범위 밖 자산군의 목표까지 금액을 대표 종목 주문안으로. --request면 결재 요청(바스켓)으로 올려요")
     q.add_argument("--all", action="store_true", help="범위 안 자산군도 목표로 맞춰요")
     q.add_argument("--request", action="store_true", help="주문안을 결재 요청(바스켓) 한 건으로 올려요")
+    p = sub.add_parser("strategy", help="전략 운용: 전략·버전(원문·명세)·승인, 오늘 신호와 결재 요청 (R-125)")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list", parents=[by_account], help="계좌의 전략과 버전 상태")
+    q = what.add_parser("add", parents=[by_account], help="계좌에 전략을 만들어요 (전략 ID는 T + 순번, 버전은 save로)")
+    q.add_argument("name", metavar="전략명")
+    q = what.add_parser("save", help="원문과 명세를 새 버전으로 쌓아요 (명세를 검증하고 해시를 남겨요)")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--source", required=True, metavar="원문", help="운용역 문장. @파일이면 그 파일(UTF-8)에서 읽어요")
+    q.add_argument("--spec", required=True, metavar="명세",
+                   help="YAML·JSON 글자 또는 @파일. 예: \"{kind: MAX_WEIGHT, symbol: '005930', cap: GUIDE, buffer_pp: 0.5}\","
+                        " \"{kind: TARGET_WEIGHTS, weights: '005930=20/069500=30', band_pp: 2}\"")
+    q.add_argument("--note", default="", metavar="바뀐 점")
+    q = what.add_parser("show", help="전략의 버전, 규칙 표, 승인 이력, 전략 주문")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--version", type=int, metavar="버전", help="규칙 표를 볼 버전 (기본 가장 새 버전)")
+    for name, text in (("request", "가장 새 버전을 승인권자에게 올려요 (처음 또는 중지 뒤)"),
+                       ("approve", "승인 요청한 버전을 승인해요 (그 버전을 쓴 사람은 못 해요)"),
+                       ("reject", "승인 요청한 버전을 반려해요 (사유 필수)"),
+                       ("stop", "운용 중인 버전을 멈춰요 (사유 필수, 다시 승인 요청할 수 있어요)")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("strategy_id", metavar="전략ID")
+        q.add_argument("--version", type=int, metavar="버전", help="맞는지 확인할 버전 (기본: 처리할 수 있는 버전)")
+        q.add_argument("--reason", required=name in ("reject", "stop"), default="", metavar="사유")
+    q = what.add_parser("signal", parents=[by_account],
+                        help="운용 중인 전략의 오늘 신호 (계산만). --request 전략ID면 결재 요청(바스켓, 다음 영업일 시가)으로")
+    q.add_argument("--request", metavar="전략ID")
     p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%·10% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list", help="보고 대기 사건 (--all이면 처리한 사건까지)")
@@ -1573,6 +1606,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _books(conn, args, today, calendar, fees)
 
+            if args.cmd == "strategy" and args.what != "signal":
+                require_current_schema(conn)    # 전략은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _strategy(conn, args, today)
+
             if args.cmd == "alloc" and args.what in ("classes", "set", "target", "targets"):
                 require_current_schema(conn)    # 자산군·목표는 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _alloc(conn, args, today)
@@ -1620,6 +1657,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "request":     # add: 이 계좌의 지금 모습으로 묶음 검증 (R-98)
                 return _request_add(books, args, calendar, started)
+
+            if args.cmd == "strategy":    # signal: 바스켓과 같은 계좌의 지금 모습으로
+                return _strategy_signal(conn, books, args, calendar, started)
 
             if args.cmd == "alloc":       # status · rebalance: 바스켓과 같은 계좌의 지금 모습으로
                 return _alloc_account(conn, books, args, calendar, started)
@@ -2000,6 +2040,95 @@ def _alloc_account(conn, books, args, calendar, started: dt.datetime) -> int:
     day = order_day(calendar, started)
     keys, _ = approval.submit(books, today, day, orders, basket=True, now=started, prices=pf.prices)
     print(f"결재 요청 ({day} 주문): 바스켓 요청 {keys[0].request_no} ({len(orders)}줄). 다른 승인자가 승인하면 run이 보내요.")
+    return 0
+
+
+def _text_arg(value: str) -> str:
+    """`@파일`이면 그 파일(UTF-8)의 글자, 아니면 그대로."""
+    if value.startswith("@"):
+        with open(value[1:], encoding="utf-8") as f:
+            return f.read()
+    return value
+
+
+def _strategy(conn, args, today: dt.date) -> int:
+    """`strategy list | add | save | show | request | approve | reject | stop` (R-125)."""
+    from . import strategy_ops as so
+    if args.what == "list":
+        found = so.load(conn, account_id=args.account)
+        if not found:
+            print(f"계좌 {args.account}에 전략이 없어요. strategy add로 만들어요.")
+        for s in found:
+            act = s.active
+            print(f"{s.strategy_id} {s.name} · {so.STATUSES[s.status]}"
+                  + (f" · 운용 v{act.version} ({so.KINDS[act.kind]}, 해시 {act.short_hash})" if act else "")
+                  + (f" · 최근 v{s.latest.version} {so.STATUSES[s.latest.status]}" if s.latest and s.latest is not act else ""))
+        for problem in so.check(conn):
+            print(f"점검: {problem}")
+        return 0
+    if args.what == "add":
+        sid = so.add(conn, args.account, args.name, today)
+        print(f"전략 {sid} {args.name.strip()}을 만들었어요 (계좌 {args.account}). strategy save로 원문과 명세를 넣어요.")
+        return 0
+    if args.what == "save":
+        v = so.save_version(conn, args.strategy_id, _text_arg(args.source), _text_arg(args.spec), today, args.note)
+        print(f"{v.strategy_id} v{v.version} 저장 ({so.KINDS[v.kind]}, 명세 해시 {v.spec_hash}). 작성 중이에요."
+              " strategy request로 승인 요청해요.")
+        return 0
+    if args.what == "show":
+        s = so.get(conn, args.strategy_id)
+        print(f"{s.strategy_id} {s.name} · 계좌 {s.account_id} · {so.STATUSES[s.status]} · 만든 사람 {s.created_by}")
+        for v in s.versions:
+            print(f"  v{v.version} {so.STATUSES[v.status]:5} {so.KINDS[v.kind]} · 해시 {v.short_hash} · {v.written_by}"
+                  + (f" · 승인 {v.approved_by}" if v.approved_by else "") + (f" · {v.note}" if v.note else ""))
+        if s.versions:
+            v = s.version(args.version)
+            print(f"v{v.version} 원문: {v.source_text}")
+            for block, item, value in so.rules(v.spec):
+                print(f"  {block:6} {item:8} {value}")
+        for _, no, action, reason, by, at in so.events(conn, s.strategy_id):
+            print(f"  {at:%Y-%m-%d %H:%M} v{no} {so.EVENTS[action]} · {by}" + (f" · {reason}" if reason else ""))
+        for row in so.orders(conn, strategy_id=s.strategy_id):
+            print(f"  전략 주문 {row[0]} 요청 {row[1]} · v{row[3]} · 신호일 {row[5]} · {row[6]} · {row[7]}줄")
+        return 0
+    fn = {"request": so.request, "approve": so.approve, "reject": so.reject, "stop": so.stop}[args.what]
+    if args.what in ("reject", "stop"):
+        v = fn(conn, args.strategy_id, today, args.reason, version=args.version)
+    else:
+        v = fn(conn, args.strategy_id, today, version=args.version, reason=args.reason)
+    tail = {"REQUESTED": " 그 버전을 쓴 사람이 아닌 승인권자가 strategy approve로 승인해요.",
+            "ACTIVE": " 이제 이 버전만 매일 신호를 계산해요 (strategy signal).",
+            "STOPPED": " 신호를 계산하지 않아요. 다시 쓰려면 strategy request."}.get(v.status, "")
+    print(f"{v.strategy_id} v{v.version}: {so.STATUSES[v.status]}.{tail}")
+    return 0
+
+
+def _strategy_signal(conn, books, args, calendar, started: dt.datetime) -> int:
+    """`strategy signal [--request 전략ID]` (R-125): 운용 중인 전략의 오늘 신호, 또는 그 신호를 결재 요청으로."""
+    from . import basket
+    from . import strategy_ops as so
+    today = started.date()
+    pf = basket.load_portfolio(books, conn, today, started)
+    if args.request:
+        keys, sig = so.request_signal(books, pf, args.request, today, calendar, started)
+        print(f"{sig.strategy.strategy_id} v{sig.version.version} 신호를 결재 요청했어요: {keys[0].trade_date} 주문"
+              f" 바스켓 요청 {keys[0].request_no} ({len(sig.orders)}줄, 시장가). 다른 승인자가 승인하면 run이 보내요.")
+        return 0
+    found = so.signals(books, pf, today, calendar, started)
+    if not found:
+        print(f"계좌 {books.account_id}에 운용 중인 전략이 없어요.")
+        return 0
+    print(f"계좌 {books.account_id} 오늘 신호 ({today}, 계산 기준 {pf.price_basis or '가격 없음'}, 총자산 {pf.total_assets:,})"
+          + (" · 장중이라 결재 요청은 장 마감 뒤에" if found[0].intraday else ""))
+    sides = {"BUY": "매수", "SELL": "매도", None: "-"}
+    for sig in found:
+        print(f"{sig.strategy.strategy_id} {sig.strategy.name} v{sig.version.version}: {sig.summary}"
+              + (f" · 묶음 검증 {sig.check}" if sig.check else "") + (f" · 이미 요청 {sig.requested}" if sig.requested else ""))
+        for ln in sig.lines:
+            print(f"  {sides[ln.side]} {ln.symbol} {ln.name} {ln.qty:,}주 × {ln.price or 0:,} · 비중 {ln.weight}% → {ln.after}%"
+                  f" (목표 {ln.target}%)" + (f" · {ln.note}" if ln.note else ""))
+    if any(s.can_request for s in found):
+        print("결재 요청으로 올리려면 strategy signal --request 전략ID")
     return 0
 
 
