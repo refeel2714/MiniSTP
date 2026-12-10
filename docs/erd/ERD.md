@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.28 · 스키마 해시: `d71d25413b03`
+ERD 버전: v2.28 · 스키마 해시: `dddea12d82b0`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -840,7 +840,7 @@ erDiagram
     ai_jobs {
         date job_date PK "요청일"
         integer job_no PK "작업 번호"
-        text kind "작업 종류 (TRANSLATE 전략 번역 / ASK 질문 / OPINION 추천 의견 / CHECK 회귀 시험 / ACTION 실행 요청)"
+        text kind "작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청)"
         text screen_id "출발 화면"
         text account_id FK "계좌 ID"
         text strategy_id FK "전략 ID"
@@ -2240,7 +2240,7 @@ erDiagram
 |---|---|---|---|---|
 | `job_date` | 요청일 | date | Y | PK |
 | `job_no` | 작업 번호 | integer | Y | PK |
-| `kind` | 작업 종류 (TRANSLATE 전략 번역 / ASK 질문 / OPINION 추천 의견 / CHECK 회귀 시험 / ACTION 실행 요청) | text | Y |  |
+| `kind` | 작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청) | text | Y |  |
 | `screen_id` | 출발 화면 | text | Y |  |
 | `account_id` | 계좌 ID | text |  | FK → trading_accounts.account_id |
 | `strategy_id` | 전략 ID | text |  | FK → strategies.strategy_id |
@@ -2870,4 +2870,4 @@ erDiagram
 | v2.25 | 2026-12-01 | 목표 자산배분(스펙 R-122, D10, 12/1 사용자 결정: 목표는 계좌의 투자 지침 단위, 자산군 안에서는 대표 종목, 파생은 공정가치 비중, 초안). 장부 배분과 다른 포트폴리오 층이다. 종목별 자산군 이력 `instrument_asset_classes`(종목, 자산군, 상세분류: 상세분류 코드는 자산군 코드와 밑줄로 시작, 적용 시작일, 사유, 정한 사람, 정하지 않은 주권은 국내주식으로 셈), 목표 한 벌 `allocation_target_sets`(지침, 적용 시작일, 사유, 지침 없음 G00 금지)와 자산군별 목표 `allocation_targets`(목표·하한·상한 %, 하한 ≤ 목표 ≤ 상한, 상한 초과 매수 NONE·WARN·BLOCK, 대표 종목, 한 벌의 목표 합계 100은 트랜잭션 끝 트리거 `ministp_target_total`) 신설, 셋 다 수정·삭제·비우기 금지(테이블 63개). 공통코드 그룹 셋(ASSET_CLASS 자산군 6개·ASSET_SUBCLASS 상세분류 27개는 법인이 더하는 그룹, TARGET_OVER_BUY)과 감사 행위 둘. 기존 행은 그대로(마이그레이션 `0025_asset_allocation`). |
 | v2.26 | 2026-12-01 | 공시 기준선과 보고 일정(R-123, 12/1 제도·컴플라이언스 C-2·C-3, 초안). 지분율 공시 기준선은 사용자가 만들고 바꾼다: `disclosure_rules`(기준선 코드, 계산 방식: 넘음·내려감 + 변동폭 / 넘음·내려감 + 수량 변동 / 넘을 때만), `disclosure_rule_versions`(적용시작일마다 이름·기준선 %·변동폭 %p·근거·사용·사유), `disclosure_dues`(기준선·보유 목적마다 기한 방식 N영업일·N일·다음 달 N일과 N). 법인 보유 목적 `company_hold_purposes`(법인 전체 또는 법인·종목)와 MiniSTP 밖 특별관계자 보유 `related_holdings`도 적용시작일 이력. 일 마감이 체결일 기준으로 찾은 보고 사건 `disclosure_events`(전후 수량·지분율, 상장주식수, 계산한 기준선·기한 행, 보고 기한, 같은 날을 다시 찾으면 앞 행을 대체)와 처리 기록 `disclosure_filings`(보고함 + DART 접수번호 14자리·제출일, 또는 보고 불필요 + 까닭). 일곱 다 수정·삭제 금지. 변동폭은 넘음·내려감 + 변동폭 기준선에만(트리거). 처음 기준선 셋(대량보유 5%·1%p, 주요주주 10%, 기업결합 15% 꺼 둠), 공통코드 그룹 다섯과 감사 행위 여덟. 주문은 막지 않는다(막는 한도는 R-107). 기존 행은 그대로. 마이그레이션 `0026_disclosures`. |
 | v2.27 | 2026-12-10 | 전략 운용(스펙 R-128, D11, 12/10 사용자 결정 'LLM 전략 매매 S1: 터미널 시험 뒤 바로 화면 생성', 초안). 운용역의 전략을 버전으로 쌓고 승인된 버전만 매일 신호를 계산한다. LLM은 이 층 밖이다. 전략 `strategies`(전략 ID T + 순번 3자리, 계좌 하나, 전략명), 버전 `strategy_versions`(원문, 전략 종류 MAX_WEIGHT·TARGET_WEIGHTS, 명세 JSON, 명세 해시 SHA-256, 바뀐 점, 작성자: 버전은 1부터 빈칸 없이 트리거 `ministp_strategy_version_next`, 명세의 kind = 전략 종류), 승인 이력 `strategy_events`(승인 요청·승인·반려·중지, 사유: 승인 요청 → 승인·반려, 승인 → 중지, 중지 → 승인 요청 차례와 승인·반려는 그 버전 작성자가 아닌 사람만을 트리거 `ministp_strategy_event_order`로, 반려·중지는 사유 필수), 전략 주문 `strategy_orders`(결재 요청 한 건 × 전략 버전 × 명세 해시 × 신호일 × 근거 JSON: 해시는 그 버전 것, 요청 계좌는 전략 계좌만 트리거 `ministp_strategy_order_match`) 신설, 넷 다 수정·삭제·비우기 금지(테이블 85개, 보호 79개). 공통코드 그룹 셋(STRATEGY_KIND, STRATEGY_EVENT, STRATEGY_STATUS)과 감사 행위 일곱. 기존 행은 그대로(마이그레이션 `0027_strategies`). |
-| v2.28 | 2026-12-10 | AI 지원(스펙 R-129~R-132, D11 S2·S3·S6, 12/10 사용자 '9천번대까지 이어서 쭉 진행', 초안). LLM은 매매 루프 밖에 둔다. AI 작업 `ai_jobs`(요청일 + 작업 번호 J0001, 종류 전략 번역·질문·추천 의견·회귀 시험·실행 요청(12/10 사용자: 일회성 주문안, 주문은 사람이), 출발 화면, 계좌·전략, 요청 원문, 질문에 답을 달아 이어진 앞 작업)와 작업 이력 `ai_job_events`(처리 중 → 끝남·질문 있음·실패 한 번, 시작 전에만 취소: 트리거 `ministp_ai_job_event_order`), 호출 기록 `ai_calls`(모델 ID, 프롬프트 이름, 노력 수준, 도구 왕복, 부른 도구, 보낸 내용(마스킹 뒤), 마스킹 수, 토큰, 달러·원 비용, 걸린 시간, 결과 정상·오류·거절·막음), 결과 검토 `ai_job_reviews`(채택·보류·기각) 신설. 통제는 법인 설정 `ai_company_settings`(AI 사용, 외부 반출, 계좌·이름 마스킹, 파일 첨부, 자동 실행 위임 허용, 사유)와 킬 스위치 `ai_kill_switch`, 운영은 작업 종류별 모델 `ai_model_settings`(정확한 모델 ID, 노력 수준, 출력 한도)·하루 한도 `ai_limits`(전체·법인·사용자·작업 종류별 호출 수·원)·작업자 기록 `ai_worker_events`. 블록 요청서 `block_requests`(K001, 블록 코드 유일, 블록 종류)·`block_request_links`(기다리는 전략·작업과 근거 문장)·`block_request_events`(처리 상태). 자동 실행 위임 `strategy_mandates`(M001, 전략 버전, 하루 금액·주문 수 한도, 기간 366일까지)와 `strategy_mandate_events`(승인·반려는 요청자·버전 작성자가 아닌 사람, 승인 뒤에만 해제: 트리거 `ministp_mandate_event_order`), 위임 주문 `mandate_orders`(승인자 = 위임 승인자, 계좌 일치: `ministp_mandate_order_match`)와 사후 확인 `mandate_confirmations`. 전략 실험 `strategy_backtests`(L0001, 버전·명세 해시·기간·시작 금액·결과). 열일곱 테이블 모두 수정·삭제·비우기 금지(테이블 102개). `user_rights.right_code`에 AI 운영 `AI_ADMIN`을 더함(모델·한도는 AI 운영, 위임·반출·킬 스위치는 권한 관리). 공통코드 그룹 열하나(AI 작업 종류·상태, 노력 수준, 호출 결과, 결과 검토, 한도 범위, 작업자 기록, 블록 종류, 블록 요청 상태, 위임 처리·상태)와 감사 행위 열여섯. 마이그레이션 `0028_ai_support`. 적용 직후에는 행이 없어 동작은 전과 같다(AI는 법인 설정 행이 생겨야 켜짐). |
+| v2.28 | 2026-12-10 | AI 지원(스펙 R-129~R-132, D11 S2·S3·S6, 12/10 사용자 '9천번대까지 이어서 쭉 진행', 초안). LLM은 매매 루프 밖에 둔다. AI 작업 `ai_jobs`(요청일 + 작업 번호 J0001, 종류 전략 번역·질문(사실·의견, 12/10 사용자: 추천 의견을 합침)·회귀 시험·실행 요청(12/10 사용자: 일회성 주문안, 주문은 사람이), 출발 화면, 계좌·전략, 요청 원문, 질문에 답을 달아 이어진 앞 작업)와 작업 이력 `ai_job_events`(처리 중 → 끝남·질문 있음·실패 한 번, 시작 전에만 취소: 트리거 `ministp_ai_job_event_order`), 호출 기록 `ai_calls`(모델 ID, 프롬프트 이름, 노력 수준, 도구 왕복, 부른 도구, 보낸 내용(마스킹 뒤), 마스킹 수, 토큰, 달러·원 비용, 걸린 시간, 결과 정상·오류·거절·막음), 결과 검토 `ai_job_reviews`(채택·보류·기각) 신설. 통제는 법인 설정 `ai_company_settings`(AI 사용, 외부 반출, 계좌·이름 마스킹, 파일 첨부, 자동 실행 위임 허용, 사유)와 킬 스위치 `ai_kill_switch`, 운영은 작업 종류별 모델 `ai_model_settings`(정확한 모델 ID, 노력 수준, 출력 한도)·하루 한도 `ai_limits`(전체·법인·사용자·작업 종류별 호출 수·원)·작업자 기록 `ai_worker_events`. 블록 요청서 `block_requests`(K001, 블록 코드 유일, 블록 종류)·`block_request_links`(기다리는 전략·작업과 근거 문장)·`block_request_events`(처리 상태). 자동 실행 위임 `strategy_mandates`(M001, 전략 버전, 하루 금액·주문 수 한도, 기간 366일까지)와 `strategy_mandate_events`(승인·반려는 요청자·버전 작성자가 아닌 사람, 승인 뒤에만 해제: 트리거 `ministp_mandate_event_order`), 위임 주문 `mandate_orders`(승인자 = 위임 승인자, 계좌 일치: `ministp_mandate_order_match`)와 사후 확인 `mandate_confirmations`. 전략 실험 `strategy_backtests`(L0001, 버전·명세 해시·기간·시작 금액·결과). 열일곱 테이블 모두 수정·삭제·비우기 금지(테이블 102개). `user_rights.right_code`에 AI 운영 `AI_ADMIN`을 더함(모델·한도는 AI 운영, 위임·반출·킬 스위치는 권한 관리). 공통코드 그룹 열하나(AI 작업 종류·상태, 노력 수준, 호출 결과, 결과 검토, 한도 범위, 작업자 기록, 블록 종류, 블록 요청 상태, 위임 처리·상태)와 감사 행위 열여섯. 마이그레이션 `0028_ai_support`. 적용 직후에는 행이 없어 동작은 전과 같다(AI는 법인 설정 행이 생겨야 켜짐). |

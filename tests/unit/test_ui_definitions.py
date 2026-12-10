@@ -829,7 +829,6 @@ def test_doc_view_shows_writing_not_a_table_and_picks_no_rows():
     s = screens["STP-9100"]
     g = next(x for x in s.grids if x.id == "result")
     assert g.view == "doc" and _doc_problems(g, s, "g") == []
-    assert next(x for x in screens["STP-8400"].grids if x.id == "text").view == "doc"
     assert "who(누가" in _doc_problems(replace(g, doc={"text": "text"}), s, "g")[0]
     assert "열 nope가 이 그리드에 없어요" in _doc_problems(replace(g, doc={**g.doc, "head": "nope"}), s, "g")[0]
     assert any("합계" in e for e in _doc_problems(replace(g, totals=["text"]), s, "g"))

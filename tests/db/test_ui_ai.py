@@ -1,5 +1,5 @@
 """AI 지원 화면 (STP-9100 작업함, 9200 도구·블록, 9300 AI 통제, 9310 호출 기록, 9400 AI 운영) 과
-전략 운용의 실험실(8200)·추천 의견(8400) (R-129~R-132).
+전략 운용의 실험실(8200) (R-129~R-132).
 
 버튼은 CLI `ai`·`block`·`mandate`·`strategy lab`과 같은 함수를 불러요. 샘플은 녹화 답으로 작업자를 한 번 돌려 둬서
 번역 초안·질문·블록 요청·의견·회귀 시험·위임·실험이 들어 있어요. 화면은 기다리지 않고, 일은 작업자가 따로 해요.
@@ -69,27 +69,27 @@ def test_the_screens_sit_in_their_menus_with_their_buttons():
     assert menu_path(menu, "STP-9310") == ["AI 지원", "AI 통제·기록"]
     assert menu_path(menu, "STP-9400") == ["AI 지원", "AI 운영"]
     assert menu_path(menu, "STP-8200") == ["전략 운용", "실험"]
-    assert menu_path(menu, "STP-8400") == ["전략 운용", "추천 의견"]
+    assert "STP-8400" not in screens          # 12/10 사용자: 추천 의견은 질문에 합쳐 9100에서 (따로 고를 이유가 약해요)
     labels = {sid: [b.label for g in screens[sid].grids for b in g.actions]
-              for sid in ("STP-9100", "STP-9200", "STP-9300", "STP-9400", "STP-8200", "STP-8400")}
+              for sid in ("STP-9100", "STP-9200", "STP-9300", "STP-9400", "STP-8200")}
     assert labels == {"STP-9100": ["보내기", "답 달기", "검토", "요청 취소"], "STP-9200": ["상태 수정"],
                       "STP-9300": ["수정", "중지", "재개", "추가", "승인", "반려", "해제", "사후 확인"],
-                      "STP-9400": ["수정", "추가", "추가", "수정", "삭제"], "STP-8200": ["추가"],
-                      "STP-8400": ["보내기", "검토"]}
+                      "STP-9400": ["수정", "추가", "추가", "수정", "삭제"], "STP-8200": ["추가"]}
     # 요청은 그리드 위 큰 글 상자에서 줄글로 (12/10 사용자): 입력 창이나 새 행 칸이 아니에요
-    for sid in ("STP-9100", "STP-8400"):
-        g = screens[sid].grids[0]
-        ask = next(b for b in g.actions if b.id == g.compose["button"])
-        assert g.compose["text"] == "prompt" and g.compose["max"] == 4000 and g.load == "open"
-        assert next(f for f in ask.fields if f.name == "prompt").type == "textarea"
+    g = screens["STP-9100"].grids[0]
+    ask = next(b for b in g.actions if b.id == g.compose["button"])
+    assert g.compose["text"] == "prompt" and g.compose["max"] == 4000 and g.load == "open"
+    assert next(f for f in ask.fields if f.name == "prompt").type == "textarea"
+    # 종류는 사람이 바라는 것으로 (12/10 사용자): 판단을 돕길(질문) / 시킨 일을 해 주길(실행 요청) / 전략 번역
+    assert next(f for f in ask.fields if f.name == "kind").options == ["질문", "실행 요청", "전략 번역"]
     assert not any(g.actions for g in screens["STP-9310"].grids)      # 호출 기록은 읽기만
 
 
 def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
     jobs = {j["job_text"]: j for j in rows(run_tx("STP9100R01", ctx, {}))}
     assert {k: (j["kind_name"], j["status"]) for k, j in jobs.items()} == {
-        "J0001": ("전략 번역", "완료"), "J0002": ("전략 번역", "완료"), "J0003": ("추천 의견", "완료"),
-        "J0004": ("추천 의견", "완료"), "J0005": ("질문", "완료"), "J0006": ("전략 번역", "질문 있음"),
+        "J0001": ("전략 번역", "완료"), "J0002": ("전략 번역", "완료"), "J0003": ("질문", "완료"),
+        "J0004": ("질문", "완료"), "J0005": ("질문", "완료"), "J0006": ("전략 번역", "질문 있음"),
         "J0007": ("회귀 시험", "완료"), "J0008": ("실행 요청", "완료")}
     assert jobs["J0006"]["can_answer"] is True and jobs["J0006"]["requested_by"] == ME   # 이 PC 사용자가 답해 볼 수 있어요
     assert jobs["J0001"]["can_answer"] is False and jobs["J0005"]["can_review"] is True
@@ -134,7 +134,7 @@ def test_a_person_without_rights_sees_only_their_own_jobs(conn, sample):
 def test_tools_blocks_and_the_block_request(ctx, sample, conn):
     tools = {t["name"]: t for t in rows(run_tx("STP9200R01", ctx, {}))}
     assert tools["submit_translation"]["used_where"] == "AI 작업자 전용" and tools["financials"]["state"] == "예정"
-    assert tools["holdings"]["state"] == "운영" and tools["holdings"]["kinds"] == 4
+    assert tools["holdings"]["state"] == "운영" and tools["holdings"]["kinds"] == 3   # 번역·질문·실행 요청
     assert tools["submit_order_plan"]["used_where"] == "AI 작업자 전용" and tools["submit_order_plan"]["kinds"] == 1
     given = {r["user"]: r["given"] for r in rows(run_tx("STP9200R02", ctx, {"name": "submit_translation"}))}
     assert given["AI 작업자 · 전략 번역"] is True and given["MCP 읽기 서버 (Claude 데스크톱·Claude Code)"] is False
@@ -242,7 +242,7 @@ def test_operations_models_checks_limits_and_workers(ctx, sample, conn):
     assert set(keys) == {"ANTHROPIC_API_KEY", "ant auth login", "anthropic SDK"}
 
 
-def test_the_lab_and_opinions(ctx, sample, conn):
+def test_the_lab_and_questions_that_ask_for_an_opinion(ctx, sample, conn):
     runs = rows(run_tx("STP8200R01", ctx, {}))
     assert runs and runs[0]["run_id"] == "L0001" and runs[0]["strategy_id"] == "T001"
     navs = run_tx("STP8200R02", ctx, {"run_id": "L0001"})
@@ -251,18 +251,17 @@ def test_the_lab_and_opinions(ctx, sample, conn):
     r = press(client, "STP8200U01", strategy_id="T001", date_from=sample.first_day, date_to=sample.last_day,
               capital="50000000", cost_bps="5")
     assert r.status_code == 200 and "L0002" in r.json()["message"], r.json()
-    opinions = rows(run_tx("STP8400R01", ctx, {}))
-    assert [o["job_text"] for o in opinions] == ["J0004", "J0003"]
-    text = rows(run_tx("STP8400R02", ctx, {"job_date": ctx.today, "job_no": 3}))
+    # 의견을 묻는 질문 (12/10 사용자: 추천 의견은 질문에 합침): 결론·확신·할 일로 답하고, 채택·보류·기각이 문서에 남아요
+    text = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 3}))
     assert text[1]["who"] == "ai" and "지침 종목 비중 한도" in text[1]["text"] and "| 의견 | 확신 |" in text[1]["text"]
-    assert rows(run_tx("STP8400R02", ctx, {"job_date": ctx.today, "job_no": 5})) == []     # 의견이 아닌 작업
-    r = press(client, "STP8400U02", job_date=ctx.today, job_no=3, verdict="기각")
+    r = press(client, "STP9100U04", job_date=ctx.today, job_no=3, verdict="기각")
     assert r.status_code == 400 and "사유" in r.json()["error"]
-    r = press(client, "STP8400U02", job_date=ctx.today, job_no=3, verdict="기각", note="이미 본 내용")
+    r = press(client, "STP9100U04", job_date=ctx.today, job_no=3, verdict="기각", note="이미 본 내용")
     assert r.status_code == 200
-    assert rows(run_tx("STP8400R03", ctx, {"job_date": ctx.today, "job_no": 3}))[0]["verdict"] == "기각"
-    r = press(client, "STP8400U01", prompt="현금 비중 점검")
-    assert r.status_code == 200 and "추천 의견" in r.json()["message"]
+    text = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 3}))
+    assert text[-1]["head"] == "검토" and text[-1]["text"].startswith("- **기각**") and "이미 본 내용" in text[-1]["text"]
+    r = press(client, "STP9100U01", kind="질문", prompt="현금 비중 점검")
+    assert r.status_code == 200 and "채택·보류·기각" in r.json()["message"]
 
 
 def test_an_action_request_shows_a_plan_worked_out_now_and_hands_it_to_the_order_screen(ctx, sample, conn):

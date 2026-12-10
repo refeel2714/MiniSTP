@@ -252,7 +252,7 @@ def _sample_strategies(conn, day: dt.date) -> None:
 
 # AI 지원 (R-129~R-132): 녹화 답(ReplayProvider)으로 AI 작업자를 한 번 돌려 둬요. 밖으로 나간 것은 없어요.
 # 법인 C0001은 AI·외부 반출·위임을 켜고, 김운용이 맡긴 번역(초안 T003 v1)·블록이 없어 멈춘 번역(T004 → 블록 요청 K001)·
-# 추천 의견 둘(하나는 최재무가 보류), 이 PC 사용자가 맡긴 질문 하나(답함)와 모호한 번역 하나(질문 있음, STP-9100에서 답해 볼 수
+# 의견을 묻는 질문 둘(하나는 최재무가 보류), 이 PC 사용자가 맡긴 사실 질문 하나(답함)와 모호한 번역 하나(질문 있음, STP-9100에서 답해 볼 수
 # 있음)·회귀 시험 하나가 있어요. T001에는 최재무가 승인한 자동 실행 위임 M001과 실험 L0001이 있어요.
 AI_TRANSLATE_T003 = "투자 지침 종목 한도 안에서 삼성전자 편입비를 최대로 채우고, 종가로 한도를 넘으면 다음 날 시가에 넘은 만큼 판다."
 AI_TRANSLATE_PAIR = "삼성전자와 KODEX 200의 가격 괴리가 평소보다 1% 넘게 벌어지면 비싼 쪽을 팔고 싼 쪽을 산다."
@@ -364,9 +364,9 @@ def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
         t4 = so.add(conn, DEFAULT_ACCOUNT, "삼성전자·KODEX 200 페어", day)
         ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_T003, day, strategy_id=t3, screen_id="STP-8100")
         ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_PAIR, day, strategy_id=t4, screen_id="STP-8100")
-        ai_ops.submit(conn, "OPINION", AI_OPINION_1, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-8400")
-        o2 = ai_ops.submit(conn, "OPINION", AI_OPINION_2, day, account_id=DEFAULT_ACCOUNT, strategy_id="T001",
-                           screen_id="STP-8400")
+        ai_ops.submit(conn, "ASK", AI_OPINION_1, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
+        o2 = ai_ops.submit(conn, "ASK", AI_OPINION_2, day, account_id=DEFAULT_ACCOUNT, strategy_id="T001",
+                           screen_id="STP-9100")
     with audit.acting_as("SYSTEM", me):
         ai_ops.submit(conn, "ASK", AI_ASK, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
         ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_VAGUE, day, strategy_id=t3, screen_id="STP-9100")

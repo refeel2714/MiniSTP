@@ -47,10 +47,10 @@ TRANSLATE = """지금 할 일: 운용역이 쓴 전략 문장을 전략 명세(J
 - status "blocked": 블록이 없어 옮길 수 없을 때(예: 재무지표, 페어 괴리, 장중 실시간). missing_blocks에 필요한 블록을 적어.
 도구가 오류를 돌려주면 그 내용을 읽고 고쳐서 다시 불러."""
 
-ASK = """지금 할 일: 질문에 답하기. 필요한 도구만 불러 근거를 찾고, 답 끝에 확인할 화면 번호를 적어."""
-
-OPINION = """지금 할 일: 추천 의견 쓰기. 보유·지침·전략·시세를 읽고 운용역이 검토할 의견을 써.
-- 주문을 만들지 마. 의견마다 '근거(도구 결과와 화면 번호) / 확신(높음·보통·낮음) / 사람이 할 일'을 적어.
+ASK = """지금 할 일: 질문에 답하기. 사실을 묻는 질문(무엇·왜·얼마)도, 판단을 묻는 질문(어떻게 할까·괜찮을까)도 와.
+필요한 도구만 불러 근거를 찾고, 답 끝에 사람이 같은 숫자를 볼 화면 번호를 적어. 답은 마크다운(소제목·목록·표)으로 써도 돼.
+판단을 묻는 질문이면 결론을 먼저 쓰고, 의견마다 근거(도구 결과와 화면 번호) / 확신(높음·보통·낮음) / 사람이 할 일을 적어.
+- 주문을 만들지 마. 시킨 대로 주문하길 바라면 '실행 요청'으로 맡기라고 안내해. 답은 사람이 읽고 채택·보류·기각을 남겨.
 - 지침 한도와 어긋나는 의견은 내지 마. 의견이 없으면 '의견 없음'과 까닭을 적어."""
 
 ACTION = """지금 할 일: 사람이 시킨 일회성 실행(주문, 편입비 조정)을 주문안으로 옮기기. 너는 주문을 내지 않아. 주문안은
@@ -71,8 +71,7 @@ ACTION = """지금 할 일: 사람이 시킨 일회성 실행(주문, 편입비 
   reason에 까닭과 사람이 할 일(화면 번호)을 적어.
 지침 한도를 넘기는 주문안은 내지 마. 도구가 오류를 돌려주면 그 내용을 읽고 고쳐서 다시 불러."""
 
-PROMPTS = {"TRANSLATE": "translate_v1", "ASK": "ask_v1", "OPINION": "opinion_v1", "CHECK": "translate_v1",
-           "ACTION": "action_v1"}
+PROMPTS = {"TRANSLATE": "translate_v1", "ASK": "ask_v2", "CHECK": "translate_v1", "ACTION": "action_v1"}
 
 READ_FOR = {   # 작업 종류마다 모델에게 주는 읽기 도구 (agent_tools.ReadTools의 메서드)
     "TRANSLATE": ("find_instrument", "guide_limits", "holdings", "strategies"),
@@ -80,8 +79,6 @@ READ_FOR = {   # 작업 종류마다 모델에게 주는 읽기 도구 (agent_to
     "ASK": ("holdings", "account_overview", "ledger_events", "explain_event", "trial_balance", "order_blotter",
             "recon_status", "close_check", "nav_change", "price_alerts", "find_instrument", "guide_limits",
             "strategies"),
-    "OPINION": ("holdings", "account_overview", "nav_change", "price_alerts", "find_instrument", "guide_limits",
-                "strategies"),
     "ACTION": ("holdings", "account_overview", "find_instrument", "guide_limits", "order_blotter"),
 }
 
@@ -389,7 +386,7 @@ def _messages(conn, job: Job, masker: Masker) -> tuple[list, str]:
             msgs.append({"role": "user", "content": f"[운용역 답] {masker.text(j.prompt)}"})
             source += f"\n(답) {j.prompt}"
         else:
-            head = {"TRANSLATE": "전략 문장", "ASK": "질문", "OPINION": "요청", "ACTION": "실행 요청"}.get(j.kind, "요청")
+            head = {"TRANSLATE": "전략 문장", "ASK": "질문", "ACTION": "실행 요청"}.get(j.kind, "요청")
             msgs.append({"role": "user", "content": f"[{head}] {masker.text(j.prompt)}"})
             source = j.prompt
         if j is not job and j.status == "QUESTION":
@@ -400,7 +397,7 @@ def _messages(conn, job: Job, masker: Masker) -> tuple[list, str]:
 
 def _system(kind: str) -> str:
     task = {"TRANSLATE": TRANSLATE.format(catalog=blocks.describe()), "CHECK": TRANSLATE.format(
-        catalog=blocks.describe()), "ASK": ASK, "OPINION": OPINION, "ACTION": ACTION}[kind]
+        catalog=blocks.describe()), "ASK": ASK, "ACTION": ACTION}[kind]
     return SYSTEM_BASE + "\n\n" + task
 
 

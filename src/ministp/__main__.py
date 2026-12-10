@@ -1296,8 +1296,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--replay", metavar="파일", help="녹화한 답(JSON)으로 처리 (밖으로 보내지 않아요, 시험용)")
     q.add_argument("--poll", type=float, default=5.0, metavar="초", help="대기 작업을 보는 간격 (기본 5초)")
     q = what.add_parser("submit", parents=[by_account], help="AI에게 일을 맡겨요 (처리는 작업자가 따로)")
-    q.add_argument("kind", choices=["TRANSLATE", "ASK", "OPINION", "CHECK", "ACTION"], type=str.upper, metavar="종류",
-                   help="TRANSLATE 전략 번역 / ASK 질문 / OPINION 추천 의견 / CHECK 회귀 시험(문장 자리에 모델 ID)"
+    q.add_argument("kind", choices=["TRANSLATE", "ASK", "CHECK", "ACTION"], type=str.upper, metavar="종류",
+                   help="TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험(문장 자리에 모델 ID)"
                         " / ACTION 실행 요청(일회성 주문안, 결재 요청은 사람이 STP-1210에서)")
     q.add_argument("text", metavar="문장", help="원문·질문. @파일이면 그 파일(UTF-8)에서 읽어요")
     q.add_argument("--strategy", metavar="전략ID", help="전략 번역은 전략 ID가 있어야 해요")
@@ -1307,7 +1307,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     for name, text in (("cancel", "대기 중인 작업을 거둬요"), ("show", "작업의 요청·결과·호출 기록")):
         q = what.add_parser(name, help=text)
         q.add_argument("job", metavar="작업", help="J0001(오늘) 또는 20261120-J0001")
-    q = what.add_parser("review", help="끝난 답·추천 의견을 채택·보류·기각해요 (주문은 사람이 따로)")
+    q = what.add_parser("review", help="끝난 질문·실행 요청을 채택·보류·기각해요 (주문은 사람이 따로)")
     q.add_argument("job", metavar="작업")
     q.add_argument("verdict", choices=["ADOPT", "HOLD", "DISMISS"], type=str.upper, metavar="판단")
     q.add_argument("--note", default="", metavar="메모")

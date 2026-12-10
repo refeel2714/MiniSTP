@@ -15,7 +15,8 @@ from psycopg.types.json import Jsonb
 from . import approval, audit
 from .ops import OpsError
 
-KINDS = {"TRANSLATE": "전략 번역", "ASK": "질문", "OPINION": "추천 의견", "CHECK": "회귀 시험", "ACTION": "실행 요청"}
+# 12/10 사용자: 사람이 바라는 것은 둘(시킨 일을 해 주길 = 실행 요청 / 판단을 돕길 = 질문). 사실을 묻든 의견을 묻든 질문 하나예요
+KINDS = {"TRANSLATE": "전략 번역", "ASK": "질문", "CHECK": "회귀 시험", "ACTION": "실행 요청"}
 EVENTS = {"RUNNING": "처리 중", "DONE": "완료", "QUESTION": "질문 있음", "FAILED": "실패", "CANCELED": "취소"}
 STATUSES = {"QUEUED": "대기", **EVENTS}
 EFFORTS = {"low": "낮음", "medium": "보통", "high": "높음", "xhigh": "매우 높음", "max": "최대"}
@@ -46,9 +47,9 @@ MODELS = {
 USD_KRW = Decimal(1400)         # 비용 원화 환산 (추정 환율). 청구서는 달러예요.
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULTS = {"TRANSLATE": (DEFAULT_MODEL, "high", 16000), "ASK": (DEFAULT_MODEL, "medium", 16000),
-            "OPINION": (DEFAULT_MODEL, "high", 16000), "CHECK": (DEFAULT_MODEL, "high", 16000),
+            "CHECK": (DEFAULT_MODEL, "high", 16000),
             "ACTION": (DEFAULT_MODEL, "high", 16000)}
-REVIEWABLE = ("ASK", "OPINION", "ACTION")   # 끝나면 사람이 채택·보류·기각을 남기는 일 (실행 요청은 주문 줄로 넘긴 뒤 채택)
+REVIEWABLE = ("ASK", "ACTION")   # 끝나면 사람이 채택·보류·기각을 남기는 일 (실행 요청은 주문 줄로 넘긴 뒤 채택)
 CHECK_DAYS = 30                 # 번역 모델을 바꾸려면 이 안에 그 모델로 회귀 시험을 끝내야 해요
 BEAT_SECONDS = 60               # 작업자가 살아 있다고 남기는 간격
 STALE_SECONDS = 180             # 이만큼 소식이 없으면 작업자가 멈춘 것으로 봐요
@@ -583,7 +584,7 @@ def cancel(conn, job_date: dt.date, job_no: int, today: dt.date) -> Job:
 
 
 def review(conn, job_date: dt.date, job_no: int, verdict: str, note: str, today: dt.date) -> Job:
-    """끝난 답·추천 의견을 채택·보류·기각해요. 그 계좌에 권한이 있는 사람이 하고, 주문은 사람이 따로 써요."""
+    """끝난 답(질문·실행 요청)을 채택·보류·기각해요. 그 계좌에 권한이 있는 사람이 하고, 주문은 사람이 따로 써요."""
     verdict = (verdict or "").strip().upper()
     if verdict not in REVIEWS:
         raise AiError(f"검토 결과는 {', '.join(REVIEWS)} 가운데 하나예요: {verdict}")
@@ -594,7 +595,7 @@ def review(conn, job_date: dt.date, job_no: int, verdict: str, note: str, today:
     with conn.transaction():
         j = get_job(conn, job_date, job_no)
         if j.kind not in REVIEWABLE or j.status != "DONE":
-            raise AiError(f"{j.label}은 검토할 답이 아니에요 (끝난 질문·추천 의견·실행 요청만)")
+            raise AiError(f"{j.label}은 검토할 답이 아니에요 (끝난 질문·실행 요청만)")
         _can_use(conn, user, j.account_id, today)
         conn.execute("insert into ai_job_reviews (job_date, job_no, verdict, note, reviewed_by) values (%s, %s, %s, %s,"
                      " %s)", (job_date, job_no, verdict, note, user))

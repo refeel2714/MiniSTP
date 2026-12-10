@@ -381,7 +381,7 @@ def _an_ai_flow(conn, tmp):
         ai_ops.set_limit(conn, "ALL", "", 1000, None, "점검", day)
     with audit.acting_as("CLI", "lee"):
         ai_ops.submit(conn, "TRANSLATE", "괴리가 1% 넘으면 롱숏", day, strategy_id=sid)
-        opinion = ai_ops.submit(conn, "OPINION", "보유 점검", day, account_id=books.account_id)
+        opinion = ai_ops.submit(conn, "ASK", "보유 점검", day, account_id=books.account_id)
     script = [{"content": [{"type": "tool_use", "id": "t1", "name": "submit_translation", "input": {
         "status": "blocked", "missing_blocks": [{"block_code": "pair_spread", "block_kind": "METRIC",
                                                 "quote": "괴리가 1% 넘으면"}]}}]},

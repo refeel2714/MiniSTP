@@ -15,7 +15,6 @@
 | **8 전략 운용**<br>운용역의 전략을 원문과 명세로 버전마다 승인하고, 승인된 규칙만으로 매일 신호를 계산해 결재로 넘겨요. AI는 매매 판단 밖이에요 (R-128, D11) | 81 전략 | [STP-8100](STP-8100.md) 전략 |
 |  | 82 실험 | [STP-8200](STP-8200.md) 실험실 |
 |  | 83 신호 | [STP-8300](STP-8300.md) 오늘의 신호 |
-|  | 84 추천 의견 | [STP-8400](STP-8400.md) 추천 의견 |
 | **2 대사·평가**<br>증권사와 맞는지, 하루의 값이 얼마인지 | 21 대사 | [STP-2100](STP-2100.md) 일일 대사 결과, [STP-2110](STP-2110.md) 원장 내부 대사, [STP-2120](STP-2120.md) 장부 대사 |
 |  | 22 순자산 | [STP-2200](STP-2200.md) 순자산·무오류 현황, [STP-2210](STP-2210.md) 순자산 이력 |
 |  | 23 시세 | [STP-2300](STP-2300.md) 시세 추이 |
@@ -90,7 +89,6 @@
 | [STP-8100](STP-8100.md) | 전략 | 4 | `STP8100R01`, `STP8100R02`, `STP8100R03`, `STP8100R04`, `STP8100U01`, `STP8100U02`, `STP8100U07`, `STP8100U03`, `STP8100U04`, `STP8100U05`, `STP8100U06` |
 | [STP-8200](STP-8200.md) | 실험실 | 3 | `STP8200R01`, `STP8200R02`, `STP8200R03`, `STP8200U01` |
 | [STP-8300](STP-8300.md) | 오늘의 신호 | 4 | `STP8300R01`, `STP8300R02`, `STP8300R03`, `STP8300R04`, `STP8300U01` |
-| [STP-8400](STP-8400.md) | 추천 의견 | 3 | `STP8400R01`, `STP8400R02`, `STP8400R03`, `STP8400U01`, `STP8400U02` |
 | [STP-9100](STP-9100.md) | AI 작업함 | 4 | `STP9100R01`, `STP9100R02`, `STP9100R04`, `STP9100R03`, `STP9100U01`, `STP9100U02`, `STP9100U04`, `STP9100U03` |
 | [STP-9200](STP-9200.md) | 도구·블록 | 7 | `STP9200R01`, `STP9200R02`, `STP9200R03`, `STP9200R04`, `STP9200R05`, `STP9200R06`, `STP9200R07`, `STP9200U01` |
 | [STP-9300](STP-9300.md) | AI 통제 | 6 | `STP9300R01`, `STP9300R02`, `STP9300R03`, `STP9300R04`, `STP9300R05`, `STP9300R06`, `STP9300U01`, `STP9300U02`, `STP9300U03`, `STP9300U04`, `STP9300U05`, `STP9300U06`, `STP9300U07`, `STP9300U08` |
@@ -103,7 +101,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 50개 모두 |
+| 화면 | - | 화면 49개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -152,16 +150,14 @@
 | `ai_company_settings.reason` | 사유 | STP-9300 settings, STP-9300 settings 버튼 edit, STP-9300 setting_history |
 | `ai_company_settings.set_at` | 바꾼 시각 | STP-9300 settings, STP-9300 setting_history |
 | `ai_company_settings.set_by` | 바꾼 사람 | STP-9300 settings, STP-9300 setting_history |
-| `ai_job_reviews.note` | 메모 | STP-8400 opinions 버튼 review, STP-8400 reviews, STP-9100 jobs 버튼 review |
-| `ai_job_reviews.reviewed_at` | 검토 시각 | STP-8400 reviews |
-| `ai_job_reviews.reviewed_by` | 검토자 | STP-8400 reviews |
-| `ai_jobs.account_id` | 계좌 ID | STP-8400 opinions, STP-9100 jobs, STP-9310 calls |
-| `ai_jobs.job_date` | 요청일 | STP-8400 opinions, STP-8400 opinions 버튼 review, STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
-| `ai_jobs.job_no` | 작업 번호 | STP-8400 opinions, STP-8400 opinions 버튼 review, STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
-| `ai_jobs.prompt` | 요청 | STP-8400 opinions, STP-8400 opinions 버튼 ask, STP-9100 jobs, STP-9100 jobs 버튼 ask |
-| `ai_jobs.requested_at` | 요청 시각 | STP-8400 opinions, STP-9100 jobs, STP-9400 checks |
-| `ai_jobs.requested_by` | 요청자 | STP-8400 opinions, STP-9100 jobs, STP-9310 calls, STP-9400 checks |
-| `ai_jobs.strategy_id` | 전략 ID | STP-8400 opinions, STP-8400 opinions 버튼 ask, STP-9100 jobs, STP-9100 jobs 버튼 ask |
+| `ai_job_reviews.note` | 메모 | STP-9100 jobs 버튼 review |
+| `ai_jobs.account_id` | 계좌 ID | STP-9100 jobs, STP-9310 calls |
+| `ai_jobs.job_date` | 요청일 | STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
+| `ai_jobs.job_no` | 작업 번호 | STP-9100 jobs, STP-9100 jobs 버튼 answer, STP-9100 jobs 버튼 review, STP-9100 jobs 버튼 cancel, STP-9400 checks |
+| `ai_jobs.prompt` | 요청 | STP-9100 jobs, STP-9100 jobs 버튼 ask |
+| `ai_jobs.requested_at` | 요청 시각 | STP-9100 jobs, STP-9400 checks |
+| `ai_jobs.requested_by` | 요청자 | STP-9100 jobs, STP-9310 calls, STP-9400 checks |
+| `ai_jobs.strategy_id` | 전략 ID | STP-9100 jobs, STP-9100 jobs 버튼 ask |
 | `ai_kill_switch.reason` | 사유 | STP-9300 kill, STP-9300 kill 버튼 stop, STP-9300 kill 버튼 resume |
 | `ai_kill_switch.set_at` | 바꾼 시각 | STP-9300 kill |
 | `ai_kill_switch.set_by` | 바꾼 사람 | STP-9300 kill |

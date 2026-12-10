@@ -195,7 +195,7 @@ def test_the_gate_blocks_before_anything_goes_out_and_records_it(ai):
 def test_refusal_and_runaway_loops_end_as_failures(ai):
     conn = ai
     with as_("lee"):
-        ai_ops.submit(conn, "OPINION", "의견", DAY, account_id="A0001")
+        ai_ops.submit(conn, "ASK", "의견", DAY, account_id="A0001")
         ai_ops.submit(conn, "ASK", "질문", DAY, account_id="A0001")
     refused = _run(conn, ai_worker.ReplayProvider([{"content": [], "stop_reason": "refusal"}]))
     assert refused.status == "FAILED" and ai_ops.calls(conn)[0][18] == "REFUSED"
@@ -258,10 +258,10 @@ def test_an_action_request_leaves_only_a_plan_and_a_person_hands_it_to_the_order
     assert silent.status == "FAILED" and "submit_order_plan" in silent.message
 
 
-def test_jobs_cancel_only_while_waiting_and_opinions_are_reviewed(ai):
+def test_jobs_cancel_only_while_waiting_and_answers_are_reviewed(ai):
     conn = ai
     with as_("lee"):
-        j1 = ai_ops.submit(conn, "OPINION", "보유 점검", DAY, account_id="A0001")
+        j1 = ai_ops.submit(conn, "ASK", "보유 점검", DAY, account_id="A0001")
         j2 = ai_ops.submit(conn, "ASK", "취소할 질문", DAY, account_id="A0001")
         with pytest.raises(AiError, match="계좌를 골라"):
             ai_ops.submit(conn, "ASK", "계좌 없음", DAY)

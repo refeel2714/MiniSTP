@@ -22,7 +22,7 @@ left: 58
 conditions:
   - {name: date_from, type: date, label: 시작일, default: today}
   - {name: date_to, type: date, label: 종료일, default: today}
-  - {name: kind, type: select, label: 종류, options: [전략 번역, 질문, 추천 의견, 회귀 시험]}
+  - {name: kind, type: select, label: 종류, options: [질문, 실행 요청, 전략 번역, 회귀 시험]}
   - {name: outcome, type: select, label: 결과, options: [정상, 오류, 거절, 막음]}
 grids:
   - id: calls

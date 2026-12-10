@@ -3158,7 +3158,7 @@ def _strategy_orders(c: TxContext, p) -> TxResult:
 
 
 # ---------- AI 지원 (R-129~R-132): 9100 작업함 · 9200 도구·블록 · 9300 AI 통제 · 9310 호출 기록 · 9400 AI 운영 ·
-#            8200 실험실 · 8400 추천 의견. 모두 읽기만 해요. 처리는 actions.py가 같은 모듈 함수를 불러요 ----------
+#            8200 실험실. 모두 읽기만 해요. 처리는 actions.py가 같은 모듈 함수를 불러요 ----------
 AI_WRAP = 90        # 결과·보낸 내용의 긴 글은 이 길이로 끊어 줄마다 한 행 (칸 안에서 줄바꿈하지 않아요)
 SEOUL = dt.timezone(dt.timedelta(hours=9))   # 글 안의 시각도 화면(stpui.js)처럼 서울 시각. 서머타임이 없어 고정 오프셋
 
@@ -3281,7 +3281,7 @@ def _job_facts(c: TxContext, j) -> list[str]:
     from .. import ai_ops
     from .. import strategy_ops as so
     r = j.result or {}
-    told = j.status == "DONE" and j.kind in ("ASK", "OPINION") and r.get("text")   # 요약은 AI 답과 같아요
+    told = j.status == "DONE" and j.kind == "ASK" and r.get("text")   # 요약은 AI 답과 같아요
     out = [f"**상태** {ai_ops.STATUSES[j.status]}" + (f" · {' '.join(j.message.split())}" if j.message and not told else "")]
     if j.status in ("QUEUED", "RUNNING"):
         out.append("AI 작업자(`ai worker`)가 처리하면 여기에 답이 나와요. 화면은 기다리지 않아요.")
@@ -3804,31 +3804,6 @@ def _lab_fills(c: TxContext, p) -> TxResult:
                                       "amount", "fee"), rows)})
 
 
-# ---------- STP-8400 추천 의견 (R-129) ----------
-
-def _opinions(c: TxContext, p) -> TxResult:
-    """이 계좌의 추천 의견 작업, 새 것부터. 의견은 주문을 만들지 않고 사람이 채택·보류·기각해요."""
-    from .. import ai_ops
-    start, end = _period(c, p)
-    found = ai_ops.jobs(c.conn, day_from=start, day_to=end, account_id=c.account_id, kind="OPINION")
-    found = _seen(c, found, lambda j: j.requested_by, lambda j: j.account_id)
-    return TxResult({"main": Dataset(JOB_COLS, _job_rows(c, found))}, {"workers": _alive_text(c)})
-
-
-def _opinion_text(c: TxContext, p) -> TxResult:
-    """고른 의견의 요청·답과 부른 도구."""
-    j = _job_of(c, p)
-    return _job_doc_result(c, j if j and j.kind == "OPINION" else None)
-
-
-def _opinion_reviews(c: TxContext, p) -> TxResult:
-    from .. import ai_ops
-    j = _job_of(c, p)
-    rows = tuple((ai_ops.REVIEWS[v], note, by, at) for v, note, by, at in
-                 (ai_ops.reviews(c.conn, j.job_date, j.job_no) if j else []))
-    return TxResult({"main": Dataset(("verdict", "note", "reviewed_by", "reviewed_at"), rows)})
-
-
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),
     Tx("STP1100R02", "예수금·주문가능금액", {}, _cash),
@@ -3988,9 +3963,6 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP8200R01", "전략 실험", {}, _lab_runs),
     Tx("STP8200R02", "실험 순자산", {"run_id": "text"}, _lab_navs),
     Tx("STP8200R03", "실험 체결", {"run_id": "text"}, _lab_fills),
-    Tx("STP8400R01", "추천 의견", {"date_from": "date", "date_to": "date"}, _opinions),
-    Tx("STP8400R02", "의견 내용", {"job_date": "date", "job_no": "int"}, _opinion_text),
-    Tx("STP8400R03", "의견 검토 이력", {"job_date": "date", "job_no": "int"}, _opinion_reviews),
     Tx("STP9100R01", "AI 작업", {"date_from": "date", "date_to": "date", "kind": "text", "status": "text"}, _ai_jobs),
     Tx("STP9100R02", "AI 작업 결과", {"job_date": "date", "job_no": "int"}, _ai_job_result),
     Tx("STP9100R03", "AI 작업의 호출", {"job_date": "date", "job_no": "int"}, _ai_job_calls),

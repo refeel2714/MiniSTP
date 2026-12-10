@@ -648,7 +648,7 @@ def _ai_submit(kind: str | None, screen: str):
                           screen_id=screen)
         tail = {"TRANSLATE": " 번역되면 '작성 중' 버전이 생기고, 모르는 말이 있으면 질문이 돌아와요(AI 작업함 STP-9100에서 답해요).",
                 "CHECK": " 운용 중인 전략 원문을 이 모델로 다시 번역해 명세가 같은지 봐요.",
-                "OPINION": " 의견은 주문을 만들지 않아요. 읽고 채택·보류·기각해요.",
+                "ASK": " 답은 주문을 만들지 않아요. 읽고 채택·보류·기각을 남겨요.",
                 "ACTION": " AI는 주문안만 내요. 주문안 표에서 수량·묶음 검증을 보고 '주문 줄로 보내기'로 STP-1210에서 결재 요청해요."
                 }.get(j.kind, "")
         return f"{ai_ops.KINDS[j.kind]}을 {_job_text(j)}로 맡겼어요. AI 작업자가 차례로 처리해요.{tail}"
@@ -949,10 +949,6 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP8200U01", "전략 실험", {"strategy_id": "text", "version": "int", "date_from": "date", "date_to": "date",
                                    "capital": "int", "cost_bps": "text"}, _lab_run,
            optional=("version", "cost_bps"), audit="STRATEGY_BACKTEST", target=("strategy_id",), writer=False),
-    Action("STP8400U01", "추천 의견 맡기기", {"prompt": "text", "strategy_id": "text"}, _ai_submit("OPINION", "STP-8400"),
-           optional=("strategy_id",), audit="AI_REQUEST", writer=False),
-    Action("STP8400U02", "추천 의견 검토", {"job_date": "date", "job_no": "int", "verdict": "text", "note": "text"},
-           _ai_review, optional=("note",), audit="AI_REVIEW", target=("job_date", "job_no"), writer=False),
     Action("STP9100U01", "AI에게 맡기기", {"kind": "text", "prompt": "text", "strategy_id": "text"},
            _ai_submit(None, "STP-9100"), optional=("strategy_id",), audit="AI_REQUEST", writer=False),
     Action("STP9100U02", "AI 질문에 답 달기", {"job_date": "date", "job_no": "int", "text": "text"}, _ai_answer,

@@ -13,7 +13,7 @@
 create table if not exists ai_jobs (
     job_date      date not null,
     job_no        integer not null check (job_no > 0),
-    kind          text not null check (kind in ('TRANSLATE', 'ASK', 'OPINION', 'CHECK', 'ACTION')),
+    kind          text not null check (kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION')),
     screen_id     text not null default '' check (screen_id ~ '^(|STP-[0-9]{4})$'),
     account_id    text references trading_accounts (account_id),
     strategy_id   text references strategies (strategy_id),
@@ -105,7 +105,7 @@ create table if not exists ai_kill_switch (
 -- AI 운영 (R-130): 작업 종류별 모델(정확한 모델 ID로 고정)과 노력 수준, 하루 호출·비용 한도.
 create table if not exists ai_model_settings (
     id          bigserial primary key,
-    job_kind    text not null check (job_kind in ('TRANSLATE', 'ASK', 'OPINION', 'CHECK', 'ACTION')),
+    job_kind    text not null check (job_kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION')),
     model       text not null check (model ~ '^[a-z0-9][a-z0-9.:-]*$'),
     effort      text not null check (effort in ('low', 'medium', 'high', 'xhigh', 'max')),
     max_tokens  integer not null check (max_tokens between 1024 and 64000),
@@ -316,7 +316,7 @@ end $$;
 comment on table ai_jobs is 'AI 작업 (사람이 맡긴 일, 날마다 번호, 수정·삭제 불가)';
 comment on column ai_jobs.job_date is '요청일';
 comment on column ai_jobs.job_no is '작업 번호';
-comment on column ai_jobs.kind is '작업 종류 (TRANSLATE 전략 번역 / ASK 질문 / OPINION 추천 의견 / CHECK 회귀 시험 / ACTION 실행 요청)';
+comment on column ai_jobs.kind is '작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청)';
 comment on column ai_jobs.screen_id is '출발 화면';
 comment on column ai_jobs.account_id is '계좌 ID';
 comment on column ai_jobs.strategy_id is '전략 ID';
@@ -484,7 +484,7 @@ insert into code_groups (group_id, name, description, used_by, fixed) values
     ('AI_JOB_STATUS', 'AI 작업 상태', 'AI 작업의 지금 상태 (R-129). 작업 이력의 마지막 행이고, 행이 없으면 대기예요.', null, true),
     ('AI_EFFORT', 'AI 노력 수준', '모델이 얼마나 깊이 생각할지 (R-130). 높을수록 느리고 비싸요.', 'ai_calls.effort', true),
     ('AI_CALL_OUTCOME', 'AI 호출 결과', '모델 호출 한 번의 결과 (R-129).', 'ai_calls.outcome', true),
-    ('AI_REVIEW', 'AI 결과 검토', 'AI의 답·추천 의견에 대한 사람의 판단 (R-129).', 'ai_job_reviews.verdict', true),
+    ('AI_REVIEW', 'AI 결과 검토', 'AI의 답·주문안에 대한 사람의 판단 (R-129).', 'ai_job_reviews.verdict', true),
     ('AI_LIMIT_SCOPE', 'AI 한도 범위', '하루 호출 수·비용 한도를 거는 범위 (R-130). 걸린 한도 중 하나라도 넘으면 막아요.', 'ai_limits.scope', true),
     ('AI_WORKER_EVENT', 'AI 작업자 기록', '작업자 프로세스의 시작·살아 있음·멈춤 (R-130).', 'ai_worker_events.event', true),
     ('BLOCK_KIND', '블록 종류', '전략 명세를 이루는 블록의 갈래 (R-131).', 'block_requests.block_kind', true),
@@ -493,10 +493,9 @@ insert into code_groups (group_id, name, description, used_by, fixed) values
     ('MANDATE_STATUS', '위임 상태', '자동 실행 위임의 지금 상태 (R-132). 승인 이력·기간·전략 버전·사후 확인에서 정해져요.', null, true);
 insert into common_codes (group_id, code, name, description, sort_order) values
     ('AI_JOB_KIND', 'TRANSLATE', '전략 번역', '운용역 문장을 전략 명세 초안으로 옮김. 모르는 말은 질문으로 돌려주고, 없는 블록은 요청서로 모아요', 1),
-    ('AI_JOB_KIND', 'ASK', '질문', '원장·대사·지침을 읽기 도구로 찾아 답함. 아무것도 바꾸지 않아요', 2),
-    ('AI_JOB_KIND', 'OPINION', '추천 의견', '보유·지침·공시를 읽고 의견을 냄. 주문은 만들지 않고 사람이 채택·기각해요', 3),
-    ('AI_JOB_KIND', 'CHECK', '회귀 시험', '모델을 바꾸기 전 승인된 원문을 다시 번역해 명세가 같은지 봄', 4),
-    ('AI_JOB_KIND', 'ACTION', '실행 요청', '일회성 주문·편입비 조정을 주문안으로 옮김. 수량·지침 검사는 시스템이 하고, 사람이 주문 화면으로 넘겨 결재 요청해요', 5),
+    ('AI_JOB_KIND', 'ASK', '질문', '원장·대사·보유·지침을 읽기 도구로 찾아 답함. 사실도 판단(의견)도 묻고, 주문은 만들지 않아요. 사람이 채택·보류·기각해요', 2),
+    ('AI_JOB_KIND', 'CHECK', '회귀 시험', '모델을 바꾸기 전 승인된 원문을 다시 번역해 명세가 같은지 봄', 3),
+    ('AI_JOB_KIND', 'ACTION', '실행 요청', '일회성 주문·편입비 조정을 주문안으로 옮김. 수량·지침 검사는 시스템이 하고, 사람이 주문 화면으로 넘겨 결재 요청해요', 4),
     ('AI_JOB_STATUS', 'QUEUED', '대기', '작업자가 아직 집지 않음', 1),
     ('AI_JOB_STATUS', 'RUNNING', '처리 중', '작업자가 처리하고 있음', 2),
     ('AI_JOB_STATUS', 'DONE', '완료', '결과가 나옴', 3),
@@ -505,7 +504,7 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('AI_JOB_STATUS', 'CANCELED', '취소', '시작 전에 맡긴 사람이 거둠', 6),
     ('AI_EFFORT', 'low', '낮음', '짧은 요약·분류', 1),
     ('AI_EFFORT', 'medium', '보통', '질문 답 (기본)', 2),
-    ('AI_EFFORT', 'high', '높음', '전략 번역·추천 의견', 3),
+    ('AI_EFFORT', 'high', '높음', '전략 번역·실행 요청', 3),
     ('AI_EFFORT', 'xhigh', '매우 높음', '어려운 번역', 4),
     ('AI_EFFORT', 'max', '최대', '가장 어려운 일. 비용이 가장 커요', 5),
     ('AI_CALL_OUTCOME', 'OK', '정상', '답을 받음', 1),
@@ -546,7 +545,7 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('MANDATE_STATUS', 'REJECTED', '반려', '승인하지 않음', 8),
     ('AUDIT_ACTION', 'AI_REQUEST', 'AI 작업 요청', '사람이 AI에게 일을 맡김 (작업 번호는 날마다 J + 순번)', 84),
     ('AUDIT_ACTION', 'AI_CANCEL', 'AI 작업 취소', '작업자가 시작하기 전에 맡긴 일을 거둠', 85),
-    ('AUDIT_ACTION', 'AI_REVIEW', 'AI 결과 검토', 'AI의 답·추천 의견을 채택·보류·기각함', 86),
+    ('AUDIT_ACTION', 'AI_REVIEW', 'AI 결과 검토', 'AI의 답·주문안을 채택·보류·기각함', 86),
     ('AUDIT_ACTION', 'AI_SETTING', 'AI 법인 설정', '법인의 AI 사용·외부 반출·마스킹·위임 허용을 바꿈 (사유)', 87),
     ('AUDIT_ACTION', 'AI_KILL', 'AI 킬 스위치', '모든 AI 호출과 자동 실행을 멈추거나 다시 켬 (사유)', 88),
     ('AUDIT_ACTION', 'AI_MODEL', 'AI 모델 지정', '작업 종류별 모델·노력 수준·출력 한도를 바꿈 (사유)', 89),
