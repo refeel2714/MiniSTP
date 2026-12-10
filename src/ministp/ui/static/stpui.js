@@ -314,6 +314,10 @@
     if (logo) {   // 법인 로고 (이 PC의 로고 폴더): the letter stays underneath if the picture does not load
       const img = h("img", { src: logo, alt: "", loading: "lazy" });
       img.addEventListener("error", () => img.remove());
+      img.addEventListener("load", () => {   // 정사각에 가까운 아이콘은 배지를 꽉 채우고, 가로로 긴 로고는 여백을 두고 안에 맞춰요
+        const r = img.naturalWidth / (img.naturalHeight || 1);
+        mark.classList.add(r > 0.8 && r < 1.25 ? "fill" : "fit");
+      });
       mark.classList.add("logo");
       mark.append(img);
     }

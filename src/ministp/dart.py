@@ -260,6 +260,27 @@ def watch(holdings: list[tuple[str, str, str]], key: str, root: Path, date_from:
     return result
 
 
+def corp_code_by_name(root: Path, name: str) -> str | None:
+    """고유번호 of the one company (listed or not) whose DART name is exactly `name` (㈜·(주)·주식회사 aside), from
+    the newest kept list; None when there is no kept list, no such company or more than one. For an 운용사 or
+    another unlisted institution, whose code `parse_corp_codes` leaves out."""
+    kept = sorted((p for p in root.glob(f"*/{CORP_FILE}") if _is_day(p.parent.name)), key=lambda p: p.parent.name)
+    if not kept or not name:
+        return None
+    want = _bare(name)
+    try:
+        tree = ET.fromstring(kept[-1].read_bytes())
+    except ET.ParseError:
+        return None
+    found = {(el.findtext("corp_code") or "").strip() for el in tree.iter("list")
+             if _bare(el.findtext("corp_name") or "") == want}
+    return found.pop() if len(found) == 1 else None
+
+
+def _bare(name: str) -> str:
+    return re.sub(r"\s+|㈜|\(주\)|주식회사", "", name)
+
+
 def corp_code_of(symbol: str, key: str, root: Path, today: dt.date,
                  download: Download = urllib_download) -> tuple[str, str]:
     """종목코드 -> (고유번호, 회사명)."""

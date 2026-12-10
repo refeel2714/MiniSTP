@@ -348,6 +348,9 @@ body.sizing-y, body.sizing-y * { cursor: row-resize !important; user-select: non
 .ib.round { border-radius: 50%; }
 .ib.logo { position: relative; overflow: hidden; background: #fff; }
 .ib.logo img { position: absolute; inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); object-fit: contain; background: #fff; }
+.ib.logo.fill img { inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ib.logo.fit { box-shadow: inset 0 0 0 1px var(--line, #dde2ea); }
+.ib.logo.fit img { inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); background: transparent; }
 .ib.h0 { --ib: #2f6fd6; } .ib.h1 { --ib: #d9662b; } .ib.h2 { --ib: #1a9a6c; } .ib.h3 { --ib: #8a56c9; }
 .ib.h4 { --ib: #c2488b; } .ib.h5 { --ib: #1b93a8; } .ib.h6 { --ib: #a8842a; } .ib.h7 { --ib: #6b7686; }
 .iname { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }

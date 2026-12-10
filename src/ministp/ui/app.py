@@ -237,7 +237,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
 
     @app.get("/logo/{inst_id}")
     def logo(inst_id: str):
-        f = institutions.logo_file(Path(logo_dir), inst_id) if logo_dir is not None else None
+        f = institutions.any_logo_file(Path(logo_dir), inst_id) if logo_dir is not None else None
         if f is None:
             return PlainTextResponse("로고가 없어요", status_code=404)
         return FileResponse(f, media_type=institutions.LOGO_TYPES[f.suffix.lower()])
