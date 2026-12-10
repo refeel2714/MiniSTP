@@ -32,7 +32,7 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "app_users", "user_rights", "order_requests", "order_request_lines", "order_approvals",
                       "order_sends", "erp_exports", "erp_export_docs", "erp_export_voids",
                       "close_checks", "close_check_steps", "company_erp_codes", "company_profiles",
-                      "investment_guides", "guide_limits", "account_guides", "master_volumes",
+                      "investment_guides", "guide_limits", "account_guides", "master_volumes", "instrument_master_details",
                       "upload_batches", "upload_rows", "company_accounts", "company_account_maps",
                       "company_template_maps", "company_erp_settings", "account_openings",
                       "account_fee_rates",

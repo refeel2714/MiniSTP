@@ -3423,7 +3423,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP7100R05", "종목 속성 변경 이력", {"symbol": "text", "date": "date"}, _market_history),
     Tx("STP7100R02", "종목에 적용되는 거래 기준", {"symbol": "text", "date": "date"}, _instrument_rules),
     Tx("STP7100R01", "등록 종목 (종목 찾기)", {}, _instruments),
-    Tx("STP7100R06", "기준일의 종목 속성 (두 줄 양식)", {"symbol": "text", "date": "date"}, _market_form),
+    Tx("STP7100R06", "기준일의 종목 속성 (한 줄에 항목 하나)", {"symbol": "text", "date": "date"}, _market_form),
     Tx("STP7101R01", "마스터 적재 기록", {"date_from": "date", "date_to": "date", "load_id": "int"}, _master_loads),
     Tx("STP7101R02", "적재에서 바뀐 종목", {"load_id": "int", "change": "text"}, _master_changes),
     Tx("STP7200R01", "공시를 내는 등록 종목", {}, _issuers),

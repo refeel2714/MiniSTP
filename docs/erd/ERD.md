@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.33 · 스키마 해시: `d48a23c6cb65`
+ERD 버전: v2.34 · 스키마 해시: `795dd11a059e`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -178,6 +178,72 @@ erDiagram
         bigint load_id PK,FK "적재 번호"
         text symbol PK "종목코드"
         bigint prev_volume "전일 거래량 (주)"
+        bigint base_price "기준가 (원, v2.34 전 적재는 비어 있음)"
+        bigint market_cap_e8 "전일 기준 시가총액 (억 원, v2.34 전 적재는 비어 있음)"
+        text lock_code "락구분 (00 없음, 01 권리락, 02 배당락, 03 분배락, 04 권배락, 05 중간배당락, 06 권리중간배당락, 99 기타)"
+        integer margin_rate "증거금률 (%)"
+    }
+    instrument_master_details {
+        bigint detail_id PK "상세 이력 번호"
+        text symbol "종목코드"
+        date valid_from "적용 시작일 (적재 기준일)"
+        bigint load_id FK "적재 번호"
+        text cap_size "시가총액 규모 (KIS 코드)"
+        text sector_l "지수업종 대분류 (KIS 업종코드)"
+        text sector_m "지수업종 중분류 (KIS 업종코드)"
+        text sector_s "지수업종 소분류 (KIS 업종코드)"
+        boolean manufacturing "제조업 여부 (코스피만)"
+        boolean venture "벤처기업 여부 (코스닥만)"
+        text k200_sector "KOSPI200 섹터업종 (KIS 코드) (코스피만)"
+        text etp "ETP 상품 구분 (KIS 코드)"
+        text group_company "그룹사 코드 (KIS 코드)"
+        boolean kospi_member "KOSPI 편입 여부 (코스피만)"
+        boolean kospi100 "KOSPI100 편입 여부 (코스피만)"
+        boolean kospi50 "KOSPI50 편입 여부 (코스피만)"
+        boolean kosdaq150 "KOSDAQ150 편입 여부 (코스닥만)"
+        boolean krx "KRX 종목 여부"
+        boolean krx100 "KRX100 편입 여부"
+        boolean krx300 "KRX300 편입 여부"
+        boolean governance "지배구조지수 편입 여부 (코스피만)"
+        boolean sri "SRI 지수 편입 여부 (코스피만)"
+        boolean krx_auto "KRX 자동차 여부"
+        boolean krx_semi "KRX 반도체 여부"
+        boolean krx_bio "KRX 바이오 여부"
+        boolean krx_bank "KRX 은행 여부"
+        boolean krx_energy "KRX 에너지화학 여부"
+        boolean krx_steel "KRX 철강 여부"
+        boolean krx_media "KRX 미디어통신 여부"
+        boolean krx_construction "KRX 건설 여부"
+        boolean krx_securities "KRX 증권 여부"
+        boolean krx_ship "KRX 선박 여부"
+        boolean krx_insurance "KRX 보험 여부"
+        boolean krx_transport "KRX 운송 여부"
+        boolean low_liquidity "저유동성 여부"
+        text short_overheat "단기과열 구분 (0 해당 없음, 그 밖은 KIS 코드)"
+        boolean warning_notice "시장경고 예고 여부"
+        boolean unfaithful "불성실공시 여부"
+        boolean caution_alert "투자주의환기 여부 (코스닥만)"
+        boolean short_sell_overheat "공매도과열 여부"
+        boolean abnormal_surge "이상급등 여부"
+        boolean backdoor "우회상장 여부"
+        boolean elw_issuer "ELW 발행 여부 (코스피만)"
+        bigint odd_lot "시간외 매매수량단위 (주)"
+        boolean credit_ok "신용주문 가능 여부"
+        bigint credit_days "신용기간 (일)"
+        boolean credit_limit_over "회사신용한도 초과 여부"
+        boolean collateral_loan "담보대출 가능 여부"
+        boolean stock_lending "대주 가능 여부"
+        text par_change "액면변경 구분 (00 해당 없음, 01 액면분할, 02 액면병합, 99 기타)"
+        text capital_change "증자 구분 (00 해당 없음, 01 유상증자, 02 무상증자, 03 유무상증자, 99 기타)"
+        numeric(21,0) capital "자본금 (원, KIS 표기 그대로)"
+        bigint ipo_price "공모가 (원)"
+        text fiscal_month "결산월 (MM)"
+        text fin_base "재무 기준년월 (KIS 재무 요약의 기준, YYYYMM)"
+        bigint sales "매출액 (KIS 재무 요약, 억 원으로 보임, 실파일 확인 전)"
+        bigint op_profit "영업이익 (KIS 재무 요약)"
+        bigint ord_profit "경상이익 (KIS 재무 요약)"
+        bigint net_income "당기순이익 (KIS 재무 요약, 폭 5자리)"
+        numeric roe "ROE (KIS 재무 요약, %)"
     }
     institutions {
         text inst_id PK "기관 ID"
@@ -910,6 +976,7 @@ erDiagram
     corporate_actions ||--o{ corporate_actions : "cancels_id"
     master_loads ||--o{ instrument_master : "load_id"
     master_loads ||--o{ master_volumes : "load_id"
+    master_loads ||--o{ instrument_master_details : "load_id"
     institutions ||--o{ institution_profiles : "inst_id"
     institutions ||--o{ institution_roles : "inst_id"
     institution_loads ||--o{ institution_load_items : "load_id"
@@ -1242,13 +1309,82 @@ erDiagram
 | `managed` | 관리종목 여부 | boolean | Y |  |
 | `warning` | 시장경고 구분 (00 없음, 01 투자주의, 02 투자경고, 03 투자위험) | text | Y |  |
 
-### master_volumes — 적재별 종목 전일 거래량 (마스터 파일의 값, 수정·삭제 불가) (테이블)
+### master_volumes — 적재별 종목 일별 값 (마스터 파일의 전일 거래량·기준가·시가총액·락구분·증거금률, 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `load_id` | 적재 번호 | bigint | Y | PK, FK → master_loads.load_id |
 | `symbol` | 종목코드 | text | Y | PK |
 | `prev_volume` | 전일 거래량 (주) | bigint | Y |  |
+| `base_price` | 기준가 (원, v2.34 전 적재는 비어 있음) | bigint |  |  |
+| `market_cap_e8` | 전일 기준 시가총액 (억 원, v2.34 전 적재는 비어 있음) | bigint |  |  |
+| `lock_code` | 락구분 (00 없음, 01 권리락, 02 배당락, 03 분배락, 04 권배락, 05 중간배당락, 06 권리중간배당락, 99 기타) | text |  |  |
+| `margin_rate` | 증거금률 (%) | integer |  |  |
+
+### instrument_master_details — 종목 마스터 상세 이력 (KIS 마스터 파일의 나머지 항목, 바뀐 날에만 한 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `detail_id` | 상세 이력 번호 | bigint | Y | PK |
+| `symbol` | 종목코드 | text | Y |  |
+| `valid_from` | 적용 시작일 (적재 기준일) | date | Y |  |
+| `load_id` | 적재 번호 | bigint | Y | FK → master_loads.load_id |
+| `cap_size` | 시가총액 규모 (KIS 코드) | text |  |  |
+| `sector_l` | 지수업종 대분류 (KIS 업종코드) | text |  |  |
+| `sector_m` | 지수업종 중분류 (KIS 업종코드) | text |  |  |
+| `sector_s` | 지수업종 소분류 (KIS 업종코드) | text |  |  |
+| `manufacturing` | 제조업 여부 (코스피만) | boolean |  |  |
+| `venture` | 벤처기업 여부 (코스닥만) | boolean |  |  |
+| `k200_sector` | KOSPI200 섹터업종 (KIS 코드) (코스피만) | text |  |  |
+| `etp` | ETP 상품 구분 (KIS 코드) | text |  |  |
+| `group_company` | 그룹사 코드 (KIS 코드) | text |  |  |
+| `kospi_member` | KOSPI 편입 여부 (코스피만) | boolean |  |  |
+| `kospi100` | KOSPI100 편입 여부 (코스피만) | boolean |  |  |
+| `kospi50` | KOSPI50 편입 여부 (코스피만) | boolean |  |  |
+| `kosdaq150` | KOSDAQ150 편입 여부 (코스닥만) | boolean |  |  |
+| `krx` | KRX 종목 여부 | boolean |  |  |
+| `krx100` | KRX100 편입 여부 | boolean |  |  |
+| `krx300` | KRX300 편입 여부 | boolean |  |  |
+| `governance` | 지배구조지수 편입 여부 (코스피만) | boolean |  |  |
+| `sri` | SRI 지수 편입 여부 (코스피만) | boolean |  |  |
+| `krx_auto` | KRX 자동차 여부 | boolean |  |  |
+| `krx_semi` | KRX 반도체 여부 | boolean |  |  |
+| `krx_bio` | KRX 바이오 여부 | boolean |  |  |
+| `krx_bank` | KRX 은행 여부 | boolean |  |  |
+| `krx_energy` | KRX 에너지화학 여부 | boolean |  |  |
+| `krx_steel` | KRX 철강 여부 | boolean |  |  |
+| `krx_media` | KRX 미디어통신 여부 | boolean |  |  |
+| `krx_construction` | KRX 건설 여부 | boolean |  |  |
+| `krx_securities` | KRX 증권 여부 | boolean |  |  |
+| `krx_ship` | KRX 선박 여부 | boolean |  |  |
+| `krx_insurance` | KRX 보험 여부 | boolean |  |  |
+| `krx_transport` | KRX 운송 여부 | boolean |  |  |
+| `low_liquidity` | 저유동성 여부 | boolean |  |  |
+| `short_overheat` | 단기과열 구분 (0 해당 없음, 그 밖은 KIS 코드) | text |  |  |
+| `warning_notice` | 시장경고 예고 여부 | boolean |  |  |
+| `unfaithful` | 불성실공시 여부 | boolean |  |  |
+| `caution_alert` | 투자주의환기 여부 (코스닥만) | boolean |  |  |
+| `short_sell_overheat` | 공매도과열 여부 | boolean |  |  |
+| `abnormal_surge` | 이상급등 여부 | boolean |  |  |
+| `backdoor` | 우회상장 여부 | boolean |  |  |
+| `elw_issuer` | ELW 발행 여부 (코스피만) | boolean |  |  |
+| `odd_lot` | 시간외 매매수량단위 (주) | bigint |  |  |
+| `credit_ok` | 신용주문 가능 여부 | boolean |  |  |
+| `credit_days` | 신용기간 (일) | bigint |  |  |
+| `credit_limit_over` | 회사신용한도 초과 여부 | boolean |  |  |
+| `collateral_loan` | 담보대출 가능 여부 | boolean |  |  |
+| `stock_lending` | 대주 가능 여부 | boolean |  |  |
+| `par_change` | 액면변경 구분 (00 해당 없음, 01 액면분할, 02 액면병합, 99 기타) | text |  |  |
+| `capital_change` | 증자 구분 (00 해당 없음, 01 유상증자, 02 무상증자, 03 유무상증자, 99 기타) | text |  |  |
+| `capital` | 자본금 (원, KIS 표기 그대로) | numeric(21,0) |  |  |
+| `ipo_price` | 공모가 (원) | bigint |  |  |
+| `fiscal_month` | 결산월 (MM) | text |  |  |
+| `fin_base` | 재무 기준년월 (KIS 재무 요약의 기준, YYYYMM) | text |  |  |
+| `sales` | 매출액 (KIS 재무 요약, 억 원으로 보임, 실파일 확인 전) | bigint |  |  |
+| `op_profit` | 영업이익 (KIS 재무 요약) | bigint |  |  |
+| `ord_profit` | 경상이익 (KIS 재무 요약) | bigint |  |  |
+| `net_income` | 당기순이익 (KIS 재무 요약, 폭 5자리) | bigint |  |  |
+| `roe` | ROE (KIS 재무 요약, %) | numeric |  |  |
 
 ### institutions — 기관 (ID는 기관 구분 앞 글자 + 상세 분류 글자 + 순번 5자리, 수정·삭제 불가) (테이블)
 
@@ -2651,3 +2787,4 @@ erDiagram
 | v2.31 | 2026-12-05 | 장부 간 자금 대체 승인(스펙 R-120 v1.87, 12/5 사용자 결정 '승인 거치기', 마이그레이션 `0031_book_cash_move_requests`). v2.30의 대체는 명령 한 번으로 원장에 바로 기록됐다. 이제 요청 `book_cash_move_requests`(대체일·대체 요청 번호(대체일마다 1부터, 화면 M0001), 계좌, 보내는 장부·받는 장부, 금액, 적요, 요청한 사람: 두 장부는 그 계좌의 서로 다른 장부(`ministp_book_cash_move_request`))와 결정 `book_cash_move_decisions`(승인·반려, 결정한 사람, 사유(반려는 필수), 승인이면 기록한 원장 대체 번호 `move_id`(유일): 승인은 요청한 사람이 아닌 사람만(`ministp_book_cash_move_decider`)) 신설, 둘 다 수정·삭제 금지(테이블 86개). 뷰 `book_cash_move_requests_v`(결정이 없으면 요청). 승인하는 트랜잭션에서 `BookCashMoveEvent`가 대체일 그대로 기록되고, 결정 전에는 그날 마감이 막힌다(MOVE_PENDING). 공통코드 그룹 BOOK_MOVE_STATUS와 감사 행위 `BOOK_CASH_MOVE_REQUEST`·`BOOK_CASH_MOVE_REJECT`(`BOOK_CASH_MOVE`는 이제 승인). 기존 행은 그대로. |
 | v2.32 | 2026-12-05 | 그룹 공동 매수(스펙 R-127 v1.88, 12/1 사용자 활용 ③, 12/5 사용자 결정 '전원 승인 뒤 함께 전송', 마이그레이션 `0032_group_orders`). 그룹 주문 `group_orders`(그룹 주문일·번호(화면 G0001), 매매구분, 총 주문금액, 작성자)와 계좌별 요청 `group_order_requests`(요청 키, 그룹, 계좌, 계좌 금액: 그룹·계좌마다 하나, 그 계좌의 바스켓 요청만(`ministp_group_order_request`)) 신설, 둘 다 수정·삭제 금지(테이블 88개). 뷰 `group_orders_v`(계좌 수, 승인 계좌 수, 그룹 상태: 반려·취소·만료가 있으면 막힘, 결재 대기가 있으면 승인 대기, 모두 보냈으면 전송, 그 밖은 전송 가능). 전송은 그룹이 전송 가능일 때만(프로그램). 공통코드 그룹 GROUP_ORDER_STATUS와 감사 행위 `GROUP_ORDER`. 기존 행은 그대로. |
 | v2.33 | 2026-12-10 | 법인·계좌·장부 매핑(R-125, 스펙 v1.89, 마이그레이션 `0033_book_maps`, 12/12 통합 때 v2.27에서 번호를 옮김. 리뷰 보완 0027~0032의 장부 확인 트리거와 장부 전표·입출금 장부 지정·장부 간 대체가 있는 장부의 매핑 해제 금지도 지금 매핑으로 맞춤, 12/5 사용자 결정 '매핑 테이블로 바꾸기', 초안). 계좌의 법인 `trading_accounts.company_id`는 비울 수 있고, 거래(원장 기록·주문 요청·주문)가 생기기 전까지만 바뀐다. 다른 칸은 늘 그대로, 행은 지우지 않는다(추가 전용 트리거를 `trading_accounts_guard`로 대체). 바뀔 때마다 `account_company_history`(계좌, 법인 또는 없음, 사유, 처리자, 시각)에 한 행. 장부 `ledger_books.account_id`도 비울 수 있고 처음 붙은 계좌로만 남는다. 지금 계좌는 `account_book_maps`(계좌, 장부, 매핑·해제, 사유, 처리자, 시각)의 마지막 행이 정하고 `ledger_books_v`가 보여 준다. 장부는 한 번에 계좌 하나, 같은 법인 계좌에만, 배분 여부 Y 계좌에만 붙는다. 기본 장부는 (계좌, 법인)마다 하나라 법인을 바꿨다 돌아오면 그 장부를 다시 쓴다. 주문 요청 배분·체결 배분·배분 정정·사용 중인 비율표가 있으면 빼지 못한다(트리거). 법인 없는 계좌는 주문 요청·주문을 받지 않는다. 두 테이블 다 수정·삭제 금지. 감사 행위 둘(계좌 법인 매핑, 장부 계좌 매핑). 기존 계좌·장부는 지금 매핑 그대로 첫 행을 넣는다. 마이그레이션 `0033_book_maps`. 테이블 83개(수정 금지 76개). |
+| v2.34 | 2026-12-10 | 종목 마스터 상세 이력(스펙 R-94 v1.90, 마이그레이션 `0034_master_details`, 12/12 통합 때 v2.27에서 번호를 옮김, 12/4 사용자: 종목정보 화면에 받을 수 있는 항목을 전부, 12/12 운영 적용 뒤). KIS 마스터 파일의 나머지 항목을 담는 `instrument_master_details`(종목마다 값이 바뀐 날에만 한 행: 시가총액 규모, 지수업종 대·중·소분류, 제조업·벤처기업, KOSPI200 섹터업종, ETP 구분, 그룹사 코드, 지수 편입(KOSPI·KOSPI100·KOSPI50·KOSDAQ150·KRX·KRX100·KRX300·지배구조·SRI), KRX 섹터지수 12개, 시장 조치(저유동성·단기과열·시장경고 예고·불성실공시·투자주의환기·공매도과열·이상급등·우회상장), 거래 조건(ELW 발행·시간외 매매수량단위·신용주문 가능·신용기간·회사신용한도 초과·담보대출·대주), 자본·재무(액면변경·증자 구분, 자본금, 공모가, 결산월, KIS 재무 요약: 기준년월·매출액·영업이익·경상이익·당기순이익·ROE), 그 시장에 없는 항목은 비움, 수정·삭제·비우기 금지) 신설. `master_volumes`에 기준가 `base_price`, 시가총액(억 원) `market_cap_e8`, 락구분 `lock_code`, 증거금률 `margin_rate` 추가(이 버전 전 적재는 비어 있음). 기존 행은 그대로. 마이그레이션 `0034_master_details`. |
