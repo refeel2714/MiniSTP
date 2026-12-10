@@ -269,6 +269,7 @@ class Lookup:
     split_free: bool = False
     sum_to: str | None = None
     split_fill: str | None = None
+    split_noun: str = "장부"    # 요약 '장부 N개 · 합계'의 이름 (그룹 공동 매수: 계좌)
 
 
 @dataclass
@@ -930,7 +931,10 @@ def _button_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[s
         given = grid_params(g) & set(action.params)    # 체크한 행, 화면에서 쓴 줄: 그리드가 채워요
         for name in given & set(names):
             errs.append(f"{bw}: {name}는 그리드가 채우는 값이라 입력 항목으로 두지 않아요")
-        for missing in [p for p in action.params if action.required(p) and p not in names and p not in given]:
+        # 조건 칸과 다른 그리드에서 고친 값(바스켓 배분 비율)도 같은 이름이면 버튼에 함께 가요 (그룹 공동 매수)
+        screen_given = {c.name for c in s.conditions if not c.tab or c.tab == g.tab} | edit_params(s)
+        for missing in [p for p in action.params if action.required(p) and p not in names and p not in given
+                        and p not in screen_given]:
             errs.append(f"{bw}: {b.tx}의 필수 입력 {missing}에 해당하는 항목이 없어요")
         for f in b.fields:
             fw = f"{bw}.{f.name}"

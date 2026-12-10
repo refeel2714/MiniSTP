@@ -1,0 +1,120 @@
+id: STP-1320
+title: 그룹 공동 매수
+purpose: 한 바스켓을 그룹 법인들의 계좌로 주문 전에 나눠요(R-127). 한 계좌에서 사서 나중에 법인끼리 나누지 않아요(12/1 결정). 조건의 참여 계좌에서 '설정'을 눌러 계좌마다 이번에 쓸 금액을 적으면 그 합계가 총 주문금액이 되고, 계좌마다 바스켓 시뮬레이션(STP-1310, R-97)과 같은 계산을 해요. 배분 비율과 주문가 기준은 모든 계좌가 같고 금액만 달라요. 처음 구성은 지금 고른 계좌(맨 위 계좌 선택)의 보유로 채워요. 검사는 계좌마다 그 계좌의 투자 지침과 주문가능금액으로 해요(R-98). 모든 계좌가 통과해야 '결재 요청'이 풀리고, 누르면 그룹 주문 하나(G0001) 아래 계좌마다 바스켓 요청 한 건이 생겨요. 하나라도 걸리면 아무 요청도 만들지 않아요. 결재는 계좌(법인)마다 그 법인의 승인 권한자가 STP-5100에서 해요. 묶인 요청이 모두 승인돼야 장중 run이 함께 보내고, 한 계좌라도 반려·취소·만료되면 나머지도 보내지 않아요(12/5 사용자 결정 '전원 승인 뒤 함께 전송'). 장부 배분 계좌는 그 계좌의 기본 비율표(없으면 기본 장부)로 결재 요청 때 장부 몫이 정해져요. 그룹 주문 탭에서 지금까지의 그룹 주문과 계좌별 요청 상태를 봐요.
+summary: 한 바스켓을 그룹 법인 계좌들로 주문 전에 나눠, 계좌마다 바스켓 요청을 만들고 전원 승인 뒤 함께 보내요.
+guide:
+  - target: conditions
+    title: 참여 계좌와 금액
+    text: "**참여 계좌**의 '설정'에서 계좌마다 이번에 쓸 금액을 적어요. 비운 계좌는 빠지고, 합계가 총 주문금액이 돼요. 계좌는 둘 이상이에요."
+    rule: R-127
+  - target: grid.basket
+    title: 바스켓
+    text: 배분 비율은 모든 계좌에 같게 써요(합계 100%). 처음 구성은 지금 고른 계좌의 보유로 채우고, 칸을 고치면 오른쪽이 바로 다시 계산돼요.
+    rule: R-97
+  - target: grid.plan
+    title: 계좌별 주문안
+    text: 계좌 × 종목마다 배분 금액(계좌 금액 × 배분 비율)과 수량(1주 단위 내림)이에요. 검사는 계좌마다 그 계좌의 투자 지침과 주문가능금액으로 해요.
+    rule: R-98
+  - target: grid.plan.tools
+    title: 결재 요청
+    text: 모든 계좌가 통과해야 풀려요. 누르면 그룹 주문 하나 아래 계좌마다 바스켓 요청 한 건이 생겨요. 모두 승인돼야 함께 나가요.
+    rule: R-127
+  - target: grid.groups
+    title: 그룹 주문
+    text: 상태는 승인 대기(아직 승인 안 된 계좌가 있음), 전송 가능(전원 승인), 전송, 막힘(반려·취소·만료된 계좌가 있음)이에요.
+layout: split
+left: 40
+tabs:
+  - {id: make, title: 주문안}
+  - {id: list, title: 그룹 주문}
+conditions:
+  - {name: amount, type: number, label: 총 주문금액, tab: make}
+  - {name: accounts, type: text, label: 참여 계좌, lookup: group_accounts, tab: make}
+  - {name: side, type: select, source: group_orders.side, options: [BUY, SELL], default: BUY, required: true, tab: make}
+  - {name: basis, type: select, label: 주문가, options: [현재가 지정가, 현재가 +1호가, 시장가], default: 현재가 지정가, required: true, tab: make}
+  - {name: start, type: select, label: 처음 구성, options: [보유 전체, 비중 상위 20종목, 빈 바스켓], default: 비중 상위 20종목, tab: make}
+  - {name: date_from, type: date, label: 주문일(부터), default: today, tab: list}
+  - {name: date_to, type: date, label: 주문일(까지), default: today, tab: list}
+grids:
+  - id: basket
+    tab: make
+    title: 바스켓
+    tx: STP1320R01
+    load: open
+    key: symbol
+    meta: {basis: 현재 편입비 기준}
+    totals: [current_weight, target_weight]
+    edit: {column: target_weight, base: start_weight, param: basket, add: symbol}
+    columns:
+      - {name: symbol, source: instruments.symbol, format: code}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: current_weight, label: 현재 편입비(%), format: rate, help: 지금 고른 계좌의 보유 평가금액 가운데 이 종목의 비중이에요.}
+      - {name: target_weight, label: 배분 비율(%), format: rate, help: 계좌 금액을 종목에 나누는 비율이에요(합계 100%). 모든 계좌에 같게 써요.}
+      - {name: price, label: 현재가, format: money, hidden: true}
+      - {name: start_weight, label: 처음 배분 비율(%), format: rate, hidden: true}
+  - id: plan
+    tab: make
+    title: 계좌별 주문안
+    tx: STP1320R02
+    load: input
+    weight: 3
+    meta: {accounts: 참여 계좌, verdict: 판단}
+    totals: [target_amount, amount, costs]
+    columns:
+      - {name: account_id, source: trading_accounts.account_id, format: code, sub: company_alias}
+      - {name: company_alias, source: companies.alias}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: instrument_name, source: instruments.name, display: badge, code: symbol, shape: asset_type}
+      - {name: asset_type, source: instruments.asset_type, format: code}
+      - {name: order_price, label: 주문가, format: money}
+      - {name: target_amount, label: 배분 금액, format: money, help: 계좌 금액 × 배분 비율이에요.}
+      - {name: qty, label: 수량, format: number}
+      - {name: amount, label: 주문금액, format: money}
+      - {name: actual_weight, label: 실제 비율(%), format: rate, help: 주문금액 ÷ 계좌 금액이에요.}
+      - {name: costs, label: 예상 비용, format: money}
+      - {name: ok, label: 통과, hidden: true}
+      - {name: check_text, label: 검사, display: pill, color: verdict}
+    actions:
+      - id: request
+        label: 결재 요청
+        tx: STP1320U01
+        lock: request_lock
+        note: 계좌마다 바스켓 요청 한 건을 만들고 그룹 주문으로 묶어요. 서버가 같은 계산과 검사를 한 번 더 하고, 하나라도 걸리면 아무 요청도 만들지 않아요. 모두 승인돼야 run이 함께 보내요.
+  - id: groups
+    tab: list
+    title: 그룹 주문
+    tx: STP1320R04
+    load: open
+    key: group_key
+    live: true
+    totals: [total_amount]
+    columns:
+      - {name: group_key, label: 그룹 주문 키, format: code, hidden: true}
+      - {name: group_date, source: group_orders.group_date, format: date}
+      - {name: group_label, label: 그룹 주문 번호, format: code}
+      - {name: side, source: group_orders.side, format: code, color: side}
+      - {name: total_amount, source: group_orders.total_amount, format: money}
+      - {name: status, source: group_orders_v.status, format: code, color: status}
+      - {name: accounts, source: group_orders_v.requests, format: number}
+      - {name: approved, source: group_orders_v.approved, format: number}
+      - {name: created_by, source: group_orders.created_by}
+      - {name: created_at, source: group_orders.created_at, format: datetime}
+  - id: members
+    tab: list
+    title: 계좌별 요청
+    tx: STP1320R05
+    load: master
+    master: groups
+    link: {group_key: group_key}
+    about: [group_label]
+    totals: [amount]
+    columns:
+      - {name: account_id, source: group_order_requests.account_id, format: code}
+      - {name: company_alias, source: companies.alias}
+      - {name: amount, source: group_order_requests.amount, format: money}
+      - {name: request_label, label: 주문지 번호, format: code, sub: trade_date}
+      - {name: trade_date, source: group_order_requests.trade_date, format: date}
+      - {name: request_no, source: group_order_requests.request_no, format: number, hidden: true}
+      - {name: request_key, label: 주문지 키, format: code, hidden: true}
+      - {name: status, source: order_requests_v.status, display: pill, color: status}

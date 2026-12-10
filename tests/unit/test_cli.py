@@ -26,6 +26,20 @@ def test_database_url_quotes_password(monkeypatch):
     assert cli.database_url({"MINISTP_DATABASE_URL": "postgresql://x"}) == "postgresql://x"
 
 
+def test_everyday_commands_use_the_app_role_and_schema_commands_the_owner(monkeypatch):
+    """스펙 v1.81: MINISTP_DB_USER가 있으면 평소 명령은 그 계정으로, 스키마를 바꾸는 명령은 언제나 postgres로."""
+    from ministp import __main__ as cli
+    asked = []
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: asked.append(prompt) or "pw")
+    env = {"MINISTP_DB_USER": "ministp_app"}
+    assert cli.database_url(env, "daily") == "postgresql://ministp_app:pw@localhost:5432/ministp"
+    assert "ministp_app 계정 비밀번호" in asked[-1]
+    for cmd in ("db-init", "db-migrate", "db-rehearse", "sample-db", "db-role"):
+        assert cli.database_url(env, cmd) == "postgresql://postgres:pw@localhost:5432/ministp"
+        assert "postgres 계정 비밀번호" in asked[-1]
+    assert cli.database_url({}, "daily") == "postgresql://postgres:pw@localhost:5432/ministp"
+
+
 def test_db_error_hint():
     from ministp.__main__ import db_error_hint
     garbled = 'connection to server at "127.0.0.1", port 5432 failed: ?????: "postgres"?? password ????'

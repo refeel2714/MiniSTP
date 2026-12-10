@@ -157,6 +157,23 @@ basket_books:
     - {name: purpose, source: ledger_books.purpose, format: code}
     - {name: fund_source, source: ledger_books.fund_source, format: code}
     - {name: default_amount, label: 기본 비율표 몫, format: money}
+group_accounts:
+  # 그룹 공동 매수 참여 계좌 (R-127): 계좌마다 이번 바스켓에 쓸 금액을 적어요. 합계가 총 주문금액이 돼요.
+  title: 참여 계좌 금액
+  tx: STP1320R03
+  value: account_id
+  shows: company_alias
+  split: amount
+  split_free: true
+  split_unit: 원
+  split_noun: 계좌
+  sum_to: amount
+  jump: false
+  columns:
+    - {name: account_id, source: trading_accounts.account_id, format: code}
+    - {name: company_alias, source: companies.alias}
+    - {name: alias, source: trading_accounts.alias}
+    - {name: available_cash, label: 주문가능금액, format: money}
 fix_book:
   # 배분 정정 (R-120): 체결 몫을 받을 장부. FVOCI 장부는 정정으로 옮기지 못해서 목록에 없어요.
   title: 받을 장부 고르기
