@@ -301,6 +301,7 @@ MINISTP_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ministp_
 .venv\Scripts\python -m ministp inst logo BC00001 C:\logos\samsung.png   :: 로고 그림을 이 PC의 data\logos에 (DB·저장소에는 안 들어감)
 .venv\Scripts\python -m ministp inst logos --dry-run   :: 등록 종목 로고를 Logo.dev에서 받을 대상만 보기 (키 없이)
 .venv\Scripts\python -m ministp inst logos             :: 받아서 data\logos에 (키는 환경변수 MINISTP_LOGO_DEV_KEY, sk_로 시작)
+.venv\Scripts\python -m ministp inst logos --domain FA00002=miraeasset.com   :: 엉뚱한 회사가 나오면 홈페이지 도메인으로 다시 (MINISTP_DART_KEY가 있으면 DART 홈페이지를 먼저 써요)
 .venv\Scripts\python -m ministp inst issuer 069500 FA00001 "운용사"   :: 종목 → 발행사(ETF는 운용사) 기관 (role, id, rename도 이력에 새 행)
 .venv\Scripts\python -m ministp inst fetch dart             :: DART 고유번호 파일 받기 (키 MINISTP_DART_KEY, fsc는 MINISTP_DATA_GO_KEY)
 .venv\Scripts\python -m ministp inst stage dart             :: 받은 파일과 DB의 차이를 적재로 저장 → inst apply 번호 / inst discard 번호 "사유" (R-114)

@@ -347,19 +347,28 @@ def _inst_fetch(args, environ, started: dt.datetime, download=None, connect=None
 def _logo_fetch(conn, args, today: dt.date, environ) -> int:
     """`inst logos`: 등록 종목의 로고를 Logo.dev에서 받아 이 PC의 로고 폴더에 (DB는 읽기만)."""
     from . import institutions as inst
-    from . import logos
+    from . import dart, logos
     root = inst.logo_dir(environ)
+    domains = logos.parse_domains(args.domain)
     if args.dry_run:
         meta = logos.read_meta(root)
+        known = {**meta.get(logos.DOMAINS, {}), **domains}
         ts = logos.targets(conn, today, args.symbols)
         for t in ts:
+            t.domain = known.get(t.key) or next((known[s] for s, *_ in t.symbols if s in known), None)
             have = logos.existing(root, t.key)
             state = ("사람이 넣은 그림" if t.key not in meta else "받아 둠") if have else "받을 것"
             print(f"  {t.key:8} {state:8} {', '.join(s for s, *_ in t.symbols)} · 찾기: "
                   + (", ".join(v for _, v in t.queries()) or "물어볼 값 없음"))
-        print(f"대상 {len(ts)}곳 (로고 폴더 {root}). 받으려면 --dry-run 없이 다시 돌려 주세요.")
+        print(f"대상 {len(ts)}곳 (로고 폴더 {root}). 홈페이지 도메인은 실행할 때 DART 기업개황에서 찾아요"
+              f"({dart.KEY_ENV} 있을 때). 받으려면 --dry-run 없이 다시 돌려 주세요.")
         return 0
-    out = logos.fetch(conn, root, today, environ.get(logos.KEY_ENV, ""), symbols=args.symbols, refresh=args.refresh)
+    dart_key = environ.get(dart.KEY_ENV, "")
+    homepage = logos.dart_homepage(conn, today, dart_key, dart.default_dir(environ), today) if dart_key else None
+    if not dart_key:
+        print(f"{dart.KEY_ENV}가 없어서 홈페이지 도메인은 --domain으로 적은 것만 써요. 나머지는 티커·이름으로 찾아요.")
+    out = logos.fetch(conn, root, today, environ.get(logos.KEY_ENV, ""), symbols=args.symbols, refresh=args.refresh,
+                      domains=domains, homepage=homepage)
     names = {"GOT": "받음", "KEPT": "이미 있음", "SKIP": "사람이 넣은 그림 그대로", "MISS": "못 찾음"}
     for o in out:
         codes = ", ".join(f"{s} {n}" for s, n, *_ in o.target.symbols)
@@ -371,7 +380,9 @@ def _logo_fetch(conn, args, today: dt.date, environ) -> int:
           + (f". 이번에 물어본 {len(asked)}곳 중 {hit}곳 찾음 ({hit / len(asked):.0%})" if asked else "")
           + f". 로고 폴더 {root}. 화면을 다시 열면 보여요.")
     if any(o.state == "MISS" for o in out):
-        print("못 찾은 곳은 글자 배지 그대로예요. 그림 파일이 있으면 inst logo 기관ID 파일 로 넣어 주세요.")
+        print("못 찾은 곳은 글자 배지 그대로예요.")
+    print("엉뚱한 회사면 --domain 기관ID=홈페이지도메인 으로 다시, 모양이 마음에 안 들면 회사 공식 CI 파일을 "
+          "inst logo 기관ID 파일 로 넣어 주세요 (사람이 넣은 그림은 이 명령이 바꾸지 않아요).")
     return 0
 
 
@@ -1187,6 +1198,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 종목만 (기본 등록 종목 모두)")
     q.add_argument("--refresh", action="store_true", help="Logo.dev에서 받아 둔 그림도 다시 물어봐요 (사람이 넣은 그림은 그대로)")
     q.add_argument("--dry-run", action="store_true", help="받지 않고 대상과 찾을 값만 보여요 (키 필요 없음)")
+    q.add_argument("--domain", action="append", metavar="기관ID=도메인",
+                   help="이 회사는 이 홈페이지 도메인으로 찾아요 (예 FA00002=miraeasset.com, 로고 폴더에 기억, 여러 번 가능)")
     q = what.add_parser("issuer", help="등록 종목을 발행사(ETF는 운용사) 기관에 연결해요")
     q.add_argument("symbol", metavar="종목코드"), q.add_argument("inst_id", metavar="기관ID"), q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")

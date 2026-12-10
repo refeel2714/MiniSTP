@@ -430,7 +430,7 @@ class FakeLogoDev:
         q = dict(parse_qsl(parts.query))
         if parts.netloc == "api.logo.dev":
             assert headers["Authorization"] == "Bearer sk_test"
-            value = q.get("ticker") or q.get("name")
+            value = q.get("domain") or q.get("ticker") or q.get("name")
             self.asked.append(value)
             if value not in self.known:
                 return 404, {}, b'{"data": {"status": "not_found"}}'
@@ -491,3 +491,29 @@ def test_logos_need_the_secret_key_and_say_when_it_is_wrong(conn, tmp_path):
     out = logos.fetch(conn, tmp_path, DAY, "sk_test", http=lambda u, h: next(answers), wait=waited.append,
                       symbols=["005930"])
     assert waited == [30.0] and out[0].state == "MISS"
+
+
+def test_a_homepage_domain_is_asked_first_and_a_written_one_is_remembered(conn, tmp_path):
+    from ministp import logos
+    am = inst.add(conn, "FIN", "FA", "미래에셋자산운용", "ASSET_MANAGER", DAY)
+    inst.link_issuer(conn, "069500", am, DAY, "운용사")
+    root = tmp_path / "logos"
+    api = FakeLogoDev({"samsung.com": "s1", "miraeasset.com": "m1", "005930.KS": "t1", "미래에셋자산운용": "wrong"})
+    homes = {"005930": "https://www.samsung.com/sec/"}
+    seen = []
+
+    def homepage(t):
+        seen.append(t.key)
+        return logos.domain_of(homes.get(t.key, ""))
+    out = {o.target.key: o.query for o in logos.fetch(conn, root, DAY, "sk_test", symbols=["005930", "069500"],
+                                                       domains={am: "https://miraeasset.com"}, homepage=homepage,
+                                                       http=api, wait=lambda s: None)}
+    assert out == {"005930": "domain=samsung.com", am: "domain=miraeasset.com"}
+    assert seen == ["005930"]                       # 적어 준 도메인이 있으면 DART를 묻지 않아요
+    assert logos.read_meta(root)[logos.DOMAINS] == {am: "miraeasset.com"}
+    # 다음에 돌릴 때도 기억한 도메인으로 (dry-run이 보여 주는 값도 같아요)
+    t = next(t for t in logos.targets(conn, DAY, ["069500"]))
+    assert t.queries()[-1] == ("name", "미래에셋자산운용")
+    with pytest.raises(OpsError, match="도메인은"):
+        logos.parse_domains(["FA00001=not a domain"])
+    assert logos.parse_domains(["005930=www.Samsung.com/sec"]) == {"005930": "samsung.com"}

@@ -117,3 +117,17 @@ def test_a_kept_corp_code_list_is_parsed_once(tmp_path):
         codes, _ = dart.load_corp_codes(tmp_path, "K", D(2026, 10, 27), fake)
         codes.pop("005930")                       # a caller changing its copy does not change the cache
     assert dart._parse_kept.cache_info().hits == 2 and len(fake.calls) == 1
+
+
+def test_an_unlisted_company_is_found_by_its_exact_name(tmp_path):
+    from ministp import dart
+    folder = tmp_path / "2026-12-10"
+    folder.mkdir()
+    (folder / dart.CORP_FILE).write_text(
+        "<result><list><corp_code>00000001</corp_code><corp_name>미래에셋자산운용</corp_name><stock_code> </stock_code></list>"
+        "<list><corp_code>00000002</corp_code><corp_name>미래에셋자산운용 홀딩스</corp_name><stock_code></stock_code></list>"
+        "<list><corp_code>00000003</corp_code><corp_name>같은이름</corp_name></list>"
+        "<list><corp_code>00000004</corp_code><corp_name>같은이름</corp_name></list></result>", encoding="utf-8")
+    assert dart.corp_code_by_name(tmp_path, "미래에셋자산운용㈜") == "00000001"
+    assert dart.corp_code_by_name(tmp_path, "같은이름") is None          # 둘이면 고르지 않아요
+    assert dart.corp_code_by_name(tmp_path / "없음", "미래에셋자산운용") is None
