@@ -230,7 +230,7 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
 
 
 def _sample_strategies(conn, day: dt.date) -> None:
-    """전략 운용 (R-125): 기본 계좌에 김운용이 쓴 전략 둘. T001은 최재무가 승인해 운용 중(오늘의 신호 STP-8300에 나옴),
+    """전략 운용 (R-128): 기본 계좌에 김운용이 쓴 전략 둘. T001은 최재무가 승인해 운용 중(오늘의 신호 STP-8300에 나옴),
     T002는 승인 요청 상태라 샘플을 만든 PC 사용자가 STP-8100에서 승인·반려를 눌러 볼 수 있어요. 결재 요청은 하지
     않아요(장 마감 뒤 STP-8300에서)."""
     from . import strategy_ops as so

@@ -1149,7 +1149,7 @@ create table if not exists disclosure_filings (
 );
 create index if not exists disclosure_filings_event_idx on disclosure_filings (event_id);
 
--- 전략 운용 (ERD v2.27, R-125, 스펙 D11): 전략은 계좌 하나에 딸리고(T001부터), 버전마다 원문·명세·명세 해시를 쌓는다.
+-- 전략 운용 (ERD v2.27, R-128, 스펙 D11): 전략은 계좌 하나에 딸리고(T001부터), 버전마다 원문·명세·명세 해시를 쌓는다.
 -- 승인 이력의 마지막 행이 그 버전의 상태다(승인 요청 → 승인·반려, 승인 → 중지, 중지 → 승인 요청).
 -- 승인·반려는 그 버전을 쓴 사람이 아닌 사람만(직무 분리). 전략 주문은 결재 요청 한 건이 어느 전략 버전에서 나왔는지다.
 create table if not exists strategies (
@@ -1564,7 +1564,7 @@ begin
     end if;
 end $$;
 
--- R-125: 버전 번호는 1부터 빈칸 없이, 승인 이력은 차례대로, 승인·반려는 쓴 사람이 아닌 사람만.
+-- R-128: 버전 번호는 1부터 빈칸 없이, 승인 이력은 차례대로, 승인·반려는 쓴 사람이 아닌 사람만.
 create or replace function ministp_strategy_version_next() returns trigger language plpgsql as $$
 declare last_no integer;
 begin
@@ -1600,7 +1600,7 @@ begin
     return new;
 end $$;
 
--- R-125: 전략 주문은 그 버전의 명세 해시로, 전략 계좌의 결재 요청에만.
+-- R-128: 전략 주문은 그 버전의 명세 해시로, 전략 계좌의 결재 요청에만.
 create or replace function ministp_strategy_order_match() returns trigger language plpgsql as $$
 declare
     want_hash text;

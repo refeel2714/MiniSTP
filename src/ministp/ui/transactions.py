@@ -3004,7 +3004,7 @@ def _related_holdings(c: TxContext, p) -> TxResult:
                                       "effective_from", "reason", "set_by"), rows)}, {})
 
 
-# ---------- 전략 운용 (STP-8100 전략, STP-8300 오늘의 신호, R-125) ----------
+# ---------- 전략 운용 (STP-8100 전략, STP-8300 오늘의 신호, R-128) ----------
 
 def _strategies(c: TxContext, p) -> TxResult:
     """STP-8100 왼쪽: 이 계좌의 전략. 상태는 운용 중인 버전, 없으면 가장 새 버전의 상태예요."""

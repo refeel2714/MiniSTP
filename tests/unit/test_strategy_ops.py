@@ -1,4 +1,4 @@
-"""전략 명세와 신호 계산 (R-125): DB 없이 명세 검증·해시·주문안만."""
+"""전략 명세와 신호 계산 (R-128): DB 없이 명세 검증·해시·주문안만."""
 from decimal import Decimal as D
 
 import pytest

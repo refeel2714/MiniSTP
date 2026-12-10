@@ -1240,7 +1240,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                         help="범위 밖 자산군의 목표까지 금액을 대표 종목 주문안으로. --request면 결재 요청(바스켓)으로 올려요")
     q.add_argument("--all", action="store_true", help="범위 안 자산군도 목표로 맞춰요")
     q.add_argument("--request", action="store_true", help="주문안을 결재 요청(바스켓) 한 건으로 올려요")
-    p = sub.add_parser("strategy", help="전략 운용: 전략·버전(원문·명세)·승인, 오늘 신호와 결재 요청 (R-125)")
+    p = sub.add_parser("strategy", help="전략 운용: 전략·버전(원문·명세)·승인, 오늘 신호와 결재 요청 (R-128)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list", parents=[by_account], help="계좌의 전략과 버전 상태")
     q = what.add_parser("add", parents=[by_account], help="계좌에 전략을 만들어요 (전략 ID는 T + 순번, 버전은 save로)")
@@ -2052,7 +2052,7 @@ def _text_arg(value: str) -> str:
 
 
 def _strategy(conn, args, today: dt.date) -> int:
-    """`strategy list | add | save | show | request | approve | reject | stop` (R-125)."""
+    """`strategy list | add | save | show | request | approve | reject | stop` (R-128)."""
     from . import strategy_ops as so
     if args.what == "list":
         found = so.load(conn, account_id=args.account)
@@ -2104,7 +2104,7 @@ def _strategy(conn, args, today: dt.date) -> int:
 
 
 def _strategy_signal(conn, books, args, calendar, started: dt.datetime) -> int:
-    """`strategy signal [--request 전략ID]` (R-125): 운용 중인 전략의 오늘 신호, 또는 그 신호를 결재 요청으로."""
+    """`strategy signal [--request 전략ID]` (R-128): 운용 중인 전략의 오늘 신호, 또는 그 신호를 결재 요청으로."""
     from . import basket
     from . import strategy_ops as so
     today = started.date()

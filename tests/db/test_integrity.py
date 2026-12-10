@@ -327,7 +327,7 @@ def _an_asset_allocation(conn, tmp):
 
 
 def _a_strategy_order(conn, tmp):
-    """전략 운용 (R-125): lee가 쓰고 park이 승인한 전략 버전과, 그 버전을 근거로 남긴 결재 요청 한 건."""
+    """전략 운용 (R-128): lee가 쓰고 park이 승인한 전략 버전과, 그 버전을 근거로 남긴 결재 요청 한 건."""
     from ministp import approval, audit
     from ministp import strategy_ops as so
     from ministp.ledger import Side

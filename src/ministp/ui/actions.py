@@ -582,7 +582,7 @@ def _related_holding(c: ActionContext, p) -> str:
             f" ({p.get('effective_from') or c.today}부터). 지난 날이면 보고 사건의 '다시 찾기'로 그날을 다시 찾아요.")
 
 
-# ---------- 전략 운용 (STP-8100, STP-8300, R-125): the `strategy` command ----------
+# ---------- 전략 운용 (STP-8100, STP-8300, R-128): the `strategy` command ----------
 SIDE_FIELD = {"사고팖": "BOTH", "사기만": "BUY", "팔기만": "SELL"}
 
 

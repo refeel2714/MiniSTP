@@ -2,13 +2,13 @@
 -- erd: 2.27
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.26 -> v2.27 (스펙 R-125, D11, 12/10 사용자 결정 '터미널 시험 뒤 바로 화면 생성'). 운용역의 전략을
+-- ERD v2.26 -> v2.27 (스펙 R-128, D11, 12/10 사용자 결정 '터미널 시험 뒤 바로 화면 생성'). 운용역의 전략을
 -- 문장(원문)과 검증 가능한 명세(JSON)로 버전마다 쌓고, 작성자가 아닌 승인권자가 승인한 버전만 매일 신호를 계산한다.
 -- 신호는 결재 요청(바스켓)으로만 나가고, 그 요청이 어느 전략 버전·명세 해시·입력에서 나왔는지를 `strategy_orders`에
 -- 남긴다. LLM은 이 층 밖이다(원문을 명세로 옮기는 일은 다음 단계, 매매 루프에는 들어오지 않음). 넷 다 수정·삭제·비우기 금지.
 -- 적용 직후에는 전략이 없어서 동작은 전과 같다. 기존 행은 바뀌지 않는다.
 
--- 전략 운용 (ERD v2.27, R-125, 스펙 D11): 전략은 계좌 하나에 딸리고(T001부터), 버전마다 원문·명세·명세 해시를 쌓는다.
+-- 전략 운용 (ERD v2.27, R-128, 스펙 D11): 전략은 계좌 하나에 딸리고(T001부터), 버전마다 원문·명세·명세 해시를 쌓는다.
 -- 승인 이력의 마지막 행이 그 버전의 상태다(승인 요청 → 승인·반려, 승인 → 중지, 중지 → 승인 요청).
 -- 승인·반려는 그 버전을 쓴 사람이 아닌 사람만(직무 분리). 전략 주문은 결재 요청 한 건이 어느 전략 버전에서 나왔는지다.
 create table if not exists strategies (
@@ -63,7 +63,7 @@ create table if not exists strategy_orders (
 );
 create index if not exists strategy_orders_strategy_idx on strategy_orders (strategy_id, signal_date);
 
--- R-125: 버전 번호는 1부터 빈칸 없이, 승인 이력은 차례대로, 승인·반려는 쓴 사람이 아닌 사람만.
+-- R-128: 버전 번호는 1부터 빈칸 없이, 승인 이력은 차례대로, 승인·반려는 쓴 사람이 아닌 사람만.
 create or replace function ministp_strategy_version_next() returns trigger language plpgsql as $$
 declare last_no integer;
 begin
@@ -99,7 +99,7 @@ begin
     return new;
 end $$;
 
--- R-125: 전략 주문은 그 버전의 명세 해시로, 전략 계좌의 결재 요청에만.
+-- R-128: 전략 주문은 그 버전의 명세 해시로, 전략 계좌의 결재 요청에만.
 create or replace function ministp_strategy_order_match() returns trigger language plpgsql as $$
 declare
     want_hash text;
@@ -173,9 +173,9 @@ comment on column strategy_orders.inputs is '근거 (가격·보유·총자산·
 comment on column strategy_orders.created_at is '기록 시각';
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
-    ('STRATEGY_KIND', '전략 종류', '전략 명세가 고르는 계산 (R-125). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요.', 'strategy_versions.kind', true),
-    ('STRATEGY_EVENT', '전략 처리', '전략 버전의 승인 이력 (R-125). 승인·반려는 그 버전을 쓴 사람이 아닌 승인권자만 해요.', 'strategy_events.action', true),
-    ('STRATEGY_STATUS', '전략 상태', '전략 버전의 지금 상태 (R-125). 승인 이력의 마지막 행과 더 새 승인 버전에서 정해져요.', null, true);
+    ('STRATEGY_KIND', '전략 종류', '전략 명세가 고르는 계산 (R-128). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요.', 'strategy_versions.kind', true),
+    ('STRATEGY_EVENT', '전략 처리', '전략 버전의 승인 이력 (R-128). 승인·반려는 그 버전을 쓴 사람이 아닌 승인권자만 해요.', 'strategy_events.action', true),
+    ('STRATEGY_STATUS', '전략 상태', '전략 버전의 지금 상태 (R-128). 승인 이력의 마지막 행과 더 새 승인 버전에서 정해져요.', null, true);
 insert into common_codes (group_id, code, name, description, sort_order) values
     ('STRATEGY_KIND', 'MAX_WEIGHT', '최대 편입', '한 종목을 한도(지침 종목 비중 또는 직접 정한 %)에서 여유만큼 아래까지 채우고, 넘으면 다음 영업일 시가에 팔아요', 1),
     ('STRATEGY_KIND', 'TARGET_WEIGHTS', '목표 비중', '여러 종목을 목표 비중(%)에 맞추고, 허용 폭을 벗어난 종목만 다음 영업일 시가에 사고팔아요', 2),
