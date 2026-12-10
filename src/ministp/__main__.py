@@ -1296,8 +1296,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--replay", metavar="파일", help="녹화한 답(JSON)으로 처리 (밖으로 보내지 않아요, 시험용)")
     q.add_argument("--poll", type=float, default=5.0, metavar="초", help="대기 작업을 보는 간격 (기본 5초)")
     q = what.add_parser("submit", parents=[by_account], help="AI에게 일을 맡겨요 (처리는 작업자가 따로)")
-    q.add_argument("kind", choices=["TRANSLATE", "ASK", "OPINION", "CHECK"], type=str.upper, metavar="종류",
-                   help="TRANSLATE 전략 번역 / ASK 질문 / OPINION 추천 의견 / CHECK 회귀 시험(문장 자리에 모델 ID)")
+    q.add_argument("kind", choices=["TRANSLATE", "ASK", "OPINION", "CHECK", "ACTION"], type=str.upper, metavar="종류",
+                   help="TRANSLATE 전략 번역 / ASK 질문 / OPINION 추천 의견 / CHECK 회귀 시험(문장 자리에 모델 ID)"
+                        " / ACTION 실행 요청(일회성 주문안, 결재 요청은 사람이 STP-1210에서)")
     q.add_argument("text", metavar="문장", help="원문·질문. @파일이면 그 파일(UTF-8)에서 읽어요")
     q.add_argument("--strategy", metavar="전략ID", help="전략 번역은 전략 ID가 있어야 해요")
     q = what.add_parser("answer", help="AI가 되물은 작업에 답을 달아 이어서 맡겨요")
@@ -2313,6 +2314,9 @@ def _ai(conn, args, today: dt.date) -> int:
             print(f"요청: {j.prompt}")
             if j.message:
                 print(f"결과: {j.message}")
+            if j.result.get("plan"):
+                from . import strategy_ops as so
+                print(f"주문안: {so.plan_text(j.result['plan'])} (수량·묶음 검증은 STP-9100 주문안 표, 결재 요청은 STP-1210)")
             if j.result.get("text"):
                 print(j.result["text"])
             for c in ai_ops.calls(conn, job=(day, no)):

@@ -103,3 +103,37 @@ def test_target_weights_trades_only_the_symbols_outside_the_band_sells_first():
     rules = st.rules(spec)
     assert ("조건", "조정", "|비중 − 목표| > 1%p") in rules and rules[-1][0] == "승인 방식"
     assert ("조건", "매도", "비중 > 한도") in st.rules(st.normalize(MAX))
+
+
+def test_a_one_off_plan_is_a_weight_spec_or_fixed_orders_and_is_worked_out_like_a_signal():
+    """AI 실행 요청의 주문안 (12/10 사용자): 모양은 AI가, 수량·비중은 여기서. 비중 명세는 허용 폭 기본 0."""
+    plan = st.normalize_plan({"spec": {"kind": "TARGET_WEIGHTS", "weights": {"005930": "19"}}})
+    assert plan["spec"]["band_pp"] == "0" and st.plan_symbols(plan) == ["005930"]
+    lines, _, problem = st.compute(plan["spec"], pf())                 # 20.18% → 19%: 허용 폭 없이 바로
+    assert problem == "" and lines[0].side == "SELL"
+    assert st.plan_lines(plan, pf())[0] == lines                       # 비중 명세는 전략 신호와 같은 계산
+    assert st.plan_text(plan, {"005930": "삼성전자"}) == "비중 맞추기 · 삼성전자 19%"
+    fixed = st.normalize_plan({"orders": [{"symbol": "069500", "side": "buy", "qty": "1,000"},
+                                          {"symbol": "005930", "side": "SELL", "qty": 4000}]})
+    assert fixed == {"orders": [{"symbol": "069500", "side": "BUY", "qty": 1000},
+                                {"symbol": "005930", "side": "SELL", "qty": 4000}]}
+    assert st.plan_text(fixed) == "주문 지정 · 069500 매수 1,000주, 005930 매도 4,000주"
+    p = pf(others={"069500": (40_000, 0)}, available=30_000_000)
+    lines, inputs, problem = st.plan_lines(fixed, p, {"005930": "삼성전자"})
+    assert problem == "" and [(ln.symbol, ln.side, ln.qty) for ln in lines] == [("005930", "SELL", 4000),
+                                                                                ("069500", "BUY", 1000)]
+    assert lines[0].note == "매도가능 3,720주보다 많아요" and lines[0].after == D("0.00")   # 수량은 바꾸지 않고 알려요
+    assert lines[1].note.startswith("매수 합계 40,000,000원이 주문가능금액 30,000,000원보다")
+    assert lines[1].target is None and lines[1].after == D("4.00") and len(inputs["result"]) == 2
+    assert "가격이 없는" in st.plan_lines(st.normalize_plan({"orders": [{"symbol": "000660", "side": "BUY",
+                                                                          "qty": 1}]}), pf())[2]
+    for bad, msg in (({}, "하나만"), ({"spec": MAX, "orders": [{"symbol": "005930"}]}, "하나만"),
+                     ({"orders": [{"symbol": "005930", "side": "BUY", "qty": 0}]}, "1주 이상"),
+                     ({"orders": [{"symbol": "005930", "side": "BUY", "qty": 1.5}]}, "1주 이상"),
+                     ({"orders": [{"symbol": "005930", "side": "SHORT", "qty": 1}]}, "BUY 또는 SELL"),
+                     ({"orders": [{"symbol": "005930", "side": "BUY", "qty": 1, "price": 50000}]}, "모르는 항목"),
+                     ({"orders": [{"symbol": "005930", "side": "BUY", "qty": 1}] * 2}, "두 번"),
+                     ({"spec": {"kind": "TARGET_WEIGHTS", "weights": {"005930": 10}, "stop": 1}}, "모르는 항목"),
+                     ("주문", "모양")):
+        with pytest.raises(st.StrategyError, match=msg):
+            st.normalize_plan(bad)

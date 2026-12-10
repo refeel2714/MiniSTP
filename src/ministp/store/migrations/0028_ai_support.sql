@@ -13,7 +13,7 @@
 create table if not exists ai_jobs (
     job_date      date not null,
     job_no        integer not null check (job_no > 0),
-    kind          text not null check (kind in ('TRANSLATE', 'ASK', 'OPINION', 'CHECK')),
+    kind          text not null check (kind in ('TRANSLATE', 'ASK', 'OPINION', 'CHECK', 'ACTION')),
     screen_id     text not null default '' check (screen_id ~ '^(|STP-[0-9]{4})$'),
     account_id    text references trading_accounts (account_id),
     strategy_id   text references strategies (strategy_id),
@@ -105,7 +105,7 @@ create table if not exists ai_kill_switch (
 -- AI 운영 (R-130): 작업 종류별 모델(정확한 모델 ID로 고정)과 노력 수준, 하루 호출·비용 한도.
 create table if not exists ai_model_settings (
     id          bigserial primary key,
-    job_kind    text not null check (job_kind in ('TRANSLATE', 'ASK', 'OPINION', 'CHECK')),
+    job_kind    text not null check (job_kind in ('TRANSLATE', 'ASK', 'OPINION', 'CHECK', 'ACTION')),
     model       text not null check (model ~ '^[a-z0-9][a-z0-9.:-]*$'),
     effort      text not null check (effort in ('low', 'medium', 'high', 'xhigh', 'max')),
     max_tokens  integer not null check (max_tokens between 1024 and 64000),
@@ -316,7 +316,7 @@ end $$;
 comment on table ai_jobs is 'AI 작업 (사람이 맡긴 일, 날마다 번호, 수정·삭제 불가)';
 comment on column ai_jobs.job_date is '요청일';
 comment on column ai_jobs.job_no is '작업 번호';
-comment on column ai_jobs.kind is '작업 종류 (TRANSLATE 전략 번역 / ASK 질문 / OPINION 추천 의견 / CHECK 회귀 시험)';
+comment on column ai_jobs.kind is '작업 종류 (TRANSLATE 전략 번역 / ASK 질문 / OPINION 추천 의견 / CHECK 회귀 시험 / ACTION 실행 요청)';
 comment on column ai_jobs.screen_id is '출발 화면';
 comment on column ai_jobs.account_id is '계좌 ID';
 comment on column ai_jobs.strategy_id is '전략 ID';
@@ -331,7 +331,7 @@ comment on column ai_job_events.job_date is '요청일';
 comment on column ai_job_events.job_no is '작업 번호';
 comment on column ai_job_events.status is '상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소)';
 comment on column ai_job_events.message is '메시지';
-comment on column ai_job_events.result is '결과 (답·명세 초안·질문, JSON)';
+comment on column ai_job_events.result is '결과 (답·명세 초안·주문안·질문, JSON)';
 comment on column ai_job_events.acted_by is '처리자';
 comment on column ai_job_events.acted_at is '처리 시각';
 comment on table ai_calls is 'AI 호출 기록 (모델·도구·밖으로 나간 내용·토큰·비용, 수정·삭제 불가)';
@@ -496,6 +496,7 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('AI_JOB_KIND', 'ASK', '질문', '원장·대사·지침을 읽기 도구로 찾아 답함. 아무것도 바꾸지 않아요', 2),
     ('AI_JOB_KIND', 'OPINION', '추천 의견', '보유·지침·공시를 읽고 의견을 냄. 주문은 만들지 않고 사람이 채택·기각해요', 3),
     ('AI_JOB_KIND', 'CHECK', '회귀 시험', '모델을 바꾸기 전 승인된 원문을 다시 번역해 명세가 같은지 봄', 4),
+    ('AI_JOB_KIND', 'ACTION', '실행 요청', '일회성 주문·편입비 조정을 주문안으로 옮김. 수량·지침 검사는 시스템이 하고, 사람이 주문 화면으로 넘겨 결재 요청해요', 5),
     ('AI_JOB_STATUS', 'QUEUED', '대기', '작업자가 아직 집지 않음', 1),
     ('AI_JOB_STATUS', 'RUNNING', '처리 중', '작업자가 처리하고 있음', 2),
     ('AI_JOB_STATUS', 'DONE', '완료', '결과가 나옴', 3),

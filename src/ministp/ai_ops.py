@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from . import approval, audit
 from .ops import OpsError
 
-KINDS = {"TRANSLATE": "전략 번역", "ASK": "질문", "OPINION": "추천 의견", "CHECK": "회귀 시험"}
+KINDS = {"TRANSLATE": "전략 번역", "ASK": "질문", "OPINION": "추천 의견", "CHECK": "회귀 시험", "ACTION": "실행 요청"}
 EVENTS = {"RUNNING": "처리 중", "DONE": "완료", "QUESTION": "질문 있음", "FAILED": "실패", "CANCELED": "취소"}
 STATUSES = {"QUEUED": "대기", **EVENTS}
 EFFORTS = {"low": "낮음", "medium": "보통", "high": "높음", "xhigh": "매우 높음", "max": "최대"}
@@ -46,7 +46,9 @@ MODELS = {
 USD_KRW = Decimal(1400)         # 비용 원화 환산 (추정 환율). 청구서는 달러예요.
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULTS = {"TRANSLATE": (DEFAULT_MODEL, "high", 16000), "ASK": (DEFAULT_MODEL, "medium", 16000),
-            "OPINION": (DEFAULT_MODEL, "high", 16000), "CHECK": (DEFAULT_MODEL, "high", 16000)}
+            "OPINION": (DEFAULT_MODEL, "high", 16000), "CHECK": (DEFAULT_MODEL, "high", 16000),
+            "ACTION": (DEFAULT_MODEL, "high", 16000)}
+REVIEWABLE = ("ASK", "OPINION", "ACTION")   # 끝나면 사람이 채택·보류·기각을 남기는 일 (실행 요청은 주문 줄로 넘긴 뒤 채택)
 CHECK_DAYS = 30                 # 번역 모델을 바꾸려면 이 안에 그 모델로 회귀 시험을 끝내야 해요
 BEAT_SECONDS = 60               # 작업자가 살아 있다고 남기는 간격
 STALE_SECONDS = 180             # 이만큼 소식이 없으면 작업자가 멈춘 것으로 봐요
@@ -495,7 +497,8 @@ def _can_use(conn, user: str, account_id: str, today: dt.date, need: str | None 
 def submit(conn, kind: str, prompt: str, today: dt.date, *, account_id: str | None = None,
            strategy_id: str | None = None, screen_id: str = "", parent: tuple[dt.date, int] | None = None) -> Job:
     """AI에게 일을 맡겨요. 처리는 작업자가 따로 해요(화면은 기다리지 않아요).
-    전략 번역은 전략 ID가 있어야 하고(그 계좌의 주문 작성 권한), 회귀 시험은 시험할 모델 ID를 적어요(AI 운영 권한)."""
+    전략 번역은 전략 ID가 있어야 하고(그 계좌의 주문 작성 권한), 회귀 시험은 시험할 모델 ID를 적어요(AI 운영 권한).
+    실행 요청(12/10 사용자: 일회성 주문·편입비 조정)도 주문안이 나오는 일이라 그 계좌의 주문 작성 권한이 있어야 해요."""
     kind = (kind or "").strip().upper()
     if kind not in KINDS:
         raise AiError(f"작업 종류는 {', '.join(KINDS)} 가운데 하나예요: {kind}")
@@ -532,6 +535,12 @@ def submit(conn, kind: str, prompt: str, today: dt.date, *, account_id: str | No
                 raise AiError(f"없는 전략이에요: {strategy_id}")
             strategy_id, account_id = strategy_id.strip().upper(), row[0]
             _can_use(conn, user, account_id, today, "ORDER_WRITE")
+        elif kind == "ACTION":
+            if not account_id:
+                raise AiError("계좌를 골라 주세요")
+            company_of(conn, account_id)
+            _can_use(conn, user, account_id, today, "ORDER_WRITE")
+            strategy_id = None
         else:
             if not account_id:
                 raise AiError("계좌를 골라 주세요")
@@ -584,8 +593,8 @@ def review(conn, job_date: dt.date, job_no: int, verdict: str, note: str, today:
     user = approval.actor()
     with conn.transaction():
         j = get_job(conn, job_date, job_no)
-        if j.kind not in ("ASK", "OPINION") or j.status != "DONE":
-            raise AiError(f"{j.label}은 검토할 답이 아니에요 (끝난 질문·추천 의견만)")
+        if j.kind not in REVIEWABLE or j.status != "DONE":
+            raise AiError(f"{j.label}은 검토할 답이 아니에요 (끝난 질문·추천 의견·실행 요청만)")
         _can_use(conn, user, j.account_id, today)
         conn.execute("insert into ai_job_reviews (job_date, job_no, verdict, note, reviewed_by) values (%s, %s, %s, %s,"
                      " %s)", (job_date, job_no, verdict, note, user))

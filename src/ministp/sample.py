@@ -260,6 +260,8 @@ AI_TRANSLATE_VAGUE = "삼성전자 비중이 너무 커지면 적당히 줄인�
 AI_OPINION_1 = "기본 법인 보유 종목 가운데 투자 지침 한도에 가까운 것을 점검해 줘."   # 법인 이름은 C0001로 가려서 나가요
 AI_OPINION_2 = "KODEX 200 최대 편입 전략(T001)을 지금 한도로 계속 운용해도 될지 의견을 줘."
 AI_ASK = "기본 계좌 오늘 순자산이 어제보다 왜 바뀌었어?"   # 계좌 별칭은 A0001로
+AI_ACTION = ("삼성전자는 총자산의 10%까지 늘리고, TIGER 미국S&P500은 5%로 줄여 줘.\n"
+             "다른 종목은 그대로 두고, 지침 한도는 넘지 않게.")
 
 
 def _tool(name, args, i=1):
@@ -308,6 +310,13 @@ AI_SCRIPT = (   # (첫 메시지에 든 말, 차례로 줄 답)
         {"content": [_tool("nav_change", {})]},
         {"content": [_text("순자산 변동은 대부분 보유 종목 평가손익이에요. 입출금은 수익률에 섞이지 않아요.\n"
                            "자세한 항목은 순자산 변동(STP-2210)에서 볼 수 있어요.")], "output_tokens": 160}]),
+    ("총자산의 10%", [
+        {"content": [_tool("holdings", {}), _tool("guide_limits", {}, 2)]},
+        {"content": [_text("주문안을 남겨요. 주문안 표에서 수량과 묶음 검증을 보고 STP-1210으로 넘겨 결재 요청해 주세요."),
+                     _tool("submit_order_plan", {
+            "status": "plan", "spec": {"kind": "TARGET_WEIGHTS", "weights": {"005930": "10", "360750": "5"}},
+            "summary": "삼성전자 10%로 매수, TIGER 미국S&P500 5%로 매도",
+            "note": "허용 폭은 말이 없어 0으로 뒀어요. KODEX 200은 말이 없어 넣지 않았어요. 두 목표 모두 지침 종목 한도 안이에요."}, 3)], "output_tokens": 420}]),
     ("KODEX 200 편입비를 25%", [
         {"content": [_tool("submit_translation", {
             "status": "draft", "spec": {"kind": "MAX_WEIGHT", "symbol": "069500", "cap": "25"}}, 3)]},
@@ -350,6 +359,7 @@ def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
         ai_ops.submit(conn, "ASK", AI_ASK, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
         ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_VAGUE, day, strategy_id=t3, screen_id="STP-9100")
         ai_ops.submit(conn, "CHECK", "claude-sonnet-5-5", day, screen_id="STP-9400")
+        ai_ops.submit(conn, "ACTION", AI_ACTION, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
     tools = ReadTools(make_conninfo(conn.info.dsn, password=conn.info.password or None), calendar, fees,
                       today=lambda: day)
     ai_worker.serve(conn, ai_worker.ReplayProvider(_sample_reply), read_tools=tools, once=True, wid="sample-worker",

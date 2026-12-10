@@ -648,7 +648,9 @@ def _ai_submit(kind: str | None, screen: str):
                           screen_id=screen)
         tail = {"TRANSLATE": " 번역되면 '작성 중' 버전이 생기고, 모르는 말이 있으면 질문이 돌아와요(AI 작업함 STP-9100에서 답해요).",
                 "CHECK": " 운용 중인 전략 원문을 이 모델로 다시 번역해 명세가 같은지 봐요.",
-                "OPINION": " 의견은 주문을 만들지 않아요. 읽고 채택·보류·기각해요."}.get(j.kind, "")
+                "OPINION": " 의견은 주문을 만들지 않아요. 읽고 채택·보류·기각해요.",
+                "ACTION": " AI는 주문안만 내요. 주문안 표에서 수량·묶음 검증을 보고 '주문 줄로 보내기'로 STP-1210에서 결재 요청해요."
+                }.get(j.kind, "")
         return f"{ai_ops.KINDS[j.kind]}을 {_job_text(j)}로 맡겼어요. AI 작업자가 차례로 처리해요.{tail}"
     return run
 

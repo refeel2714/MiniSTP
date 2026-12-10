@@ -91,7 +91,7 @@
 | [STP-8200](STP-8200.md) | 실험실 | 3 | `STP8200R01`, `STP8200R02`, `STP8200R03`, `STP8200U01` |
 | [STP-8300](STP-8300.md) | 오늘의 신호 | 4 | `STP8300R01`, `STP8300R02`, `STP8300R03`, `STP8300R04`, `STP8300U01` |
 | [STP-8400](STP-8400.md) | 추천 의견 | 3 | `STP8400R01`, `STP8400R02`, `STP8400R03`, `STP8400U01`, `STP8400U02` |
-| [STP-9100](STP-9100.md) | AI 작업함 | 3 | `STP9100R01`, `STP9100R02`, `STP9100R03`, `STP9100U01`, `STP9100U02`, `STP9100U04`, `STP9100U03` |
+| [STP-9100](STP-9100.md) | AI 작업함 | 4 | `STP9100R01`, `STP9100R02`, `STP9100R04`, `STP9100R03`, `STP9100U01`, `STP9100U02`, `STP9100U04`, `STP9100U03` |
 | [STP-9200](STP-9200.md) | 도구·블록 | 7 | `STP9200R01`, `STP9200R02`, `STP9200R03`, `STP9200R04`, `STP9200R05`, `STP9200R06`, `STP9200R07`, `STP9200U01` |
 | [STP-9300](STP-9300.md) | AI 통제 | 6 | `STP9300R01`, `STP9300R02`, `STP9300R03`, `STP9300R04`, `STP9300R05`, `STP9300R06`, `STP9300U01`, `STP9300U02`, `STP9300U03`, `STP9300U04`, `STP9300U05`, `STP9300U06`, `STP9300U07`, `STP9300U08` |
 | [STP-9310](STP-9310.md) | AI 호출 기록 | 3 | `STP9310R01`, `STP9310R02`, `STP9310R03` |
@@ -365,10 +365,10 @@
 | `instrument_master.sec_group` | 증권그룹 구분 | STP-7100 instruments, STP-7100 stock, STP-7100 etf, STP-7100 etn, STP-7100 other, STP-7100 조회조건, STP-7101 changes |
 | `instrument_master.symbol` | 단축코드 | STP-7100 instruments, STP-7100 stock, STP-7100 etf, STP-7100 etn, STP-7100 other, STP-7101 changes |
 | `instrument_master_match_v.status` | 대조 결과 | STP-7100 instruments, STP-7100 stock, STP-7100 etf, STP-7100 etn, STP-7100 other |
-| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1120 members, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines |
+| `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1120 members, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
 | `instruments.market` | 시장 | STP-4300 fees, STP-7100 조회조건, STP-7200 issuers |
-| `instruments.name` | 종목명 | STP-1100 holdings, STP-1120 members, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines |
-| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1120 members, STP-1120 plan, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 fixes, STP-1220 조회조건, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines |
+| `instruments.name` | 종목명 | STP-1100 holdings, STP-1120 members, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
+| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1120 members, STP-1120 plan, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 fixes, STP-1220 조회조건, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
 | `investment_guides.created_at` | 등록 시각 | STP-5300 guides |
 | `investment_guides.created_by` | 만든 사람 | STP-5300 guides |
 | `investment_guides.description` | 설명 | STP-5300 guides, STP-5300 guides 버튼 add |
@@ -419,7 +419,7 @@
 | `oms_orders.created_at` | 생성 시각 | STP-1200 orders |
 | `oms_orders.limit_price` | 지정가 | STP-1200 order, STP-1300 조회조건 |
 | `oms_orders.qty` | 주문수량 | STP-1200 orders, STP-1300 조회조건 |
-| `oms_orders.side` | 매매구분 | STP-1120 plan, STP-1200 orders, STP-1300 조회조건, STP-1310 조회조건, STP-3400 settlements, STP-8200 fills, STP-8300 lines |
+| `oms_orders.side` | 매매구분 | STP-1120 plan, STP-1200 orders, STP-1300 조회조건, STP-1310 조회조건, STP-3400 settlements, STP-8200 fills, STP-8300 lines, STP-9100 plan |
 | `oms_orders.symbol` | 종목코드 | STP-1200 orders |
 | `oms_orders.trade_date` | 주문일 | STP-1200 조회조건 |
 | `order_approvals.actor` | 처리한 사람 | STP-1210 history, STP-1230 history, STP-5101 history |

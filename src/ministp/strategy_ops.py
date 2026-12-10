@@ -561,6 +561,106 @@ def compute(spec: dict, pf, names: dict[str, str] | None = None, cash_buffer: De
     return lines, inputs, ""
 
 
+# ---------- 일회성 주문안 (AI 실행 요청, 12/10 사용자) ----------
+# 전략과 달리 버전·승인 이력이 없는 한 번짜리 주문안이에요. AI는 주문안의 모양만 내고(비중 명세 또는 종목·방향·수량),
+# 수량·비중·묶음 검증은 이 모듈이 계좌의 지금 모습으로 계산해요. 주문은 사람이 주문 화면(STP-1210)으로 넘겨 결재
+# 요청해요. 이 모듈은 주문안을 저장하지 않아요(작업 결과에만 남아요).
+PLAN_SIDES = {"BUY": "매수", "SELL": "매도"}
+
+
+def normalize_plan(plan) -> dict:
+    """주문안을 검증해 한 가지 모양으로: {"spec": 명세} 또는 {"orders": [{symbol, side, qty}]} 가운데 하나.
+    비중 명세의 허용 폭(band_pp)은 말이 없으면 0이에요(일회성이라 목표에 바로 맞춰요)."""
+    if not isinstance(plan, dict):
+        raise StrategyError("주문안은 spec이나 orders가 있는 항목: 값 모양이에요")
+    spec, orders = plan.get("spec"), plan.get("orders")
+    if bool(spec) == bool(orders):
+        raise StrategyError("주문안은 비중 명세(spec)나 주문 목록(orders) 가운데 하나만 적어요")
+    if spec:
+        if isinstance(spec, str):
+            spec = yaml.safe_load(spec)
+        if not isinstance(spec, dict):
+            raise StrategyError("비중 명세(spec)는 항목: 값 모양이에요")
+        return {"spec": normalize({"band_pp": "0", **spec})}
+    if not isinstance(orders, list):
+        raise StrategyError("주문 목록(orders)은 [{symbol, side, qty}] 모양이에요")
+    if len(orders) > MAX_SYMBOLS:
+        raise StrategyError(f"주문안은 종목 {MAX_SYMBOLS}개까지예요")
+    out, seen = [], set()
+    for o in orders:
+        if not isinstance(o, dict):
+            raise StrategyError("주문 한 줄은 {symbol, side, qty} 모양이에요")
+        unknown = sorted(set(map(str, o)) - {"symbol", "side", "qty"})
+        if unknown:
+            raise StrategyError(f"주문 줄에 모르는 항목이 있어요: {', '.join(unknown)} (지정가·조건은 주문 화면에서 사람이 정해요)")
+        sym = _symbol(o.get("symbol"))
+        side = str(o.get("side", "")).strip().upper()
+        if side not in PLAN_SIDES:
+            raise StrategyError(f"방향(side)은 BUY 또는 SELL이에요: {o.get('side')}")
+        qty = o.get("qty")
+        if isinstance(qty, bool) or not re.fullmatch(r"[1-9][0-9]{0,8}", str(qty).replace(",", "").strip()):
+            raise StrategyError(f"{sym} 수량(qty)은 1주 이상의 정수예요: {qty}")
+        if sym in seen:
+            raise StrategyError(f"같은 종목이 두 번 있어요: {sym} (한 줄로 합쳐요)")
+        seen.add(sym)
+        out.append({"symbol": sym, "side": side, "qty": int(str(qty).replace(",", "").strip())})
+    return {"orders": out}
+
+
+def plan_symbols(plan: dict) -> list[str]:
+    if "orders" in plan:
+        return [o["symbol"] for o in plan["orders"]]
+    spec = plan["spec"]
+    return [spec["symbol"]] if spec["kind"] == "MAX_WEIGHT" else list(spec["weights"])
+
+
+def plan_text(plan: dict, names: dict[str, str] | None = None) -> str:
+    """주문안을 한 줄로: `비중 맞추기 · KODEX 200 20%, 삼성전자 10%` 또는 `주문 지정 · KODEX 200 매수 100주`."""
+    names = names or {}
+    if "orders" in plan:
+        return "주문 지정 · " + ", ".join(f"{names.get(o['symbol'], o['symbol'])} {PLAN_SIDES[o['side']]} {o['qty']:,}주"
+                                      for o in plan["orders"])
+    spec = plan["spec"]
+    side = "" if spec["side"] == "BOTH" else f" ({SIDES[spec['side']]})"
+    if spec["kind"] == "MAX_WEIGHT":
+        return (f"한도까지 채우기 · {names.get(spec['symbol'], spec['symbol'])} {cap_text(spec)} − "
+                f"{spec['buffer_pp']}%p{side}")
+    return "비중 맞추기 · " + ", ".join(f"{names.get(s, s)} {w}%" for s, w in spec["weights"].items()) + side
+
+
+def plan_lines(plan: dict, pf, names: dict[str, str] | None = None) -> tuple[list[SignalLine], dict, str]:
+    """주문안을 계좌의 지금 모습에 대 봐요: `compute`와 같은 (주문안 줄, 근거, 계산하지 못한 까닭). 순수 계산이에요.
+    비중 명세는 전략 신호와 같은 계산이고, 주문 지정은 수량을 그대로 두고(바꾸지 않아요) 비중만 계산해요.
+    매도가능수량·주문가능금액을 넘는 줄은 비고로 알리고, 묶음 검증이 막아요."""
+    if "spec" in plan:
+        return compute(plan["spec"], pf, names)
+    names = names or {}
+    total = pf.total_assets
+    inputs = {"price_basis": pf.price_basis or "", "total_assets": total, "projected_cash": pf.projected_cash,
+              "available_cash": pf.available_cash, "guide": pf.guide.guide_id or "", "symbols": {}}
+    if total <= 0:
+        return [], inputs, "총자산이 0이에요"
+    missing = [o["symbol"] for o in plan["orders"] if not pf.prices.get(o["symbol"])]
+    if missing:
+        return [], inputs, f"가격이 없는 종목이 있어요: {', '.join(missing)}"
+    lines = []
+    for o in sorted(plan["orders"], key=lambda o: o["side"] != "SELL"):   # 매도 먼저
+        s, qty, price = o["symbol"], o["qty"], pf.prices[o["symbol"]]
+        held, sellable = pf.held_qty.get(s, 0), pf.sellable_qty.get(s, 0)
+        moved = held + (qty if o["side"] == "BUY" else -qty)
+        note = f"매도가능 {sellable:,}주보다 많아요" if o["side"] == "SELL" and qty > sellable else ""
+        inputs["symbols"][s] = {"price": price, "held": held, "sellable": sellable,
+                                "weight": str(_weight(held * price, total))}
+        lines.append(SignalLine(s, names.get(s, s), o["side"], qty, price, held, _weight(held * price, total), None,
+                                _weight(max(moved, 0) * price, total), note))
+    buy = sum(ln.order_value for ln in lines if ln.side == "BUY")
+    if buy > pf.available_cash:
+        lines = [replace(ln, note=ln.note or f"매수 합계 {buy:,}원이 주문가능금액 {pf.available_cash:,}원보다 많아요")
+                 if ln.side == "BUY" else ln for ln in lines]
+    inputs["result"] = [{"symbol": ln.symbol, "side": ln.side, "qty": ln.qty, "after": str(ln.after)} for ln in lines]
+    return lines, inputs, ""
+
+
 def is_intraday(calendar, now: dt.datetime) -> bool:
     """영업일 장 마감(15:30) 전이면 장중이에요. 종가 기준 전략은 그 뒤에 계산해요."""
     return calendar.is_business_day(now.date()) and now.time() < CLOSE_TIME

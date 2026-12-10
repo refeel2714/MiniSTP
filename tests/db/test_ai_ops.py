@@ -203,6 +203,61 @@ def test_refusal_and_runaway_loops_end_as_failures(ai):
     assert loop.status == "FAILED" and "왕복" in loop.message and ai_ops.calls(conn)[0][9] == ai_worker.MAX_ROUNDS
 
 
+def test_an_action_request_leaves_only_a_plan_and_a_person_hands_it_to_the_order_screen(ai):
+    """실행 요청 (12/10 사용자: 주문·편입비 조정을 지정한 대로): AI는 주문안의 모양만 내고 주문·결재 요청은 만들지 않아요."""
+    conn = ai
+    requests_before = conn.execute("select count(*) from order_requests").fetchone()[0]
+    with as_("nobody"), pytest.raises(Exception, match="권한"):
+        ai_ops.submit(conn, "ACTION", "KODEX 200 10주 사 줘", DAY, account_id="A0001")
+    with as_("lee"):
+        with pytest.raises(AiError, match="계좌를 골라"):
+            ai_ops.submit(conn, "ACTION", "KODEX 200 10주 사 줘", DAY)
+        job = ai_ops.submit(conn, "ACTION", "KODEX 200을 총자산의 10%로 맞춰 줘", DAY, account_id="A0001",
+                            strategy_id="T999")
+    assert (job.kind, job.strategy_id) == ("ACTION", None)
+
+    def script(system, messages, tools):
+        assert "submit_order_plan" in {t["name"] for t in tools} and "submit_translation" not in {t["name"] for t in tools}
+        assert messages[0]["content"].startswith("[실행 요청]") and "STP-1210" in system
+        n = sum(1 for m in messages if m["role"] == "assistant")
+        if n == 0:   # 없는 종목·둘 다 적은 주문안은 오류로 돌아와요
+            return {"content": [tool("submit_order_plan", {"status": "plan", "orders": [
+                {"symbol": "999999", "side": "BUY", "qty": 10}]})]}
+        if n == 1:
+            assert "종목 마스터에 없는 종목이에요: 999999" in messages[-1]["content"][0]["content"]
+            return {"content": [tool("submit_order_plan", {"status": "plan", "orders": [
+                {"symbol": "069500", "side": "BUY", "qty": 10}], "spec": {"kind": "TARGET_WEIGHTS",
+                                                                           "weights": {"069500": "10"}}}, 2)]}
+        assert "하나만" in messages[-1]["content"][0]["content"]
+        return {"content": [text("주문안이에요."), tool("submit_order_plan", {
+            "status": "plan", "spec": {"kind": "TARGET_WEIGHTS", "weights": {"069500": "10"}},
+            "summary": "KODEX 200 10%로", "note": "허용 폭 0"}, 3)]}
+
+    done = _run(conn, ai_worker.ReplayProvider(script))
+    assert done.status == "DONE" and done.message == "주문안: KODEX 200 10%로"
+    assert done.result["plan"]["spec"]["band_pp"] == "0" and done.result["text"] == "주문안이에요."
+    assert conn.execute("select count(*) from order_requests").fetchone()[0] == requests_before   # 주문은 사람이
+    [call] = ai_ops.calls(conn)
+    assert call[7] == "action_v1" and call[10] == ["submit_order_plan"]
+    with as_("park"):                                                         # 끝난 실행 요청도 검토를 남겨요
+        assert ai_ops.review(conn, done.job_date, done.job_no, "ADOPT", "1210으로 넘김", DAY).verdict == "ADOPT"
+    with as_("lee"):
+        for prompt in ("좀 줄여 줘", "공매도로 KODEX 200 100주", "그냥 끝"):
+            ai_ops.submit(conn, "ACTION", prompt, DAY, account_id="A0001")
+    asked = _run(conn, ai_worker.ReplayProvider([{"content": [tool("submit_order_plan", {
+        "status": "questions", "questions": ["어느 종목을 몇 %까지 줄일까요?"]})]}]))
+    assert asked.status == "QUESTION" and asked.result["questions"] == ["어느 종목을 몇 %까지 줄일까요?"]
+    with as_("lee"):
+        follow = ai_ops.answer(conn, asked.job_date, asked.job_no, "삼성전자 5%까지", DAY)
+    assert (follow.kind, follow.account_id) == ("ACTION", "A0001")
+    blocked = _run(conn, ai_worker.ReplayProvider([
+        {"content": [tool("submit_order_plan", {"status": "blocked"})]},          # 까닭 없이는 안 받아요
+        {"content": [tool("submit_order_plan", {"status": "blocked", "reason": "공매도는 할 수 없어요. 보유분 매도는 STP-1210에서"}, 2)]}]))
+    assert blocked.status == "DONE" and blocked.message.startswith("주문안으로 옮기지 못했어요: 공매도")
+    silent = _run(conn, ai_worker.ReplayProvider([{"content": [text("알겠어요")]}]))
+    assert silent.status == "FAILED" and "submit_order_plan" in silent.message
+
+
 def test_jobs_cancel_only_while_waiting_and_opinions_are_reviewed(ai):
     conn = ai
     with as_("lee"):

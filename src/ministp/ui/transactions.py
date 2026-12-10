@@ -3234,7 +3234,7 @@ def _job_rows(c: TxContext, found) -> tuple:
                      j.parent_label,
                      j.status == "QUESTION" and j.requested_by == user and (j.job_date, j.job_no) not in answered,
                      j.status == "QUEUED" and (j.requested_by == user or "RIGHTS_ADMIN" in every),
-                     j.kind in ("ASK", "OPINION") and j.status == "DONE"))
+                     j.kind in ai_ops.REVIEWABLE and j.status == "DONE"))
     return tuple(rows)
 
 
@@ -3291,6 +3291,16 @@ def job_result_rows(c: TxContext, j) -> list[tuple[str, str]]:
         rows += _lines("없는 블록", f"{b.get('block_code')} ({b.get('block_kind')}): {b.get('quote', '')}")
     if r.get("requests"):
         rows.append(("블록 요청", f"{', '.join(r['requests'])} (STP-9200 블록 요청서)"))
+    if r.get("plan"):
+        rows += _lines("주문안", so.plan_text(r["plan"], _master_names(c, so.plan_symbols(r["plan"]))))
+        if r.get("summary"):
+            rows += _lines("요약", r["summary"])
+        rows.append(("다음", f"주문안 표에서 계좌 {j.account_id}의 지금 모습으로 수량·묶음 검증을 다시 계산해요. "
+                           "'주문 줄로 보내기'로 STP-1210에 넘겨 결재 요청해요 (AI는 주문을 내지 않아요)"))
+    if r.get("reason"):
+        rows += _lines("옮기지 못한 까닭", r["reason"])
+    if r.get("note"):
+        rows += _lines("AI 메모", r["note"])
     if j.kind == "CHECK" and "same" in r:
         rows.append(("같음", f"{r['same']}개 전략"))
         for d in r.get("different") or []:
@@ -3311,6 +3321,44 @@ def _ai_job_result(c: TxContext, p) -> TxResult:
     j = _job_of(c, p)
     rows = job_result_rows(c, j) if j else []
     return TxResult({"main": Dataset(("item", "value"), tuple(rows))})
+
+
+def _master_names(c: TxContext, symbols: list[str]) -> dict[str, str]:
+    """종목 마스터의 가장 최근 이름 (없는 종목은 빠져요)."""
+    return dict(c.conn.execute("select distinct on (symbol) symbol, name from instrument_master where symbol = any(%s)"
+                               " order by symbol, valid_from desc, master_id desc", (list(symbols),)).fetchall())
+
+
+PLAN_COLS = ("symbol", "instrument_name", "asset_type", "side", "qty", "price", "order_value", "held", "weight",
+             "target", "after", "note", "line")
+
+
+def _ai_job_plan(c: TxContext, p) -> TxResult:
+    """STP-9100 오른쪽: 실행 요청의 주문안을 위쪽 계좌의 지금 모습으로 계산 (매도 먼저). AI가 낸 것은 주문안의 모양
+    (비중 명세나 종목·방향·수량)뿐이고, 수량·비중·묶음 검증은 여기서 결정론으로 계산해요. 쓰지 않아요."""
+    from .. import strategy_ops as so
+    from ..basket import load_portfolio
+    j = _job_of(c, p)
+    plan = (j.result or {}).get("plan") if j and j.kind == "ACTION" else None
+    empty = TxResult({"main": Dataset(PLAN_COLS, ())}, {"problem": None, "check": None, "basis": None})
+    if not plan:
+        return empty
+    if j.account_id != c.account_id:
+        return TxResult({"main": Dataset(PLAN_COLS, ())},
+                        {"problem": f"계좌 {j.account_id}의 일이에요. 위쪽 계좌를 바꿔요", "check": None, "basis": None})
+    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    pf = load_portfolio(c.books, c.conn, c.today, now)
+    names = _master_names(c, so.plan_symbols(plan)) | {s: i.name for s, i in pf.instruments.items()}
+    lines, inputs, problem = so.plan_lines(plan, pf, names)
+    check = "" if problem else so.preview_check(c.books, pf, lines, c.today)
+    kind = {s: i.asset_type.value for s, i in pf.instruments.items()}
+    rows = tuple((ln.symbol, ln.name, kind.get(ln.symbol, ""), ln.side or "", ln.qty, ln.price, ln.order_value, ln.held,
+                  None if ln.weight is None else float(ln.weight), None if ln.target is None else float(ln.target),
+                  None if ln.after is None else float(ln.after), ln.note,
+                  f"{ln.symbol}:{ln.side}:{ln.qty}::BK" if ln.side and ln.qty else None) for ln in lines)
+    return TxResult({"main": Dataset(PLAN_COLS, rows)},
+                    {"problem": problem or None, "check": check or None,
+                     "basis": inputs.get("price_basis") or None})
 
 
 CALL_COLS = ("call_id", "job_date", "job_text", "kind_name", "account_id", "requested_by", "model", "effort_name",
@@ -3395,6 +3443,9 @@ def _tool_info(name: str) -> tuple[str, str, str]:
     from .. import agent_tools
     if name == "submit_translation":
         return "번역 결과 내기", "쓰기 (작성 중 초안만)", "AI 작업자만 써요. 맡긴 사람 이름의 '작성 중' 버전을 저장하고 승인은 다른 사람이 해요"
+    if name == "submit_order_plan":
+        return ("주문안 내기", "작업 결과만", "AI 작업자만 써요. 실행 요청의 주문안을 작업 결과에 남겨요. 주문·결재 요청은 만들지 않고, "
+                "사람이 STP-1210으로 넘겨 결재 요청해요")
     if name in agent_tools.PLANNED:
         title, why = agent_tools.PLANNED[name]
         return title, "읽기", why
@@ -3404,16 +3455,18 @@ def _tool_info(name: str) -> tuple[str, str, str]:
 
 # ---------- STP-9200 도구·블록 (R-131) ----------
 
+WORKER_TOOLS = {"submit_translation": ("TRANSLATE", "CHECK"), "submit_order_plan": ("ACTION",)}   # 작업자만 쓰는 도구와 그 작업
+
 def _ai_tools(c: TxContext, p) -> TxResult:
     """MCP 읽기 서버와 AI 작업자가 쓰는 도구, 그리고 블록 요청을 기다리는 예정 도구."""
     from .. import agent_tools, ai_worker
     rows = []
-    for name in (*agent_tools.TOOL_NAMES, "submit_translation", *agent_tools.PLANNED):
+    for name in (*agent_tools.TOOL_NAMES, *WORKER_TOOLS, *agent_tools.PLANNED):
         title, access, note = _tool_info(name)
         planned = name in agent_tools.PLANNED
         kinds = sum(1 for k, names in ai_worker.READ_FOR.items() if name in names)
-        if name == "submit_translation":
-            kinds, where = 2, "AI 작업자 전용"
+        if name in WORKER_TOOLS:
+            kinds, where = len(WORKER_TOOLS[name]), "AI 작업자 전용"
         else:
             where = "-" if planned else ("MCP 서버 (DART 인터넷)" if name in agent_tools.OPEN_WORLD else "MCP 서버·AI 작업자")
         rows.append((name, title, "예정" if planned else "운영", access, where, kinds, note))
@@ -3427,7 +3480,7 @@ def _ai_tool_kinds(c: TxContext, p) -> TxResult:
     name = p.get("name") or ""
     rows = [("MCP 읽기 서버 (Claude 데스크톱·Claude Code)", name in agent_tools.TOOL_NAMES)]
     for kind, title in ai_ops.KINDS.items():
-        given = name in ai_worker.READ_FOR[kind] or (name == "submit_translation" and kind in ("TRANSLATE", "CHECK"))
+        given = name in ai_worker.READ_FOR[kind] or kind in WORKER_TOOLS.get(name, ())
         rows.append((f"AI 작업자 · {title}", given))
     return TxResult({"main": Dataset(("user", "given"), tuple(rows))})
 
@@ -3901,6 +3954,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP9100R01", "AI 작업", {"date_from": "date", "date_to": "date", "kind": "text", "status": "text"}, _ai_jobs),
     Tx("STP9100R02", "AI 작업 결과", {"job_date": "date", "job_no": "int"}, _ai_job_result),
     Tx("STP9100R03", "AI 작업의 호출", {"job_date": "date", "job_no": "int"}, _ai_job_calls),
+    Tx("STP9100R04", "실행 요청의 주문안", {"job_date": "date", "job_no": "int"}, _ai_job_plan),
     Tx("STP9200R01", "AI 도구", {}, _ai_tools),
     Tx("STP9200R02", "도구를 주는 작업", {"name": "text"}, _ai_tool_kinds),
     Tx("STP9200R03", "블록 카탈로그", {}, _ai_blocks),
