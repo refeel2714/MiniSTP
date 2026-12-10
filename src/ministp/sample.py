@@ -236,8 +236,8 @@ def _sample_strategies(conn, day: dt.date) -> None:
     from . import strategy_ops as so
     with audit.acting_as("SYSTEM", "kim.trader"):
         t1 = so.add(conn, DEFAULT_ACCOUNT, "KODEX 200 최대 편입", day)
-        so.save_version(conn, t1, "투자 지침 종목 한도 안에서 KODEX 200 편입비를 20%까지 채우고, 종가로 20%를 넘으면 "
-                        "다음 날 시가에 넘은 만큼 판다.", {"kind": "MAX_WEIGHT", "symbol": "069500", "cap": "20"},
+        so.save_version(conn, t1, "투자 지침 종목 한도 안에서 KODEX 200 편입비를 25%까지 채우고, 종가로 25%를 넘으면 "
+                        "다음 날 시가에 넘은 만큼 판다.", {"kind": "MAX_WEIGHT", "symbol": "069500", "cap": "25"},
                         day, "샘플")
         so.request(conn, t1, day)
         t2 = so.add(conn, DEFAULT_ACCOUNT, "삼성전자·S&P500 목표 비중", day)

@@ -29,7 +29,7 @@ grids:
     load: open
     key: strategy_id
     live: true
-    meta: {day: 신호일, next: 주문일, basis: 계산 기준, total: 총자산, verdict: 판단}
+    meta: {day: 신호일, next: 주문일, verdict: 판단}   # 계산 기준·총자산은 근거 표에
     columns:
       - {name: strategy_id, source: strategies.strategy_id, format: code}
       - {name: name, source: strategies.name}

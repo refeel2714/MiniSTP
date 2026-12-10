@@ -3116,7 +3116,7 @@ def _signal_lines(c: TxContext, p) -> TxResult:
                   None if ln.after is None else float(ln.after), ln.note) for ln in (g.lines if g else ()))
     return TxResult({"main": Dataset(("symbol", "instrument_name", "asset_type", "side", "qty", "price", "order_value",
                                       "held", "weight", "target", "after", "note"), rows)},
-                    {"problem": g.problem if g else ""})
+                    {"problem": (g.problem or None) if g else None})
 
 
 def _signal_inputs(c: TxContext, p) -> TxResult:

@@ -18,7 +18,7 @@ guide:
     title: 승인 이력
     text: 승인 요청·승인·반려·중지가 고치지 않고 쌓여요. 반려·중지는 사유가 꼭 있어요.
 layout: split
-left: 38
+left: 42
 grids:
   - id: strategies
     title: 전략
@@ -32,9 +32,9 @@ grids:
       - {name: state, label: 상태, display: pill, color: status, help: "운용 중인 버전이 있으면 운용 중, 없으면 가장 새 버전의 상태"}
       - {name: active_version, label: 운용 버전, help: "승인된 최신 버전. 이 버전만 오늘의 신호(STP-8300)에서 계산해요"}
       - {name: kind_name, label: 종류}
-      - {name: versions, label: 버전 수, format: number}
-      - {name: created_by, source: strategies.created_by}
-      - {name: created_at, source: strategies.created_at, format: datetime}
+      - {name: versions, label: 버전 수, format: number, hidden: true}
+      - {name: created_by, source: strategies.created_by, hidden: true}
+      - {name: created_at, source: strategies.created_at, format: datetime, hidden: true}
     actions:
       - id: add
         label: 추가
