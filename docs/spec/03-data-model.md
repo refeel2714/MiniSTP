@@ -357,6 +357,7 @@ R-129~R-132, D11. 열일곱 다 수정·삭제 금지(이력으로만 쌓음). �
 | ai_jobs | job_date, job_no, kind, screen_id, account_id, strategy_id, prompt, parent_date, parent_no, requested_by, requested_at | AI 작업(R-129). 번호는 요청일마다 1부터(J + 4자리). 종류 공통코드 AI_JOB_KIND(TRANSLATE · ASK · CHECK · ACTION). 실행 요청의 주문안은 작업 결과(`ai_job_events.result`)에만 남음. 회귀 시험만 계좌 없음(CHECK). 내용 4,000자 이내. 질문에 단 답은 앞 작업(parent)을 가리킴 |
 | ai_job_events | id, job_date, job_no, status, message, result, acted_by, acted_at | 작업 이력(AI_JOB_STATUS, 행이 없으면 대기). 순서는 트리거(처리 중은 대기에서, 끝은 처리 중에서, 취소는 대기에서). result는 명세·대응표·질문·블록 요청·답 |
 | ai_calls | id, job_date, job_no, model, prompt_name, effort, rounds, tools, sent, masked, input_tokens, output_tokens, cache_read_tokens, cost_usd, cost_won, elapsed_ms, outcome, error, worker_id, called_at | 모델 호출 기록. 결과 AI_CALL_OUTCOME(OK · ERROR · REFUSED · BLOCKED). sent는 마스킹한 뒤 밖으로 나간 내용 |
+| mcp_calls | id, session_id, client, called_by, account_id, tool, args, rows_out, masked, sent, elapsed_ms, outcome, error, called_at | MCP 도구 호출 기록(R-116·R-130). 결과 AI_CALL_OUTCOME 중 OK · ERROR · BLOCKED. sent는 마스킹한 뒤 클라이언트에 넘긴 결과. 읽기 역할 ministp_reader가 있으면 insert 권한을 줌 |
 | ai_job_reviews | id, job_date, job_no, verdict, note, reviewed_by, reviewed_at | 질문·실행 요청 검토(AI_REVIEW: ADOPT · HOLD · DISMISS, 기각은 사유 CHECK) |
 | ai_company_settings | id, company_id, ai_enabled, external_llm, mask_accounts, mask_names, attach_files, mandates_allowed, reason, set_by, set_at | 법인 AI 설정(R-130). AI를 끄면 외부 반출도 끔(CHECK). 행이 없으면 꺼짐 |
 | ai_kill_switch | id, active, reason, set_by, set_at | 킬 스위치 이력 |

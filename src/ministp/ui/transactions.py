@@ -3543,6 +3543,77 @@ def _ai_call_tools(c: TxContext, p) -> TxResult:
     return TxResult({"main": Dataset(("name", "title", "access"), rows)})
 
 
+MCP_COLS = ("call_id", "called_at", "called_by", "client", "account_id", "tool", "tool_title", "rows_out", "masked",
+            "elapsed_ms", "outcome", "error", "session_id")
+MCP_SENT_LINES = 400     # 오른쪽 '내보낸 결과'에 펼치는 줄 수 상한 (넘으면 줄 수만 알려요)
+
+
+def _mcp_seen(c: TxContext, found):
+    """MCP 호출 중 보이는 것: 권한 관리·AI 운영 권한자는 모두, 아니면 내가 부른 호출과 권한이 있는 계좌의 호출."""
+    return _seen(c, found, lambda r: r[3], lambda r: r[4])
+
+
+def _mcp_calls(c: TxContext, p) -> TxResult:
+    """STP-9310 MCP 탭 왼쪽: MCP 클라이언트의 도구 호출, 새 것부터. 조회기간은 호출일(서울)이에요."""
+    from .. import mcp_guard
+    start, end = _period(c, p)
+    found = mcp_guard.calls(c.conn, day_from=start, day_to=end, outcome=coded(mcp_guard.OUTCOMES, p.get("outcome")))
+    rows = tuple((r[0], r[12], r[3], r[2], r[4] or "", r[5], _tool_info(r[5])[0], r[7], r[8], r[9],
+                  mcp_guard.OUTCOMES[r[10]], " ".join((r[11] or "").split()), r[1]) for r in _mcp_seen(c, found))
+    return TxResult({"main": Dataset(MCP_COLS, rows)})
+
+
+def _mcp_sent_lines(text: str) -> list[tuple[str, str]]:
+    """내보낸 결과를 읽기 좋게: 화면 조회 결과는 표마다 머리 한 줄과 행마다 한 줄, 목록은 항목마다 한 줄."""
+    import json
+    try:
+        out = json.loads(text)
+    except ValueError:
+        return _lines("내보낸 결과", text)
+    if not isinstance(out, dict):
+        return _lines("내보낸 결과", text)
+
+    def cell(v) -> str:
+        return "" if v is None else v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
+    rows: list[tuple[str, str]] = []
+    for k, v in out.items():
+        if k == "results" and isinstance(v, list):
+            for r in v:
+                for name, t in (r.get("data") or {}).items():
+                    cols, got = t.get("columns") or [], t.get("rows") or []
+                    count = f"{t.get('row_count', len(got)):,}행" + (f" 중 {len(got):,}행만" if t.get("truncated") else "")
+                    rows.append((f"{r.get('tx') or r.get('screen', '')} {name}", f"{count} · " + " | ".join(cols)))
+                    rows += [("", " | ".join(cell(row.get(c)) for c in cols)) for row in got if isinstance(row, dict)]
+        elif isinstance(v, list):
+            rows += [(k if i == 0 else "", cell(x)) for i, x in enumerate(v)] or [(k, "없음")]
+        else:
+            rows += _lines(k, cell(v))
+    return rows
+
+
+def _mcp_call_sent(c: TxContext, p) -> TxResult:
+    """STP-9310 MCP 탭 오른쪽: 부른 입력과, 마스킹한 뒤 클라이언트에 넘긴 결과."""
+    import json
+    from .. import mcp_guard
+    found = mcp_guard.calls(c.conn, call_id=int(p["call_id"])) if p.get("call_id") else []
+    call = next(iter(_mcp_seen(c, found)), None)
+    rows: list[tuple[str, str]] = []
+    if call:
+        rows += [(k, v) for k, v in (("도구", f"{_tool_info(call[5])[0]} ({call[5]})"), ("계좌", call[4] or ""),
+                                      ("클라이언트", call[2]), ("세션", call[1])) if v]
+        rows += _lines("입력", json.dumps(call[6] or {}, ensure_ascii=False))
+        if call[11]:
+            rows += _lines("까닭" if call[10] == "BLOCKED" else "오류", call[11])
+        if call[13]:
+            lines = _mcp_sent_lines(call[13])
+            if len(lines) > MCP_SENT_LINES:
+                lines = lines[:MCP_SENT_LINES] + [("", f"… {len(lines) - MCP_SENT_LINES:,}줄 더 있어요")]
+            rows += lines
+        elif call[10] != "OK":
+            rows.append(("내보낸 결과", "없음 (밖으로 나간 것이 없어요)"))
+    return TxResult({"main": Dataset(("seq", "part", "text"), tuple((i, a, b) for i, (a, b) in enumerate(rows, 1)))})
+
+
 def _tool_info(name: str) -> tuple[str, str, str]:
     """(이름, 읽기·쓰기, 설명 첫 문장)."""
     from .. import agent_tools
@@ -3554,6 +3625,8 @@ def _tool_info(name: str) -> tuple[str, str, str]:
     if name in agent_tools.PLANNED:
         title, why = agent_tools.PLANNED[name]
         return title, "읽기", why
+    if name == MCP_ONLY:
+        return "내 계좌", "읽기", "부른 사람이 권한을 가진 계좌와 그 법인의 AI 설정. 다른 도구의 account_id에 넣을 ID예요"
     doc = " ".join((getattr(agent_tools.ReadTools, name, None).__doc__ or "").split())
     return agent_tools.TITLES.get(name, name), "읽기", doc.split(". ")[0][:200]
 
@@ -3561,17 +3634,20 @@ def _tool_info(name: str) -> tuple[str, str, str]:
 # ---------- STP-9200 도구·블록 (R-131) ----------
 
 WORKER_TOOLS = {"submit_translation": ("TRANSLATE", "CHECK"), "submit_order_plan": ("ACTION",)}   # 작업자만 쓰는 도구와 그 작업
+MCP_ONLY = "accounts"      # MCP 서버만 주는 도구: 부른 사람이 볼 수 있는 계좌 (작업자는 맡긴 일의 계좌만 봐요)
 
 def _ai_tools(c: TxContext, p) -> TxResult:
     """MCP 읽기 서버와 AI 작업자가 쓰는 도구, 그리고 블록 요청을 기다리는 예정 도구."""
     from .. import agent_tools, ai_worker
     rows = []
-    for name in (*agent_tools.TOOL_NAMES, *WORKER_TOOLS, *agent_tools.PLANNED):
+    for name in (MCP_ONLY, *agent_tools.TOOL_NAMES, *WORKER_TOOLS, *agent_tools.PLANNED):
         title, access, note = _tool_info(name)
         planned = name in agent_tools.PLANNED
         kinds = sum(1 for k, names in ai_worker.READ_FOR.items() if name in names)
         if name in WORKER_TOOLS:
             kinds, where = len(WORKER_TOOLS[name]), "AI 작업자 전용"
+        elif name == MCP_ONLY:
+            where = "MCP 서버 전용"
         else:
             where = "-" if planned else ("MCP 서버 (DART 인터넷)" if name in agent_tools.OPEN_WORLD else "MCP 서버·AI 작업자")
         rows.append((name, title, "예정" if planned else "운영", access, where, kinds, note))
@@ -3583,7 +3659,7 @@ def _ai_tool_kinds(c: TxContext, p) -> TxResult:
     """고른 도구를 어느 작업에 주나 (작업 종류마다 Y/N)."""
     from .. import agent_tools, ai_ops, ai_worker
     name = p.get("name") or ""
-    rows = [("MCP 읽기 서버 (Claude 데스크톱·Claude Code)", name in agent_tools.TOOL_NAMES)]
+    rows = [("MCP 읽기 서버 (Claude 데스크톱·Claude Code)", name in agent_tools.TOOL_NAMES or name == MCP_ONLY)]
     for kind, title in ai_ops.KINDS.items():
         given = name in ai_worker.READ_FOR[kind] or kind in WORKER_TOOLS.get(name, ())
         rows.append((f"AI 작업자 · {title}", given))
@@ -4048,6 +4124,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
        _ai_calls),
     Tx("STP9310R02", "보낸 내용", {"call_id": "int"}, _ai_call_sent),
     Tx("STP9310R03", "부른 도구", {"call_id": "int"}, _ai_call_tools),
+    Tx("STP9310R04", "MCP 호출 기록", {"date_from": "date", "date_to": "date", "outcome": "text"}, _mcp_calls),
+    Tx("STP9310R05", "MCP 내보낸 결과", {"call_id": "int"}, _mcp_call_sent),
     Tx("STP9400R01", "작업 종류별 모델", {}, _ai_models),
     Tx("STP9400R02", "모델 변경 이력", {"kind": "text"}, _ai_model_history),
     Tx("STP9400R03", "회귀 시험", {}, _ai_checks),

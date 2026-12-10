@@ -142,6 +142,30 @@ def test_the_call_log_shows_what_went_out_after_masking(ctx):
     assert rows(run_tx("STP9310R01", ctx, {"outcome": "막음"})) == []
 
 
+def test_the_mcp_tab_shows_each_tool_call_and_what_went_out(ctx, conn, sample):
+    calls = rows(run_tx("STP9310R04", ctx, {}))
+    assert [(c["called_by"], c["tool"], c["outcome"]) for c in calls] == [
+        ("lee.viewer", "holdings", "막음"), ("kim.trader", "guide_limits", "정상"),
+        ("kim.trader", "trial_balance", "정상"), ("kim.trader", "holdings", "정상"), ("kim.trader", "accounts", "정상")]
+    held, blocked = calls[3], calls[0]
+    assert (held["account_id"], held["client"], held["tool_title"]) == ("A0001", "claude-ai", "보유 현황")
+    assert held["rows_out"] > 0 and "권한이 없어요" in blocked["error"] and blocked["rows_out"] == 0
+    sent = [(r["part"], r["text"]) for r in rows(run_tx("STP9310R05", ctx, {"call_id": held["call_id"]}))]
+    assert sent[:2] == [("도구", "보유 현황 (holdings)"), ("계좌", "A0001")]
+    head = next(t for p, t in sent if p.startswith("STP1100R01"))
+    assert "행 · " in head and "symbol" in head                  # 표마다 머리 한 줄, 행마다 한 줄
+    gone = [(r["part"], r["text"]) for r in rows(run_tx("STP9310R05", ctx, {"call_id": blocked["call_id"]}))]
+    assert ("내보낸 결과", "없음 (밖으로 나간 것이 없어요)") in gone and any(p == "까닭" for p, _ in gone)
+    assert [c["tool"] for c in rows(run_tx("STP9310R04", ctx, {"outcome": "막음"}))] == ["holdings"]
+    with audit.acting_as("UI", "nobody"):
+        c = TxContext(conn, CAL, FEES, sample.last_day)
+        assert rows(run_tx("STP9310R04", c, {})) == []
+        assert rows(run_tx("STP9310R05", c, {"call_id": held["call_id"]})) == []
+    with audit.acting_as("UI", "lee.viewer"):           # 계좌 권한이 없어도 내가 부른 호출은 보여요
+        c = TxContext(conn, CAL, FEES, sample.last_day)
+        assert [r["call_id"] for r in rows(run_tx("STP9310R04", c, {}))] == [blocked["call_id"]]
+
+
 def test_a_person_without_rights_sees_only_their_own_jobs(conn, sample):
     with audit.acting_as("UI", "nobody"):
         c = TxContext(conn, CAL, FEES, sample.last_day)
@@ -156,6 +180,7 @@ def test_tools_blocks_and_the_block_request(ctx, sample, conn):
     assert tools["submit_translation"]["used_where"] == "AI 작업자 전용" and tools["financials"]["state"] == "예정"
     assert tools["holdings"]["state"] == "운영" and tools["holdings"]["kinds"] == 3   # 번역·질문·실행 요청
     assert tools["submit_order_plan"]["used_where"] == "AI 작업자 전용" and tools["submit_order_plan"]["kinds"] == 1
+    assert (tools["accounts"]["used_where"], tools["accounts"]["kinds"]) == ("MCP 서버 전용", 0)   # 부른 사람의 계좌
     given = {r["user"]: r["given"] for r in rows(run_tx("STP9200R02", ctx, {"name": "submit_translation"}))}
     assert given["AI 작업자 · 전략 번역"] is True and given["MCP 읽기 서버 (Claude 데스크톱·Claude Code)"] is False
     assert given["AI 작업자 · 실행 요청"] is False

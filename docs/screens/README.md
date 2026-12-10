@@ -92,7 +92,7 @@
 | [STP-9100](STP-9100.md) | AI 작업함 | 4 | `STP9100R01`, `STP9100R02`, `STP9100R04`, `STP9100R03`, `STP9100U01`, `STP9100U02`, `STP9100U04`, `STP9100U03` |
 | [STP-9200](STP-9200.md) | 도구·블록 | 7 | `STP9200R01`, `STP9200R02`, `STP9200R03`, `STP9200R04`, `STP9200R05`, `STP9200R06`, `STP9200R07`, `STP9200U01` |
 | [STP-9300](STP-9300.md) | AI 통제 | 6 | `STP9300R01`, `STP9300R02`, `STP9300R03`, `STP9300R04`, `STP9300R05`, `STP9300R06`, `STP9300U01`, `STP9300U02`, `STP9300U03`, `STP9300U04`, `STP9300U05`, `STP9300U06`, `STP9300U07`, `STP9300U08` |
-| [STP-9310](STP-9310.md) | AI 호출 기록 | 3 | `STP9310R01`, `STP9310R02`, `STP9310R03` |
+| [STP-9310](STP-9310.md) | AI 호출 기록 | 5 | `STP9310R01`, `STP9310R02`, `STP9310R03`, `STP9310R04`, `STP9310R05` |
 | [STP-9400](STP-9400.md) | AI 운영 | 8 | `STP9400R01`, `STP9400R02`, `STP9400R03`, `STP9400R04`, `STP9400R05`, `STP9400R06`, `STP9400R07`, `STP9400R08`, `STP9400U01`, `STP9400U02`, `STP9400U03`, `STP9400U04`, `STP9400U05` |
 
 ## 바로 가기 창 (Ctrl+K)
@@ -408,6 +408,16 @@
 | `master_loads.rows_delisted` | 빠짐 | STP-7101 loads |
 | `master_loads.rows_new` | 신규 | STP-7101 loads |
 | `master_loads.rows_total` | 종목 수 | STP-7101 loads |
+| `mcp_calls.account_id` | 계좌 ID | STP-9310 mcp |
+| `mcp_calls.called_at` | 호출 시각 | STP-9310 mcp |
+| `mcp_calls.called_by` | 부른 사람 | STP-9310 mcp |
+| `mcp_calls.client` | 클라이언트 | STP-9310 mcp |
+| `mcp_calls.elapsed_ms` | 걸린 시간 | STP-9310 mcp |
+| `mcp_calls.error` | 오류 | STP-9310 mcp |
+| `mcp_calls.id` | 호출 번호 | STP-9310 mcp |
+| `mcp_calls.masked` | 마스킹 항목 수 | STP-9310 mcp |
+| `mcp_calls.rows_out` | 내보낸 행 수 | STP-9310 mcp |
+| `mcp_calls.session_id` | MCP 세션 | STP-9310 mcp |
 | `oms_order_acks.detail` | 거부 사유 | STP-1200 order |
 | `oms_order_acks.order_no` | 증권사 주문번호 | STP-1200 orders, STP-1200 order, STP-1200 lines, STP-5101 lines |
 | `oms_order_acks.outcome` | 결과 | STP-1200 order |

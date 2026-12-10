@@ -385,10 +385,12 @@ PROMPTS = {
 
 def describe() -> str:
     """The catalog as text, for `ministp mcp --list` and the README."""
-    lines = []
+    lines = ["- accounts (내 계좌): 부른 사람이 권한을 가진 계좌와 그 법인의 AI 설정. MCP 서버만 줘요."]
     for name in TOOL_NAMES:
         doc = " ".join((getattr(ReadTools, name).__doc__ or "").split())
         lines.append(f"- {name} ({TITLES[name]}): {doc}")
+    lines.append("MCP 서버의 도구는 모두 account_id(볼 계좌)를 받고, 부른 사람의 계좌 권한·킬 스위치·법인 AI 설정을 본 뒤"
+                 " 마스킹한 결과를 내보내며 호출마다 mcp_calls에 남겨요 (STP-9310 MCP 탭, mcp --calls).")
     return "\n".join(lines)
 
 
