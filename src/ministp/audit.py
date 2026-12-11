@@ -136,6 +136,7 @@ ACTIONS = {
     "MANDATE_ORDER": "위임 결재",
     "MANDATE_CONFIRM": "위임 주문 사후 확인",
     "STRATEGY_BACKTEST": "전략 실험",
+    "BOND_ISSUE": "채권 종목 등록",
 }
 MESSAGE_MAX = 500
 

@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "106개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "109개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -460,6 +460,16 @@ def _an_ai_flow(conn, tmp):
         mandates.revoke(conn, m.mandate_id, "점검 끝", day)
 
 
+def _a_bond_issue(conn, tmp_path):
+    """채권 종목 하나 (R-134): 종목 테이블 + 발행 조건 + 현금흐름표."""
+    from decimal import Decimal
+
+    from ministp import bond_issues
+    from ministp.bonds import BondIssue
+    bond_issues.register(conn, BondIssue("KR103501GE64", "국고03250-2906(26-4)", dt.date(2026, 6, 10),
+                                         dt.date(2029, 6, 10), Decimal("3.25")), "점검", "tester")
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -472,6 +482,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        **dict.fromkeys(("company_accounts", "company_account_maps", "company_template_maps",
                                         "company_erp_settings"), _a_company_chart),
                        "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
+                       **dict.fromkeys(("bond_issues", "bond_cashflows"), _a_bond_issue),
                        **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
                                         "unallocated_executions", "allocation_fixes", "allocation_fix_decisions",

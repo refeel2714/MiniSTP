@@ -294,6 +294,8 @@ def audited(args, today: dt.date):
             args, "strategy_id", None) or getattr(args, "request", None), None
     if cmd == "block" and what == "status":
         return "BLOCK_STATUS", None, args.request_id, {"status": args.status}
+    if cmd == "bond" and what == "add":
+        return "BOND_ISSUE", None, args.isin, {"name": args.name}
     if cmd == "inst" and what in INST_ACTIONS:
         target = {"add": None, "issuer": getattr(args, "inst_id", None)}.get(what, getattr(args, "inst_id", None))
         if what in ("apply", "discard"):
@@ -447,6 +449,57 @@ def _logo_fetch(conn, args, today: dt.date, environ) -> int:
     print("엉뚱한 회사면 --domain 기관ID=홈페이지도메인 으로 다시, 모양이 마음에 안 들면 회사 공식 CI 파일을 "
           "inst logo 기관ID 파일 로 넣어 주세요 (사람이 넣은 그림은 이 명령이 바꾸지 않아요).")
     return 0
+
+
+def _bond(conn, args, today: dt.date) -> int:
+    """`bond list | show | add | accrued` (R-134)."""
+    from decimal import Decimal, InvalidOperation
+
+    from . import bond_issues, bonds
+    try:
+        if args.what == "list":
+            found = bond_issues.load_all(conn)
+            if not found:
+                print("등록된 채권 종목이 없어요. 등록: python -m ministp bond add 종목번호 종목명 --issue-date … --maturity … --coupon …")
+            for isin, (issue, flows) in found.items():
+                nxt = next((f.period_end for f in flows if f.period_end > today), None)
+                print(f"{isin}  {issue.name}  표면 {issue.coupon_rate}%  만기 {issue.maturity:%Y%m%d}  "
+                      f"다음 이자 {nxt:%Y%m%d}" if nxt else f"{isin}  {issue.name}  만기 지남 ({issue.maturity:%Y%m%d})")
+            return 0
+        if args.what == "add":
+            try:
+                coupon = Decimal(args.coupon.strip().rstrip("%"))
+            except InvalidOperation:
+                raise bonds.BondError(f"표면이율은 숫자예요(예: 3.25): {args.coupon}") from None
+            issue = bonds.BondIssue(args.isin.strip().upper(), args.name.strip(), bond_issues.parse_date(args.issue_date),
+                                    bond_issues.parse_date(args.maturity), coupon, args.months)
+            version = bond_issues.register(conn, issue, args.source, audit.origin()[1], args.reason)
+            flows = bonds.build_cashflows(issue)
+            print(f"채권 종목 등록: {issue.isin} {issue.name} v{version} (표면 {issue.coupon_rate}%, "
+                  f"{issue.issue_date:%Y%m%d} ~ {issue.maturity:%Y%m%d}, 이자 {len(flows)}회)")
+            return 0
+        issue, flows = bond_issues.load(conn, args.isin.strip().upper())
+        if args.what == "show":
+            print(f"{issue.isin} {issue.name}: 표면 {issue.coupon_rate}%, {issue.interest_months}개월마다, "
+                  f"{issue.issue_date:%Y%m%d} 발행, {issue.maturity:%Y%m%d} 만기, 오늘 호가단위 "
+                  f"{bonds.tick_size(issue, today) if today < issue.maturity else '-'}원")
+            print("회차  이자 기간 시작  약정 지급일  일수  이자(1만원당)  원금(1만원당)")
+            for f in flows:
+                print(f"{f.seq:>4}  {f.period_start:%Y%m%d}        {f.period_end:%Y%m%d}     {f.days:>4}  "
+                      f"{float(f.interest):>12,.4f}  {float(f.principal):>12,.2f}")
+            return 0
+        day = bond_issues.parse_date(args.date) if args.date else today       # accrued
+        accrued = bonds.accrued_interest(flows, args.face, day)
+        period = bonds.period_on(flows, day)
+        print(f"{issue.name} 액면 {args.face:,} 결제일 {day:%Y%m%d}: 경과이자 {accrued:,}원 "
+              f"({period.period_start:%Y%m%d}부터 {(day - period.period_start).days}일 ÷ {period.days}일)")
+        if args.price:
+            price = bonds.check_price(issue, day, args.price)
+            amount = bonds.trade_amount(args.face, price)
+            print(f"가격 {price} (호가단위 {bonds.tick_size(issue, day)}원): 체결금액 {amount:,}원 = 채권 {amount - accrued:,} + 경과이자 {accrued:,}")
+        return 0
+    except bonds.BondError as exc:
+        raise OpsError(str(exc)) from None
 
 
 def _institutions(conn, args, today: dt.date, environ) -> int:
@@ -1217,6 +1270,25 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("guide_id", metavar="지침ID", help="G01 같은 지침 ID, G00(또는 none)이면 지침 없음")
     q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    p = sub.add_parser("bond", help="채권 종목: 발행 조건 등록과 현금흐름표·경과이자 조회 (R-134)")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list", help="등록된 채권 종목")
+    q = what.add_parser("show", help="종목의 발행 조건과 현금흐름표")
+    q.add_argument("isin", metavar="종목번호")
+    q = what.add_parser("add", help="채권 종목을 등록해요 (국고채 이표채). 이미 있는 종목번호면 --reason과 함께 조건을 바로잡아요")
+    q.add_argument("isin", metavar="종목번호", help="ISIN 12자리")
+    q.add_argument("name", metavar="종목명")
+    q.add_argument("--issue-date", required=True, metavar="YYYYMMDD", help="발행일")
+    q.add_argument("--maturity", required=True, metavar="YYYYMMDD", help="만기일")
+    q.add_argument("--coupon", required=True, metavar="표면이율", help="연 %% (예 3.25)")
+    q.add_argument("--months", type=int, default=6, help="이자 지급 주기 개월 (기본 6)")
+    q.add_argument("--source", default="손 입력", help="출처 (기본: 손 입력)")
+    q.add_argument("--reason", default="", help="이미 등록된 종목의 조건을 바로잡는 사유")
+    q = what.add_parser("accrued", help="액면과 결제일로 경과이자·체결금액을 계산해 봐요 (기록하지 않아요)")
+    q.add_argument("isin", metavar="종목번호")
+    q.add_argument("face", type=int, metavar="액면")
+    q.add_argument("--date", metavar="YYYYMMDD", help="결제일 (기본 오늘)")
+    q.add_argument("--price", help="가격 (액면 10,000원당 원). 주면 체결금액과 호가단위도 봐요")
     p = sub.add_parser("inst", help="기관 마스터: 증권사·은행·발행사·운용사·평가사와 우리 법인, 외부 적재 (R-113, R-114)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list", help="기관 목록 (오늘의 이름과 역할)")
@@ -1863,6 +1935,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 if args.what == "apply":
                     acquire_writer(conn)        # 계좌·법인을 넣을 수 있어서 다른 쓰기와 함께 돌지 않아요
                 return _upload(conn, args, today)
+            if args.cmd == "bond":
+                require_current_schema(conn)    # 종목 기준정보예요: 원장에 쓰지 않아요
+                return _bond(conn, args, today)
             if args.cmd == "inst":
                 require_current_schema(conn)    # 기관은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _institutions(conn, args, today, environ)

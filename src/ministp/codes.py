@@ -50,6 +50,7 @@ class CodeGroup:
 # 0023 the institution groups and actions (v2.23).
 # 0026 the disclosure groups and actions (v2.26).
 # 0033 two mapping actions (v2.33), 0035·0036 the strategy and AI groups and actions (v2.35, v2.36).
+# 0039 the bond market, asset type and three bond groups (v2.39).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -65,10 +66,12 @@ SEED: tuple[CodeGroup, ...] = (
         ("KIS", "한국투자증권", "KIS Developers Open API"),)),
     CodeGroup("MARKET", "시장", "종목이 상장된 시장.", "instruments.market", (
         ("KOSPI", "유가증권시장", ""),
-        ("KOSDAQ", "코스닥시장", ""))),
+        ("KOSDAQ", "코스닥시장", ""),
+        ("KRX_BOND", "일반채권시장", "KRX 장내 채권시장. 당일 결제예요 (R-133)"))),
     CodeGroup("ASSET_TYPE", "자산 유형", "종목의 종류. 매도 세율이 여기서 갈려요.", "instruments.asset_type", (
         ("STOCK", "주식", "매도할 때 증권거래세와 농어촌특별세가 붙어요"),
-        ("ETF", "상장지수펀드", "매도할 때 거래세가 없어요"))),
+        ("ETF", "상장지수펀드", "매도할 때 거래세가 없어요"),
+        ("BOND", "채권", "수량은 액면 금액, 가격은 액면 10,000원당 원이에요. 거래세가 없어요 (R-133)"))),
     CodeGroup("ORDER_SIDE", "매매 구분", "주문과 체결의 방향.", "oms_orders.side", (
         ("BUY", "매수", ""),
         ("SELL", "매도", ""))),
@@ -535,7 +538,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("MANDATE_REVOKE", "자동 실행 위임 해제", "위임을 거둠 (사유)"),
         ("MANDATE_ORDER", "위임 결재", "위임된 전략 신호를 위임 승인자 이름으로 결재까지 올림"),
         ("MANDATE_CONFIRM", "위임 주문 사후 확인", "위임으로 나간 주문을 다음 영업일에 사람이 확인함"),
-        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"))),
+        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"),
+        ("BOND_ISSUE", "채권 종목 등록", "채권 종목의 발행 조건과 현금흐름표를 넣음 (조건을 바로잡으면 다음 버전)"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -669,6 +673,12 @@ SEED: tuple[CodeGroup, ...] = (
         ("EXPIRED", "만료", "끝일이 지남"),
         ("REVOKED", "해제", "승인권자가 거둠"),
         ("REJECTED", "반려", "승인하지 않음"))),
+    CodeGroup("BOND_CLASS", "채권 분류", "채권 종목의 종류 (R-134). 지금은 국고채만 받아요.", "bond_issues.bond_class", (
+        ("KTB", "국고채권", "정부가 발행한 국채. 신용손실을 0으로 봐요"),)),
+    CodeGroup("BOND_INTEREST_TYPE", "채권 이자 유형", "이자를 주는 방식 (R-134).", "bond_issues.interest_type", (
+        ("COUPON", "이표채", "이자 주기마다 표면이자를 지급하고 만기에 원금을 한 번에 상환해요"),)),
+    CodeGroup("BOND_DAY_COUNT", "채권 일수 계산", "경과이자와 이자 발생의 일수 기준 (R-134).", "bond_issues.day_count", (
+        ("ACT_ACT", "실제일수/실제일수", "실제 경과 일수 ÷ 그 이자 기간의 실제 일수 (국고채 관행)"),)),
 )
 
 
@@ -722,11 +732,13 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import ai_ops, allocation, asset_allocation, blocks, disclosures, mandates, strategy_ops, upload
+    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, mandates, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
         "ASSET_TYPE": {a.value for a in AssetType},
+        "BOND_CLASS": set(bonds.BOND_CLASSES), "BOND_INTEREST_TYPE": set(bonds.INTEREST_TYPES),
+        "BOND_DAY_COUNT": set(bonds.DAY_COUNTS),
         "EVENT_TYPE": set(EVENT_TYPES),
         "ORDER_SIDE": {s.value for s in Side},
         "ORDER_STATUS": {s.value for s in OrderStatus},
@@ -937,9 +949,9 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 
 
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
-SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
+SAME_CODES = {"order_request_lines.side": "ORDER_SIDE",
               "unallocated_executions.side": "ORDER_SIDE", "group_orders.side": "ORDER_SIDE",
-              "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
+              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",
@@ -947,7 +959,8 @@ SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": 
               "ai_model_settings.job_kind": "AI_JOB_KIND", "ai_model_settings.effort": "AI_EFFORT"}
 # Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
 # 상태 그룹의 '대기'·'접수'는 이력 행이 없을 때라 이력 컬럼에는 없어요.
-SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",
+SUBSET_CODES = {"instrument_master.market": "MARKET",          # 주식 마스터 파일은 채권시장이 없어요 (v2.39)
+                "company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",
                 "ai_job_events.status": "AI_JOB_STATUS", "block_request_events.status": "BLOCK_REQUEST_STATUS",
                 "mcp_calls.outcome": "AI_CALL_OUTCOME"}
 

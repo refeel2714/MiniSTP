@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.38  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.39  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -178,9 +178,69 @@ create index if not exists audit_log_account_idx on audit_log (account_id, id);
 create table if not exists instruments (
     symbol     text primary key,
     name       text not null,
-    market     text not null check (market in ('KOSPI', 'KOSDAQ')),
-    asset_type text not null check (asset_type in ('STOCK', 'ETF'))
+    market     text not null check (market in ('KOSPI', 'KOSDAQ', 'KRX_BOND')),      -- v2.39: KRX 일반채권시장
+    asset_type text not null check (asset_type in ('STOCK', 'ETF', 'BOND')),          -- v2.39: 장내 채권
+    constraint instruments_bond_market_check check ((asset_type = 'BOND') = (market = 'KRX_BOND'))
 );
+
+-- ERD v2.39 (R-133): 자산별 거래 규칙. 수량 단위·가격 기준 수량·결제 주기를 자산 유형마다 적용시작일과 함께 둔다.
+-- 원본은 코드(asset_rules.RULES)이고 이 표는 같은 값을 화면·조회용으로 싣는다(시험이 둘이 같은지 확인).
+-- 행은 고치지 않는다. 규칙이 바뀌면 새 적용시작일로 행을 더하고, 매매일에 적용 중인 행으로 계산한다.
+create table if not exists asset_rules (
+    asset_type     text not null check (asset_type in ('STOCK', 'ETF', 'BOND')),
+    effective_from date not null,
+    qty_unit       integer not null check (qty_unit > 0),
+    price_base     integer not null check (price_base > 0),
+    settle_days    integer not null check (settle_days between 0 and 5),
+    qty_name       text not null check (qty_name <> ''),
+    note           text not null default '',
+    created_at     timestamptz not null default now(),
+    primary key (asset_type, effective_from)
+);
+
+-- ERD v2.39 (R-134): 채권 종목. 발행 조건 한 벌이 한 행이고 고치지 않는다. 잘못 넣은 조건은 사유와 함께 다음 버전을
+-- 더하고 가장 나중 버전을 쓴다. 지금은 국고채 고정금리 이표채(만기 일시 상환, 물가연동 아님)만 받는다.
+create table if not exists bond_issues (
+    isin             text not null references instruments (symbol) check (isin ~ '^[A-Z0-9]{12}$'),
+    version          integer not null check (version > 0),
+    name             text not null check (name <> ''),
+    bond_class       text not null check (bond_class in ('KTB')),
+    issue_date       date not null,
+    maturity_date    date not null,
+    coupon_rate      numeric(7, 4) not null check (coupon_rate > 0 and coupon_rate < 30),
+    interest_months  integer not null check (interest_months in (1, 3, 6, 12)),
+    interest_type    text not null check (interest_type in ('COUPON')),
+    day_count        text not null check (day_count in ('ACT_ACT')),
+    inflation_linked boolean not null default false check (not inflation_linked),
+    source           text not null check (source <> ''),
+    reason           text not null default '',
+    created_by       text not null check (created_by <> ''),
+    created_at       timestamptz not null default now(),
+    primary key (isin, version),
+    check (maturity_date > issue_date),
+    check (version = 1 or reason <> '')
+);
+
+-- ERD v2.39 (R-134): 채권 현금흐름표. 종목 버전마다 회차별 이자 기간과 액면 10,000원당 이자·원금.
+-- 발행 조건에서 만든 값이고(bonds.build_cashflows), 읽을 때 조건에서 다시 만든 값과 같은지 확인한다.
+create table if not exists bond_cashflows (
+    isin          text not null,
+    version       integer not null,
+    seq           integer not null check (seq > 0),
+    period_start  date not null,
+    period_end    date not null,
+    interest      numeric(18, 10) not null check (interest > 0),
+    principal     numeric(18, 10) not null check (principal >= 0),
+    primary key (isin, version, seq),
+    foreign key (isin, version) references bond_issues (isin, version),
+    check (period_end > period_start)
+);
+
+insert into asset_rules (asset_type, effective_from, qty_unit, price_base, settle_days, qty_name, note) values
+    ('STOCK', '1900-01-01', 1, 1, 2, '주식 수', '국내 주식 현물: 1주 단위, T+2 결제 (R-11)'),
+    ('ETF', '1900-01-01', 1, 1, 2, '주식 수', 'ETF: 1주 단위, T+2 결제 (R-11)'),
+    ('BOND', '1900-01-01', 1000, 10000, 0, '액면', 'KRX 일반채권시장: 액면 1,000원 단위, 가격은 액면 10,000원당 원, 당일 결제 (R-133)')
+on conflict (asset_type, effective_from) do nothing;
 
 -- 권리 원장 (ERD v2.4, R-57~59). 종목에 생긴 현금배당을 한 번 등록하면 모든 계좌의 daily가 읽는다.
 -- 행은 고치지 않는다. 잘못 넣었거나 취소된 권리는 취소 행(action_type = 'CANCEL')을 더해 무효로 한다.
@@ -1400,7 +1460,7 @@ create table if not exists company_template_maps (
     template_code   text not null check (template_code ~ '^JT-[0-9]{2}$'),
     side            char(1) not null check (side in ('D', 'C')),
     ministp_account text not null references accounts_chart (code),
-    asset_type      text check (asset_type in ('STOCK', 'ETF')),
+    asset_type      text check (asset_type in ('STOCK', 'ETF', 'BOND')),
     company_account text check (company_account ~ '^[A-Za-z0-9.-]{1,20}$'),
     memo            text check (length(memo) between 1 and 100),
     effective_from  date not null,
@@ -1928,7 +1988,8 @@ begin
                              'ai_company_settings', 'ai_kill_switch', 'ai_model_settings', 'ai_limits',
                              'ai_worker_events', 'block_requests', 'block_request_links', 'block_request_events',
                              'strategy_mandates', 'strategy_mandate_events', 'mandate_orders',
-                             'mandate_confirmations', 'strategy_backtests'] loop
+                             'mandate_confirmations', 'strategy_backtests',
+                             'asset_rules', 'bond_issues', 'bond_cashflows'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2681,8 +2742,8 @@ comment on column cash_ledger.ref_id is '참조 ID';
 comment on table instruments is '종목 마스터';
 comment on column instruments.symbol is '종목코드';
 comment on column instruments.name is '종목명';
-comment on column instruments.market is '시장 (KOSPI / KOSDAQ)';
-comment on column instruments.asset_type is '자산 유형 (STOCK / ETF)';
+comment on column instruments.market is '시장 (KOSPI / KOSDAQ / KRX_BOND 일반채권시장)';
+comment on column instruments.asset_type is '자산 유형 (STOCK / ETF / BOND)';
 
 comment on table oms_orders is '주문 의도 (증권사 전송 전 기록)';
 comment on column oms_orders.client_id is '내부 주문번호';
@@ -3281,7 +3342,7 @@ comment on column company_template_maps.company_id is '법인 ID';
 comment on column company_template_maps.template_code is '분개 모형 코드 (JT-01~)';
 comment on column company_template_maps.side is '차대 (D 차변 / C 대변)';
 comment on column company_template_maps.ministp_account is 'MiniSTP 계정코드';
-comment on column company_template_maps.asset_type is '자산 유형 조건 (STOCK / ETF, 비어 있으면 모두)';
+comment on column company_template_maps.asset_type is '자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두)';
 comment on column company_template_maps.company_account is '법인 계정코드 (비어 있으면 이 예외를 끔)';
 comment on column company_template_maps.memo is '적요 (비어 있으면 MiniSTP 적요)';
 comment on column company_template_maps.effective_from is '적용 시작일';
@@ -4385,3 +4446,37 @@ begin
         execute 'grant usage on sequence mcp_calls_id_seq to ministp_reader';
     end if;
 end $$;
+
+comment on table asset_rules is '자산별 거래 규칙 (자산 유형마다 수량 단위·가격 기준 수량·결제 주기, 매매일에 적용 중인 행으로 계산)';
+comment on column asset_rules.asset_type is '자산 유형 (STOCK / ETF / BOND)';
+comment on column asset_rules.effective_from is '적용시작일 (매매일 기준, 1900-01-01은 처음부터)';
+comment on column asset_rules.qty_unit is '수량 단위 (주식 1주, 채권 액면 1,000원)';
+comment on column asset_rules.price_base is '가격 기준 수량 (주식 1주당, 채권 액면 10,000원당)';
+comment on column asset_rules.settle_days is '결제 주기 (매매일 + n영업일)';
+comment on column asset_rules.qty_name is '수량 이름';
+comment on column asset_rules.note is '설명';
+comment on column asset_rules.created_at is '기록 시각';
+comment on table bond_issues is '채권 종목 (발행 조건 한 벌이 한 행, 고치지 않고 다음 버전을 더함)';
+comment on column bond_issues.isin is '종목번호 (ISIN 12자리, 종목 테이블의 종목코드)';
+comment on column bond_issues.version is '버전 (1부터, 가장 나중 버전을 씀)';
+comment on column bond_issues.name is '종목명';
+comment on column bond_issues.bond_class is '채권 분류 (KTB 국고채권)';
+comment on column bond_issues.issue_date is '발행일';
+comment on column bond_issues.maturity_date is '만기일';
+comment on column bond_issues.coupon_rate is '표면이율 (연 %)';
+comment on column bond_issues.interest_months is '이자 지급 주기 (개월)';
+comment on column bond_issues.interest_type is '이자 유형 (COUPON 이표채)';
+comment on column bond_issues.day_count is '일수 계산 기준 (ACT_ACT 실제일수 ÷ 이자 기간 실제일수)';
+comment on column bond_issues.inflation_linked is '물가연동 여부';
+comment on column bond_issues.source is '출처';
+comment on column bond_issues.reason is '버전을 더한 사유 (첫 버전은 비움)';
+comment on column bond_issues.created_by is '등록한 사람';
+comment on column bond_issues.created_at is '기록 시각';
+comment on table bond_cashflows is '채권 현금흐름표 (종목 버전의 회차별 이자 기간과 액면 10,000원당 이자·원금)';
+comment on column bond_cashflows.isin is '종목번호';
+comment on column bond_cashflows.version is '종목 버전';
+comment on column bond_cashflows.seq is '회차';
+comment on column bond_cashflows.period_start is '이자 기간 시작일 (포함)';
+comment on column bond_cashflows.period_end is '이자 기간 끝일 (약정 지급일, 불포함)';
+comment on column bond_cashflows.interest is '이자 (액면 10,000원당 원)';
+comment on column bond_cashflows.principal is '원금 (액면 10,000원당 원, 마지막 회차만)';
