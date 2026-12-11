@@ -32,6 +32,7 @@ class BondBooks:
     issues: dict = field(default_factory=dict)          # 종목 -> (BondIssue, 현금흐름표)
     overlay: dict = field(default_factory=dict)         # (장부, 종목) -> 원가에 넣은 수수료 + 누적 상각 (AC·FVOCI)
     basis: dict = field(default_factory=dict)           # (장부, 종목) -> EirBasis
+    mirror: object = None                               # 계좌의 채권 이벤트만 다시 밟는 작은 원장 (그 시점의 계좌 보유)
     last_valuation: dict = field(default_factory=dict)  # FVOCI 장부 -> 다음 평가 때 되돌릴 줄
     realized: dict = field(default_factory=dict)        # 장부 -> 채권 처분손익 누계
 
@@ -111,6 +112,12 @@ def apply(bb: BondBooks, conn, ledger, ev, books: dict, default: str | None) -> 
                 change(e, lines)
             out.append((book, e.date, e.kind, e.source_id, symbol, _net(lines)))
 
+    if isinstance(ev, (BondExecutionEvent, BondAccrualEvent, BondCouponEvent, BondRedemptionEvent)):
+        if bb.mirror is None:
+            from .ledger import Ledger
+            bb.mirror = Ledger(ledger.calendar, ledger.fees, ledger.instruments, ledger.settlement_cycle,
+                               ledger.sell_cost_v2_from)
+        bb.mirror._record(ev)
     if isinstance(ev, BondExecutionEvent):
         book = book_of(bb, ev.exec_id, default)
         if book is None:
@@ -129,7 +136,7 @@ def apply(bb: BondBooks, conn, ledger, ev, books: dict, default: str | None) -> 
             if ev.side is Side.BUY:         # 매수 수수료는 원가에 (유효이자율에 들어가요)
                 moved = ev.commission
                 bb.basis[key] = bond_amortization.add_to(bb.basis.get(key), flows, ev.face, ev.trade_date,
-                                                         amount + ev.commission)
+                                                         amount + ev.commission, clamp=True)
             else:                           # 판 몫의 수수료·상각 누계를 덜어 내요: 처분손익 = 체결금액 − 상각후원가
                 held = bb.overlay.get(key, 0)
                 share = held if ev.face == before else (abs(held) * ev.face // before) * (1 if held >= 0 else -1)
@@ -154,19 +161,23 @@ def apply(bb: BondBooks, conn, ledger, ev, books: dict, default: str | None) -> 
         if ev.side is Side.SELL:
             pnl = (sub.execution_result(ev.exec_id).realized_pnl or 0) + (moved if eir else 0)
             bb.realized[book] = bb.realized.get(book, 0) + pnl
+        _tie_accrued(bb, ev.symbol, ev.trade_date, emit)
     elif isinstance(ev, SettlementEvent):
         book = bb.exec_books.get(ev.exec_id)
         if book is not None:
             bb.subs[book].settle_due(ev.date)
     elif isinstance(ev, BondAccrualEvent):
         issue, flows = _flows(bb, conn, ev.symbol)
-        for book, sub in sorted(bb.subs.items()):
-            if not sub.bond_position(ev.symbol).face:
-                continue
+        shares = _accrual_shares(bb, issue, flows, ev)
+        for book, share in shares.items():
+            sub = bb.subs[book]
             start = len(sub.journal)
-            bonds.book_accrual(sub, issue, flows, ev.date)
+            if share:
+                sub._record(BondAccrualEvent(ev.date, ev.symbol, ev.period_end, share))
             emit(book, sub, start, ev.symbol)
-            out += _amortize(bb, book, sub, books[book].purpose, issue, flows, ev.symbol, ev.date)
+        _tie_accrued(bb, ev.symbol, ev.date, emit)
+        for book in shares:                # 상각은 그날의 미수수익이 정해진 뒤에
+            out += _amortize(bb, book, bb.subs[book], books[book].purpose, issue, flows, ev.symbol, ev.date)
     elif isinstance(ev, BondCouponEvent):
         issue, flows = _flows(bb, conn, ev.symbol)
         due, paid_for = {}, {}
@@ -230,6 +241,43 @@ def apply(bb: BondBooks, conn, ledger, ev, books: dict, default: str | None) -> 
                     out.append((book, ev.date, "BOND_VALUATION", ev.date.isoformat(), "", lines))
                     bb.last_valuation[book] = (ev.date.isoformat(), lines)
     return out
+
+
+def _tie_accrued(bb: BondBooks, symbol: str, day: dt.date, emit) -> None:
+    """장부 미수수익의 합을 계좌 미수수익에 맞춰요 (R-145). 계좌는 보유 전체를 한 덩어리로, 장부는 자기 몫만 원 미만을
+    버리며 세어서 매도·이자 발생 때 몇 원이 어긋날 수 있어요. 그 차이를 그 종목을 가장 많이 든 장부의 이자 발생
+    (미수수익 ↔ 이자수익)으로 그 자리에서 잡아, 장부 합이 언제나 계좌와 같아요."""
+    from .ledger import BondAccrualEvent
+    acct = bb.mirror.bond_position(symbol)
+    held = {b: sub.bond_position(symbol) for b, sub in sorted(bb.subs.items())}
+    drift = acct.receivable - sum(p.receivable for p in held.values())
+    if not drift or acct.period_end is None:
+        return
+    for book in sorted((b for b, p in held.items() if p.face), key=lambda b: (-held[b].face, b)):
+        if held[book].rolled(acct.period_end, symbol).accrued + drift < 0:      # 미수수익이 음수가 되게 하지는 않아요
+            continue
+        sub = bb.subs[book]
+        start = len(sub.journal)
+        sub._record(BondAccrualEvent(day, symbol, acct.period_end, drift))
+        emit(book, sub, start, symbol)
+        return
+
+
+def _accrual_shares(bb: BondBooks, issue, flows, ev) -> dict[str, int]:
+    """계좌의 이자 발생을 그 종목을 든 장부에 나눠요 (R-145). 장부마다 자기 액면의 누적 목표에서 이미 잡은 금액을 뺀
+    만큼이 몫이에요. 원 미만을 버려 생기는 계좌와의 차이는 `_tie_accrued`가 맞춰요."""
+    cur = bonds.period_on(flows, ev.date) if ev.date < issue.maturity else None
+    ended = cur is None or ev.period_end < cur.period_end       # 지난 기간의 남은 이자를 채우는 이벤트
+    flow = next(f for f in flows if f.period_end == ev.period_end)
+    shares = {}
+    for book, sub in sorted(bb.subs.items()):
+        pos = sub.bond_position(ev.symbol)
+        if not pos.face:
+            continue
+        pos = pos.rolled(ev.period_end, ev.symbol)
+        target = bonds.coupon_amount(flow, pos.face) if ended else bonds.accrued_through(flows, pos.face, ev.date)
+        shares[book] = target - pos.accrued
+    return shares
 
 
 def _fold_pnl(lines: list[list]) -> None:

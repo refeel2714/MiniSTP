@@ -8,6 +8,7 @@ from db.test_ops import CAL, FEES, D, conn  # noqa: F401
 from ministp import allocation, bond_orders
 from ministp.allocation import AllocationError
 from ministp.bond_orders import BondOrderError
+from ministp.bonds import BondError
 from ministp.ledger import Side
 from ministp.ops import load_instruments
 from ministp.store.integrity import integrity_report
@@ -52,14 +53,17 @@ def test_each_book_carries_the_same_bond_under_its_own_measurement(conn):  # noq
     assert buys[oci] == {"1320": clean + fee, "1050": accrued, "2010": -(97_000_000 + fee)}
     # 그날의 이자: 표면이자는 세 장부가 같고, AC·FVOCI는 할인 상각만큼 더 잡아요
     day_coupon = 8_880                                     # 1,625,000 × 181/183 − 1,598,360
-    assert [balance(bl, k, "1050") for k in ("B0001", ac, oci)] == [accrued + day_coupon] * 3
+    # 계좌는 3억을 한 덩어리로 세어 장부 셋의 합보다 1원 많아요. 그 1원은 번호가 앞선 장부가 받아요 (v1.104)
+    assert [balance(bl, k, "1050") for k in ("B0001", ac, oci)] == [accrued + day_coupon + 1, accrued + day_coupon,
+                                                                    accrued + day_coupon]
+    assert sum(balance(bl, k, "1050") for k in ("B0001", ac, oci)) == b.ledger.bond_position(KTB.isin).receivable
     amort = balance(bl, ac, "1340") - (clean + fee)
     assert amort > 0 and balance(bl, oci, "1320") - (clean + fee) == amort
     assert balance(bl, ac, "4040") == balance(bl, oci, "4040") == -(day_coupon + amort)
-    assert balance(bl, "B0001", "4040") == -day_coupon
+    assert balance(bl, "B0001", "4040") == -(day_coupon + 1)
     # 평가: FVPL은 당기손익, FVOCI는 기타포괄손익, AC는 없음
     fair = 97_050_000 - (accrued + day_coupon)
-    assert balance(bl, "B0001", "1310") == fair - clean == -balance(bl, "B0001", "4020") - balance(bl, "B0001", "5020")
+    assert balance(bl, "B0001", "1310") == fair - 1 - clean == -balance(bl, "B0001", "4020") - balance(bl, "B0001", "5020")
     assert balance(bl, oci, "1330") == fair - (clean + fee + amort) == -balance(bl, oci, "3130")
     assert not any(code in ("1310", "1330", "3130", "4020", "5020") for (bk, code) in bl.balances(book_id=ac))
     # 돈과 액면은 계좌 합 = 장부 합
@@ -116,6 +120,9 @@ def test_amortised_cost_books_take_only_bonds(conn):  # noqa: F811
     insts = load_instruments(conn)
     with pytest.raises(AllocationError, match="채권만"):
         allocation.check_fvoci_eligible(conn, "A0001", [Line("069500", Side.BUY, 1, None)], [{ac: 1}], insts)
+    with pytest.raises(BondError, match="유효이자율을 구하지 못해"):      # 유효이자율이 서지 않는 값은 주문 전에 막아요
+        bond_orders.quote(books(conn), MON, KTB.isin, Side.BUY, 1_000_000, "20", book=ac)
+    assert bond_orders.quote(books(conn), MON, KTB.isin, Side.BUY, 1_000_000, "20").amount == 2_000     # FVPL 장부는 상관없어요
     assert bond_orders.quote(books(conn), MON, KTB.isin, Side.SELL, 1_000, "9700", book=oci).sellable_face == FACE
     assert bond_orders.quote(books(conn), MON, KTB.isin, Side.SELL, 1_000, "9700").sellable_face == FACE   # 기본 장부
     assert Decimal("5.2") < allocation.book_ledger(conn, books(conn).ledger, "A0001").bonds.basis[(ac, KTB.isin)].rate < Decimal("5.4")

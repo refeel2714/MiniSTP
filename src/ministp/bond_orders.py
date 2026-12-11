@@ -11,7 +11,7 @@ import datetime as dt
 from dataclasses import dataclass
 from decimal import Decimal
 
-from . import audit, bond_issues, bonds
+from . import audit, bond_amortization, bond_issues, bonds
 from .bonds import BondError
 from .calendar import CalendarNotLoadedError
 from .broker.base import BrokerBondOrder, OrderAck, OrderOutcomeUnknown, OrderRejected, trades_bonds
@@ -117,15 +117,16 @@ def _reserved(books, day: dt.date, quote_of, request=None, sending: bool = False
     return cash, selling
 
 
-def _book_faces(books, symbol: str) -> tuple[dict[str | None, int], str | None]:
-    """장부별 보유 액면과 기본 장부. 장부 배분 계좌가 아니면 ({None: 계좌 액면}, None)."""
+def _book_faces(books, symbol: str) -> tuple[dict[str | None, int], str | None, dict[str | None, str]]:
+    """장부별 보유 액면, 기본 장부, 장부별 보유 목적. 장부 배분 계좌가 아니면 ({None: 계좌 액면}, None, {})."""
     from . import allocation
     mine = allocation.books(books.conn, account_id=books.account_id)
     if not mine:
-        return {None: books.ledger.bond_position(symbol).face}, None
+        return {None: books.ledger.bond_position(symbol).face}, None, {}
     default = next((b.book_id for b in mine if b.is_default), None)
     faces = allocation.book_ledger(books.conn, books.ledger, books.account_id).bonds.faces()
-    return {b.book_id: faces.get(b.book_id, {}).get(symbol, 0) for b in mine}, default
+    return ({b.book_id: faces.get(b.book_id, {}).get(symbol, 0) for b in mine}, default,
+            {b.book_id: b.purpose for b in mine})
 
 
 def quote(books, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None,
@@ -148,10 +149,16 @@ def quote(books, day: dt.date, symbol: str, side: Side, face: int, price, book: 
     commission = fees.costs(inst, side is Side.SELL, amount, day).commission
     accrued = bonds.accrued_interest(flows, face, bonds.settle_date_of(day, books.ledger.calendar))
     reserved_cash, selling = _reserved(books, day, buy_cost, request, sending)
-    faces, default = _book_faces(books, symbol)
+    faces, default, purposes = _book_faces(books, symbol)
     if book is not None and book not in faces:
         raise BondError(f"{book}은 이 계좌의 장부가 아니에요")
     mine = book if book is not None else default          # 이 주문이 움직이는 장부 (장부 배분 계좌가 아니면 None)
+    if side is Side.BUY and purposes.get(mine) in ("AC", "FVOCI"):
+        try:                                               # R-145: 유효이자율이 서지 않는 값으로는 상각할 수 없어요
+            bond_amortization.effective_rate(flows, face, day, amount + commission)
+        except BondError as exc:
+            raise BondError(f"이 가격과 수수료로는 유효이자율을 구하지 못해 {mine} 장부(상각후원가·FVOCI)로 살 수 없어요: "
+                            f"{exc}") from exc
     held = faces.get(mine, 0)
     waiting = sum(f for (sym, b), f in selling.items() if sym == symbol and (b if b is not None else default) == mine)
     pos = books.ledger.bond_position(symbol)

@@ -47,7 +47,7 @@ jobs:
       - name: "원장 단독 (입출금·매매·결제·배당·조정·분할·평가·마감·원가 정정)"
         env:
           MINISTP_PROPERTY_EXAMPLES: ${{ inputs.unit_examples || '3000' }}
-        run: pytest -q tests/unit/test_ledger_properties.py tests/unit/test_ledger_properties_cost_rule.py tests/unit/test_ledger_properties_full.py tests/unit/test_bonds.py tests/unit/test_bond_ledger.py tests/unit/test_bond_amortization.py
+        run: pytest -q tests/unit/test_ledger_properties.py tests/unit/test_ledger_properties_cost_rule.py tests/unit/test_ledger_properties_full.py tests/unit/test_bonds.py tests/unit/test_bond_ledger.py tests/unit/test_bond_amortization.py tests/unit/test_bond_books_properties.py
       - name: "운영 경로·장부 배분 (DB)"
         if: always()
         env:

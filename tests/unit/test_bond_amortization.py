@@ -86,3 +86,18 @@ def test_income_is_monotone_and_sums_to_cash_received_less_cost(offset, thousand
         assert b.income_through(FLOWS, d1) <= b.income_through(FLOWS, d2) + 1   # 원 미만 절사 1원
     # 현재가치를 유효이자율로 다시 구하면 치른 돈 (이율을 여섯 자리로 끊어 생기는 차이만)
     assert abs(am.present_value(FLOWS, face, at, b.rate) - cost) <= max(2, face // 1_000_000)
+
+
+def test_clamp_returns_the_end_of_the_range_instead_of_stopping():
+    """이미 원장에 있는 체결을 장부에 나눌 때는 멈추지 않아요: 범위 밖이면 범위의 끝 값 (주문 전 확인이 먼저 막아요)."""
+    from ministp import bonds
+    from ministp.bond_amortization import effective_rate
+    issue = bonds.BondIssue("KR103502G763", "국고02500-2706", dt.date(2025, 6, 10), dt.date(2027, 6, 10), Decimal("2.5"))
+    flows = bonds.build_cashflows(issue)
+    day = dt.date(2026, 12, 1)
+    with pytest.raises(bonds.BondError, match="범위"):
+        effective_rate(flows, 1_000, day, 100_000)
+    assert effective_rate(flows, 1_000, day, 100_000, clamp=True) == Decimal("-90")
+    assert effective_rate(flows, 1_000_000, day, 1, clamp=True) == Decimal("1000")
+    assert effective_rate(flows, 1_000_000, day, 0, clamp=True) == Decimal("1000")
+    assert effective_rate(flows, 1_000_000, day, 990_000, clamp=True) == effective_rate(flows, 1_000_000, day, 990_000)

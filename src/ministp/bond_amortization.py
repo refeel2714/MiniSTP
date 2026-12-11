@@ -37,14 +37,21 @@ def present_value(flows: tuple[Cashflow, ...], face: int, at: dt.date, rate: Dec
     return total
 
 
-def effective_rate(flows: tuple[Cashflow, ...], face: int, at: dt.date, cost: int) -> Decimal:
+def effective_rate(flows: tuple[Cashflow, ...], face: int, at: dt.date, cost: int, clamp: bool = False) -> Decimal:
     """`at`에 경과이자를 포함해 `cost`를 치르고 액면 `face`를 만기까지 들 때의 유효이자율 (연 %, 소수 여섯 자리).
-    이분법이라 같은 입력이면 언제나 같은 값이에요."""
+    이분법이라 같은 입력이면 언제나 같은 값이에요. 범위 밖이면 `BondError`인데, `clamp`면 범위의 끝 값을 돌려줘요:
+    이미 원장에 있는 체결을 장부에 나눌 때는 멈추지 않아야 하니까요(그런 주문은 주문 전 확인이 먼저 막아요, R-145)."""
+    if clamp and face > 0 and cost <= 0:
+        return _HIGH
     if cost <= 0 or face <= 0:
         raise BondError("유효이자율을 구하려면 장부금액과 액면이 0보다 커야 해요")
     if not any(f.period_end > at for f in flows):
         raise BondError(f"{at}에는 남은 현금흐름이 없어 유효이자율을 구하지 못해요")
     low, high = _LOW, _HIGH
+    if clamp and cost <= present_value(flows, face, at, high):
+        return _HIGH
+    if clamp and cost >= present_value(flows, face, at, low):
+        return _LOW
     if not present_value(flows, face, at, high) < cost < present_value(flows, face, at, low):
         raise BondError(f"유효이자율이 범위({_LOW}% ~ {_HIGH}%) 밖이에요: 장부금액 {cost:,}원, 액면 {face:,}원")
     for _ in range(80):                 # 값이 클수록 현재가치가 작아져요
@@ -83,16 +90,17 @@ class EirBasis:
         return self.cost + self.income_through(flows, day) - self.received(flows, day)
 
 
-def start_basis(flows: tuple[Cashflow, ...], face: int, at: dt.date, cost: int) -> EirBasis:
-    return EirBasis(face, cost, at, effective_rate(flows, face, at, cost))
+def start_basis(flows: tuple[Cashflow, ...], face: int, at: dt.date, cost: int, clamp: bool = False) -> EirBasis:
+    return EirBasis(face, cost, at, effective_rate(flows, face, at, cost, clamp))
 
 
-def add_to(basis: EirBasis | None, flows: tuple[Cashflow, ...], face: int, at: dt.date, cost: int) -> EirBasis:
+def add_to(basis: EirBasis | None, flows: tuple[Cashflow, ...], face: int, at: dt.date, cost: int,
+           clamp: bool = False) -> EirBasis:
     """`at`에 액면 `face`를 `cost`(경과이자 포함)에 더 사요. 그 전날 끝의 장부금액에 더해 유효이자율을 다시 구해요."""
     if basis is None or not basis.face:
-        return start_basis(flows, face, at, cost)
+        return start_basis(flows, face, at, cost, clamp)
     held = basis.carrying(flows, at - dt.timedelta(days=1))
-    return start_basis(flows, basis.face + face, at, held + cost)
+    return start_basis(flows, basis.face + face, at, held + cost, clamp)
 
 
 def reduce(basis: EirBasis, flows: tuple[Cashflow, ...], face: int, at: dt.date) -> tuple[EirBasis | None, int]:

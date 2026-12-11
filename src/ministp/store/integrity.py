@@ -513,7 +513,7 @@ def check_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFA
     for account, have in ((Account.FVPL_BOND, cost), (Account.ACCRUED_INTEREST, accrued)):
         if ledger.account_balance(account) != have:
             diff.append(f"{account.code} {account.value[1]} {ledger.account_balance(account):,} / 보유 합계 {have:,}")
-    if mem:      # R-144: 장부 배분 계좌면 장부별 보유 액면의 합이 계좌 보유와 같아야 해요
+    if mem:      # R-144: 장부 배분 계좌면 장부별 보유 액면(과 미수수익)의 합이 계좌 보유와 같아야 해요
         from .. import allocation
         if allocation._has_books(conn, account_id):
             by_book: dict[str, int] = {}
@@ -522,6 +522,11 @@ def check_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFA
                     by_book[s] = by_book.get(s, 0) + f
             diff += [f"{s} 계좌 액면 {mem[s][0]:,} / 장부 합 {by_book.get(s, 0):,}" for s in sorted(mem)
                      if mem[s][0] != by_book.get(s, 0)]
+            subs = allocation.book_ledger(conn, ledger, account_id).bonds.subs      # v1.104: 미수수익도 장부 합 = 계좌
+            for s in sorted(mem):
+                acct, mine = ledger.bond_position(s).receivable, sum(x.bond_position(s).receivable for x in subs.values())
+                if acct != mine:
+                    diff.append(f"{s} 계좌 미수수익 {acct:,} / 장부 합 {mine:,}")
     if diff:
         return Check("bonds", "채권 보유", False, f"다른 행: {_some(diff)}")
     if not stored:
