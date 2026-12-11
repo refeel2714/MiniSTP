@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "bonds", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "110개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "113개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -482,6 +482,21 @@ def _a_bond_fill(conn, tmp_path):
     bonds.book_fill(led, issue, flows, "BOND-1", day, Side.BUY, 1_000_000, "10150", 0)
 
 
+def _a_bond_order(conn, tmp_path):
+    """채권 주문 하나와 그 취소 (R-140): 주문 의도, 접수 결과, 취소가 한 줄씩."""
+    from ministp import bond_issues, bond_orders
+    from ministp.broker.sim import SimBroker
+    from ministp.ledger import Side
+    if not conn.execute("select count(*) from bond_issues").fetchone()[0]:
+        _a_bond_issue(conn, tmp_path)
+    books = load_books(conn, CAL, FEES)
+    day = CAL.add_business_days(books.ledger.last_entry_date(), 1)
+    broker = SimBroker(CAL, FEES, books.instruments, 0, {}, day)
+    broker.bonds = bond_issues.load_all(conn)
+    cid = bond_orders.place(books, broker, day, "KR103501GE64", Side.BUY, 1_000_000, "10150")
+    bond_orders.cancel(books, broker, day, cid)
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -496,6 +511,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
                        **dict.fromkeys(("bond_issues", "bond_cashflows"), _a_bond_issue),
                        "bond_position_ledger": _a_bond_fill,
+                       **dict.fromkeys(("bond_orders", "bond_order_acks", "bond_order_cancels"), _a_bond_order),
                        **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
                                         "unallocated_executions", "allocation_fixes", "allocation_fix_decisions",

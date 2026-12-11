@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.40  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.41  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -265,6 +265,37 @@ create table if not exists bond_position_ledger (
     check (kind in ('BUY', 'SELL', 'REDEMPTION') or (face_delta = 0 and cost_delta = 0))
 );
 create index if not exists bond_position_ledger_account_idx on bond_position_ledger (account_id, symbol, id);
+
+-- ERD v2.41 (R-140): 채권 주문. 주식 주문(oms_orders)과 따로 둔다: 수량이 액면이고 가격이 소수(액면 10,000원당)이며
+-- 당일 결제라 주문가능 금액의 계산이 다르다. 의도를 먼저 저장하고(bond_orders) 증권사 접수 결과(bond_order_acks)와
+-- 미체결 잔량 취소(bond_order_cancels)를 따로 남긴다. 체결은 원장의 채권 체결 이벤트이고 체결 ID가 '주문번호-순번'이다.
+create table if not exists bond_orders (
+    client_id   text primary key,
+    trade_date  date not null,
+    symbol      text not null references instruments (symbol),
+    side        text not null check (side in ('BUY', 'SELL')),
+    face        bigint not null check (face > 0 and face % 1000 = 0),
+    limit_price numeric(9, 2) not null check (limit_price > 0),
+    created_at  timestamptz not null default now(),
+    account_id  text not null references trading_accounts (account_id)
+);
+create index if not exists bond_orders_day_idx on bond_orders (account_id, trade_date);
+
+create table if not exists bond_order_acks (
+    client_id  text primary key references bond_orders (client_id),
+    outcome    text not null check (outcome in ('ACCEPTED', 'REJECTED')),
+    order_no   text,
+    org_no     text,
+    detail     text,
+    created_at timestamptz not null default now(),
+    check ((outcome = 'ACCEPTED') = (order_no is not null))
+);
+
+create table if not exists bond_order_cancels (
+    client_id     text primary key references bond_orders (client_id),
+    canceled_face bigint not null check (canceled_face > 0),
+    created_at    timestamptz not null default now()
+);
 
 -- 권리 원장 (ERD v2.4, R-57~59). 종목에 생긴 현금배당을 한 번 등록하면 모든 계좌의 daily가 읽는다.
 -- 행은 고치지 않는다. 잘못 넣었거나 취소된 권리는 취소 행(action_type = 'CANCEL')을 더해 무효로 한다.
@@ -2013,7 +2044,8 @@ begin
                              'ai_worker_events', 'block_requests', 'block_request_links', 'block_request_events',
                              'strategy_mandates', 'strategy_mandate_events', 'mandate_orders',
                              'mandate_confirmations', 'strategy_backtests',
-                             'asset_rules', 'bond_issues', 'bond_cashflows', 'bond_position_ledger'] loop
+                             'asset_rules', 'bond_issues', 'bond_cashflows', 'bond_position_ledger',
+                             'bond_orders', 'bond_order_acks', 'bond_order_cancels'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -4525,6 +4557,26 @@ comment on column bond_position_ledger.accrued_delta is '미수수익 증감';
 comment on column bond_position_ledger.realized_pnl is '처분손익 (매도·상환)';
 comment on column bond_position_ledger.interest is '이자수익';
 comment on column bond_position_ledger.tax is '원천징수세액';
+comment on table bond_orders is '채권 주문 의도 (증권사 전송 전 기록)';
+comment on column bond_orders.client_id is '내부 주문번호 (B + 매매일 + 순번)';
+comment on column bond_orders.trade_date is '매매일';
+comment on column bond_orders.symbol is '종목번호';
+comment on column bond_orders.side is '매매구분 (공통코드 ORDER_SIDE)';
+comment on column bond_orders.face is '주문 액면 (1,000원 단위)';
+comment on column bond_orders.limit_price is '지정가 (액면 10,000원당 원, 경과이자 포함)';
+comment on column bond_orders.created_at is '기록 시각';
+comment on column bond_orders.account_id is '계좌 ID';
+comment on table bond_order_acks is '채권 주문 접수 결과 (증권사 응답)';
+comment on column bond_order_acks.client_id is '내부 주문번호';
+comment on column bond_order_acks.outcome is '결과 (공통코드 ORDER_ACK)';
+comment on column bond_order_acks.order_no is '증권사 주문번호';
+comment on column bond_order_acks.org_no is '주문조직번호 (취소 시 필요)';
+comment on column bond_order_acks.detail is '거부 사유';
+comment on column bond_order_acks.created_at is '기록 시각';
+comment on table bond_order_cancels is '채권 주문 취소 (미체결 잔량)';
+comment on column bond_order_cancels.client_id is '내부 주문번호';
+comment on column bond_order_cancels.canceled_face is '취소한 액면';
+comment on column bond_order_cancels.created_at is '기록 시각';
 comment on view bond_positions_v is '채권 보유 (채권 보유 원장의 합)';
 comment on column bond_positions_v.account_id is '계좌 ID';
 comment on column bond_positions_v.symbol is '종목번호';

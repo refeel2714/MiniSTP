@@ -468,6 +468,16 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         if isinstance(e, LateExecutionEvent):   # R-78: the day was closed, so the fill is a correction
             notes.append(f"마감 후 체결 {e.exec_id}: {e.trade_date}은 마감한 날이라 {e.booked_on} 장부에 정정으로 기록했어요.")
 
+    # 2a. 장내채권 (R-141~142): 그날 체결을 반영하고, 지급일이 된 이표·만기 원금을 받고, 그날까지의 이자를 잡아요
+    from . import bond_orders   # bond_orders builds on this module's Books
+    from .broker.base import trades_bonds
+    bond_broker = trades_bonds(broker)
+    if not ledger.is_closed(day) and not (ledger.last_entry_date() is not None and ledger.last_entry_date() > day):
+        if bond_broker:
+            booked = booked + bond_orders.sync(books, broker, day)
+        notes += bond_orders.daily(books, day)
+    bond_held = [s for s, p in sorted(ledger.bond_positions().items()) if p.face]
+
     # 2b. dividends from the register: recognised, paid, taken back (R-57~59). A closed day takes none, and
     #     neither does a day the books have already moved past (v1.93): the next daily of the open day books them.
     last = ledger.last_entry_date()
@@ -496,6 +506,11 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
                      "기준가를 산출하지 않았고 장부도 마감하지 않아요. 그날 종가를 넣어 다시 실행해 주세요: "
                      f"daily --date {day} " + " ".join(f"--close {s}=종가" for s in missing))
         needs = tuple(missing)
+    elif bond_held and (stale or not bond_broker):
+        notes.append("채권 보유가 있는데 그날 채권 가격을 받을 수 없어 기준가를 산출하지 않았고 장부도 마감하지 않아요"
+                     + ("(지난 날짜의 채권 종가 입력은 평가가격 원장 단계에서 지원해요)." if stale
+                        else "(이 증권사 연결은 채권 시세를 주지 않아요)."))
+        needs = tuple(bond_held)
     else:
         if has_nav:
             notes.append("기준가를 산출한 뒤에 반영된 거래가 있어, 마감 전이라 기준가를 다시 산출했어요.")
@@ -503,11 +518,12 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         prices = {sym: given[sym] if stale else broker.get_price(sym) for sym in held}
         if stale and held:
             notes.append("직접 넣은 종가로 평가했어요: " + ", ".join(f"{s} {prices[s]:,}" for s in held))
-        ledger.revalue(day, prices)
-        nav = ledger.nav(day, prices)
+        bond_prices = bond_orders.prices(books, broker) if bond_held else {}
+        ledger.revalue(day, prices, bond_prices)
+        nav = ledger.nav(day, prices, bond_prices)
 
     # 4. reconciliation, broker answers stored first (R-70)
-    results = session.reconcile(day)
+    results = session.reconcile(day, bond_orders.recon_items(books, broker, day) if bond_broker else ())
     orders = broker.daily_orders(day)
     with books.conn.transaction():   # the run and its rows together: a run with no rows would not count as a recon
         run_id = _snapshot(books.conn, day, "DAILY_RECON", {

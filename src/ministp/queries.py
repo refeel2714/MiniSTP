@@ -279,7 +279,8 @@ def recon_history(conn: psycopg.Connection, date_from: dt.date | None = None, da
 
 # 대사 항목과 원인의 한글 이름 (화면에 영어 코드 대신)
 RECON_ITEM_NAMES = {"CASH_D0": "예수금 D+0", "CASH_PROJECTED": "예수금 D+2", "EXEC_QTY": "체결 수량",
-                    "EXEC_COUNT": "체결 건수", "POSITION_QTY": "보유 수량", "BOOK_COST": "장부금액"}
+                    "EXEC_COUNT": "체결 건수", "POSITION_QTY": "보유 수량", "BOOK_COST": "장부금액",
+                    "BOND_FACE": "채권 보유 액면", "BOND_EXEC_FACE": "채권 체결 액면"}
 RECON_CAUSE_NAMES = {"MISSING_EXEC": "체결 누락", "FEE_DIFF": "수수료 차이", "TAX_DIFF": "세금 차이",
                      "ROUNDING": "끝수 차이", "CORP_ACTION": "권리 처리", "TIMING": "시점 차이", "UNKNOWN": "원인 모름"}
 

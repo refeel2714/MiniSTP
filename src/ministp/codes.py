@@ -107,7 +107,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("CASH_PROJECTED", "결제 후 예수금", "미결제 체결이 모두 결제된 뒤의 예수금"),
         ("POSITION_QTY", "보유수량", "종목별"),
         ("BOOK_COST", "장부금액", "종목별 매입금액"),
-        ("EXEC_QTY", "체결수량", "장중 대사: 그날 체결된 수량"))),
+        ("EXEC_QTY", "체결수량", "장중 대사: 그날 체결된 수량"),
+        ("BOND_FACE", "채권 보유 액면", "종목별 (R-142)"),
+        ("BOND_EXEC_FACE", "채권 체결 액면", "그날 체결된 액면 (R-142)"))),
     CodeGroup("RECON_CAUSE", "대사 불일치 원인", "불일치의 원인 분류 (R-73). 최종 판단은 사람이 해요.",
               "recon_results.cause_code", (
                   ("MISSING_EXEC", "체결 누락", "원장에 없는 체결이 증권사에 있어요"),
@@ -970,7 +972,7 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"order_request_lines.side": "ORDER_SIDE",
               "unallocated_executions.side": "ORDER_SIDE", "group_orders.side": "ORDER_SIDE",
-              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "company_accounts.normal_side": "NORMAL_SIDE",
+              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "bond_orders.side": "ORDER_SIDE", "bond_order_acks.outcome": "ORDER_ACK", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",
