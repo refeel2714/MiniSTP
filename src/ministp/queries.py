@@ -1581,7 +1581,7 @@ def risk_rules() -> Dataset:
 
 # ---------- STP-4500 분개 모형 ----------
 
-ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "": "전체"}
+ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "BOND": "채권", "": "전체"}
 MARKET_NAMES = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
 
 
