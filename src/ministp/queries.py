@@ -896,10 +896,11 @@ def holdings(conn: psycopg.Connection, day: dt.date | None = None, account_id: s
                coalesce(t.today_qty, 0) as today_qty, t.last_change
           from positions_v p
           join instruments i on i.symbol = p.symbol
-          left join lateral (select sum(x.qty_delta) filter (where x.trade_date = %(d)s) as today_qty,
-                                    max(e.recorded_at) as last_change
-                               from position_ledger x join ledger_events e on e.seq = x.event_seq
-                              where x.symbol = p.symbol and x.account_id = p.account_id) t on true
+          left join (select x.symbol, sum(x.qty_delta) filter (where x.trade_date = %(d)s) as today_qty,
+                            max(e.recorded_at) as last_change
+                       from position_ledger x join ledger_events e on e.seq = x.event_seq
+                      where x.account_id = %(a)s
+                      group by x.symbol) t on t.symbol = p.symbol   -- 계좌의 보유 원장을 한 번만 읽어요 (종목마다 읽지 않고)
          where p.account_id = %(a)s and p.qty <> 0
          order by p.book_cost desc""", {"d": day or dt.date.today(), "a": account_id})
 
@@ -1138,14 +1139,17 @@ def company_positions(conn: psycopg.Connection, company_id: str | None = None) -
     With `company_id` only that company's rows (the detail under a company row)."""
     return _q(conn, """
         select v.company_id, c.alias as company_alias, v.symbol, i.name as instrument_name, v.qty, v.book_cost,
-               (select count(distinct p.account_id) from positions_v p join trading_accounts t using (account_id)
-                 where t.company_id = v.company_id and p.symbol = v.symbol) as accounts,
+               coalesce(n.accounts, 0) as accounts,
                i.asset_type
           from company_positions_v v
           join companies c using (company_id)
           join instruments i using (symbol)
+          left join (select t.company_id, p.symbol, count(distinct p.account_id) as accounts
+                       from positions_v p join trading_accounts t using (account_id)
+                      group by t.company_id, p.symbol) n    -- 보유 뷰를 한 번만 읽어요 (줄마다 다시 읽지 않고)
+                 on n.company_id = v.company_id and n.symbol = v.symbol
          where (%(c)s::text is null or v.company_id = %(c)s)
-         order by v.company_id, v.book_cost desc""", {"c": company_id})
+         order by v.company_id, v.book_cost desc, v.symbol""", {"c": company_id})
 
 
 def company_list(conn: psycopg.Connection) -> Dataset:

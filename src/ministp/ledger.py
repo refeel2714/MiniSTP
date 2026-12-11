@@ -498,6 +498,8 @@ class Ledger:
         self._s = _State()
         self._listeners = []
         self._halted: str | None = None
+        self._v2: Ledger | None = None    # `_v2_positions`: the v2-rule copy and how many events it has read
+        self._v2_done = 0
 
     def subscribe(self, listener) -> None:
         """listener(ledger, seq, event, new_journal_entries) runs after each event is applied.
@@ -621,11 +623,18 @@ class Ledger:
     def _v2_positions(self) -> "Ledger":
         """A ledger that has applied the v2 sell-cost rule to every sell, good for its positions only: the events
         that move no holding (valuation, NAV, settlement, close) are left out, since they are most of the stream
-        and change neither a quantity nor a book cost. Cost corrections are left out on purpose (`cost_gaps`)."""
-        v2 = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, dt.date.min)
-        for ev in self._events:
-            if not isinstance(ev, _NO_HOLDING_CHANGE):
-                v2._apply(ev)
+        and change neither a quantity nor a book cost. Cost corrections are left out on purpose (`cost_gaps`).
+        Kept and caught up with the events recorded since the last ask: a cost correction asks once per symbol,
+        and replaying the whole stream for each made a replay cost (corrections x events)."""
+        v2 = self._v2 or Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, dt.date.min)
+        try:
+            for ev in self._events[self._v2_done:]:
+                if not isinstance(ev, _NO_HOLDING_CHANGE):
+                    v2._apply(ev)
+        except Exception:
+            self._v2, self._v2_done = None, 0    # never keep a half-applied copy
+            raise
+        self._v2, self._v2_done = v2, len(self._events)
         return v2
 
     def _v2_exact(self, symbol: str) -> Fraction:
