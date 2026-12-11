@@ -115,7 +115,7 @@ def test_rehearsal_on_v1_1_passes_and_leaves_no_trace(old):
     assert not report.applied and report.migration.erd_version == "2.0"
     assert sorted(t.table for t in report.kept) == V1_TABLES and all(t.unchanged for t in report.kept)
     assert sorted(t.table for t in report.tables if t.rows_before is None) == sorted(NEW_TABLES)
-    assert [r.migration.erd_version for r in later] == ["2.1", "2.2", "2.3", "2.4", "2.5", "2.6", "2.7", "2.9", "2.10", "2.11", "2.12", "2.13", "2.14", "2.15", "2.16", "2.17", "2.18", "2.19", "2.20", "2.21", "2.22", "2.23", "2.24", "2.25", "2.26", "2.27", "2.28", "2.29", "2.30", "2.31", "2.32", "2.33", "2.34", "2.35", "2.36", "2.37", "2.38", "2.39", "2.40", "2.41"] and not any(r.applied for r in later)
+    assert [r.migration.erd_version for r in later] == ["2.1", "2.2", "2.3", "2.4", "2.5", "2.6", "2.7", "2.9", "2.10", "2.11", "2.12", "2.13", "2.14", "2.15", "2.16", "2.17", "2.18", "2.19", "2.20", "2.21", "2.22", "2.23", "2.24", "2.25", "2.26", "2.27", "2.28", "2.29", "2.30", "2.31", "2.32", "2.33", "2.34", "2.35", "2.36", "2.37", "2.38", "2.39", "2.40", "2.41", "2.42"] and not any(r.applied for r in later)
     assert mg.fingerprint(old) == before and _shape(old) == shape
     assert not mg._has_table(old, mg.TABLE)
 
@@ -135,7 +135,7 @@ def test_applying_keeps_every_row_and_puts_the_ledger_in_the_default_account(old
     assert old.execute("select code, name, normal_side from accounts_chart where code = any(%s) order by code",
                        ([c for c, _, _ in chart],)).fetchall() == [(c, v2.get(c, n), s) for c, n, s in chart]
     assert old.execute("select code from accounts_chart where code <> all(%s) order by code",
-                       ([c for c, _, _ in chart],)).fetchall() == [("1040",), ("1050",), ("1120",), ("1130",), ("1300",), ("1310",), ("3110",), ("3120",), ("4040",), ("4050",), ("4060",), ("4090",), ("5060",), ("5090",)]
+                       ([c for c, _, _ in chart],)).fetchall() == [("1040",), ("1050",), ("1120",), ("1130",), ("1300",), ("1310",), ("1320",), ("1330",), ("1340",), ("3110",), ("3120",), ("3130",), ("4040",), ("4050",), ("4060",), ("4090",), ("5060",), ("5090",)]
     assert old.execute("select code from accounts_chart where not in_use").fetchall() == [("5050",)]
     for t in WITH_ACCOUNT:
         assert old.execute(f"select distinct account_id from {t}").fetchall() == [(DEFAULT_ACCOUNT,)], t
@@ -143,7 +143,7 @@ def test_applying_keeps_every_row_and_puts_the_ledger_in_the_default_account(old
                        " from trading_accounts").fetchall() == [("C0001", "KIS", "PAPER", "GENERAL", "KIS", FIRST_DAY)]
     assert old.execute("select account_id, company_id, status, effective_from from account_status_v").fetchall() == [
         (DEFAULT_ACCOUNT, "C0001", "OPEN", FIRST_DAY)]
-    assert list(mg.applied(old)) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41] and mg.migrate(old) == []
+    assert list(mg.applied(old)) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42] and mg.migrate(old) == []
     # 0029: 이미 기록된 입출금·대체·조정은 기본 장부로, 금액은 그 이벤트의 예수금 증감
     cash = old.execute("select e.event_type, c.book_id, c.amount, c.chosen from cash_allocations c"
                        " join ledger_events e on e.seq = c.event_seq order by c.event_seq").fetchall()

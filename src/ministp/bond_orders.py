@@ -35,6 +35,7 @@ class BondOrder:
     side: Side
     face: int
     price: Decimal
+    book_id: str | None      # 받을 장부 (None: 기본 장부)
     outcome: str | None      # ACCEPTED / REJECTED / None(접수 결과 미확인)
     order_no: str | None
     filled_face: int
@@ -88,17 +89,17 @@ def orders(books, day: dt.date | None = None) -> list[BondOrder]:
     """이 계좌의 채권 주문 (하루, 비우면 전부). 주문번호 순."""
     filled = filled_faces(books.ledger)
     rows = books.conn.execute(
-        "select o.client_id, o.trade_date, o.symbol, o.side, o.face, o.limit_price, a.outcome, a.order_no,"
+        "select o.client_id, o.trade_date, o.symbol, o.side, o.face, o.limit_price, o.book_id, a.outcome, a.order_no,"
         "       exists (select 1 from bond_order_cancels c where c.client_id = o.client_id)"
         "  from bond_orders o left join bond_order_acks a using (client_id)"
         " where o.account_id = %s and (%s::date is null or o.trade_date = %s) order by o.client_id",
         (books.account_id, day, day)).fetchall()
-    return [BondOrder(cid, d, sym, Side(side), face, price, outcome, order_no, filled.get(cid, 0), canceled)
-            for cid, d, sym, side, face, price, outcome, order_no, canceled in rows]
+    return [BondOrder(cid, d, sym, Side(side), face, price, book, outcome, order_no, filled.get(cid, 0), canceled)
+            for cid, d, sym, side, face, price, book, outcome, order_no, canceled in rows]
 
 
-def _reserved(books, day: dt.date, quote_of) -> tuple[int, dict[str, int]]:
-    """아직 체결되지 않은 오늘 주문이 잡아 둔 몫: (매수 결제금액 합, 종목별 매도 액면). 결과를 모르는 주문도 잡아요."""
+def _reserved(books, day: dt.date, quote_of) -> tuple[int, dict[tuple[str, str | None], int]]:
+    """아직 체결되지 않은 오늘 주문이 잡아 둔 몫: (매수 결제금액 합, (종목, 장부)별 매도 액면). 결과를 모르는 주문도 잡아요."""
     cash, selling = 0, {}
     for o in orders(books, day):
         if not o.remaining:
@@ -106,12 +107,24 @@ def _reserved(books, day: dt.date, quote_of) -> tuple[int, dict[str, int]]:
         if o.side is Side.BUY:
             cash += quote_of(o.symbol, o.remaining, o.price)
         else:
-            selling[o.symbol] = selling.get(o.symbol, 0) + o.remaining
+            selling[(o.symbol, o.book_id)] = selling.get((o.symbol, o.book_id), 0) + o.remaining
     return cash, selling
 
 
-def quote(books, day: dt.date, symbol: str, side: Side, face: int, price) -> BondQuote:
-    """주문 한 건의 결제금액과 주문가능 금액·액면. 조건에 맞지 않는 액면·가격·종목은 `BondError`."""
+def _book_faces(books, symbol: str) -> tuple[dict[str | None, int], str | None]:
+    """장부별 보유 액면과 기본 장부. 장부 배분 계좌가 아니면 ({None: 계좌 액면}, None)."""
+    from . import allocation
+    mine = allocation.books(books.conn, account_id=books.account_id)
+    if not mine:
+        return {None: books.ledger.bond_position(symbol).face}, None
+    default = next((b.book_id for b in mine if b.is_default), None)
+    faces = allocation.book_ledger(books.conn, books.ledger, books.account_id).bonds.faces()
+    return {b.book_id: faces.get(b.book_id, {}).get(symbol, 0) for b in mine}, default
+
+
+def quote(books, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None) -> BondQuote:
+    """주문 한 건의 결제금액과 주문가능 금액·액면. 조건에 맞지 않는 액면·가격·종목·장부는 `BondError`.
+    `book`: 받을(팔) 장부. 비우면 기본 장부예요. 팔 수 있는 액면은 그 장부가 가진 만큼이에요 (R-144)."""
     issue, flows = bond_issues.load(books.conn, symbol)
     if day >= issue.maturity:
         raise BondError(f"{symbol}: 만기일 {issue.maturity}부터는 매매하지 못해요")
@@ -128,6 +141,12 @@ def quote(books, day: dt.date, symbol: str, side: Side, face: int, price) -> Bon
     commission = fees.costs(inst, side is Side.SELL, amount, day).commission
     accrued = bonds.accrued_interest(flows, face, bonds.settle_date_of(day, books.ledger.calendar))
     reserved_cash, selling = _reserved(books, day, buy_cost)
+    faces, default = _book_faces(books, symbol)
+    if book is not None and book not in faces:
+        raise BondError(f"{book}은 이 계좌의 장부가 아니에요")
+    mine = book if book is not None else default          # 이 주문이 움직이는 장부 (장부 배분 계좌가 아니면 None)
+    held = faces.get(mine, 0)
+    waiting = sum(f for (sym, b), f in selling.items() if sym == symbol and (b if b is not None else default) == mine)
     pos = books.ledger.bond_position(symbol)
     tax = 0
     if side is Side.SELL and pos.face:
@@ -138,10 +157,10 @@ def quote(books, day: dt.date, symbol: str, side: Side, face: int, price) -> Bon
     available = min(books.ledger.cash_balance(), books.ledger.projected_cash()) - reserved_cash
     cash = amount + commission if side is Side.BUY else amount - commission - tax
     return BondQuote(symbol, side, face, price, bonds.tick_size(issue, day), amount, accrued, commission, tax, cash,
-                     available, max(pos.face - selling.get(symbol, 0), 0))
+                     available, max(held - waiting, 0))
 
 
-def check(books, day: dt.date, symbol: str, side: Side, face: int, price) -> BondQuote:
+def check(books, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None) -> BondQuote:
     """주문 전 확인 (R-140). 걸리면 사유 코드를 단 `BondOrderError`."""
     ledger = books.ledger
     if books.status != "OPEN":
@@ -151,7 +170,7 @@ def check(books, day: dt.date, symbol: str, side: Side, face: int, price) -> Bon
     if ledger.is_closed(day):
         raise BondOrderError(f"{day}은 이미 마감한 날이에요", "DAY_CLOSED")
     try:
-        q = quote(books, day, symbol, side, face, price)
+        q = quote(books, day, symbol, side, face, price, book)
     except (BondError, KeyError) as exc:
         raise BondOrderError(str(exc.args[0]) if exc.args else str(exc), "BAD_ORDER") from exc
     if side is Side.BUY and q.cash > q.available_cash:
@@ -168,11 +187,12 @@ def _next_id(conn, day: dt.date) -> str:
     return f"B{day:%Y%m%d}-{n + 1:04d}"
 
 
-def _detail(symbol, side, face, price) -> dict:
-    return {"asset": "BOND", "symbol": symbol, "side": side.value, "face": face, "price": str(price)}
+def _detail(symbol, side, face, price, book=None) -> dict:
+    return {"asset": "BOND", "symbol": symbol, "side": side.value, "face": face, "price": str(price)} | (
+        {"book": book} if book else {})
 
 
-def place(books, broker, day: dt.date, symbol: str, side: Side, face: int, price) -> str:
+def place(books, broker, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None) -> str:
     """채권 지정가 주문 한 건을 보내고 주문번호를 돌려줘요. 의도를 먼저 남기고 보내요(R-103과 같은 순서).
 
     확인에서 걸리면 `BondOrderError`(주문 표에 남지 않음), 증권사가 거부하면 거부로 남기고 `OrderRejected`,
@@ -184,16 +204,16 @@ def place(books, broker, day: dt.date, symbol: str, side: Side, face: int, price
         if unknown:   # R-103: 결과를 모르는 주문이 있으면 찾을 때까지 다음 주문을 멈춰요
             raise BondOrderError(f"접수 결과를 모르는 채권 주문이 있어요({', '.join(unknown)}). 먼저 확인해 주세요",
                                  "UNACKED_ORDER")
-        q = check(books, day, symbol, side, face, price)
+        q = check(books, day, symbol, side, face, price, book)
     except BondOrderError as exc:
         audit.record(books.conn, "ORDER", "REFUSED", account_id=books.account_id, message=str(exc),
-                     detail=_detail(symbol, side, face, price) | {"date": day, "reason": exc.reason})
+                     detail=_detail(symbol, side, face, price, book) | {"date": day, "reason": exc.reason})
         raise
     cid = _next_id(books.conn, day)
-    books.conn.execute("insert into bond_orders (client_id, trade_date, symbol, side, face, limit_price, account_id)"
-                       " values (%s, %s, %s, %s, %s, %s, %s)",
-                       (cid, day, symbol, side.value, face, q.price, books.account_id))
-    asked = _detail(symbol, side, face, q.price)
+    books.conn.execute("insert into bond_orders (client_id, trade_date, symbol, side, face, limit_price, account_id,"
+                       " book_id) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+                       (cid, day, symbol, side.value, face, q.price, books.account_id, book))
+    asked = _detail(symbol, side, face, q.price, book)
     try:
         ack = broker.place_bond_order(symbol, side.value, face, str(q.price))
     except OrderRejected as exc:

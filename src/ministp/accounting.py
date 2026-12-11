@@ -23,10 +23,14 @@ class Account(Enum):
     FVOCI_VALUATION = ("1130", "FVOCI 금융자산 평가조정", "D")
     FVPL_BOND = ("1300", "FVPL 채무증권", "D")                    # R-135: 경과이자를 뺀 취득원가
     FVPL_BOND_VALUATION = ("1310", "FVPL 채무증권 평가조정", "D")
+    FVOCI_BOND = ("1320", "FVOCI 채무증권", "D")                  # R-144: FVOCI 장부의 채권, 상각후원가
+    FVOCI_BOND_VALUATION = ("1330", "FVOCI 채무증권 평가조정", "D")  # R-146: 공정가치 − 상각후원가
+    AC_BOND = ("1340", "상각후원가 채무증권", "D")                # R-144: 상각후원가 장부의 채권
     BUY_PAYABLE = ("2010", "매수미지급금", "C")
     CONTRIBUTED_CAPITAL = ("3010", "본사 자금 대체", "C")
     FVOCI_OCI = ("3110", "FVOCI 평가손익(기타포괄)", "C")
     FVOCI_RETAINED = ("3120", "이익잉여금(FVOCI 처분 대체)", "C")
+    FVOCI_BOND_OCI = ("3130", "FVOCI 채무증권 평가손익(기타포괄)", "C")   # R-146: 처분 때 당기손익으로 (재순환)
     TRADING_GAIN = ("4010", "매매이익", "C")
     VALUATION_GAIN = ("4020", "평가이익", "C")
     DIVIDEND_INCOME = ("4030", "배당금수익", "C")

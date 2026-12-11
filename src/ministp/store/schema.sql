@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.41  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.42  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -265,37 +265,6 @@ create table if not exists bond_position_ledger (
     check (kind in ('BUY', 'SELL', 'REDEMPTION') or (face_delta = 0 and cost_delta = 0))
 );
 create index if not exists bond_position_ledger_account_idx on bond_position_ledger (account_id, symbol, id);
-
--- ERD v2.41 (R-140): 채권 주문. 주식 주문(oms_orders)과 따로 둔다: 수량이 액면이고 가격이 소수(액면 10,000원당)이며
--- 당일 결제라 주문가능 금액의 계산이 다르다. 의도를 먼저 저장하고(bond_orders) 증권사 접수 결과(bond_order_acks)와
--- 미체결 잔량 취소(bond_order_cancels)를 따로 남긴다. 체결은 원장의 채권 체결 이벤트이고 체결 ID가 '주문번호-순번'이다.
-create table if not exists bond_orders (
-    client_id   text primary key,
-    trade_date  date not null,
-    symbol      text not null references instruments (symbol),
-    side        text not null check (side in ('BUY', 'SELL')),
-    face        bigint not null check (face > 0 and face % 1000 = 0),
-    limit_price numeric(9, 2) not null check (limit_price > 0),
-    created_at  timestamptz not null default now(),
-    account_id  text not null references trading_accounts (account_id)
-);
-create index if not exists bond_orders_day_idx on bond_orders (account_id, trade_date);
-
-create table if not exists bond_order_acks (
-    client_id  text primary key references bond_orders (client_id),
-    outcome    text not null check (outcome in ('ACCEPTED', 'REJECTED')),
-    order_no   text,
-    org_no     text,
-    detail     text,
-    created_at timestamptz not null default now(),
-    check ((outcome = 'ACCEPTED') = (order_no is not null))
-);
-
-create table if not exists bond_order_cancels (
-    client_id     text primary key references bond_orders (client_id),
-    canceled_face bigint not null check (canceled_face > 0),
-    created_at    timestamptz not null default now()
-);
 
 -- 권리 원장 (ERD v2.4, R-57~59). 종목에 생긴 현금배당을 한 번 등록하면 모든 계좌의 daily가 읽는다.
 -- 행은 고치지 않는다. 잘못 넣었거나 취소된 권리는 취소 행(action_type = 'CANCEL')을 더해 무효로 한다.
@@ -791,7 +760,7 @@ create table if not exists ledger_books (
     book_id     text primary key check (book_id ~ '^B[0-9]{4}$'),
     company_id  text not null references companies (company_id),
     account_id  text references trading_accounts (account_id),
-    purpose     text not null check (purpose in ('FVPL', 'FVOCI')),
+    purpose     text not null check (purpose in ('FVPL', 'FVOCI', 'AC')),
     fund_source text not null default 'GENERAL' check (fund_source ~ '^[A-Z][A-Z0-9_]{0,19}$'),
     name        text not null check (length(btrim(name)) > 0),
     is_default  boolean not null default false,
@@ -799,6 +768,38 @@ create table if not exists ledger_books (
     created_by  text not null check (created_by <> ''),
     created_at  timestamptz not null default now(),
     check (not is_default or purpose = 'FVPL')
+);
+
+-- ERD v2.41 (R-140): 채권 주문. 주식 주문(oms_orders)과 따로 둔다: 수량이 액면이고 가격이 소수(액면 10,000원당)이며
+-- 당일 결제라 주문가능 금액의 계산이 다르다. 의도를 먼저 저장하고(bond_orders) 증권사 접수 결과(bond_order_acks)와
+-- 미체결 잔량 취소(bond_order_cancels)를 따로 남긴다. 체결은 원장의 채권 체결 이벤트이고 체결 ID가 '주문번호-순번'이다.
+create table if not exists bond_orders (
+    client_id   text primary key,
+    trade_date  date not null,
+    symbol      text not null references instruments (symbol),
+    side        text not null check (side in ('BUY', 'SELL')),
+    face        bigint not null check (face > 0 and face % 1000 = 0),
+    limit_price numeric(9, 2) not null check (limit_price > 0),
+    created_at  timestamptz not null default now(),
+    account_id  text not null references trading_accounts (account_id),
+    book_id     text references ledger_books (book_id)
+);
+create index if not exists bond_orders_day_idx on bond_orders (account_id, trade_date);
+
+create table if not exists bond_order_acks (
+    client_id  text primary key references bond_orders (client_id),
+    outcome    text not null check (outcome in ('ACCEPTED', 'REJECTED')),
+    order_no   text,
+    org_no     text,
+    detail     text,
+    created_at timestamptz not null default now(),
+    check ((outcome = 'ACCEPTED') = (order_no is not null))
+);
+
+create table if not exists bond_order_cancels (
+    client_id     text primary key references bond_orders (client_id),
+    canceled_face bigint not null check (canceled_face > 0),
+    created_at    timestamptz not null default now()
 );
 create unique index if not exists ledger_books_default_key on ledger_books (account_id, company_id) where is_default;
 create index if not exists ledger_books_company_idx on ledger_books (company_id);
@@ -4566,6 +4567,7 @@ comment on column bond_orders.face is '주문 액면 (1,000원 단위)';
 comment on column bond_orders.limit_price is '지정가 (액면 10,000원당 원, 경과이자 포함)';
 comment on column bond_orders.created_at is '기록 시각';
 comment on column bond_orders.account_id is '계좌 ID';
+comment on column bond_orders.book_id is '받을 장부 (비우면 기본 장부, 보유 목적이 회계처리를 정함)';
 comment on table bond_order_acks is '채권 주문 접수 결과 (증권사 응답)';
 comment on column bond_order_acks.client_id is '내부 주문번호';
 comment on column bond_order_acks.outcome is '결과 (공통코드 ORDER_ACK)';
