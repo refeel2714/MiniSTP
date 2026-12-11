@@ -9,7 +9,7 @@ times without double booking (R-76).
 import datetime as dt
 from dataclasses import dataclass, field
 
-from .broker.base import BrokerBalance, BrokerGateway, OrderAck, OrderRejected, recon_items
+from .broker.base import BrokerBalance, BrokerGateway, OrderAck, OrderRejected, recon_items, unique_orders
 from .ledger import ExecutionEvent, LateExecutionEvent, Ledger, LedgerHaltedError, Side
 from .oms import InvalidTransition, OrderManager, OrderStatus, OverfillError
 from .recon import ReconItem, ReconResult, reconcile
@@ -293,7 +293,7 @@ class TradingSession:
                 self._seen_notices.add(key)
                 self._pending_notices.append(n)
         booked = []
-        self._broker_orders = self.broker.daily_orders(day)
+        self._broker_orders = unique_orders(self.broker.daily_orders(day))   # one row per order (v1.95)
         by_no = {b.order_no: b for b in self._broker_orders}
         for b in self._broker_orders:        # R-103 first: a notice may belong to an order found only now
             if b.order_no not in self._by_broker_no and self.unacked:
@@ -408,7 +408,7 @@ class TradingSession:
         """R-70~71: positions, book cost, cash and today's filled quantity."""
         bal = self.last_balance = self.broker.get_balance()
         items = recon_items(self.ledger, bal)
-        broker_qty = sum(b.filled_qty for b in self.broker.daily_orders(day))
+        broker_qty = sum(b.filled_qty for b in unique_orders(self.broker.daily_orders(day)))
         mine = sum(e.qty for e in self.ledger.events
                    if isinstance(e, ExecutionEvent) and e.trade_date == day)
         items.append(ReconItem("EXEC_QTY", day.isoformat(), mine, broker_qty))

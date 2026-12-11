@@ -642,14 +642,26 @@ class Ledger:
         if last is not None and date < last:
             raise BehindBooksError(f"{what} dated {date} is behind the books: the last entry is dated {last}")
 
+    @staticmethod
+    def _check_closes(closes: dict[str, int]) -> None:
+        """R-55 (v1.95): a close is a whole number of won above zero. A zero from a broker that had no price to
+        give would value the holding at nothing, and the day would close on that NAV. Checked where a new
+        valuation or NAV is asked for, not on replay: stored events are taken as they are."""
+        bad = {s: p for s, p in closes.items() if not isinstance(p, int) or isinstance(p, bool) or p <= 0}
+        if bad:
+            raise ValueError("a close must be a positive whole number of won: "
+                             + ", ".join(f"{s}={p!r}" for s, p in sorted(bad.items())))
+
     def revalue(self, date: dt.date, closes: dict[str, int]) -> None:
         """R-55: reverse yesterday's valuation entry, book today's. Not behind the last entry."""
         self.check_not_behind(date, "a valuation")
+        self._check_closes(closes)
         self._record(RevaluationEvent(date, tuple(sorted(closes.items()))))
 
     def nav(self, date: dt.date, closes: dict[str, int]) -> NavRow:
         """R-60~63: strike the day's NAV (recorded, used for later unit issuance). Not behind the last entry."""
         self.check_not_behind(date, "a NAV")
+        self._check_closes(closes)
         self._record(NavEvent(date, tuple(sorted(closes.items()))))
         return self._nav_row(date, closes)
 

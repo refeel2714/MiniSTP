@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 import psycopg
 from psycopg.types.json import Jsonb
 
-from .broker.base import BrokerGateway, OrderAck
+from .broker.base import BrokerError, BrokerGateway, OrderAck
 from .calendar import BusinessCalendar
 from .capacity import Capacity, OpenOrder, capacity, pending_buy_value
 from .fees import FeeSchedule
@@ -102,12 +102,48 @@ class Books:
     listing: Listing = field(default_factory=Listing)   # 최근 받은 종목 마스터 (R-115)
 
 
+WRONG_DB_HINT = ("다른 DB에 연결한 게 아닌지 먼저 확인해 주세요: 이 창에 MINISTP_DATABASE_URL이 남아 있으면 그 주소의 DB로 가요 "
+                 "(PowerShell에서 지우기: Remove-Item Env:MINISTP_DATABASE_URL).")
+
+
 def require_current_schema(conn: psycopg.Connection) -> None:
-    """The code is ahead of the database: never read or write a ledger of another shape."""
-    todo = migrate.pending(conn, migrate.discover())
+    """The code and the database must be the same shape, or nothing is read or written (v1.95 says which
+    database it is and which side is behind: on 12/10 an old `daily` read a newer database through a leftover
+    `MINISTP_DATABASE_URL` and stopped at an event it did not know).
+
+    * the database is behind the code -> `OpsError`: apply the pending migrations (`db-migrate`);
+    * the database is ahead of the code, or its history is not the files' -> `MigrationError`: most likely
+      the wrong database or an old folder; never a reason to change the database."""
+    name = conn.info.dbname
+    migrations = migrate.discover()
+    code = f"코드 {migrations[-1].version:04d}·ERD v{migrations[-1].erd_version}" if migrations else "코드 0000"
+    done = migrate.applied(conn)
+    at = max(done, default=0)
+    if not migrate._has_table(conn, "ledger_events"):
+        raise OpsError(f"연결된 DB '{name}'에 MiniSTP 원장 테이블이 없어요. 새 DB라면 db-init을 먼저 실행해 주세요. {WRONG_DB_HINT}")
+    if at > len(migrations):
+        erd = conn.execute(f"select erd_version from {migrate.TABLE} where version = %s", (at,)).fetchone()[0]
+        raise migrate.MigrationError(
+            f"연결된 DB '{name}'가 이 코드보다 새 버전이에요 (DB {at:04d}·ERD v{erd}, {code}). 이 코드로는 읽지도 쓰지도 "
+            f"않았어요. {WRONG_DB_HINT} 이 DB가 맞다면 이 폴더의 코드를 최신으로 받아 주세요(git pull).")
+    try:
+        todo = migrate.pending(conn, migrations)
+    except migrate.MigrationError as e:
+        raise migrate.MigrationError(f"연결된 DB '{name}'의 적용 기록이 이 코드와 맞지 않아요: {e} {WRONG_DB_HINT}") from e
     if todo:
-        raise OpsError(f"DB 스키마가 이 버전의 코드보다 오래됐어요. 남은 마이그레이션 {len(todo)}개를 "
-                       "db-migrate로 적용해 주세요 (먼저 --dry-run으로 리허설).")
+        raise OpsError(f"연결된 DB '{name}'의 스키마가 이 버전의 코드보다 오래됐어요 (DB {at:04d}, {code}). "
+                       f"남은 마이그레이션 {len(todo)}개를 db-migrate로 적용해 주세요 (먼저 --dry-run으로 리허설). "
+                       "아무것도 읽거나 쓰지 않았어요.")
+
+
+def refuse_sample_database(conn: psycopg.Connection, cmd: str) -> None:
+    """v1.95: a command that talks to the real broker never runs on a sample database (its name holds 'sample',
+    which `sample-db` insists on). It would book the broker's real fills and balances into made-up books and
+    leave the operating database without its day, which is how 12/8 and 12/9 went missing."""
+    name = conn.info.dbname
+    if "sample" in name.lower():
+        raise OpsError(f"연결된 DB '{name}'는 샘플 DB예요. {cmd}는 증권사와 통신하는 운영 명령이라 운영 DB에서만 실행해요. "
+                       f"아무것도 기록하지 않았어요. {WRONG_DB_HINT}")
 
 
 def load_books(conn: psycopg.Connection, calendar: BusinessCalendar, fees: FeeSchedule,
@@ -501,10 +537,20 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
             notes.append("기준가를 산출한 뒤에 반영된 거래가 있어, 마감 전이라 기준가를 다시 산출했어요.")
         held = sorted(ledger.positions())
         prices = {sym: given[sym] if stale else broker.get_price(sym) for sym in held}
+        bad = {sym: p for sym, p in prices.items() if not valid_price(p)}
+        if bad:
+            # v1.95: 증권사가 가격을 주지 못하면 0이 와요. 그 값으로 평가하면 보유가 0원이 되고, 대사는 가격을 보지 않아
+            # 그날이 그 기준가로 마감돼요. 평가 전에 멈춰요: 앞의 결제·체결 반영은 그대로 남고 다시 실행하면 이어져요.
+            raise OpsError("증권사가 준 종가가 올바르지 않아 평가하지 않았어요: "
+                           + ", ".join(f"{s} {p!r}" for s, p in sorted(bad.items()))
+                           + ". 기준가·대사·마감은 하지 않았고, 결제와 체결 반영은 그대로예요. 잠시 뒤 daily를 다시 실행해 주세요.")
         if stale and held:
             notes.append("직접 넣은 종가로 평가했어요: " + ", ".join(f"{s} {prices[s]:,}" for s in held))
-        ledger.revalue(day, prices)
-        nav = ledger.nav(day, prices)
+        # v1.95: 평가와 기준가는 한 트랜잭션이에요. 둘 사이에서 끊기면 다시 실행할 때 평가를 한 번 더 해서 환입·평가 전표
+        # 한 쌍이 덤으로 남았어요(잔액은 같지만 전표가 끊긴 날과 끊기지 않은 날이 달라져요).
+        with books.conn.transaction():
+            ledger.revalue(day, prices)
+            nav = ledger.nav(day, prices)
 
     # 4. reconciliation, broker answers stored first (R-70)
     results = session.reconcile(day)
@@ -706,6 +752,7 @@ class IntradayStats:
     quote_failures: int = 0
     indices: int = 0           # 업종지수를 받은 횟수 (R-119)
     index_failures: int = 0
+    broker_failures: int = 0   # 증권사 조회가 실패해 건너뛴 횟수 (v1.95). 원장은 그대로이고 다음 주기에 다시 해요
 
 
 UNACKED_POLL = 10.0   # 답이 없는 주문이 있으면 이 간격으로 증권사 주문내역을 봐요 (R-103)
@@ -740,6 +787,37 @@ class IntradayRunner:
         self._last_poll = self._last_recon = self._last_quote = self._last_index = self._last_send = self.monotonic()
         self._index_failing = False
         self._paused_for: tuple[str, ...] = ()   # 답이 없는 주문 때문에 전송을 멈춘 주문들 (R-103)
+        self._broker_down = False                # 증권사 조회가 실패하는 중 (v1.95): 같은 안내는 한 번만
+
+    # --- the broker not answering (v1.95) ---
+
+    def _attempt(self, what: str, job, *args, **kw):
+        """Run one job of the loop. A query the broker did not answer (`BrokerError`: no connection, a timeout,
+        an error answer) is said once and skipped; the job runs again at its next turn. Nothing was booked
+        from an answer that never came, and booking is repeatable (R-76), so skipping loses nothing.
+
+        Only the broker's failures are taken here. An error of the ledger or the database still stops the
+        run: after one of those nothing more may be written."""
+        try:
+            result = job(*args, **kw)
+        except BrokerError as exc:
+            self._broker_failed(what, exc)
+            return None
+        self._broker_answered()
+        return result
+
+    def _broker_failed(self, what: str, exc: Exception) -> None:
+        self.stats.broker_failures += 1
+        self._last_poll = self._last_recon = self.monotonic()    # wait a full turn, not the next second
+        if not self._broker_down:
+            self._broker_down = True
+            self.out(f"[{self.now():%H:%M:%S}] 증권사 조회 실패 ({what}): {exc}")
+            self.out("  원장은 그대로예요. 창을 닫지 않아도 돼요: 다음 주기에 다시 조회하고, 그때 빠진 체결을 반영해요.")
+
+    def _broker_answered(self) -> None:
+        if self._broker_down:
+            self._broker_down = False
+            self.out(f"[{self.now():%H:%M:%S}] 증권사 조회가 다시 돼요.")
 
     # --- handlers ---
 
@@ -750,7 +828,12 @@ class IntradayRunner:
             return
         t0 = self.monotonic()
         # R-76 (v1.76): the notice's own quantity and price, once the broker's query shows it
-        booked = self.session.sync(self.day, notices=[n] if n.is_fill else (), gap="hold")
+        try:
+            booked = self.session.sync(self.day, notices=[n] if n.is_fill else (), gap="hold")
+            self._broker_answered()
+        except BrokerError as exc:      # v1.95: the session keeps the notice; the next poll books it
+            self._broker_failed("체결통보 반영", exc)
+            booked = []
         ms = int((self.monotonic() - t0) * 1000)
         self.stats.fills_booked += len(booked)
         if booked:
@@ -1077,29 +1160,29 @@ class IntradayRunner:
             if kind == "notice":
                 self.on_notice(ev[1], ev[2])
             elif kind == "feed":
-                self.on_feed(ev[1], ev[2], ev[3])
+                self._attempt("재연결 뒤 조회", self.on_feed, ev[1], ev[2], ev[3])
             elif kind == "command":
-                keep = self.on_command(ev[1])
+                keep = self._attempt("명령 " + ev[1].strip(), self.on_command, ev[1]) is not False
             elif kind == "stop":
                 keep = False
         t = self.monotonic()
         if t - self._last_poll >= self.poll_every:
-            self.poll("주기 조회")
+            self._attempt("주기 조회", self.poll, "주기 조회")
         if t - self._last_recon >= self.recon_every:
-            self.recon()
+            self._attempt("장중 대사", self.recon)
         if t - self._last_quote >= self.quote_every:
             self.quote()
         if t - self._last_index >= self.index_every:
             self.index()
         if t - self._last_send >= self.send_every:
-            self.send_requests()
+            self._attempt("주문 전송", self.send_requests)
         return keep
 
     def run(self, until: dt.time) -> IntradayStats:
         self.out(f"[{self.now():%H:%M:%S}] 장중 실행 시작. 명령: buy/sell 종목 수량 [지정가], cancel 주문, status, recon, quit")
-        self.poll("시작 시 확인")
+        self._attempt("시작 시 확인", self.poll, "시작 시 확인")
         self.quote()
-        self.send_requests()        # 장 전에 승인된 요청부터
+        self._attempt("주문 전송", self.send_requests)        # 장 전에 승인된 요청부터
         self.index()
         while self.now().time() < until and self.step():
             pass
@@ -1108,8 +1191,9 @@ class IntradayRunner:
         expired = approval.expire(self.books.conn, self.books.account_id, self.day, through_today=True) if closed else []
         if expired:
             self.out(f"오늘 나가지 않은 주문 요청 {len(expired)}건을 만료했어요: {', '.join(expired)}")
-        self.poll("종료 전 확인", gap="now")    # 통보를 더 기다리지 않아요: 남은 체결은 조회 값으로
-        self.recon(verbose=True)
+        # 통보를 더 기다리지 않아요: 남은 체결은 조회 값으로. 여기서 증권사가 답하지 않으면 daily가 조회로 반영해요
+        self._attempt("종료 전 확인", self.poll, "종료 전 확인", gap="now")
+        self._attempt("종료 전 대사", self.recon, verbose=True)
         self.print_status()
         self.out("장중 실행 종료. 15:40 이후 daily를 실행해 주세요.")
         return self.stats

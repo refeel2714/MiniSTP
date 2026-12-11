@@ -62,7 +62,10 @@ def to_payload(ev) -> dict:
 
 
 def from_payload(event_type: str, payload: dict):
-    cls = EVENT_TYPES[event_type]
+    cls = EVENT_TYPES.get(event_type)
+    if cls is None:      # v1.95: on 12/10 this was a bare `KeyError: 'DayClosedEvent'`
+        raise SchemaError(f"이 버전의 코드가 모르는 이벤트({event_type})가 DB에 있어요. DB가 코드보다 새 버전이에요: "
+                          "다른 DB에 연결했거나 이 폴더의 코드가 오래됐어요. 아무것도 쓰지 않았어요.")
     kw = {}
     for k, v in payload.items():
         if k in DATE_FIELDS:
@@ -72,7 +75,11 @@ def from_payload(event_type: str, payload: dict):
         elif k == "closes":
             v = tuple((s, int(p)) for s, p in v)
         kw[k] = v
-    return cls(**kw)
+    try:
+        return cls(**kw)
+    except TypeError as e:   # a field this code does not know (or lacks): the event is of another version
+        raise SchemaError(f"DB의 {event_type} 이벤트가 이 버전의 코드와 모양이 달라요 ({e}). DB가 코드보다 새 버전이거나 "
+                          "다른 DB에 연결했어요. 아무것도 쓰지 않았어요.") from e
 
 
 def position_row(ledger: Ledger, ev) -> tuple | None:
