@@ -277,7 +277,7 @@ def _symbols(conn: psycopg.Connection, seqs: set[int]) -> dict[int, str]:
             exec_of[seq] = p["exec_id"]
     if exec_of:
         sym = dict(conn.execute("select payload->>'exec_id', payload->>'symbol' from ledger_events"
-                                " where event_type in ('ExecutionEvent', 'LateExecutionEvent')"
+                                " where event_type in ('ExecutionEvent', 'LateExecutionEvent', 'BondExecutionEvent')"
                                 " and payload->>'exec_id' = any(%s)", (sorted(set(exec_of.values())),)).fetchall())
         out.update({seq: sym[e] for seq, e in exec_of.items() if e in sym})
     return out
@@ -296,7 +296,7 @@ def _memos(conn: psycopg.Connection, seqs: set[int]) -> dict[int, str]:
         "select seq, event_type, payload from ledger_events where seq = any(%s)", (sorted(seqs),))}
     exec_ids = [p["exec_id"] for t, p in events.values() if t == "SettlementEvent"]
     fills = {p["exec_id"]: p for (p,) in conn.execute(
-        "select payload from ledger_events where event_type in ('ExecutionEvent', 'LateExecutionEvent')"
+        "select payload from ledger_events where event_type in ('ExecutionEvent', 'LateExecutionEvent', 'BondExecutionEvent')"
         " and payload->>'exec_id' = any(%s)",
         (exec_ids,))} if exec_ids else {}
 
@@ -312,7 +312,8 @@ def _memos(conn: psycopg.Connection, seqs: set[int]) -> dict[int, str]:
             out[seq] = f"{SIDE_NAMES.get(p['side'], p['side'])} 체결 {stock(p['symbol'])} {p['qty']:,}주 @{p['price']:,}{late}"
         elif t == "SettlementEvent":
             f = fills.get(p["exec_id"])
-            what = f"{SIDE_NAMES.get(f['side'], f['side'])} 결제 {stock(f['symbol'])} {f['qty']:,}주" if f else "결제"
+            size = "" if not f else f"채권 액면 {f['face']:,}원" if "face" in f else f"{f['qty']:,}주"   # 채권은 액면 (R-135)
+            what = f"{SIDE_NAMES.get(f['side'], f['side'])} 결제 {stock(f['symbol'])} {size}" if f else "결제"
             out[seq] = f"{what} (체결 {p['exec_id']})"
         elif t == "DepositEvent":
             out[seq] = "본사 자금 입금"
@@ -320,7 +321,7 @@ def _memos(conn: psycopg.Connection, seqs: set[int]) -> dict[int, str]:
             out[seq] = f"기초 보유 {stock(p['symbol'])} {p['qty']:,}주"
         elif t == "BondExecutionEvent":     # R-135: 수량은 액면, 가격은 액면 1만원당
             late = f" (마감 후 체결, 매매일 {p['trade_date']})" if p.get("booked_on") else ""
-            out[seq] = (f"채권 {SIDE_NAMES.get(p['side'], p['side'])} 체결 {stock(p['symbol'])} 액면 {p['face']:,}원 "
+            out[seq] = (f"{SIDE_NAMES.get(p['side'], p['side'])} 체결 {stock(p['symbol'])} 채권 액면 {p['face']:,}원 "
                         f"@{p['price']} (경과이자 {p['accrued']:,}원){late}")
         elif t == "BondAccrualEvent":
             out[seq] = f"채권 이자 발생 {stock(p['symbol'])} ({p['period_end']} 지급분)"
