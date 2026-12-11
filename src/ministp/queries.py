@@ -638,10 +638,6 @@ def _rate_pct(rate) -> float | None:
     return None if rate is None else float(round(rate * 100, 2)) + 0.0   # + 0.0: -0.001% shows as 0.00, not -0.00
 
 
-def _in_period(checks, date_from: dt.date | None, date_to: dt.date | None) -> list:
-    return [c for c in checks if (date_from is None or c.date >= date_from) and (date_to is None or c.date <= date_to)]
-
-
 def price_trend_symbols(ledger: Ledger, date_from: dt.date | None = None, date_to: dt.date | None = None) -> Dataset:
     """종목별 기간 시세: one row for every symbol the books took a close for in the period.
 
@@ -655,7 +651,7 @@ def price_trend_symbols(ledger: Ledger, date_from: dt.date | None = None, date_t
 
     from .pricecheck import _RANK, price_checks, worst
     by_symbol: dict[str, list] = {}
-    for c in _in_period(price_checks(ledger), date_from, date_to):
+    for c in price_checks(ledger, date_from=date_from, date_to=date_to):
         by_symbol.setdefault(c.symbol, []).append(c)
     rows = []
     for symbol, mine in sorted(by_symbol.items()):
@@ -675,7 +671,7 @@ def price_trend_rows(ledger: Ledger, symbol: str, date_from: dt.date | None = No
     """One symbol's closes over the period, newest first: each against the close before it and the day's
     executions, with what the checks on the close said."""
     from .pricecheck import price_checks
-    mine = [c for c in _in_period(price_checks(ledger), date_from, date_to) if c.symbol == symbol]
+    mine = [c for c in price_checks(ledger, date_from=date_from, date_to=date_to) if c.symbol == symbol]
     return Dataset(("date", "close", "prev_close", "diff", "change", "exec_gap", "level", "reasons"),
                    tuple((c.date, c.close, c.prev_close, c.close - c.prev_close if c.prev_close else None,
                           _rate_pct(c.change), _rate_pct(c.exec_gap), c.level, " · ".join(c.reasons))
@@ -685,16 +681,19 @@ def price_trend_rows(ledger: Ledger, symbol: str, date_from: dt.date | None = No
 # ---------- STP-2400 마감 점검 ----------
 
 def _close_board(conn: psycopg.Connection, calendar, fees, today: dt.date,
-                 account_id: str = DEFAULT_ACCOUNT) -> dict:
-    """Every business day's steps for one account (closeboard.board). The books are replayed here and not
-    taken from `load_books`, which refuses books that fail verification: the board is where that failure
-    has to show. 원장 내부 대사 counts the checks of the whole database and of this account."""
+                 account_id: str = DEFAULT_ACCOUNT, date_from: dt.date | None = None,
+                 date_to: dt.date | None = None) -> dict:
+    """Every business day's steps for one account (closeboard.board), or the days of a period. The books are
+    replayed here and not taken from `load_books`, which refuses books that fail verification: the board is
+    where that failure has to show. 원장 내부 대사 counts the checks of the whole database and of this account."""
     from . import closeboard as cb
     from .ops import load_instruments, recon_days
     from .store.integrity import integrity_report
     from .store.integrity_view import replay
     instruments = load_instruments(conn)
-    checks = [c for c in integrity_report(conn, calendar, fees, instruments) if c.account in ("", account_id)]
+    replayed: dict = {}      # the report replays every account once; this account's replay is the board's ledger
+    checks = [c for c in integrity_report(conn, calendar, fees, instruments, ledgers=replayed)
+              if c.account in ("", account_id)]
     orders: dict[dt.date, list] = {}
     for day, qty, outcome, order_no in conn.execute(
             "select o.trade_date, o.qty, a.outcome, a.order_no from oms_orders o"
@@ -705,13 +704,14 @@ def _close_board(conn: psycopg.Connection, calendar, fees, today: dt.date,
     outside = cb.Outside(orders, recon_days(conn, account_id=account_id), len(checks),
                          sum(not c.ok for c in checks), _dividend_days(conn, account_id), _erp_days(conn, account_id))
     try:
-        ledger = replay(conn, calendar, fees, instruments, account_id)
+        ledger = replayed.get(account_id) or replay(conn, calendar, fees, instruments, account_id)
     except Exception:       # events the rules reject: no day can be read, the one thing to show is that
         return {today: [cb.integrity_step(outside, steps)]}
     kinds = {instruments[s].asset_type.value for s in _symbols_had(ledger) if s in instruments}
     from dataclasses import replace
     return cb.board(ledger, calendar, today, replace(outside, asset_types=frozenset(kinds),
-                                                      books=_book_facts(conn, ledger, account_id)), steps)
+                                                      books=_book_facts(conn, ledger, account_id)), steps,
+                    date_from, date_to)
 
 
 def _book_facts(conn: psycopg.Connection, ledger, account_id: str):
@@ -765,7 +765,7 @@ def close_days(conn: psycopg.Connection, calendar, fees, today: dt.date, date_fr
     """영업일 목록, newest first: how many of the day's steps are finished and whether anything needs a decision."""
     from . import closeboard as cb
     rows = [(day, cb.finished(steps), cb.required(steps), cb.needing(steps), cb.day_state(steps), cb.optional_left(steps))
-            for day, steps in _close_board(conn, calendar, fees, today, account_id).items()
+            for day, steps in _close_board(conn, calendar, fees, today, account_id, date_from, date_to).items()
             if (date_from is None or day >= date_from) and (date_to is None or day <= date_to)]
     return Dataset(("date", "done", "steps", "attention", "state", "optional"), tuple(rows))
 
@@ -773,7 +773,7 @@ def close_days(conn: psycopg.Connection, calendar, fees, today: dt.date, date_fr
 def close_day_steps(conn: psycopg.Connection, calendar, fees, today: dt.date, date: dt.date,
                     account_id: str = DEFAULT_ACCOUNT) -> list:
     """One day's closeboard.Step list (what `close-check` keeps). KeyError for a day not on the board."""
-    days = _close_board(conn, calendar, fees, today, account_id)
+    days = _close_board(conn, calendar, fees, today, account_id, date, date)
     if date not in days:
         raise KeyError(f"{date}은 영업일이 아니거나 원장을 시작하기 전이에요")
     return days[date]
@@ -783,7 +783,7 @@ def close_steps(conn: psycopg.Connection, calendar, fees, today: dt.date, date: 
                 account_id: str = DEFAULT_ACCOUNT) -> Dataset:
     """One day's steps in the order `daily` does them, each with its state, what it found and the screen
     that shows the detail."""
-    days = _close_board(conn, calendar, fees, today, account_id)
+    days = _close_board(conn, calendar, fees, today, account_id, date, date)
     if date not in days:
         raise KeyError(f"{date}은 영업일이 아니거나 원장을 시작하기 전이에요")
     return Dataset(("no", "step", "kind", "state", "detail", "screen", "date"),
@@ -1053,14 +1053,19 @@ def listed_symbols(books) -> Dataset:
 
 def capacity_by_symbol(books, day: dt.date) -> Dataset:
     """종목별 주문가능: 최근 종가(없으면 마스터 기준가, R-115) 기준 최대 매수수량과 매도가능수량 (R-37과 같은 계산)."""
-    from .ops import order_capacity
+    from .capacity import capacities
+    from .ops import stored_open_orders
     close_day, closes = last_closes(books.ledger)
-    rows = []
+    # 오늘의 미체결 주문과 계좌 공통 값(예수금, 결제 예정, 미체결 매수 예약)은 한 번만 읽고 계산해요.
+    # 종목마다 다시 하면 종목 수 × (주문 수 + 결제 건수)가 돼요.
+    priced = []
     for sym, inst in sorted(books.instruments.items()):
         price, source, price_day = ref_price(books, sym, closes, close_day)
-        if price is None:
-            continue
-        cap = order_capacity(books, day, sym, price, closes)
+        if price is not None:
+            priced.append((sym, inst, price, source, price_day))
+    caps = capacities(books.ledger, stored_open_orders(books, day), [(p[0], p[2]) for p in priced], ref_prices=closes)
+    rows = []
+    for (sym, inst, price, source, price_day), cap in zip(priced, caps):
         rows.append((sym, inst.name, price, source, price_day, cap.available_cash, cap.max_buy_qty, cap.held_qty,
                      cap.pending_sell_qty, cap.sellable_qty, inst.asset_type.value))
     return Dataset(("symbol", "instrument_name", "ref_price", "ref_source", "price_date", "available_cash",

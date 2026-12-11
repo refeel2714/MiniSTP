@@ -127,6 +127,71 @@ def load_books(conn: psycopg.Connection, calendar: BusinessCalendar, fees: FeeSc
     return Books(conn, store, ledger, instruments, account_id, row[0], listing or Listing())
 
 
+class _ReadOnlyBooks(RuntimeError):
+    pass
+
+
+def _refuse_event(_ledger, _nth, ev, _entries) -> None:
+    raise _ReadOnlyBooks(f"조회용 원장에는 기록하지 않아요 ({type(ev).__name__})")
+
+
+class BooksCache:
+    """화면 서버가 쓰는 조회용 원장 보관함: 계좌의 이벤트가 그대로인 동안에는 원장을 다시 계산하지 않아요.
+
+    `load_books`는 부를 때마다 계좌의 이벤트 전체를 다시 계산하고 저장된 행과 견줘요. 화면은 조회 한 번마다 그렇게
+    해서, 이벤트가 쌓일수록 모든 화면이 그만큼 느려져요. 원장은 이벤트(와 종목, 계좌 수수료율)만으로 정해지므로
+    그 셋의 표시(mark)가 지난번과 같으면 지난번에 계산하고 견준 원장을 그대로 써요. 표시가 하나라도 움직이면
+    처음부터 다시 계산하고 다시 견줘요. 원장 테이블은 고치거나 지울 수 없어서(R-04) 건수·마지막 순번·마지막 기록
+    시각이 같으면 같은 이벤트예요(샘플 DB를 새로 만들면 기록 시각이 달라져요).
+
+    조회 전용이에요: 이 원장에는 저장소가 붙어 있지 않고, 이벤트를 기록하려 하면 거부하고 보관한 것을 버려요.
+    쓰는 명령(CLI, 처리 버튼)은 지금처럼 `load_books`로 매번 다시 읽어요."""
+
+    def __init__(self) -> None:
+        import threading
+        self._kept: dict[str, tuple] = {}     # account_id -> (mark, ledger, instruments)
+        self._lock = threading.Lock()
+        self.hits = self.loads = 0
+
+    @staticmethod
+    def mark(conn: psycopg.Connection, account_id: str) -> tuple:
+        return conn.execute(
+            "select (select count(*) from ledger_events where account_id = %(a)s),"
+            " (select seq || ' ' || recorded_at from ledger_events where account_id = %(a)s order by seq desc limit 1),"
+            " (select count(*) from instruments),"
+            " (select count(*) || ' ' || coalesce(max(id), 0) from account_fee_rates where account_id = %(a)s)",
+            {"a": account_id}).fetchone()
+
+    def load(self, conn: psycopg.Connection, calendar: BusinessCalendar, fees: FeeSchedule,
+             account_id: str = DEFAULT_ACCOUNT, listing: Listing | None = None) -> Books:
+        """`load_books`와 같은 원장(같은 이벤트의 재생, 같은 견주기)을 조회용으로 돌려줘요."""
+        require_current_schema(conn)
+        row = conn.execute("select status from account_status_v where account_id = %s", (account_id,)).fetchone()
+        if row is None:
+            raise OpsError(f"등록되지 않은 계좌예요: {account_id}. account list로 확인해 주세요.")
+        store = PostgresLedgerStore(conn, account_id)
+        with self._lock:
+            mark = self.mark(conn, account_id)
+            kept = self._kept.get(account_id)
+            if kept is not None and kept[0] == mark and len(kept[1].events) == mark[0]:
+                self.hits += 1
+                _, ledger, instruments = kept
+            else:
+                self._kept.pop(account_id, None)
+                instruments = load_instruments(conn)
+                from .fee_rates import for_account
+                ledger = Ledger.replay(store.load_events(), calendar, for_account(conn, fees, account_id), instruments)
+                problems = store.verify(ledger)
+                if problems:
+                    raise OpsError(f"DB 원장 검증 실패: {problems}")
+                ledger.subscribe(_refuse_event)
+                # 읽는 사이에 기록이 더해졌으면(표시가 달라졌으면) 이번에는 쓰기만 하고 보관하지 않아요
+                if self.mark(conn, account_id) == mark and len(ledger.events) == mark[0]:
+                    self._kept[account_id] = (mark, ledger, instruments)
+                self.loads += 1
+        return Books(conn, store, ledger, instruments, account_id, row[0], listing or Listing())
+
+
 def _snapshot(conn, day: dt.date, kind: str, payload, account_id: str = DEFAULT_ACCOUNT) -> int:
     payload = json.loads(json.dumps(payload, default=str))
     return conn.execute("insert into broker_snapshots (date, kind, payload, account_id) values (%s, %s, %s, %s)"
@@ -199,10 +264,12 @@ def session_for(books: Books, broker: BrokerGateway, day: dt.date) -> TradingSes
     cancel_requested = {r[0] for r in books.conn.execute(
         "select payload ->> 'client_id' from broker_snapshots where kind = %s and date = %s and account_id = %s",
         (CANCEL_KIND, day, books.account_id))}
+    from .session import day_executions
+    booked = day_executions(books.ledger, day) if rows else []   # read once, not once per order
     for cid, sym, side, qty, limit, outcome, order_no, org_no in rows:
         if outcome == "ACCEPTED":
             session.restore(day, cid, sym, Side(side), qty, limit, OrderAck(order_no, org_no),
-                            cancel_requested=cid in cancel_requested)
+                            cancel_requested=cid in cancel_requested, booked=booked)
         elif outcome is None:
             # R-103: intent stored but no answer recorded (the answer was lost, or the process died around
             # the broker call). Tracked again so its cash stays reserved and a sync can find it.

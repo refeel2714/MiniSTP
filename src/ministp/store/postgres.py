@@ -212,11 +212,11 @@ class PostgresLedgerStore:
                 "insert into ledger_events (seq, event_type, payload, account_id)"
                 " select coalesce(max(seq), 0) + 1, %s, %s, %s from ledger_events returning seq",
                 (type(ev).__name__, psycopg.types.json.Jsonb(to_payload(ev)), acct)).fetchone()[0]
-            journal = ledger.journal
+            journal = ledger.journal if any(e.reverses is not None for e in entries) else ()
             for e in entries:
                 rev_id = None
-                if e.reverses is not None:
-                    idx = next(i for i, x in enumerate(journal) if x is e.reverses)
+                if e.reverses is not None:   # searched from the end: what is reversed is almost always recent
+                    idx = next(i for i in range(len(journal) - 1, -1, -1) if journal[i] is e.reverses)
                     rev_id = self._entry_ids[idx]
                 eid = self.conn.execute(
                     "insert into journal_entries (event_seq, date, kind, source_id, reverses_entry_id, account_id)"
