@@ -10,7 +10,7 @@
 |---|---|---|
 | **1 주문·잔고**<br>주문에서 체결까지, 그리고 지금 들고 있는 것 (IBOR) | 11 잔고 | [STP-1100](STP-1100.md) 실시간 잔고, [STP-1120](STP-1120.md) 자산배분 현황 |
 |  | 13 주문 준비 | [STP-1300](STP-1300.md) 주문가능 조회, [STP-1310](STP-1310.md) 바스켓 주문 시뮬레이션, [STP-1320](STP-1320.md) 그룹 공동 매수 |
-|  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1230](STP-1230.md) 장부 배분 주문, [STP-1200](STP-1200.md) 주문·체결 블로터, [STP-1220](STP-1220.md) 체결 배분 |
+|  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1230](STP-1230.md) 장부 배분 주문, [STP-1200](STP-1200.md) 주문·체결 블로터, [STP-1220](STP-1220.md) 체결 배분, [STP-1240](STP-1240.md) 채권 주문 |
 |  | 14 명세 | [STP-1400](STP-1400.md) 보유 명세, [STP-1420](STP-1420.md) 채권 보유 |
 | **8 전략 운용**<br>운용역의 전략을 원문과 명세로 버전마다 승인하고, 승인된 규칙만으로 매일 신호를 계산해 결재로 넘겨요. AI는 매매 판단 밖이에요 (R-128, D11) | 81 전략 | [STP-8100](STP-8100.md) 전략 |
 |  | 82 실험 | [STP-8200](STP-8200.md) 실험실 |
@@ -51,6 +51,7 @@
 | [STP-1210](STP-1210.md) | 주식 주문 | 2 | `STP1210R01`, `STP1210R02`, `STP1210U01`, `STP1210U02` |
 | [STP-1220](STP-1220.md) | 체결 배분 | 7 | `STP1220R06`, `STP1220R07`, `STP1220R02`, `STP1220R01`, `STP1220R03`, `STP1220R04`, `STP1220U02`, `STP1220U01`, `STP1220U03`, `STP1220U04` |
 | [STP-1230](STP-1230.md) | 장부 배분 주문 | 3 | `STP1230R01`, `STP1230R04`, `STP1230R02`, `STP1230U01`, `STP1230U02` |
+| [STP-1240](STP-1240.md) | 채권 주문 | 2 | `STP1240R01`, `STP1240R02` |
 | [STP-1300](STP-1300.md) | 주문가능 조회 | 2 | `STP1300R02`, `STP1300R01` |
 | [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02` |
 | [STP-1320](STP-1320.md) | 그룹 공동 매수 | 4 | `STP1320R01`, `STP1320R02`, `STP1320R04`, `STP1320R05`, `STP1320U01` |
@@ -105,7 +106,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 53개 모두 |
+| 화면 | - | 화면 54개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -238,18 +239,25 @@
 | `bond_issues.isin` | 종목번호 | STP-7100 bond |
 | `bond_issues.issue_date` | 발행일 | STP-7100 bond |
 | `bond_issues.maturity_date` | 만기일 | STP-1420 holdings, STP-7100 bond |
-| `bond_issues.name` | 종목명 | STP-1420 holdings, STP-7100 bond |
+| `bond_issues.name` | 종목명 | STP-1240 orders, STP-1420 holdings, STP-7100 bond |
 | `bond_issues.version` | 버전 | STP-7100 bond |
+| `bond_order_acks.order_no` | 증권사 주문번호 | STP-1240 orders |
+| `bond_orders.client_id` | 내부 주문번호 | STP-1240 orders |
+| `bond_orders.face` | 주문 액면 | STP-1240 orders |
+| `bond_orders.limit_price` | 지정가 | STP-1240 orders |
+| `bond_orders.side` | 매매구분 | STP-1240 orders, STP-1240 fills |
+| `bond_orders.symbol` | 종목번호 | STP-1240 orders |
+| `bond_orders.trade_date` | 매매일 | STP-1240 orders |
 | `bond_position_ledger.accrued_delta` | 미수수익 증감 | STP-1420 moves |
 | `bond_position_ledger.cost_delta` | 장부금액 증감 | STP-1420 moves |
-| `bond_position_ledger.date` | 일자 | STP-1420 moves |
+| `bond_position_ledger.date` | 일자 | STP-1240 fills, STP-1420 moves |
 | `bond_position_ledger.event_seq` | 원장 이벤트 순번 | STP-1420 moves |
 | `bond_position_ledger.face_delta` | 액면 증감 | STP-1420 moves |
 | `bond_position_ledger.interest` | 이자수익 | STP-1420 moves |
 | `bond_position_ledger.kind` | 변동 유형 | STP-1420 moves |
-| `bond_position_ledger.realized_pnl` | 처분손익 | STP-1420 moves |
+| `bond_position_ledger.realized_pnl` | 처분손익 | STP-1240 fills, STP-1420 moves |
 | `bond_position_ledger.ref_id` | 참조 번호 | STP-1420 moves |
-| `bond_position_ledger.tax` | 원천징수세액 | STP-1420 moves |
+| `bond_position_ledger.tax` | 원천징수세액 | STP-1240 fills, STP-1420 moves |
 | `bond_positions_v.book_cost` | 장부금액 | STP-1420 holdings |
 | `bond_positions_v.face` | 보유 액면 | STP-1420 holdings |
 | `bond_positions_v.symbol` | 종목번호 | STP-1420 holdings |

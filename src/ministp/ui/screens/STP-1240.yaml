@@ -1,0 +1,62 @@
+id: STP-1240
+title: 채권 주문
+layout: split
+left: 55
+purpose: 채권 주문과 그 체결이에요. 채권은 지정가로만 주문하고, 수량이 액면 금액(1,000원 단위), 가격이 액면 1만원당 값(경과이자 포함)이에요. 당일 결제라 체결한 날 예치금이 움직여요. 보내기 전에 액면 단위, 그날 잔존만기의 호가단위, 주문가능 예치금(결제된 돈만), 팔 수 있는 액면을 확인하고, 걸린 주문은 여기 남지 않고 감사 로그에 남아요. 왼쪽에서 주문을 고르면 오른쪽에 체결마다 체결금액과 그 안의 경과이자, 수수료, 매도의 원천징수, 처분손익, 결제금액이 나와요. 지금은 모의 증권사에서 낸 주문(샘플)만 보여요. 이 화면에서 주문을 쓰고 결재를 요청하는 기능과 KIS 장내채권 연결은 다음 단계예요.
+summary: 채권 주문의 상태와 체결별 결제금액(경과이자·수수료·세금)을 봐요.
+guide:
+  - target: grid.orders
+    title: 채권 주문
+    text: 기간의 채권 주문이에요. 주문금액은 액면 × 지정가 ÷ 10,000이고 경과이자가 들어 있어요.
+    rule: R-140
+  - target: grid.orders.col.state
+    title: 상태
+    text: 접수, 일부 체결, 체결, 취소, 거부, 결과 미확인이에요. 결과 미확인 주문은 다시 보내지 않고, 증권사 주문내역에서 찾아 맺을 때까지 다음 채권 주문을 받지 않아요.
+    rule: R-140
+  - target: grid.fills
+    title: 체결
+    text: 고른 주문의 체결마다 한 줄이에요. 결제금액은 그 체결로 예치금이 움직인 금액이에요(매수는 −).
+    rule: R-141
+conditions:
+  - {name: date_from, type: date, label: 주문일(부터), default: today}
+  - {name: date_to, type: date, label: 주문일(까지), default: today}
+grids:
+  - id: orders
+    title: 채권 주문
+    tx: STP1240R01
+    load: open
+    key: client_id
+    meta: {orders: 주문, filled: 체결 액면, open: 미체결 액면}
+    columns:
+      - {name: client_id, source: bond_orders.client_id, format: code}
+      - {name: trade_date, source: bond_orders.trade_date, format: date}
+      - {name: symbol, source: bond_orders.symbol, format: code}
+      - {name: name, source: bond_issues.name}
+      - {name: side, source: bond_orders.side, format: code}
+      - {name: face, source: bond_orders.face, format: money}
+      - {name: limit_price, source: bond_orders.limit_price, format: rate}
+      - {name: amount, label: 주문금액, format: money, help: "액면 × 지정가 ÷ 10,000, 경과이자 포함"}
+      - {name: filled_face, label: 체결 액면, format: money}
+      - {name: remaining, label: 미체결 액면, format: money}
+      - {name: state, label: 상태, color: status, display: pill}
+      - {name: order_no, source: bond_order_acks.order_no, format: code}
+    drill: {screen: STP-1420, params: {}}
+  - id: fills
+    title: 체결
+    tx: STP1240R02
+    load: master
+    master: orders
+    link: {client_id: client_id}
+    key: exec_id
+    columns:
+      - {name: exec_id, label: 체결 ID, format: code}
+      - {name: date, source: bond_position_ledger.date, format: date}
+      - {name: side, source: bond_orders.side, format: code}
+      - {name: face, label: 체결 액면, format: money}
+      - {name: price, label: 체결가, format: rate}
+      - {name: amount, label: 체결금액, format: money, help: "액면 × 체결가 ÷ 10,000, 경과이자 포함"}
+      - {name: accrued, label: 경과이자, format: money, help: "체결금액 안에 든 이자. 매수면 미수수익으로 잡아요"}
+      - {name: commission, label: 수수료, format: money}
+      - {name: tax, source: bond_position_ledger.tax, format: money}
+      - {name: realized_pnl, source: bond_position_ledger.realized_pnl, format: money}
+      - {name: cash, label: 결제금액, format: money, help: "그 체결로 예치금이 움직인 금액 (매수는 −)"}

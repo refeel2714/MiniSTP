@@ -2200,3 +2200,31 @@ def bond_position_moves(conn: psycopg.Connection, account_id: str, symbol: str) 
                event_seq
           from bond_position_ledger where account_id = %s and symbol = %s
         window w as (order by id) order by id desc""", (account_id, symbol))
+
+
+BOND_ORDER_STATUS_NAMES = {"ACCEPTED": "접수", "PARTIAL": "일부 체결", "FILLED": "체결", "CANCELED": "취소",
+                           "REJECTED": "거부", "UNKNOWN": "결과 미확인"}
+
+
+def bond_order_rows(books, date_from: dt.date, date_to: dt.date) -> Dataset:
+    """STP-1240: 기간의 채권 주문과 지금 상태. 주문금액은 주문 액면 × 지정가 ÷ 10,000 (경과이자 포함)."""
+    from . import bond_orders, bonds
+    names = dict(books.conn.execute("select symbol, name from instruments where asset_type = 'BOND'"))
+    rows = [(o.client_id, o.trade_date, o.symbol, names.get(o.symbol), o.side.value, o.face, o.price,
+             bonds.trade_amount(o.face, o.price), o.filled_face, o.remaining, BOND_ORDER_STATUS_NAMES[o.status], o.order_no)
+            for o in bond_orders.orders(books) if date_from <= o.trade_date <= date_to]
+    return Dataset(("client_id", "trade_date", "symbol", "name", "side", "face", "limit_price", "amount", "filled_face",
+                    "remaining", "state", "order_no"), tuple(sorted(rows, reverse=True)))
+
+
+def bond_order_fills(conn: psycopg.Connection, account_id: str, client_id: str) -> Dataset:
+    """STP-1240: 한 채권 주문의 체결마다 한 줄. 결제금액은 그 체결로 예치금이 움직인 금액(매수는 −)."""
+    return _q(conn, """
+        select b.ref_id as exec_id, b.date, b.kind as side, abs(b.face_delta) as face, (e.payload ->> 'price')::numeric as price,
+               floor(abs(b.face_delta) * (e.payload ->> 'price')::numeric / 10000)::bigint as amount,
+               (e.payload ->> 'accrued')::bigint as accrued, (e.payload ->> 'commission')::bigint as commission,
+               b.tax, b.realized_pnl,
+               (select sum(c.amount) from cash_ledger c where c.account_id = b.account_id and c.ref_id = b.ref_id)::bigint as cash
+          from bond_position_ledger b join ledger_events e on e.seq = b.event_seq
+         where b.account_id = %s and b.kind in ('BUY', 'SELL') and b.ref_id like %s order by b.id""",
+              (account_id, client_id.replace("%", "") + "-%"))

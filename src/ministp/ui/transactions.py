@@ -434,6 +434,20 @@ def _bond_moves(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.bond_position_moves(c.conn, c.account_id, _bond(p))})
 
 
+def _bond_orders(c: TxContext, p) -> TxResult:
+    start, end = _period(p, c.today)
+    data = q.bond_order_rows(c.books, start, end)
+    rows = data.records()
+    return TxResult({"main": data}, {"orders": f"{len(rows):,}건", "filled": f"{sum(r['filled_face'] for r in rows):,}원",
+                                     "open": f"{sum(r['remaining'] for r in rows):,}원"})
+
+
+def _bond_order_fills(c: TxContext, p) -> TxResult:
+    if not p.get("client_id"):
+        raise TxError("채권 주문번호가 필요해요")
+    return TxResult({"main": q.bond_order_fills(c.conn, c.account_id, p["client_id"])})
+
+
 def _market_history(c: TxContext, p) -> TxResult:
     if not p.get("symbol"):
         raise TxError("종목코드가 필요해요")
@@ -4442,6 +4456,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP4400R03", "계좌 배분 여부 이력", {"account_id": "text"}, _account_allocation_history),
     Tx("STP1400R01", "법인 목록", {}, _companies),
     Tx("STP1400R02", "법인 보유 합산", {"company_id": "text"}, _company_positions),
+    Tx("STP1240R01", "채권 주문", {"date_from": "date", "date_to": "date"}, _bond_orders),
+    Tx("STP1240R02", "채권 주문의 체결", {"client_id": "text"}, _bond_order_fills),
     Tx("STP1220R01", "체결의 장부별 몫", {"date_from": "date", "date_to": "date", "symbol": "text", "book": "text"},
        _fill_allocations),
     Tx("STP1220R02", "주문지 줄의 배분 진행", {"date": "date", "request_key": "text"}, _line_progress),

@@ -132,3 +132,27 @@ def test_a_rejected_and_an_unanswered_bond_order(conn):  # noqa: F811
     broker.fill_bond("B000000001")
     close(conn, broker, MON)
     assert [o.status for o in bond_orders.orders(books(conn), MON)] == ["REJECTED", "FILLED"]
+
+
+def test_bond_order_screen_shows_each_order_and_what_its_fills_moved(conn):  # noqa: F811
+    """STP-1240: 주문의 상태와 체결마다 체결금액·경과이자·수수료·결제금액."""
+    from ministp.ui.definitions import load_screens
+    from ministp.ui.transactions import TxContext, output_problems, run_tx
+    broker = opened(conn)
+    cid = bond_orders.place(books(conn), broker, MON, KTB.isin, Side.BUY, 100_000_000, "10150")
+    broker.fill_bond("B000000001", 60_000_000)
+    broker.fill_bond("B000000001", 30_000_000, "10149.5")
+    close(conn, broker, MON)
+    ctx = TxContext(conn, CAL, FEES, MON)
+    res = run_tx("STP1240R01", ctx, {})
+    (o,) = res.datasets["main"].records()
+    assert (o["client_id"], o["side"], o["face"], o["amount"], o["filled_face"], o["remaining"], o["state"]) == (
+        cid, "BUY", 100_000_000, 101_500_000, 90_000_000, 10_000_000, "일부 체결")
+    assert res.meta == {"orders": "1건", "filled": "90,000,000원", "open": "10,000,000원"}
+    first, second = run_tx("STP1240R02", ctx, {"client_id": cid}).datasets["main"].records()
+    assert (first["exec_id"], first["face"], first["amount"], first["accrued"], first["commission"], first["cash"]) == (
+        f"{cid}-1", 60_000_000, 60_900_000, 959_016, 9_130, -60_909_130)
+    assert (second["face"], str(second["price"]), second["amount"], second["cash"]) == (
+        30_000_000, "10149.5", 30_448_500, -(30_448_500 + 4_560))
+    assert run_tx("STP1240R01", TxContext(conn, CAL, FEES, TUE), {}).datasets["main"].rows == ()   # 기본은 당일
+    assert output_problems({"STP-1240": load_screens()["STP-1240"]}, ctx) == []

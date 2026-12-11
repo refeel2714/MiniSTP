@@ -167,7 +167,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
         if n == 1:                             # 둘째 날 국고채 두 종목을 사요 (당일 결제). 하나는 며칠 뒤 이표가 들어와요
             for (isin, *_), face in zip(SAMPLE_BONDS, SAMPLE_BOND_BUYS):
                 _bond_trade(books, broker, day, isin, Side.BUY, face)
-        elif n == (3 * days) // 4 and n > 1:   # 뒤쪽에서 한 종목을 일부 팔아요 (처분손익과 보유기간 이자의 원천징수)
+        elif n == days - 1 and n > 1:          # 마지막 날 한 종목을 일부 팔아요 (처분손익과 보유기간 이자의 원천징수)
             _bond_trade(books, broker, day, SAMPLE_BONDS[0][0], Side.SELL, SAMPLE_BOND_BUYS[0] // 2)
         if n == cancel_day:
             _unfilled_then_canceled(books, broker, day, summary)
@@ -527,7 +527,7 @@ def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
 
 # 채권 (ERD v2.39~v2.41, R-134·R-140~R-142): 국고채 세 종목의 발행 조건과 현금흐름표, 그리고 기본 계좌의 매매예요.
 # 잔존만기가 달라 호가단위가 종목마다 다르게 보여요. 둘째 날 두 종목을 사고(둘째 종목은 9/10에 이표가 들어와요)
-# 뒤쪽에서 첫 종목의 절반을 팔아요. 종목번호와 종목명, 가격은 지어낸 값이에요.
+# 마지막 날 첫 종목의 절반을 팔아요(채권 주문 화면이 그날 주문을 보여 줘요). 종목번호와 종목명, 가격은 지어낸 값이에요.
 SAMPLE_BONDS = [  # (종목번호, 종목명, 발행일, 만기일, 표면이율 %, 경과이자를 뺀 가격)
     ("KR103501GE64", "국고03250-2906(26-4)", dt.date(2026, 6, 10), dt.date(2029, 6, 10), "3.25", "9990"),
     ("KR103502GE30", "국고03500-3603(26-2)", dt.date(2026, 3, 10), dt.date(2036, 3, 10), "3.5", "10050"),
