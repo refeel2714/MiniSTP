@@ -202,6 +202,11 @@ def test_the_actual_payment_can_be_recorded_by_hand(conn, broker):
     assert [(r[1], r[3], r[4], r[6], r[7], r[-1]) for r in _dividends(conn)] == [
         (1, 1, 450, 460, 70, "PAID"), (2, None, 0, 300, 46, "PAID")]
     assert _check(conn, "rights").ok and _check(conn, "dividends", "A0001").ok
+    rights.add_dividend(conn, "069500", D("2026-10-29"), WED, 100)    # CA-3
+    b = books(conn)
+    b.ledger.deposit(WED + dt.timedelta(days=2), 1_000)               # the books move on to 11-27
+    with pytest.raises(OpsError, match="앞선 .* 넣지 않아요"):         # v1.93: not behind the last entry (as cash, R-56)
+        rights.record_payment(b, 3, WED + dt.timedelta(days=1), gross=100)
 
 
 def test_each_account_is_entitled_to_what_it_held(two, calendar):   # noqa: F811

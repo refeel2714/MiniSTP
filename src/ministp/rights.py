@@ -310,6 +310,10 @@ def record_payment(books: Books, action_id: int, day: dt.date, gross: int | None
         raise OpsError(f"취소된 권리예요: {action.ref}")
     if ledger.is_closed(day):
         raise OpsError(f"{day}은 이미 마감한 날이에요. 열려 있는 날짜({ledger.open_day()})로 기록해 주세요 (--date).")
+    last = ledger.last_entry_date()
+    if last is not None and day < last:   # v1.93: 입출금(R-56)과 같은 날짜 규칙
+        raise OpsError(f"계좌 {books.account_id}에는 {last} 날짜의 기록이 이미 있어요. 그보다 앞선 {day}로는 넣지 않아요. "
+                       f"{last} 이후 날짜로 기록해 주세요 (--date).")
     have = ledger.dividends().get(action_id)
     if have is not None and have.status != "ACCRUED":
         raise OpsError(f"{action.ref}는 이 계좌에 이미 {'입금으로' if have.status == 'PAID' else '취소로'} 기록돼 있어요.")
