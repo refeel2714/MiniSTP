@@ -434,6 +434,23 @@ def _bond_moves(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.bond_position_moves(c.conn, c.account_id, _bond(p))})
 
 
+def _bond_book_holdings(c: TxContext, p) -> TxResult:
+    data = q.bond_book_holdings(c.books)
+    rows = data.records()
+    note = "" if rows or c.books.ledger.bond_positions() == {} else "장부 배분 계좌가 아니에요"
+    return TxResult({"main": data}, {"books": f"{len({r['book_id'] for r in rows}):,}개", "note": note,
+                                     "face": f"{sum(r['face'] for r in rows):,}원",
+                                     "book_cost": f"{sum(r['book_cost'] for r in rows):,}원"})
+
+
+def _bond_book_entries(c: TxContext, p) -> TxResult:
+    key = (p.get("row_key") or "").strip()
+    if ":" not in key:
+        raise TxError("장부와 채권 종목이 필요해요")
+    book, symbol = key.split(":", 1)
+    return TxResult({"main": q.bond_book_entries(c.books, book, symbol)})
+
+
 def _bond_orders(c: TxContext, p) -> TxResult:
     start, end = _period(p, c.today)
     data = q.bond_order_rows(c.books, start, end)
@@ -4443,6 +4460,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP7102R02", "채권 종목의 발행 조건과 거래 규칙", {"symbol": "text", "date": "date"}, _bond_terms),
     Tx("STP1420R01", "채권 보유", {}, _bond_holdings),
     Tx("STP1420R02", "채권 보유 원장 (한 종목)", {"symbol": "text"}, _bond_moves),
+    Tx("STP1420R03", "장부별 채권 보유", {}, _bond_book_holdings),
+    Tx("STP1420R04", "장부의 채권 전표 (한 장부·한 종목)", {"row_key": "text"}, _bond_book_entries),
     Tx("STP7101R01", "마스터 적재 기록", {"date_from": "date", "date_to": "date", "load_id": "int"}, _master_loads),
     Tx("STP7101R02", "적재에서 바뀐 종목", {"load_id": "int", "change": "text"}, _master_changes),
     Tx("STP7200R01", "공시를 내는 등록 종목", {}, _issuers),

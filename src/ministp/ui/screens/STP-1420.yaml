@@ -2,6 +2,9 @@ id: STP-1420
 title: 채권 보유
 layout: split
 left: 52
+tabs:
+  - {id: account, title: 계좌}
+  - {id: books, title: 장부별}
 purpose: 이 계좌가 들고 있는 채권이에요. 채권은 수량이 주식 수가 아니라 액면 금액이고, 가격이 액면 1만원당 값이며 그 안에 경과이자가 들어 있어요. 그래서 체결금액을 장부금액(경과이자를 뺀 취득원가)과 미수수익(경과이자)으로 나눠 들어요. 장부금액은 이동평균이고, 미수수익은 매일 그날까지의 누적 이자에서 이미 잡은 금액을 뺀 만큼 늘어요. 이자 기간이 끝나면 그 기간의 미수수익은 받을 이표가 되고, 이표가 들어오면 없어져요. 왼쪽에서 종목을 고르면 오른쪽에 그 종목의 채권 보유 원장(매수, 매도, 이자 발생, 이자 지급, 만기 상환마다 한 줄)과 그때까지의 누계가 나와요. 종목을 두 번 누르면 채권 현금흐름(STP-7102)으로 가요. 계좌 원장의 채권은 FVPL로 기록해요. 장부별 보유와 상각후원가·FVOCI 장부의 유효이자율 상각, 평가가격은 다음 단계에서 이 화면에 더해요.
 summary: 계좌의 채권 보유(액면·장부금액·미수수익)와 종목별 채권 보유 원장을 봐요.
 guide:
@@ -21,9 +24,22 @@ guide:
     title: 채권 보유 원장
     text: 고른 종목의 채권 이벤트마다 한 줄이에요. 증감과 그때까지의 누계가 같이 나와요. 고치지 못하는 기록이에요.
     rule: R-135
+  - target: grid.book_holdings
+    title: 장부별 채권 보유
+    text: 같은 채권도 장부의 보유 목적에 따라 다르게 잡혀요. FVPL 장부는 취득원가와 평가손익, 상각후원가·FVOCI 장부는 매수 수수료를 넣은 원가를 유효이자율로 상각한 금액이에요. 장부 액면과 미수수익의 합은 계좌와 같아요.
+    rule: R-145
+  - target: grid.book_holdings.col.eir_rate
+    title: 유효이자율
+    text: 살 때 치른 돈(경과이자와 수수료 포함)과 만기까지 받을 돈을 같게 만드는 연 이자율이에요. 더 사면 그 전날 장부금액에 더해 다시 구해요.
+    rule: R-143
+  - target: grid.book_entries
+    title: 장부 전표
+    text: 고른 장부가 그 채권으로 낸 전표의 줄이에요. 채권 상각은 유효이자와 표면이자의 차이를 장부금액에 넣는 전표예요.
+    rule: R-145
 grids:
   - id: holdings
     title: 채권 보유
+    tab: account
     live: true
     tx: STP1420R01
     load: open
@@ -44,6 +60,7 @@ grids:
       - {name: remaining, label: 잔존만기}
   - id: moves
     title: 채권 보유 원장
+    tab: account
     tx: STP1420R02
     load: master
     master: holdings
@@ -62,3 +79,42 @@ grids:
       - {name: book_cost, label: 장부금액 누계, format: money}
       - {name: accrued, label: 미수수익 누계, format: money}
       - {name: event_seq, source: bond_position_ledger.event_seq, format: number, hidden: true}
+  - id: book_holdings
+    title: 장부별 채권 보유
+    tab: books
+    feature: allocation
+    tx: STP1420R03
+    load: open
+    key: row_key
+    meta: {books: 장부, face: 액면 합계, book_cost: 장부금액 합계, note: 안내}
+    columns:
+      - {name: row_key, label: 장부·종목 키, format: code, hidden: true}
+      - {name: book_id, source: ledger_books.book_id, format: code, hidden: true}
+      - {name: book_name, label: 장부, sub: purpose}
+      - {name: purpose, source: ledger_books.purpose, format: code}
+      - {name: symbol, source: bond_positions_v.symbol, format: code, hidden: true}
+      - {name: name, source: bond_issues.name, display: badge, code: symbol}
+      - {name: face, source: bond_positions_v.face, format: money}
+      - {name: book_cost, label: 장부금액, format: money, help: "FVPL 장부는 취득원가(경과이자 제외), 상각후원가·FVOCI 장부는 상각후원가"}
+      - {name: avg_price, label: 평균단가, format: rate, help: "액면 1만원당 장부금액"}
+      - {name: accrued, label: 미수수익, format: money}
+      - {name: coupon_due, label: 받을 이표, format: money}
+      - {name: eir_rate, label: 유효이자율(%), format: rate, help: "상각후원가·FVOCI 장부에만 있어요"}
+      - {name: amortized, label: 수수료·상각 누계, format: money, help: "원가에 넣은 매수 수수료와 지금까지의 상각. FVPL 장부는 비어 있어요"}
+  - id: book_entries
+    title: 장부 전표
+    tab: books
+    feature: allocation
+    tx: STP1420R04
+    load: master
+    master: book_holdings
+    link: {row_key: row_key}
+    columns:
+      - {name: date, label: 전표일, format: date}
+      - {name: kind, label: 전표 유형 코드, format: code, hidden: true}
+      - {name: kind_name, label: 전표 유형}
+      - {name: ref_id, label: 참조, format: code}
+      - {name: account_code, label: 계정코드, format: code}
+      - {name: account_name, source: accounts_chart.name}
+      - {name: debit, label: 차변, format: money}
+      - {name: credit, label: 대변, format: money}

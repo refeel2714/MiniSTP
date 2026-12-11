@@ -2202,6 +2202,45 @@ def bond_position_moves(conn: psycopg.Connection, account_id: str, symbol: str) 
         window w as (order by id) order by id desc""", (account_id, symbol))
 
 
+def bond_book_holdings(books) -> Dataset:
+    """STP-1420 장부별 탭 (R-144~R-146): 장부 × 종목마다 한 줄. 장부금액은 FVPL 장부는 취득원가, 상각후원가·FVOCI
+    장부는 상각후원가(매수 수수료와 지금까지의 상각 포함)예요. 유효이자율은 상각후원가·FVOCI 장부에만 있어요."""
+    from . import allocation, bond_issues
+    mine = allocation.books(books.conn, account_id=books.account_id)
+    cols = ("row_key", "book_id", "book_name", "purpose", "symbol", "name", "face", "book_cost", "avg_price", "accrued",
+            "coupon_due", "eir_rate", "amortized")
+    if not mine:
+        return Dataset(cols, ())
+    bonds_of = allocation.book_ledger(books.conn, books.ledger, books.account_id).bonds
+    issues = bond_issues.load_all(books.conn)
+    rows = []
+    for b in mine:
+        sub = bonds_of.subs.get(b.book_id)
+        for sym, p in sorted(sub.bond_positions().items()) if sub is not None else ():
+            if not (p.face or p.receivable):
+                continue
+            cost = bonds_of.cost(b.book_id, sym)
+            basis = bonds_of.basis.get((b.book_id, sym))
+            rows.append((f"{b.book_id}:{sym}", b.book_id, b.name, b.purpose, sym, issues[sym][0].name, p.face, cost,
+                         round2(Decimal(cost) * 10_000 / p.face) if p.face else None, p.accrued, p.coupon_due,
+                         basis.rate if basis else None, cost - p.book_cost if b.purpose != "FVPL" else None))
+    return Dataset(cols, tuple(rows))
+
+
+def bond_book_entries(books, book_id: str, symbol: str) -> Dataset:
+    """STP-1420 장부별 탭: 한 장부가 한 채권 종목으로 낸 장부 전표의 줄 (최근 것이 위). 평가 전표는 장부의 채권 전체를
+    한 번에 평가하니 종목이 비어 있고, 여기에는 나오지 않아요."""
+    from . import allocation
+    from .journal_templates import KIND_NAMES
+    names = dict(books.conn.execute("select code, name from accounts_chart"))
+    bl = allocation.book_ledger(books.conn, books.ledger, books.account_id)
+    rows = [(e.date, e.kind, KIND_NAMES.get(e.kind, e.kind), e.source_id, ln.code, names.get(ln.code), ln.debit, ln.credit)
+            for e in bl.entries if e.book_id == book_id and e.symbol == symbol
+            for ln in e.lines]
+    return Dataset(("date", "kind", "kind_name", "ref_id", "account_code", "account_name", "debit", "credit"),
+                   tuple(reversed(rows)))
+
+
 BOND_ORDER_STATUS_NAMES = {"ACCEPTED": "접수", "PARTIAL": "일부 체결", "FILLED": "체결", "CANCELED": "취소",
                            "REJECTED": "거부", "UNKNOWN": "결과 미확인"}
 

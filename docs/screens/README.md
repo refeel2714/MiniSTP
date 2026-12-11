@@ -56,7 +56,7 @@
 | [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02` |
 | [STP-1320](STP-1320.md) | 그룹 공동 매수 | 4 | `STP1320R01`, `STP1320R02`, `STP1320R04`, `STP1320R05`, `STP1320U01` |
 | [STP-1400](STP-1400.md) | 보유 명세 | 2 | `STP1400R06`, `STP1400R07` |
-| [STP-1420](STP-1420.md) | 채권 보유 | 2 | `STP1420R01`, `STP1420R02` |
+| [STP-1420](STP-1420.md) | 채권 보유 | 4 | `STP1420R01`, `STP1420R02`, `STP1420R03`, `STP1420R04` |
 | [STP-2100](STP-2100.md) | 일일 대사 결과 | 2 | `STP2100R02`, `STP2100R01`, `STP2100U01` |
 | [STP-2110](STP-2110.md) | 원장 내부 대사 | 3 | `STP2110R01`, `STP2110R02` |
 | [STP-2120](STP-2120.md) | 장부 대사 | 1 | `STP2120R01` |
@@ -130,7 +130,7 @@
 | `account_status_history.status` | 상태 | STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 close, STP-4400 status_history |
 | `account_status_v.status` | 현재 상태 | STP-3400 account, STP-4400 accounts, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts |
 | `accounts_chart.code` | 계정코드 | STP-2210 bridge, STP-3300 trial |
-| `accounts_chart.name` | 계정명 | STP-2210 bridge, STP-3200 journal, STP-3300 trial |
+| `accounts_chart.name` | 계정명 | STP-1420 book_entries, STP-2210 bridge, STP-3200 journal, STP-3300 trial |
 | `ai_calls.cache_read_tokens` | 캐시 읽기 토큰 | STP-9310 calls |
 | `ai_calls.called_at` | 호출 시각 | STP-9310 calls |
 | `ai_calls.cost_usd` | 비용 | STP-9310 calls, STP-9400 usage |
@@ -239,7 +239,7 @@
 | `bond_issues.isin` | 종목번호 | STP-7100 bond |
 | `bond_issues.issue_date` | 발행일 | STP-7100 bond |
 | `bond_issues.maturity_date` | 만기일 | STP-1420 holdings, STP-7100 bond |
-| `bond_issues.name` | 종목명 | STP-1240 orders, STP-1420 holdings, STP-7100 bond |
+| `bond_issues.name` | 종목명 | STP-1240 orders, STP-1420 holdings, STP-1420 book_holdings, STP-7100 bond |
 | `bond_issues.version` | 버전 | STP-7100 bond |
 | `bond_order_acks.order_no` | 증권사 주문번호 | STP-1240 orders |
 | `bond_order_approvals.reason` | 사유 | STP-1240 orders 버튼 reject, STP-1240 orders 버튼 cancel |
@@ -267,8 +267,8 @@
 | `bond_position_ledger.ref_id` | 참조 번호 | STP-1420 moves |
 | `bond_position_ledger.tax` | 원천징수세액 | STP-1240 fills, STP-1420 moves |
 | `bond_positions_v.book_cost` | 장부금액 | STP-1420 holdings |
-| `bond_positions_v.face` | 보유 액면 | STP-1420 holdings |
-| `bond_positions_v.symbol` | 종목번호 | STP-1420 holdings |
+| `bond_positions_v.face` | 보유 액면 | STP-1420 holdings, STP-1420 book_holdings |
+| `bond_positions_v.symbol` | 종목번호 | STP-1420 holdings, STP-1420 book_holdings |
 | `book_cash_move_requests.amount` | 금액 | STP-3400 moves, STP-3400 moves 버튼 add |
 | `book_cash_move_requests.from_book` | 보내는 장부 | STP-3400 moves |
 | `book_cash_move_requests.memo` | 적요 | STP-3400 moves, STP-3400 moves 버튼 add |
@@ -445,12 +445,12 @@
 | `journal_lines.account_code` | 계정코드 | STP-3200 journal |
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
-| `ledger_books.book_id` | 장부 ID | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1400 units, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves, STP-3400 book_cash, STP-4410 books, STP-4420 all_books, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
+| `ledger_books.book_id` | 장부 ID | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1400 units, STP-1420 book_holdings, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves, STP-3400 book_cash, STP-4410 books, STP-4420 all_books, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.fund_source` | 자금 출처·사업부 | STP-1220 progress, STP-1220 fills, STP-1230 books, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.is_default` | 기본 장부 여부 | STP-4410 books, STP-4420 all_books, STP-4420 mapped_books |
 | `ledger_books.name` | 장부명 | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.opened_on` | 개설일 | STP-4410 books, STP-4420 all_books |
-| `ledger_books.purpose` | 보유 목적 | STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
+| `ledger_books.purpose` | 보유 목적 | STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1420 book_holdings, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books_v.map_at` | 마지막 매핑 변경 시각 | STP-4420 mapped_books |
 | `ledger_books_v.map_by` | 마지막 매핑 변경한 사람 | STP-4420 mapped_books |
 | `ledger_events.event_type` | 이벤트 유형 | STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 moves, STP-4500 templates |

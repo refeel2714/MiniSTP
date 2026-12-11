@@ -126,3 +126,27 @@ def test_amortised_cost_books_take_only_bonds(conn):  # noqa: F811
     assert bond_orders.quote(books(conn), MON, KTB.isin, Side.SELL, 1_000, "9700", book=oci).sellable_face == FACE
     assert bond_orders.quote(books(conn), MON, KTB.isin, Side.SELL, 1_000, "9700").sellable_face == FACE   # 기본 장부
     assert Decimal("5.2") < allocation.book_ledger(conn, books(conn).ledger, "A0001").bonds.basis[(ac, KTB.isin)].rate < Decimal("5.4")
+
+
+def test_the_bond_holdings_screen_shows_each_book_and_its_entries(conn):  # noqa: F811
+    """STP-1420 장부별 탭: 장부 × 종목의 장부금액·유효이자율과 그 장부의 채권 전표."""
+    from ministp.ui.definitions import load_screens
+    from ministp.ui.transactions import TxContext, output_problems, run_tx
+    broker, ac, oci = three_books(conn)
+    ctx = TxContext(conn, CAL, FEES, MON)
+    res = run_tx("STP1420R03", ctx, {})
+    rows = {r["book_id"]: r for r in res.datasets["main"].records()}
+    assert set(rows) == {"B0001", ac, oci} and res.meta["books"] == "3개" and res.meta["face"] == f"{3 * FACE:,}원"
+    acct = books(conn).ledger.bond_position(KTB.isin)
+    assert sum(r["face"] for r in rows.values()) == acct.face
+    assert sum(r["accrued"] + r["coupon_due"] for r in rows.values()) == acct.receivable
+    assert (rows["B0001"]["purpose"], rows["B0001"]["eir_rate"], rows["B0001"]["amortized"]) == ("FVPL", None, None)
+    assert rows[ac]["purpose"] == "AC" and Decimal("5.2") < rows[ac]["eir_rate"] < Decimal("5.4")
+    assert rows[ac]["book_cost"] == rows[oci]["book_cost"] > rows["B0001"]["book_cost"]      # 수수료와 상각이 원가에
+    assert rows[ac]["amortized"] == rows[ac]["book_cost"] - rows["B0001"]["book_cost"]
+    lines = run_tx("STP1420R04", ctx, {"row_key": rows[ac]["row_key"]}).datasets["main"].records()
+    assert {ln["kind"] for ln in lines} >= {"EXECUTION", "INTEREST_ACCRUAL", "BOND_AMORTIZATION"}
+    assert sum(ln["debit"] for ln in lines) == sum(ln["credit"] for ln in lines)
+    assert {ln["account_code"] for ln in lines if ln["kind"] == "BOND_AMORTIZATION"} == {"1340", "4040"}
+    assert all(ln["account_name"] for ln in lines)
+    assert output_problems({"STP-1420": load_screens()["STP-1420"]}, ctx) == []
