@@ -55,10 +55,8 @@ def test_every_grid_column_comes_from_its_transaction(conn, sample, tmp_path):
     ctx = TxContext(conn, CAL, FEES, sample.last_day, dart_key="K", dart_dir=tmp_path,
                     dart_download=FakeDart(filings_near(sample.last_day)))
     # 계좌가 하나인 샘플에는 그룹 주문이 없어요 (그 그리드는 test_ui_accounts의 세 계좌 샘플에서 확인)
-    # 샘플에는 채권 종목만 있고 보유가 없어요 (그 그리드는 test_bond_screens에서 매수를 넣어 확인)
     with audit.acting_as("UI"):     # 화면 서버처럼 이 PC 사용자로 (AI 작업함은 보는 사람의 권한만큼 보여요)
-        assert output_problems(load_screens(), ctx) == ["STP-1320 members: 마스터 groups에 행이 없어 확인하지 못했어요",
-                                                        "STP-1420 moves: 마스터 holdings에 행이 없어 확인하지 못했어요"]
+        assert output_problems(load_screens(), ctx) == ["STP-1320 members: 마스터 groups에 행이 없어 확인하지 못했어요"]
 
 
 def test_committed_screen_docs_are_current(conn):
@@ -167,7 +165,7 @@ def test_the_journal_list_counts_what_each_event_wrote_and_both_screens_open_on_
     want = conn.execute("select j.event_seq, count(distinct j.entry_id), count(*), sum(l.debit) from journal_entries j"
                         " join journal_lines l using (entry_id) group by 1 order by 1 desc").fetchall()
     assert [(r["seq"], r["entries"], r["lines"], r["amount"]) for r in rows] == [tuple(w) for w in want]
-    assert max(r["entries"] for r in rows) == 2 and max(r["lines"] for r in rows) >= 5   # 평가는 전표 둘, 매도는 다섯 줄
+    assert max(r["entries"] for r in rows) == 4 and max(r["lines"] for r in rows) >= 5   # 평가는 주식 전표 둘 + 채권 전표 둘, 매도는 다섯 줄
     silent = conn.execute("select count(*) from ledger_events e where not exists"
                           " (select 1 from journal_entries j where j.event_seq = e.seq)").fetchone()[0]
     assert silent > 0 and len(rows) + silent == conn.execute("select count(*) from ledger_events").fetchone()[0]

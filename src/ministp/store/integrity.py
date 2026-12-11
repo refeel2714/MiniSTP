@@ -416,7 +416,7 @@ def check_cost_rule(ledger: Ledger) -> Check:
         return Check("cost_rule", "매도원가 규칙(R-32 v2)", True,
                      f"보유 {len(ledger.positions())}종목의 장부금액이 새 규칙 결과와 같아요")
     said = _some(f"{s} {a:+,}원" for s, a in gaps.items())
-    dates = [ev.trade_date if isinstance(ev, ExecutionEvent) else ev.date for ev in ledger.events]
+    dates = [getattr(ev, "trade_date", None) or ev.date for ev in ledger.events]   # 체결(주식·채권)은 매매일
     if max(dates) < ledger.sell_cost_v2_from:
         return Check("cost_rule", "매도원가 규칙(R-32 v2)", True,
                      f"{ledger.sell_cost_v2_from} 전 장부라 옛 규칙 그대로예요 (새 규칙으로는 {said})")
