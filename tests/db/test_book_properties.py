@@ -147,13 +147,8 @@ class BookMachine(RuleBasedStateMachine):
         sym = data.draw(st.sampled_from(sorted(self.led.positions())), label="symbol")
         if sym in self.split_today or (kind != "BONUS" and sym in self.sold_today):
             return
-        if kind == "REVERSE":
-            # 알려진 한계(아래 xfail 시험): 병합으로 한 장부의 주식이 0주가 되면 그 장부의 장부금액이 주식 없이 남아요.
-            # 사용자 결정이 필요한 회계 처리라, 여기서는 모든 장부가 병합 뒤에도 1주 이상 남는 경우만 만들어요.
-            bl = allocation.book_ledger(self.conn, self.led, ACCT)
-            held = [p[sym].qty for p in bl.positions.values() if sym in p and p[sym].qty]
-            if sym in self.bought_today or min(held) < 2 * k:
-                return
+        if kind == "REVERSE" and sym in self.bought_today:
+            return
         try:
             if kind == "BONUS":
                 rights.add_bonus(self.conn, sym, self.day - dt.timedelta(days=data.draw(st.integers(0, 5), label="back")),
@@ -271,12 +266,11 @@ def test_a_fix_that_would_leave_a_book_short_is_refused_in_words(three_books):
             allocation.request_fix(conn, led, ACCT, "X0001", "B0001", "B0003", 1, "장부를 잘못 골랐음", day)
 
 
-@pytest.mark.xfail(strict=True, reason="알려진 한계: 병합으로 0주가 된 장부에 장부금액이 남아요 (단주 처리 방식은 사용자 결정 대기)")
 def test_a_reverse_split_leaves_no_cost_in_a_book_without_shares(three_books):
-    """찾은 것 3 (고치지 않음): 계좌 15주(기본 장부 9주, 신사업부 6주)를 10주 → 1주로 병합하면 계좌는 1주가 되고,
-    장부는 보유 비율로 나눠 기본 장부 1주, 신사업부 0주가 돼요. 수량 합은 맞지만 신사업부에는 주식 없이 장부금액
-    60,000원이 남아 평가도 처분도 되지 않아요. 계좌 전체가 단주가 되는 병합은 반영하지 않고 알려 주는데(R-126),
-    장부 하나만 단주가 되는 경우의 처리(단주대금으로 처분, 또는 남는 장부로 원가 이전)는 정해진 것이 없어요."""
+    """찾은 것 3 (R-126 v1.96, 12/11 사용자 결정 '남은 장부로 옮기기'): 계좌 15주(기본 장부 9주, 신사업부 6주)를
+    10주 → 1주로 병합하면 계좌는 1주가 되고, 장부는 보유 비율로 나눠 기본 장부 1주, 신사업부 0주가 돼요. 전에는
+    신사업부에 주식 없이 장부금액 60,000원이 남았어요. 이제 그 금액이 주식이 남은 기본 장부로 옮겨 가고, 두 장부에
+    전표 한 쌍(BOOK_COST_MOVE)이 남아요. 계좌 전표와 계좌 장부금액은 그대로예요."""
     conn, day = three_books, STARTS[-1]
     allocation.add_ratio(conn, ACCT, "기본 운용", allocation.parse_ratio("B0001=60/B0003=40"), make_default=True)
     books = load_books(conn, CAL, FEES)
@@ -291,3 +285,12 @@ def test_a_reverse_split_leaves_no_cost_in_a_book_without_shares(three_books):
     assert led.position("KP").qty == 1
     bl = allocation.book_ledger(conn, led, ACCT)
     assert all((p.cost > 0) == (p.qty > 0) for held in bl.positions.values() for p in held.values()), bl.positions
+    assert {b: (p.qty, p.cost) for b, held in bl.positions.items() for p in held.values()} == {
+        "B0001": (1, 150_000), "B0003": (0, 0)}
+    moved = [(e.book_id, [(ln.code, ln.debit, ln.credit) for ln in e.lines]) for e in bl.entries if e.kind == "BOOK_COST_MOVE"]
+    assert moved == [("B0003", [("3010", 60_000, 0), ("1100", 0, 60_000)]),
+                     ("B0001", [("1100", 60_000, 0), ("3010", 0, 60_000)])]
+    check_books(led, bl)
+    from ministp import journal_templates as jt
+    assert [jt.fitting("BOOK_COST_MOVE", [(ln.code, ln.debit) for ln in e.lines])[0].code
+            for e in bl.entries if e.kind == "BOOK_COST_MOVE"] == ["JT-44", "JT-45"]

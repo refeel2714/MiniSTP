@@ -193,7 +193,7 @@ MINISTP_PROPERTY_RANDOM=1 MINISTP_PROPERTY_EXAMPLES=3000 .venv/bin/pytest -q tes
 MINISTP_PROPERTY_RANDOM=1 MINISTP_DB_PROPERTY_EXAMPLES=300 MINISTP_TEST_DATABASE_URL=… .venv/bin/pytest -q tests/db/test_allocation_properties.py tests/db/test_book_properties.py
 ```
 
-이 시험이 찾은 것(2026-12-11): 배분 정정을 미리 얹어 볼 때 보유 0주인 장부의 매도에서 0으로 나누던 오류, 증권사에 나가 있는 매도 주문의 미체결 잔량을 장부별 매도 가능 수량에서 빼지 않아 한 장부가 가진 것보다 많이 팔 수 있던 것(v1.95), 병합으로 0주가 된 장부에 장부금액이 남는 것(알려진 한계, `xfail`).
+이 시험이 찾은 것(2026-12-11): 배분 정정을 미리 얹어 볼 때 보유 0주인 장부의 매도에서 0으로 나누던 오류, 증권사에 나가 있는 매도 주문의 미체결 잔량을 장부별 매도 가능 수량에서 빼지 않아 한 장부가 가진 것보다 많이 팔 수 있던 것(v1.95), 병합으로 0주가 된 장부에 장부금액이 남던 것(v1.96부터 주식이 남은 장부로 옮김).
 
 | 모듈 | 역할 | 스펙 |
 |---|---|---|

@@ -67,6 +67,7 @@ KIND_NAMES = {
     "DIVIDEND": "배당 입금", "DIVIDEND_CANCEL": "배당 인식 취소", "WITHDRAWAL": "출금", "TRANSFER_OUT": "대체 출금",
     "TRANSFER_IN": "대체 입금", "ADJUSTMENT": "수동 조정", "ADJUSTMENT_CANCEL": "수동 조정 취소",
     "COST_CORRECTION": "장부금액 정정", "BOOK_CASH_MOVE": "장부 간 자금 대체",
+    "BOOK_COST_MOVE": "병합 장부금액 대체",
 }
 SIDE_NAMES = {"D": "차변", "C": "대변"}
 
@@ -90,6 +91,8 @@ EVENT_NAMES = {
     "JT-36": "분배금 인식", "JT-37": "분배금 입금", "JT-38": "분배금 인식 취소",
     "JT-39": "FVOCI 마감 후 매수 체결", "JT-40": "FVOCI 마감 후 매도 체결 이익", "JT-41": "FVOCI 마감 후 매도 체결 손실",
     "JT-42": "장부 자금 내보냄", "JT-43": "장부 자금 받음",
+    "JT-44": "병합 장부금액 내보냄", "JT-45": "병합 장부금액 받음",
+    "JT-46": "FVOCI 병합 장부금액 내보냄", "JT-47": "FVOCI 병합 장부금액 받음",
 }
 
 
@@ -307,6 +310,27 @@ TEMPLATES += (
         D(A.CASH, "옮긴 금액", "R-120"),
         C(A.CONTRIBUTED_CAPITAL, "옮긴 금액", "R-120")),
         "같은 대체 번호의 JT-42와 한 쌍"),
+)
+
+# 병합 장부금액 대체 (R-126 v1.96): 병합으로 0주가 된 장부의 장부금액을 주식이 남은 장부로. 계좌 원장은 그대로이고
+# 장부별 원장에만 두 전표. 보내는 장부와 받는 장부의 보유 목적이 다를 수 있어 목적마다 따로 둬요.
+TEMPLATES += (
+    JournalTemplate("JT-44", "ShareChangeEvent", "BOOK_COST_MOVE", "0주가 된 장부", (
+        D(A.CONTRIBUTED_CAPITAL, "남아 있던 장부금액", "R-126"),
+        C(A.FVPL_STOCK, "남아 있던 장부금액", "R-126")),
+        "받는 장부의 JT-45(FVOCI 장부면 JT-47)와 한 쌍, 계좌 전표는 없어요"),
+    JournalTemplate("JT-45", "ShareChangeEvent", "BOOK_COST_MOVE", "주식이 남은 장부", (
+        D(A.FVPL_STOCK, "받은 장부금액", "R-126"),
+        C(A.CONTRIBUTED_CAPITAL, "받은 장부금액", "R-126")),
+        "보내는 장부의 JT-44(FVOCI 장부면 JT-46)와 한 쌍"),
+    JournalTemplate("JT-46", "ShareChangeEvent", "BOOK_COST_MOVE", "0주가 된 FVOCI 장부", (
+        D(A.CONTRIBUTED_CAPITAL, "남아 있던 장부금액", "R-126"),
+        C(A.FVOCI_STOCK, "남아 있던 장부금액", "R-126")),
+        "받는 장부의 JT-47(FVPL 장부면 JT-45)과 한 쌍"),
+    JournalTemplate("JT-47", "ShareChangeEvent", "BOOK_COST_MOVE", "주식이 남은 FVOCI 장부", (
+        D(A.FVOCI_STOCK, "받은 장부금액", "R-126"),
+        C(A.CONTRIBUTED_CAPITAL, "받은 장부금액", "R-126")),
+        "보내는 장부의 JT-46(FVPL 장부면 JT-44)과 한 쌍"),
 )
 
 

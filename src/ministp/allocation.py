@@ -1112,7 +1112,7 @@ class BookEntry:
     book_id: str
     date: dt.date
     kind: str            # OPENING / EXECUTION / SETTLEMENT / COST_CORRECTION / VALUATION_REVERSAL / VALUATION
-                         # / DIVIDEND_ACCRUAL / DIVIDEND / DIVIDEND_CANCEL / 입출금·조정(CASH_KINDS) / BOOK_CASH_MOVE
+                         # / DIVIDEND_ACCRUAL / DIVIDEND / DIVIDEND_CANCEL / 입출금·조정(CASH_KINDS) / BOOK_CASH_MOVE / BOOK_COST_MOVE
     source_id: str
     symbol: str
     lines: tuple[BookLine, ...]
@@ -1439,6 +1439,36 @@ def _book_share_change(bl: "BookLedger", ev, default: str | None) -> None:
         bl.positions.setdefault(book, {}).setdefault(ev.symbol, BookPosition()).qty += d
         bl.lots.setdefault((book, ev.symbol), []).append((ev.effective, d))
         bl.moves.append(BookMove(book, ev.symbol, ev.date, type(ev).__name__, d, 0, None))
+    if ev.kind == "SPLIT" and ev.qty_delta < 0:
+        _move_cost_of_emptied_books(bl, ev)
+
+
+def _move_cost_of_emptied_books(bl: "BookLedger", ev) -> None:
+    """병합으로 한 장부의 주식이 0주가 되면 그 장부의 장부금액을 주식이 남은 장부로 옮겨요 (R-126 v1.96, 12/11 사용자 결정).
+    계좌 원장은 병합 때 수량만 바뀌고 장부금액이 그대로라, 장부에서도 금액이 사라지지 않고 주식을 따라가요. 받는 장부는
+    보유 목적이 같은 장부 먼저, 그다음 그 종목을 가장 많이 가진 장부, 같으면 장부 번호가 앞선 장부예요. 계좌 전표는 없고
+    장부별 원장에만 전표 한 쌍: 보내는 장부 차 투자원금(3010) / 대 금융자산, 받는 장부 차 금융자산 / 대 3010."""
+    held = {b: syms[ev.symbol] for b, syms in bl.positions.items() if ev.symbol in syms and b in bl.books}
+    left = {b: p for b, p in held.items() if p.qty > 0}
+    if not left:
+        return
+    ref = f"CA-{ev.action_id}"
+    for giver in sorted(b for b, p in held.items() if p.qty == 0 and p.cost > 0):
+        p, purpose = held[giver], bl.books[giver].purpose
+        taker = min(left, key=lambda b: (bl.books[b].purpose != purpose, -left[b].qty, b))
+        q, amt = left[taker], p.cost
+        if p.exact is not None or q.exact is not None:
+            q.exact = q.exact_cost + p.exact_cost
+        q.cost, q.v2 = q.cost + amt, q.v2 + p.v2
+        p.cost, p.exact, p.v2 = 0, None, Fraction(0)
+        for b, d, lines in ((giver, -amt, (_dr("3010", amt), _cr(_asset_of(bl, giver), amt))),
+                            (taker, amt, (_dr(_asset_of(bl, taker), amt), _cr("3010", amt)))):
+            bl.entries.append(BookEntry(b, ev.date, "BOOK_COST_MOVE", ref, ev.symbol, _lines(*lines)))
+            bl.moves.append(BookMove(b, ev.symbol, ev.date, type(ev).__name__, 0, d, None))
+
+
+def _asset_of(bl: "BookLedger", book_id: str) -> str:
+    return "1120" if bl.books[book_id].purpose == "FVOCI" else "1100"
 
 
 def _dividend_weights(bl: "BookLedger", action_id: int, symbol: str, default: str | None) -> dict[str, int]:
