@@ -118,8 +118,9 @@ def _page(title: str, body: str, head: str = "", env: str = "paper") -> HTMLResp
     if env == "live":
         title = f"[실전] {title}"       # the browser tab says it too
     return HTMLResponse(f"""<!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title)}</title><link rel="stylesheet" href="/static/stpui.css">{head}</head>
+<html lang="ko" data-look="calm"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(title)}</title><link rel="stylesheet" href="/static/stpui.css"><link rel="stylesheet" href="/static/stpui-calm.css">
+<script src="/static/stpui-look.js"></script>{head}</head>
 <body data-env="{env}">{body}</body></html>""")
 
 
