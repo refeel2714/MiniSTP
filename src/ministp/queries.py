@@ -2202,6 +2202,34 @@ def bond_position_moves(conn: psycopg.Connection, account_id: str, symbol: str) 
         window w as (order by id) order by id desc""", (account_id, symbol))
 
 
+def valuation_price_rows(conn: psycopg.Connection, date_from: dt.date, date_to: dt.date, symbol: str | None = None,
+                         status: str | None = None) -> Dataset:
+    """STP-2310: 기간에 받은 평가가격마다 한 줄. `used`는 그 종목·기준일에 평가가 쓰는 가격(채택된 것 가운데 출처가 가장
+    앞서고 가장 나중에 받은 것)이고, 전일 대비는 그 기준일 전의 채택 가격과의 차이예요."""
+    from . import valuation_prices as vp
+    found = vp.prices(conn, symbol=(symbol or "").strip().upper() or None, date_from=date_from, date_to=date_to)
+    names = dict(conn.execute("select symbol, name from instruments where asset_type = 'BOND'"))
+    picked, before = {}, {}
+    for p in found:
+        key = (p.symbol, p.base_date)
+        if key not in picked:
+            picked[key] = vp.chosen(conn, [p.symbol], p.base_date).get(p.symbol)
+            before[key] = vp.last_before(conn, p.symbol, p.base_date)
+    rows = []
+    for p in found:
+        if status and p.status != status:
+            continue
+        key = (p.symbol, p.base_date)
+        prev = before[key]
+        change = round2((p.price - prev.price) * 100 / prev.price) if prev else None
+        rows.append((p.price_id, p.base_date, p.symbol, names.get(p.symbol), p.price, p.price_type, p.source, p.fv_level,
+                     p.status, "Y" if picked[key] and picked[key].price_id == p.price_id else "N",
+                     prev.price if prev else None, change, p.note, p.received_by, p.received_at,
+                     "자동" if p.auto_accepted else p.decided_by, p.reason))
+    return Dataset(("price_id", "base_date", "symbol", "name", "price", "price_type", "source", "fv_level", "status", "used",
+                    "prev_price", "change_pct", "note", "received_by", "received_at", "decided_by", "reason"), tuple(rows))
+
+
 def bond_book_holdings(books) -> Dataset:
     """STP-1420 장부별 탭 (R-144~R-146): 장부 × 종목마다 한 줄. 장부금액은 FVPL 장부는 취득원가, 상각후원가·FVOCI
     장부는 상각후원가(매수 수수료와 지금까지의 상각 포함)예요. 유효이자율은 상각후원가·FVOCI 장부에만 있어요."""

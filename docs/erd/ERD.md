@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.43 · 스키마 해시: `b23b3d5f62a8`
+ERD 버전: v2.44 · 스키마 해시: `62fb6a0207fc`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -556,6 +556,26 @@ erDiagram
         date opened_on "개설일"
         text created_by "만든 사람"
         timestamptz created_at "기록 시각"
+    }
+    valuation_prices {
+        bigint price_id PK "가격 번호"
+        date base_date "기준일"
+        text symbol FK "종목번호"
+        numeric(12,4) price "가격 (채권: 액면 10,000원당 원, 경과이자 포함)"
+        text price_type "가격 유형 (공통코드 PRICE_TYPE)"
+        text source "출처 (공통코드 PRICE_SOURCE)"
+        smallint fv_level "공정가치 서열 (1 시장 가격 / 2 관측 가능한 투입변수 / 3 관측 불가)"
+        text note "비고 (이월·정정 사유 등)"
+        text received_by "받은 사람 (자동 수신은 프로그램 이름)"
+        timestamptz received_at "받은 시각"
+    }
+    valuation_price_decisions {
+        bigint price_id PK,FK "가격 번호"
+        text decision "판정 (공통코드 PRICE_DECISION)"
+        boolean auto "자동 채택 (검증을 통과해 받을 때 채택)"
+        text decided_by "판정한 사람"
+        text reason "사유 (사람의 판정은 필수)"
+        timestamptz decided_at "판정 시각"
     }
     bond_order_requests {
         date trade_date PK "주문일"
@@ -1353,6 +1373,8 @@ erDiagram
     trading_accounts ||--o{ account_allocation_history : "account_id"
     companies ||--o{ ledger_books : "company_id"
     trading_accounts ||--o{ ledger_books : "account_id"
+    instruments ||--o{ valuation_prices : "symbol"
+    valuation_prices ||--o{ valuation_price_decisions : "price_id"
     trading_accounts ||--o{ bond_order_requests : "account_id"
     instruments ||--o{ bond_order_requests : "symbol"
     ledger_books ||--o{ bond_order_requests : "book_id"
@@ -2165,6 +2187,32 @@ erDiagram
 | `opened_on` | 개설일 | date | Y |  |
 | `created_by` | 만든 사람 | text | Y |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### valuation_prices — 평가가격 원장 (받은 가격마다 한 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `price_id` | 가격 번호 | bigint | Y | PK |
+| `base_date` | 기준일 | date | Y |  |
+| `symbol` | 종목번호 | text | Y | FK → instruments.symbol |
+| `price` | 가격 (채권: 액면 10,000원당 원, 경과이자 포함) | numeric(12,4) | Y |  |
+| `price_type` | 가격 유형 (공통코드 PRICE_TYPE) | text | Y |  |
+| `source` | 출처 (공통코드 PRICE_SOURCE) | text | Y |  |
+| `fv_level` | 공정가치 서열 (1 시장 가격 / 2 관측 가능한 투입변수 / 3 관측 불가) | smallint | Y |  |
+| `note` | 비고 (이월·정정 사유 등) | text |  |  |
+| `received_by` | 받은 사람 (자동 수신은 프로그램 이름) | text | Y |  |
+| `received_at` | 받은 시각 | timestamp with time zone | Y |  |
+
+### valuation_price_decisions — 평가가격 판정 (가격마다 한 번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `price_id` | 가격 번호 | bigint | Y | PK, FK → valuation_prices.price_id |
+| `decision` | 판정 (공통코드 PRICE_DECISION) | text | Y |  |
+| `auto` | 자동 채택 (검증을 통과해 받을 때 채택) | boolean | Y |  |
+| `decided_by` | 판정한 사람 | text | Y |  |
+| `reason` | 사유 (사람의 판정은 필수) | text |  |  |
+| `decided_at` | 판정 시각 | timestamp with time zone | Y |  |
 
 ### bond_order_requests — 채권 주문 결재 요청 (요청 한 건 = 채권 주문 한 건) (테이블)
 
@@ -3418,6 +3466,26 @@ erDiagram
 | `rejected_lines` | 증권사가 거부한 줄 수 | bigint |  |  |
 | `unknown_lines` | 보냈지만 접수 결과를 모르는 줄 수 (R-103) | bigint |  |  |
 
+### valuation_prices_v — 평가가격 현황 (가격마다 한 행과 지금 상태) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `price_id` | 가격 번호 | bigint |  |  |
+| `base_date` | 기준일 | date |  |  |
+| `symbol` | 종목번호 | text |  |  |
+| `price` | 가격 | numeric(12,4) |  |  |
+| `price_type` | 가격 유형 | text |  |  |
+| `source` | 출처 | text |  |  |
+| `fv_level` | 공정가치 서열 | smallint |  |  |
+| `note` | 비고 | text |  |  |
+| `received_by` | 받은 사람 | text |  |  |
+| `received_at` | 받은 시각 | timestamp with time zone |  |  |
+| `status` | 상태 (공통코드 PRICE_STATUS) | text |  |  |
+| `auto_accepted` | 자동 채택 | boolean |  |  |
+| `decided_by` | 판정한 사람 | text |  |  |
+| `reason` | 판정 사유 | text |  |  |
+| `decided_at` | 판정 시각 | timestamp with time zone |  |  |
+
 ### bond_order_requests_v — 채권 주문 요청 현황 (요청마다 한 행, 상태는 결재 이력의 마지막 행과 주문 접수 결과) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3635,4 +3703,5 @@ erDiagram
 | v2.40 | 2026-12-11 | 채권 원장 FVPL(스펙 R-135~R-139 v1.98, 마이그레이션 `0040_bond_ledger`, 채권 원장의 둘째 단계, 초안). 채권 보유 원장 `bond_position_ledger`(채권 체결·이자 발생·이자 지급·만기 상환 이벤트마다 한 줄: 액면·장부금액(경과이자 제외)·미수수익의 증감, 처분손익, 이자수익, 원천징수세액. 수정·삭제 금지, 이벤트 하나에 한 줄)와 합계 뷰 `bond_positions_v`(채권 보유)를 만든다. 주식의 `position_ledger`와 따로 둔 까닭: 수량이 액면 금액이고 미수수익이 함께 움직인다. 계정과목 1050 미수수익, 1300 FVPL 채무증권, 1310 FVPL 채무증권 평가조정, 4060 채무증권 처분이익, 5060 채무증권 처분손실과 공통코드(BOND_MOVE_KIND 그룹, 이벤트 유형 4개, 전표 유형 5개, 예수금 변동 사유 2개)를 더한다. 평가·순자산 이벤트의 저장 형식에 채권 가격(`bond_prices`)이 붙을 수 있다(채권이 없으면 예전 그대로). 기존 행은 바뀌지 않는다. |
 | v2.41 | 2026-12-11 | 채권 주문(스펙 R-140~R-142 v1.100, 마이그레이션 `0041_bond_orders`, 채권 원장의 셋째 단계, 초안). 채권 주문 의도 `bond_orders`(액면·지정가는 소수), 접수 결과 `bond_order_acks`, 미체결 취소 `bond_order_cancels`를 주식 주문과 따로 둬요(모두 수정·삭제 금지). 체결은 원장의 채권 체결 이벤트이고 체결 ID가 '주문번호-순번'이에요. 대사 항목 `BOND_FACE`(채권 보유 액면)·`BOND_EXEC_FACE`(채권 체결 액면) 추가. 기존 행은 바뀌지 않아요. |
 | v2.43 | 2026-12-11 | 채권 주문 결재(스펙 R-147~R-148 v1.103, 마이그레이션 `0043_bond_order_requests`, 초안). 채권 결재 요청 `bond_order_requests`(요청 한 건 = 채권 주문 한 건), 결재 이력 `bond_order_approvals`, 전송 실패 `bond_order_send_fails`(셋 다 수정·삭제 금지), 요청 현황 뷰 `bond_order_requests_v`. `bond_orders.request_date`·`request_no`로 주문과 요청을 잇고, 결재 순서(요청 → 승인·반려·취소·만료)와 "승인된 요청마다 주문 한 건, 요청과 같은 내용"을 DB 트리거가 지킨다. 테이블 123개, 추가 전용 116개. 기존 행은 그대로다. |
+| v2.44 | 2026-12-12 | 평가가격 원장(스펙 R-149~R-151 v1.106, 마이그레이션 `0044_valuation_prices`, 채권 원장의 다섯째 단계, 초안). 받은 평가가격 `valuation_prices`(기준일·종목·가격·가격 유형·출처·공정가치 서열·받은 사람), 가격마다 한 번인 판정 `valuation_price_decisions`(채택·버림, 자동 채택 여부, 사유), 둘 다 수정·삭제 금지. 상태를 붙여 보는 뷰 `valuation_prices_v`(채택·버림·승인 대기). 공통코드 그룹 `PRICE_TYPE`·`PRICE_SOURCE`·`PRICE_DECISION`·`PRICE_STATUS`, 감사 로그 유형 `PRICE_ADD`·`PRICE_DECIDE`. 테이블 125개, 추가 전용 118개. 기존 행은 그대로다. |
 | v2.42 | 2026-12-11 | 채권 장부(스펙 R-144~R-146 v1.102, 마이그레이션 `0042_bond_books`, 채권 원장의 넷째 단계, 초안). 배분 장부의 보유 목적에 상각후원가 `AC` 추가(`ledger_books.purpose`), 채권 주문에 받을 장부 `bond_orders.book_id`(비우면 기본 장부). 계정과목 1320 FVOCI 채무증권, 1330 FVOCI 채무증권 평가조정, 1340 상각후원가 채무증권, 3130 FVOCI 채무증권 평가손익. 공통코드 보유 목적 `AC`, 전표 유형 `BOND_AMORTIZATION`(채권 상각). 기존 행은 바뀌지 않아요. |

@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.43  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.44  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -768,6 +768,35 @@ create table if not exists ledger_books (
     created_by  text not null check (created_by <> ''),
     created_at  timestamptz not null default now(),
     check (not is_default or purpose = 'FVPL')
+);
+
+-- ERD v2.44 (R-149): 평가가격 원장. 평가와 기준가에 쓰는 가격을 출처·기준일·가격 유형·공정가치 서열과 함께 받은 대로
+-- 남긴다(수정·삭제 금지). 같은 종목·기준일에 여러 출처의 가격이 있을 수 있고, 채택은 판정(valuation_price_decisions)과
+-- 출처 우선순위로 정한다. 지금은 채권 가격(액면 10,000원당 원)만 받는다.
+create table if not exists valuation_prices (
+    price_id    bigserial primary key,
+    base_date   date not null,
+    symbol      text not null references instruments (symbol),
+    price       numeric(12, 4) not null check (price > 0),
+    price_type  text not null check (price_type in ('CLOSE', 'QUOTE', 'MODEL', 'CARRIED')),
+    source      text not null check (source in ('MANUAL', 'FSC_KRX', 'FILE', 'BROKER')),
+    fv_level    smallint not null check (fv_level in (1, 2, 3)),
+    note        text,
+    received_by text not null check (received_by <> ''),
+    received_at timestamptz not null default now()
+);
+create index if not exists valuation_prices_day_idx on valuation_prices (symbol, base_date);
+
+-- R-150: 가격마다 판정은 한 번. 검증을 통과한 가격은 받을 때 자동 채택(auto)되고, 걸린 가격은 사람이 사유와 함께
+-- 채택하거나 버릴 때까지 승인 대기다(판정 행이 없음).
+create table if not exists valuation_price_decisions (
+    price_id   bigint primary key references valuation_prices (price_id),
+    decision   text not null check (decision in ('ACCEPT', 'REJECT')),
+    auto       boolean not null default false,
+    decided_by text not null check (decided_by <> ''),
+    reason     text,
+    decided_at timestamptz not null default now(),
+    check (auto or coalesce(reason, '') <> '')
 );
 
 -- ERD v2.43 (R-147): 채권 주문 결재. 요청 한 건 = 채권 주문 한 건(종목·매매구분·액면·지정가·장부)이다. 주식 요청
@@ -2096,7 +2125,8 @@ begin
                              'mandate_confirmations', 'strategy_backtests',
                              'asset_rules', 'bond_issues', 'bond_cashflows', 'bond_position_ledger',
                              'bond_orders', 'bond_order_acks', 'bond_order_cancels',
-                             'bond_order_requests', 'bond_order_approvals', 'bond_order_send_fails'] loop
+                             'bond_order_requests', 'bond_order_approvals', 'bond_order_send_fails',
+                             'valuation_prices', 'valuation_price_decisions'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2862,6 +2892,13 @@ select q.trade_date, q.request_no, q.account_id, q.order_type, q.created_by, q.c
                                filter (where x.outcome = 'FAILED' or k.outcome = 'REJECTED'))[1] as reason
                        from order_sends x left join oms_order_acks k on k.client_id = x.client_id
                       where x.trade_date = q.trade_date and x.request_no = q.request_no) s on true;
+
+-- ERD v2.44 (R-149·R-150): 평가가격과 지금 상태. 판정 행이 없으면 승인 대기(HOLD).
+create or replace view valuation_prices_v as
+select p.price_id, p.base_date, p.symbol, p.price, p.price_type, p.source, p.fv_level, p.note, p.received_by, p.received_at,
+       case d.decision when 'ACCEPT' then 'ACCEPTED' when 'REJECT' then 'REJECTED' else 'HOLD' end as status,
+       coalesce(d.auto, false) as auto_accepted, d.decided_by, d.reason, d.decided_at
+  from valuation_prices p left join valuation_price_decisions d using (price_id);
 
 -- ERD v2.43 (R-147·R-148): 채권 주문 요청 현황. 상태는 결재 이력의 마지막 행과 그 요청으로 나간 주문의 접수 결과다.
 create or replace view bond_order_requests_v as
@@ -4784,6 +4821,40 @@ comment on column bond_order_requests_v.self_approved is '셀프 승인';
 comment on column bond_order_requests_v.approved_at is '승인 시각';
 comment on column bond_order_requests_v.last_reason is '마지막 사유 (반려·취소·만료·전송 실패·증권사 거부)';
 comment on column bond_order_requests_v.client_id is '이 요청으로 나간 채권 주문';
+comment on table valuation_prices is '평가가격 원장 (받은 가격마다 한 행, 수정·삭제 불가)';
+comment on column valuation_prices.price_id is '가격 번호';
+comment on column valuation_prices.base_date is '기준일';
+comment on column valuation_prices.symbol is '종목번호';
+comment on column valuation_prices.price is '가격 (채권: 액면 10,000원당 원, 경과이자 포함)';
+comment on column valuation_prices.price_type is '가격 유형 (공통코드 PRICE_TYPE)';
+comment on column valuation_prices.source is '출처 (공통코드 PRICE_SOURCE)';
+comment on column valuation_prices.fv_level is '공정가치 서열 (1 시장 가격 / 2 관측 가능한 투입변수 / 3 관측 불가)';
+comment on column valuation_prices.note is '비고 (이월·정정 사유 등)';
+comment on column valuation_prices.received_by is '받은 사람 (자동 수신은 프로그램 이름)';
+comment on column valuation_prices.received_at is '받은 시각';
+comment on table valuation_price_decisions is '평가가격 판정 (가격마다 한 번, 수정·삭제 불가)';
+comment on column valuation_price_decisions.price_id is '가격 번호';
+comment on column valuation_price_decisions.decision is '판정 (공통코드 PRICE_DECISION)';
+comment on column valuation_price_decisions.auto is '자동 채택 (검증을 통과해 받을 때 채택)';
+comment on column valuation_price_decisions.decided_by is '판정한 사람';
+comment on column valuation_price_decisions.reason is '사유 (사람의 판정은 필수)';
+comment on column valuation_price_decisions.decided_at is '판정 시각';
+comment on view valuation_prices_v is '평가가격 현황 (가격마다 한 행과 지금 상태)';
+comment on column valuation_prices_v.price_id is '가격 번호';
+comment on column valuation_prices_v.base_date is '기준일';
+comment on column valuation_prices_v.symbol is '종목번호';
+comment on column valuation_prices_v.price is '가격';
+comment on column valuation_prices_v.price_type is '가격 유형';
+comment on column valuation_prices_v.source is '출처';
+comment on column valuation_prices_v.fv_level is '공정가치 서열';
+comment on column valuation_prices_v.note is '비고';
+comment on column valuation_prices_v.received_by is '받은 사람';
+comment on column valuation_prices_v.received_at is '받은 시각';
+comment on column valuation_prices_v.status is '상태 (공통코드 PRICE_STATUS)';
+comment on column valuation_prices_v.auto_accepted is '자동 채택';
+comment on column valuation_prices_v.decided_by is '판정한 사람';
+comment on column valuation_prices_v.reason is '판정 사유';
+comment on column valuation_prices_v.decided_at is '판정 시각';
 comment on view bond_positions_v is '채권 보유 (채권 보유 원장의 합)';
 comment on column bond_positions_v.account_id is '계좌 ID';
 comment on column bond_positions_v.symbol is '종목번호';

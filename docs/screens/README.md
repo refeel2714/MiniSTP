@@ -17,7 +17,7 @@
 |  | 83 신호 | [STP-8300](STP-8300.md) 오늘의 신호 |
 | **2 대사·평가**<br>증권사와 맞는지, 하루의 값이 얼마인지 | 21 대사 | [STP-2100](STP-2100.md) 일일 대사 결과, [STP-2110](STP-2110.md) 원장 내부 대사, [STP-2120](STP-2120.md) 장부 대사 |
 |  | 22 순자산 | [STP-2200](STP-2200.md) 순자산·무오류 현황, [STP-2210](STP-2210.md) 순자산 이력 |
-|  | 23 시세 | [STP-2300](STP-2300.md) 시세 추이 |
+|  | 23 시세 | [STP-2300](STP-2300.md) 시세 추이, [STP-2310](STP-2310.md) 평가가격 |
 |  | 24 마감 점검 | [STP-2400](STP-2400.md) 마감 점검 |
 | **3 원장·회계**<br>기록된 이벤트와 그 분개, 거기서 나온 계좌 현황 (ABOR) | 31 원장 | [STP-3100](STP-3100.md) 원장 조회 |
 |  | 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |
@@ -63,6 +63,7 @@
 | [STP-2200](STP-2200.md) | 순자산·무오류 현황 | 1 | `STP2200R01` |
 | [STP-2210](STP-2210.md) | 순자산 이력 | 2 | `STP2210R01`, `STP2210R02` |
 | [STP-2300](STP-2300.md) | 시세 추이 | 2 | `STP2300R01`, `STP2300R02` |
+| [STP-2310](STP-2310.md) | 평가가격 | 1 | `STP2310R01`, `STP2310U01`, `STP2310U02`, `STP2310U03`, `STP2310U04` |
 | [STP-2400](STP-2400.md) | 마감 점검 | 2 | `STP2400R01`, `STP2400R02` |
 | [STP-3100](STP-3100.md) | 원장 조회 | 3 | `STP3100R01`, `STP3100R02` |
 | [STP-3200](STP-3200.md) | 분개 조회 | 2 | `STP3200R01`, `STP3200R02` |
@@ -106,7 +107,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 54개 모두 |
+| 화면 | - | 화면 55개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -239,7 +240,7 @@
 | `bond_issues.isin` | 종목번호 | STP-7100 bond |
 | `bond_issues.issue_date` | 발행일 | STP-7100 bond |
 | `bond_issues.maturity_date` | 만기일 | STP-1420 holdings, STP-7100 bond |
-| `bond_issues.name` | 종목명 | STP-1240 orders, STP-1420 holdings, STP-1420 book_holdings, STP-7100 bond |
+| `bond_issues.name` | 종목명 | STP-1240 orders, STP-1420 holdings, STP-1420 book_holdings, STP-2310 prices, STP-7100 bond |
 | `bond_issues.version` | 버전 | STP-7100 bond |
 | `bond_order_acks.order_no` | 증권사 주문번호 | STP-1240 orders |
 | `bond_order_approvals.reason` | 사유 | STP-1240 orders 버튼 reject, STP-1240 orders 버튼 cancel |
@@ -605,3 +606,16 @@
 | `user_rights.right_row_id` | 권한 행 번호 | STP-5200 rights |
 | `user_rights.self_approve` | 셀프 승인 허용 | STP-5200 rights, STP-5200 rights 버튼 grant |
 | `user_rights.user_id` | 사용자 ID | STP-5200 rights 버튼 grant, STP-5200 rights 버튼 revoke |
+| `valuation_price_decisions.decided_by` | 판정한 사람 | STP-2310 prices |
+| `valuation_price_decisions.reason` | 사유 | STP-2310 prices, STP-2310 prices 버튼 accept, STP-2310 prices 버튼 reject |
+| `valuation_prices.base_date` | 기준일 | STP-2310 prices, STP-2310 prices 버튼 add, STP-2310 prices 버튼 carry |
+| `valuation_prices.fv_level` | 공정가치 서열 | STP-2310 prices |
+| `valuation_prices.note` | 비고 | STP-2310 prices, STP-2310 prices 버튼 add |
+| `valuation_prices.price` | 가격 | STP-2310 prices, STP-2310 prices 버튼 add |
+| `valuation_prices.price_id` | 가격 번호 | STP-2310 prices, STP-2310 prices 버튼 accept, STP-2310 prices 버튼 reject |
+| `valuation_prices.price_type` | 가격 유형 | STP-2310 prices, STP-2310 prices 버튼 add |
+| `valuation_prices.received_at` | 받은 시각 | STP-2310 prices |
+| `valuation_prices.received_by` | 받은 사람 | STP-2310 prices |
+| `valuation_prices.source` | 출처 | STP-2310 prices |
+| `valuation_prices.symbol` | 종목번호 | STP-2310 prices, STP-2310 prices 버튼 add, STP-2310 prices 버튼 carry, STP-2310 조회조건 |
+| `valuation_prices_v.status` | 상태 | STP-2310 prices, STP-2310 조회조건 |

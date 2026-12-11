@@ -144,8 +144,12 @@ def test_sending_checks_again_and_stops_at_an_unanswered_order(conn, team):  # n
                          (MON, KTB.isin, third.trade_date, third.request_no))
 
 
-def test_the_bond_order_screen_requests_approves_and_shows_the_order(conn, team):  # noqa: F811
+def test_the_bond_order_screen_requests_approves_and_shows_the_order(conn, team, monkeypatch):  # noqa: F811
     """STP-1240: 결재 요청 → 승인 → 전송이 한 줄에서 이어지고, 권한이 없으면 버튼이 잠겨요."""
+    import datetime as dt
+
+    from ministp import approval
+    monkeypatch.setattr(approval, "ORDER_CUTOFF", dt.time.max)   # 시계와 상관없이 장 마감 전처럼 (화면은 실제 시각으로 주문일을 정해요)
     from ministp.ui.actions import ActionContext, ActionError, run_action
     from ministp.ui.definitions import load_screens
     from ministp.ui.transactions import TxContext, output_problems, run_tx

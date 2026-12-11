@@ -571,6 +571,46 @@ def _cancel_requests(c: ActionContext, p) -> str:
     return f"{len(keys)}건의 요청을 거뒀어요: 요청 {_numbers(keys)}"
 
 
+# ---------- 평가가격 원장 (STP-2310, R-149~R-151) ----------
+
+def _price_line(p) -> str:
+    from .. import valuation_prices as vp
+    return f"{p.symbol} {p.base_date} {p.price.normalize():f} ({vp.PRICE_TYPES[p.price_type]}, {vp.SOURCES[p.source]})"
+
+
+def _price_add(c: ActionContext, p) -> str:
+    from .. import valuation_prices as vp
+    try:
+        got = vp.record(c.conn, p["symbol"], p.get("base_date") or c.today, p["price"],
+                        price_type=(p.get("price_type") or "CLOSE").upper(), note=p.get("note") or None)
+    except vp.PriceError as e:
+        raise ActionError(str(e)) from e
+    if got.status == "HOLD":
+        return (f"평가가격을 받았어요: {_price_line(got)}. 직전 채택 가격에서 {vp.HOLD_MOVE_PCT}%보다 많이 움직여 승인 대기예요. "
+                "맞는 값이면 채택, 아니면 버림을 눌러 주세요.")
+    return f"평가가격을 받아 채택했어요: {_price_line(got)}."
+
+
+def _price_decide(accept: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import valuation_prices as vp
+        try:
+            got = vp.decide(c.conn, p["price_id"], accept, p["reason"])
+        except vp.PriceError as e:
+            raise ActionError(str(e)) from e
+        return f"평가가격을 {'채택했어요' if accept else '버렸어요'}: {_price_line(got)}."
+    return run
+
+
+def _price_carry(c: ActionContext, p) -> str:
+    from .. import valuation_prices as vp
+    try:
+        got = vp.carry(c.conn, p["symbol"], p.get("base_date") or c.today, p["reason"])
+    except vp.PriceError as e:
+        raise ActionError(str(e)) from e
+    return f"전일 가격을 이월했어요: {_price_line(got)}."
+
+
 # ---------- 채권 주문 결재 (STP-1240, R-147): 주식 결재와 같은 권한, 요청 한 건 = 채권 주문 한 건 ----------
 
 def _bond_request(c: ActionContext, p, self_approve: bool) -> str:
@@ -1065,6 +1105,15 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="ORDER_REJECT", target=("picked",), writer=False),
     Action("STP5100U03", "요청 취소", {"picked": "text", "reason": "text"}, _cancel_requests, optional=("reason",),
            audit="ORDER_REQUEST_CANCEL", target=("picked",), writer=False),
+    Action("STP2310U01", "평가가격 입력", {"symbol": "text", "base_date": "date", "price": "text", "price_type": "text",
+                                     "note": "text"}, _price_add, optional=("base_date", "price_type", "note"),
+           audit="PRICE_ADD", target=("symbol",), writer=False),
+    Action("STP2310U02", "평가가격 채택", {"price_id": "int", "reason": "text"}, _price_decide(True),
+           audit="PRICE_DECIDE", target=("price_id",), writer=False),
+    Action("STP2310U03", "평가가격 버림", {"price_id": "int", "reason": "text"}, _price_decide(False),
+           audit="PRICE_DECIDE", target=("price_id",), writer=False),
+    Action("STP2310U04", "전일 가격 이월", {"symbol": "text", "base_date": "date", "reason": "text"}, _price_carry,
+           optional=("base_date",), audit="PRICE_ADD", target=("symbol",), writer=False),
     Action("STP1240U01", "채권 결재 요청", {"symbol": "text", "side": "text", "face": "int", "limit_price": "text",
                                        "book_id": "text"}, _bond_request_only, optional=("book_id",),
            audit="ORDER_REQUEST", target=("symbol",), writer=False),

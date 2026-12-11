@@ -296,6 +296,10 @@ def audited(args, today: dt.date):
         return "BLOCK_STATUS", None, args.request_id, {"status": args.status}
     if cmd == "bond" and what == "add":
         return "BOND_ISSUE", None, args.isin, {"name": args.name}
+    if cmd == "price" and what in ("add", "carry", "load"):
+        return "PRICE_ADD", None, getattr(args, "isin", None) or getattr(args, "file", None), {"what": what}
+    if cmd == "price" and what in ("accept", "reject"):
+        return "PRICE_DECIDE", None, str(args.price_id), {"decision": what.upper()}
     if cmd == "inst" and what in INST_ACTIONS:
         target = {"add": None, "issuer": getattr(args, "inst_id", None)}.get(what, getattr(args, "inst_id", None))
         if what in ("apply", "discard"):
@@ -499,6 +503,48 @@ def _bond(conn, args, today: dt.date) -> int:
             print(f"가격 {price} (호가단위 {bonds.tick_size(issue, day)}원): 체결금액 {amount:,}원 = 채권 {amount - accrued:,} + 경과이자 {accrued:,}")
         return 0
     except bonds.BondError as exc:
+        raise OpsError(str(exc)) from None
+
+
+def _price(conn, args, today: dt.date) -> int:
+    """`price list | add | accept | reject | carry | load` (R-149~R-151): 평가가격 원장."""
+    from . import bond_issues, bonds
+    from . import valuation_prices as vp
+
+    def line(p) -> str:
+        tail = f"  {p.reason}" if p.reason else (f"  {p.note}" if p.note else "")
+        return (f"{p.price_id:>5}  {p.base_date:%Y%m%d}  {p.symbol}  {p.price.normalize():>12f}  {vp.PRICE_TYPES[p.price_type]}"
+                f"  {vp.SOURCES[p.source]}  서열 {p.fv_level}  {vp.STATUSES[p.status]}{tail}")
+    try:
+        day = bond_issues.parse_date(args.date) if getattr(args, "date", None) else today
+        if args.what == "list":
+            found = vp.prices(conn, symbol=args.isin.strip().upper() if args.isin else None,
+                              date_from=day if args.date else None, date_to=day if args.date else None,
+                              status="HOLD" if args.hold else None)
+            if not found:
+                print("받은 평가가격이 없어요. 넣기: python -m ministp price add 종목번호 가격 --date YYYYMMDD")
+            for p in found[:200]:
+                print(line(p))
+            return 0
+        if args.what == "add":
+            p = vp.record(conn, args.isin, day, args.price, source=args.source, price_type=args.type, note=args.note or None)
+        elif args.what in ("accept", "reject"):
+            p = vp.decide(conn, args.price_id, args.what == "accept", args.reason)
+        elif args.what == "carry":
+            p = vp.carry(conn, args.isin, day, args.reason)
+        else:                                                   # load
+            got = vp.load_file(conn, args.file)
+            hold = [x for x in got if x.status == "HOLD"]
+            print(f"평가가격 {len(got)}건을 받았어요" + (f" (승인 대기 {len(hold)}건)" if hold else "") + ".")
+            for x in hold:
+                print(line(x))
+            return 0
+        print(line(p))
+        if p.status == "HOLD":
+            print(f"직전 채택 가격에서 {vp.HOLD_MOVE_PCT}%보다 많이 움직여 승인 대기예요. 맞는 값이면 "
+                  f"price accept {p.price_id} 사유, 아니면 price reject {p.price_id} 사유")
+        return 0
+    except (vp.PriceError, bonds.BondError, OSError) as exc:
         raise OpsError(str(exc)) from None
 
 
@@ -1270,6 +1316,29 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("guide_id", metavar="지침ID", help="G01 같은 지침 ID, G00(또는 none)이면 지침 없음")
     q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    p = sub.add_parser("price", help="평가가격 원장: 채권 평가가격을 넣고 판정해요 (R-149~R-151)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("list", help="받은 평가가격")
+    q.add_argument("isin", nargs="?", metavar="종목번호")
+    q.add_argument("--date", metavar="YYYYMMDD", help="기준일 (비우면 전부)")
+    q.add_argument("--hold", action="store_true", help="승인 대기만")
+    q = what.add_parser("add", help="평가가격을 넣어요 (채권: 액면 10,000원당 원, 경과이자 포함)")
+    q.add_argument("isin", metavar="종목번호")
+    q.add_argument("price", metavar="가격")
+    q.add_argument("--date", metavar="YYYYMMDD", help="기준일 (기본 오늘)")
+    q.add_argument("--type", default="CLOSE", choices=["CLOSE", "QUOTE", "MODEL"], help="가격 유형 (기본 CLOSE 종가)")
+    q.add_argument("--source", default="MANUAL", choices=["MANUAL", "FSC_KRX"], help="출처 (기본 MANUAL 손 입력)")
+    q.add_argument("--note", default="", help="비고")
+    for name, text in (("accept", "승인 대기 가격을 채택해요"), ("reject", "승인 대기 가격을 버려요")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("price_id", type=int, metavar="가격번호")
+        q.add_argument("reason", metavar="사유")
+    q = what.add_parser("carry", help="그날 가격이 없을 때 직전 채택 가격을 그대로 써요 (전일 가격 이월)")
+    q.add_argument("isin", metavar="종목번호")
+    q.add_argument("reason", metavar="사유")
+    q.add_argument("--date", metavar="YYYYMMDD", help="기준일 (기본 오늘)")
+    q = what.add_parser("load", help="CSV 파일의 가격을 받아요 (열: base_date, symbol, price, price_type, note)")
+    q.add_argument("file", metavar="파일")
     p = sub.add_parser("bond", help="채권 종목: 발행 조건 등록과 현금흐름표·경과이자 조회 (R-134)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list", help="등록된 채권 종목")
@@ -1938,6 +2007,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "bond":
                 require_current_schema(conn)    # 종목 기준정보예요: 원장에 쓰지 않아요
                 return _bond(conn, args, today)
+            if args.cmd == "price":
+                require_current_schema(conn)    # 평가가격은 원장에 쓰지 않아요: 마감이 읽어 가요
+                return _price(conn, args, today)
             if args.cmd == "inst":
                 require_current_schema(conn)    # 기관은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _institutions(conn, args, today, environ)

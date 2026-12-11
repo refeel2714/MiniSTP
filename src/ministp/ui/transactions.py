@@ -434,6 +434,14 @@ def _bond_moves(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.bond_position_moves(c.conn, c.account_id, _bond(p))})
 
 
+def _valuation_prices(c: TxContext, p) -> TxResult:
+    start, end = _period(p, c.today)
+    data = q.valuation_price_rows(c.conn, start, end, p.get("symbol"), p.get("status") or None)
+    rows = data.records()
+    return TxResult({"main": data}, {"prices": f"{len(rows):,}건", "hold": f"{sum(r['status'] == 'HOLD' for r in rows):,}건",
+                                     "used": f"{sum(r['used'] == 'Y' for r in rows):,}건"})
+
+
 def _bond_book_holdings(c: TxContext, p) -> TxResult:
     data = q.bond_book_holdings(c.books)
     rows = data.records()
@@ -4460,6 +4468,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP7102R02", "채권 종목의 발행 조건과 거래 규칙", {"symbol": "text", "date": "date"}, _bond_terms),
     Tx("STP1420R01", "채권 보유", {}, _bond_holdings),
     Tx("STP1420R02", "채권 보유 원장 (한 종목)", {"symbol": "text"}, _bond_moves),
+    Tx("STP2310R01", "평가가격", {"date_from": "date", "date_to": "date", "symbol": "text", "status": "text"},
+       _valuation_prices),
     Tx("STP1420R03", "장부별 채권 보유", {}, _bond_book_holdings),
     Tx("STP1420R04", "장부의 채권 전표 (한 장부·한 종목)", {"row_key": "text"}, _bond_book_entries),
     Tx("STP7101R01", "마스터 적재 기록", {"date_from": "date", "date_to": "date", "load_id": "int"}, _master_loads),

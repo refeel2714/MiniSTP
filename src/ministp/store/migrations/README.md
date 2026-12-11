@@ -59,3 +59,4 @@
 | 0041_bond_orders | v2.41 | 채권 주문(R-140~R-142 v1.100). 채권 주문 의도 `bond_orders`, 접수 결과 `bond_order_acks`, 미체결 취소 `bond_order_cancels`(모두 수정·삭제 금지)와 대사 항목 공통코드 `BOND_FACE`·`BOND_EXEC_FACE`. 기존 행은 그대로예요. |
 | 0043_bond_order_requests | v2.43 | 채권 주문 결재(R-147~R-148 v1.103). 표 `bond_order_requests`·`bond_order_approvals`·`bond_order_send_fails`, 뷰 `bond_order_requests_v`, `bond_orders.request_date`·`request_no`, 결재 순서 트리거. 기존 행은 그대로예요(이미 낸 채권 주문은 요청 없이 나간 주문). |
 | 0042_bond_books | v2.42 | 채권 장부(R-144~R-146 v1.102). 보유 목적 `AC`(상각후원가), `bond_orders.book_id`, 계정 1320·1330·1340·3130, 공통코드 `BOOK_PURPOSE` AC·`JOURNAL_KIND` BOND_AMORTIZATION. 기존 행은 그대로예요. |
+| 0044_valuation_prices | v2.44 | 평가가격 원장(R-149~R-151 v1.106). 표 `valuation_prices`·`valuation_price_decisions`(수정·삭제 금지), 뷰 `valuation_prices_v`, 공통코드 그룹 `PRICE_TYPE`·`PRICE_SOURCE`·`PRICE_DECISION`·`PRICE_STATUS`와 감사 로그 유형 `PRICE_ADD`·`PRICE_DECIDE`. 기존 행은 그대로예요. 적용 뒤 채권을 든 계좌의 일 마감은 그날 채택 가격이 있어야 해요. |

@@ -554,7 +554,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("MANDATE_ORDER", "위임 결재", "위임된 전략 신호를 위임 승인자 이름으로 결재까지 올림"),
         ("MANDATE_CONFIRM", "위임 주문 사후 확인", "위임으로 나간 주문을 다음 영업일에 사람이 확인함"),
         ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"),
-        ("BOND_ISSUE", "채권 종목 등록", "채권 종목의 발행 조건과 현금흐름표를 넣음 (조건을 바로잡으면 다음 버전)"))),
+        ("BOND_ISSUE", "채권 종목 등록", "채권 종목의 발행 조건과 현금흐름표를 넣음 (조건을 바로잡으면 다음 버전)"),
+        ("PRICE_ADD", "평가가격 입력", "평가가격을 넣거나 파일로 올리거나 전일 가격을 이월함"),
+        ("PRICE_DECIDE", "평가가격 판정", "승인 대기인 평가가격을 채택하거나 버림"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -701,6 +703,24 @@ SEED: tuple[CodeGroup, ...] = (
                   ("ACCRUAL", "이자 발생", "그날까지의 이자를 미수수익으로 잡아요"),
                   ("COUPON", "이자 지급", "이표를 받아 미수수익이 줄어요"),
                   ("REDEMPTION", "만기 상환", "원금을 받고 보유가 끝나요"))),
+    CodeGroup("PRICE_TYPE", "평가가격 유형", "평가가격이 어떤 값인지 (R-149).", "valuation_prices.price_type", (
+        ("CLOSE", "종가", "시장의 그날 종가"),
+        ("QUOTE", "현재가", "받은 시각의 시장 가격"),
+        ("MODEL", "평가사·이론가", "시장에서 직접 관측하지 않은 값 (민평 수익률로 계산한 가격 등)"),
+        ("CARRIED", "전일 가격 이월", "그날 가격이 없어 직전 채택 가격을 사람이 그대로 쓰기로 함"))),
+    CodeGroup("PRICE_SOURCE", "평가가격 출처",
+              "평가가격을 어디서 받았는지 (R-149). 같은 날 여러 출처가 있으면 위에서부터 채택해요.", "valuation_prices.source", (
+                  ("MANUAL", "손 입력", "사람이 넣거나 바로잡은 값. 다른 출처보다 앞서요"),
+                  ("FSC_KRX", "금융위 채권시세", "공공데이터포털 금융위원회 채권시세정보 (한국거래소 종가, 다음 영업일 제공)"),
+                  ("FILE", "파일", "CSV 파일로 올린 값"),
+                  ("BROKER", "증권사", "증권사 연결이 준 값"))),
+    CodeGroup("PRICE_DECISION", "평가가격 판정", "평가가격을 쓸지에 대한 판정 (R-150).", "valuation_price_decisions.decision", (
+        ("ACCEPT", "채택", "평가에 쓸 수 있음"),
+        ("REJECT", "버림", "평가에 쓰지 않음"))),
+    CodeGroup("PRICE_STATUS", "평가가격 상태", "판정으로 정해지는 평가가격의 상태 (R-150).", "valuation_prices_v.status", (
+        ("ACCEPTED", "채택", ""),
+        ("REJECTED", "버림", ""),
+        ("HOLD", "승인 대기", "검증에 걸려 사람의 판정을 기다림"))),
 )
 
 
@@ -748,6 +768,7 @@ def program_codes() -> dict[str, set[str]]:
     from .ledger import ADJUSTMENT_ACCOUNTS, BOND_MOVE_KINDS, DIVIDEND_STATUSES, Side
     from . import cash, closeboard, erp, group_orders
     from .master_db import MATCH_STATUSES
+    from . import valuation_prices
     from .rights import ACTION_TYPES
     from .oms import OrderStatus
     from .recon import Cause, Status
@@ -790,6 +811,10 @@ def program_codes() -> dict[str, set[str]]:
         "UPLOAD_ACTION": set(upload.ACTIONS),
         "UPLOAD_OUTCOME": set(upload.OUTCOMES),
         "BOOK_PURPOSE": set(allocation.PURPOSES),
+        "PRICE_TYPE": set(valuation_prices.PRICE_TYPES),
+        "PRICE_SOURCE": set(valuation_prices.SOURCES),
+        "PRICE_DECISION": set(valuation_prices.DECISIONS),
+        "PRICE_STATUS": set(valuation_prices.STATUSES),
         "RATIO_EVENT": set(allocation.RATIO_EVENTS),
         "ALLOC_FIX_STATUS": set(allocation.FIX_STATUSES),
         "BOOK_MOVE_STATUS": set(cash.MOVE_STATUSES),
@@ -974,7 +999,7 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"order_request_lines.side": "ORDER_SIDE",
               "unallocated_executions.side": "ORDER_SIDE", "group_orders.side": "ORDER_SIDE",
-              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "bond_orders.side": "ORDER_SIDE", "bond_order_acks.outcome": "ORDER_ACK", "bond_order_requests.side": "ORDER_SIDE", "bond_order_approvals.action": "APPROVAL_ACTION", "bond_order_requests_v.status": "REQUEST_STATUS", "bond_order_requests_v.side": "ORDER_SIDE", "company_accounts.normal_side": "NORMAL_SIDE",
+              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "bond_orders.side": "ORDER_SIDE", "bond_order_acks.outcome": "ORDER_ACK", "bond_order_requests.side": "ORDER_SIDE", "bond_order_approvals.action": "APPROVAL_ACTION", "bond_order_requests_v.status": "REQUEST_STATUS", "bond_order_requests_v.side": "ORDER_SIDE", "valuation_prices.price_type": "PRICE_TYPE", "valuation_prices.source": "PRICE_SOURCE", "valuation_price_decisions.decision": "PRICE_DECISION", "valuation_prices_v.status": "PRICE_STATUS", "valuation_prices_v.price_type": "PRICE_TYPE", "valuation_prices_v.source": "PRICE_SOURCE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",

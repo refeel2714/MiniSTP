@@ -441,6 +441,21 @@ def price_is_past_close(calendar, day: dt.date, now: dt.datetime) -> bool:
     return False
 
 
+def _bond_prices_for(books: "Books", broker, day: dt.date, held, ask_broker: bool) -> tuple[dict, list[str]]:
+    """보유 채권의 그날 평가가격 (R-151): (종목 -> 가격, 가격이 없는 종목의 설명). 증권사 연결이 채권 시세를 주면 그 값을
+    먼저 평가가격 원장에 받아 두고(`ask_broker`), 평가에는 원장의 그날 채택 가격만 써요."""
+    from . import bond_orders, valuation_prices
+    if ask_broker:
+        for symbol, price in bond_orders.prices(books, broker).items():
+            valuation_prices.record(books.conn, symbol, day, price, source="BROKER", price_type="CLOSE",
+                                    by="daily", log=False)
+    picked = valuation_prices.chosen(books.conn, held, day)
+    holding = {p.symbol: p for p in valuation_prices.waiting(books.conn, held, day)}
+    lack = [f"{s} 승인 대기(가격 {holding[s].price_id}번 {holding[s].price.normalize():f})" if s in holding else f"{s} 가격 없음"
+            for s in held if s not in picked]
+    return {s: p.price.normalize() for s, p in picked.items()}, lack
+
+
 def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.datetime | None = None,
                 closes: dict[str, int] | None = None) -> DailyReport:
     """`now`: 실행 시각. 주면 지난 날짜(`daily --date`)를 그 뒤 장의 현재가로 평가하지 않아요(R-55, v1.78): `day` 뒤로
@@ -506,11 +521,12 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
                      "기준가를 산출하지 않았고 장부도 마감하지 않아요. 그날 종가를 넣어 다시 실행해 주세요: "
                      f"daily --date {day} " + " ".join(f"--close {s}=종가" for s in missing))
         needs = tuple(missing)
-    elif bond_held and (stale or not bond_broker):
-        notes.append("채권 보유가 있는데 그날 채권 가격을 받을 수 없어 기준가를 산출하지 않았고 장부도 마감하지 않아요"
-                     + ("(지난 날짜의 채권 종가 입력은 평가가격 원장 단계에서 지원해요)." if stale
-                        else "(이 증권사 연결은 채권 시세를 주지 않아요)."))
-        needs = tuple(bond_held)
+    elif bond_held and (bond_lack := _bond_prices_for(books, broker, day, bond_held, bond_broker and not stale)[1]):
+        # R-151: 채권은 평가가격 원장의 그날 채택 가격으로만 평가해요. 없거나 승인 대기면 평가하지 않아요
+        notes.append("채권 평가가격이 없어 기준가를 산출하지 않았고 장부도 마감하지 않아요: " + "; ".join(bond_lack)
+                     + ". 가격을 넣거나(price add 종목 가격 --date), 승인 대기 가격을 판정하거나(price accept 번호 사유), "
+                       "전일 가격을 이월한 뒤(price carry 종목 --date 사유) 다시 실행해 주세요.")
+        needs = tuple(s for s in bond_held if any(x.startswith(s) for x in bond_lack))
     else:
         if has_nav:
             notes.append("기준가를 산출한 뒤에 반영된 거래가 있어, 마감 전이라 기준가를 다시 산출했어요.")
@@ -518,7 +534,9 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         prices = {sym: given[sym] if stale else broker.get_price(sym) for sym in held}
         if stale and held:
             notes.append("직접 넣은 종가로 평가했어요: " + ", ".join(f"{s} {prices[s]:,}" for s in held))
-        bond_prices = bond_orders.prices(books, broker) if bond_held else {}
+        bond_prices = _bond_prices_for(books, broker, day, bond_held, False)[0] if bond_held else {}
+        if bond_prices:
+            notes.append("채권 평가가격: " + ", ".join(f"{s} {p:f}" for s, p in sorted(bond_prices.items())))
         ledger.revalue(day, prices, bond_prices)
         nav = ledger.nav(day, prices, bond_prices)
 
