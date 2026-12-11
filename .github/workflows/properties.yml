@@ -1,0 +1,67 @@
+name: Property tests (deep)
+
+# 원장·장부 불변식 무작위 시험을 깊게 돌려요. PR마다 도는 CI(ci.yml)는 같은 시험을 적은 수의 고정된 흐름으로 돌리고,
+# 여기서는 밤마다 새 씨앗으로 수천 가지 흐름을 돌려 PR 시험이 지나지 않는 순서를 찾아요.
+# 실패하면 이슈를 하나 열어요(이미 열려 있으면 댓글). 로그에 재현용 `@reproduce_failure(...)` 한 줄이 있어요.
+on:
+  schedule:
+    - cron: "0 18 * * *"        # 매일 03:00 KST (기본 브랜치에서만 돌아요)
+  workflow_dispatch:
+    inputs:
+      unit_examples:
+        description: "원장 단독 시험 흐름 수"
+        default: "3000"
+      db_examples:
+        description: "DB 시험(운영 경로·장부 배분) 흐름 수"
+        default: "300"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  properties:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ministp_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MINISTP_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ministp_test
+      MINISTP_PROPERTY_RANDOM: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[mcp,ai]" pytest httpx hypothesis
+      - name: "원장 단독 (입출금·매매·결제·배당·조정·분할·평가·마감·원가 정정)"
+        env:
+          MINISTP_PROPERTY_EXAMPLES: ${{ inputs.unit_examples || '3000' }}
+        run: pytest -q tests/unit/test_ledger_properties.py tests/unit/test_ledger_properties_cost_rule.py tests/unit/test_ledger_properties_full.py
+      - name: "운영 경로·장부 배분 (DB)"
+        if: always()
+        env:
+          MINISTP_PROPERTY_EXAMPLES: ${{ inputs.db_examples || '300' }}
+          MINISTP_DB_PROPERTY_EXAMPLES: ${{ inputs.db_examples || '300' }}
+        run: pytest -q tests/db/test_operations_properties.py tests/db/test_allocation_properties.py tests/db/test_book_properties.py
+      - name: "실패하면 이슈로 남기기"
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="원장 불변식 무작위 시험 실패 (야간)"
+          body="야간 무작위 시험이 실패했어요. 로그의 \`Failing test case\`와 \`@reproduce_failure\` 줄로 재현할 수 있어요: $RUN_URL"
+          n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title $title" --json number --jq '.[0].number')
+          if [ -n "$n" ]; then gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi

@@ -812,7 +812,7 @@ def _basket_plan(c: TxContext, p) -> TxResult:
     try:
         amounts, book_basis = basket_book_amounts(c.conn, c.account_id, p.get("books"), p.get("amount") or 0,
                                                   side == "BUY")
-        sellable = book_sellable(c.conn, c.books.ledger, c.account_id) if amounts and side == "SELL" else None
+        sellable = book_sellable(c.conn, c.books.ledger, c.account_id, c.today) if amounts and side == "SELL" else None
     except AllocationError as e:
         raise TxError(str(e)) from e
     try:
@@ -2146,7 +2146,7 @@ def _line_books(c: TxContext, p) -> TxResult:
         if (p.get("side") or "").upper() == "SELL":
             sym = p.get("symbol")
             bl = book_ledger(c.conn, c.books.ledger, c.account_id)
-            pending = pending_sells(c.conn, c.account_id)
+            pending = pending_sells(c.conn, c.account_id, c.today)
             free = {b: x.qty - pending.get((b, sym), 0) for b in bks
                     if (x := bl.positions.get(b, {}).get(sym)) and x.qty > 0}
             try:
