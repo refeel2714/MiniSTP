@@ -52,7 +52,9 @@ KIND_NAMES = {"DEPOSIT": "본사 자금 입금", "OPENING": "기초 보유", "EX
               "DIVIDEND_CANCEL": "배당 인식 취소", "WITHDRAWAL": "출금", "TRANSFER_OUT": "대체 출금",
               "TRANSFER_IN": "대체 입금", "ADJUSTMENT": "수동 조정", "ADJUSTMENT_CANCEL": "수동 조정 취소",
               "COST_CORRECTION": "장부금액 정정", "BOOK_CASH_MOVE": "장부 간 자금 대체",
-              "BOOK_COST_MOVE": "병합 장부금액 대체"}
+              "BOOK_COST_MOVE": "병합 장부금액 대체", "INTEREST_ACCRUAL": "채권 이자 발생", "COUPON": "채권 이자 지급",
+              "REDEMPTION": "채권 만기 상환", "BOND_VALUATION": "채권 공정가치 평가",
+              "BOND_VALUATION_REVERSAL": "전일 채권 평가 역분개"}
 # The 적요 of a reversal names the kind of the entry it is; the code table (JOURNAL_KIND) wins over these.
 SIDE_NAMES = {"BUY": "매수", "SELL": "매도"}
 MINISTP_NAMES = {a.code: a.value[1] for a in Account}
@@ -316,6 +318,16 @@ def _memos(conn: psycopg.Connection, seqs: set[int]) -> dict[int, str]:
             out[seq] = "본사 자금 입금"
         elif t == "OpeningPositionEvent":
             out[seq] = f"기초 보유 {stock(p['symbol'])} {p['qty']:,}주"
+        elif t == "BondExecutionEvent":     # R-135: 수량은 액면, 가격은 액면 1만원당
+            late = f" (마감 후 체결, 매매일 {p['trade_date']})" if p.get("booked_on") else ""
+            out[seq] = (f"채권 {SIDE_NAMES.get(p['side'], p['side'])} 체결 {stock(p['symbol'])} 액면 {p['face']:,}원 "
+                        f"@{p['price']} (경과이자 {p['accrued']:,}원){late}")
+        elif t == "BondAccrualEvent":
+            out[seq] = f"채권 이자 발생 {stock(p['symbol'])} ({p['period_end']} 지급분)"
+        elif t == "BondCouponEvent":
+            out[seq] = f"채권 이자 지급 {stock(p['symbol'])} ({p['period_end']} 지급분, 원천징수 {p.get('tax', 0):,}원)"
+        elif t == "BondRedemptionEvent":
+            out[seq] = f"채권 만기 상환 {stock(p['symbol'])} 액면 {p['face']:,}원"
         elif t == "BookCashMoveEvent":
             out[seq] = f"장부 간 자금 대체 {p['from_book']} → {p['to_book']} {p['amount']:,}원 ({p['memo']})"
         elif t == "ShareChangeEvent":

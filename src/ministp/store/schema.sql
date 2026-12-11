@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.39  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.40  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -241,6 +241,30 @@ insert into asset_rules (asset_type, effective_from, qty_unit, price_base, settl
     ('ETF', '1900-01-01', 1, 1, 2, '주식 수', 'ETF: 1주 단위, T+2 결제 (R-11)'),
     ('BOND', '1900-01-01', 1000, 10000, 0, '액면', 'KRX 일반채권시장: 액면 1,000원 단위, 가격은 액면 10,000원당 원, 당일 결제 (R-133)')
 on conflict (asset_type, effective_from) do nothing;
+
+-- ERD v2.40 (R-135~R-138): 채권 보유 원장. 채권 이벤트(체결·이자 발생·이자 지급·만기 상환)마다 한 줄이고 고치지 않는다.
+-- 주식의 position_ledger와 따로 둔다: 수량이 주식 수가 아니라 액면 금액이고, 장부금액(경과이자 제외) 말고도 미수수익이
+-- 함께 움직이기 때문이다. 합계가 보유다(bond_positions_v). 원장을 재생한 값과 같은지 무결성 점검이 확인한다.
+create table if not exists bond_position_ledger (
+    id            bigserial primary key,
+    event_seq     bigint not null unique,
+    account_id    text not null,
+    date          date not null,
+    symbol        text not null references instruments (symbol),
+    kind          text not null check (kind in ('BUY', 'SELL', 'ACCRUAL', 'COUPON', 'REDEMPTION')),
+    ref_id        text not null,
+    face_delta    bigint not null,
+    cost_delta    bigint not null,
+    accrued_delta bigint not null,
+    realized_pnl  bigint,
+    interest      bigint not null default 0,
+    tax           bigint not null default 0 check (tax >= 0),
+    constraint bond_position_ledger_event_account_fkey
+        foreign key (event_seq, account_id) references ledger_events (seq, account_id),
+    check ((kind in ('SELL', 'REDEMPTION')) = (realized_pnl is not null)),
+    check (kind in ('BUY', 'SELL', 'REDEMPTION') or (face_delta = 0 and cost_delta = 0))
+);
+create index if not exists bond_position_ledger_account_idx on bond_position_ledger (account_id, symbol, id);
 
 -- 권리 원장 (ERD v2.4, R-57~59). 종목에 생긴 현금배당을 한 번 등록하면 모든 계좌의 daily가 읽는다.
 -- 행은 고치지 않는다. 잘못 넣었거나 취소된 권리는 취소 행(action_type = 'CANCEL')을 더해 무효로 한다.
@@ -1989,7 +2013,7 @@ begin
                              'ai_worker_events', 'block_requests', 'block_request_links', 'block_request_events',
                              'strategy_mandates', 'strategy_mandate_events', 'mandate_orders',
                              'mandate_confirmations', 'strategy_backtests',
-                             'asset_rules', 'bond_issues', 'bond_cashflows'] loop
+                             'asset_rules', 'bond_issues', 'bond_cashflows', 'bond_position_ledger'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2501,6 +2525,13 @@ select t.account_id, a.code, a.name, a.normal_side,
 create or replace view positions_v as
 select account_id, symbol, sum(qty_delta) as qty, sum(cost_delta) as book_cost
   from position_ledger group by account_id, symbol having sum(qty_delta) <> 0;
+
+-- ERD v2.40 (R-135): 채권 보유 = 채권 보유 원장의 합. 다 팔았어도 받을 이표(미수수익)가 남아 있으면 보인다.
+create or replace view bond_positions_v as
+select account_id, symbol, sum(face_delta) as face, sum(cost_delta) as book_cost, sum(accrued_delta) as accrued,
+       coalesce(sum(realized_pnl), 0) as realized_pnl, sum(interest) as interest, sum(tax) as tax
+  from bond_position_ledger group by account_id, symbol
+having sum(face_delta) <> 0 or sum(accrued_delta) <> 0;
 
 create or replace view cash_balance_v as
 select t.account_id, coalesce(sum(c.amount), 0) as balance
@@ -4480,3 +4511,26 @@ comment on column bond_cashflows.period_start is '이자 기간 시작일 (포�
 comment on column bond_cashflows.period_end is '이자 기간 끝일 (약정 지급일, 불포함)';
 comment on column bond_cashflows.interest is '이자 (액면 10,000원당 원)';
 comment on column bond_cashflows.principal is '원금 (액면 10,000원당 원, 마지막 회차만)';
+comment on table bond_position_ledger is '채권 보유 원장 (채권 이벤트마다 한 줄, 합계가 보유)';
+comment on column bond_position_ledger.id is '행 번호';
+comment on column bond_position_ledger.event_seq is '원장 이벤트 순번';
+comment on column bond_position_ledger.account_id is '계좌 ID';
+comment on column bond_position_ledger.date is '일자 (체결은 매매일)';
+comment on column bond_position_ledger.symbol is '종목번호';
+comment on column bond_position_ledger.kind is '변동 유형 (공통코드 BOND_MOVE_KIND)';
+comment on column bond_position_ledger.ref_id is '참조 번호 (체결 ID, 이표는 종목-지급일)';
+comment on column bond_position_ledger.face_delta is '액면 증감';
+comment on column bond_position_ledger.cost_delta is '장부금액 증감 (경과이자 제외)';
+comment on column bond_position_ledger.accrued_delta is '미수수익 증감';
+comment on column bond_position_ledger.realized_pnl is '처분손익 (매도·상환)';
+comment on column bond_position_ledger.interest is '이자수익';
+comment on column bond_position_ledger.tax is '원천징수세액';
+comment on view bond_positions_v is '채권 보유 (채권 보유 원장의 합)';
+comment on column bond_positions_v.account_id is '계좌 ID';
+comment on column bond_positions_v.symbol is '종목번호';
+comment on column bond_positions_v.face is '보유 액면';
+comment on column bond_positions_v.book_cost is '장부금액 (경과이자 제외)';
+comment on column bond_positions_v.accrued is '미수수익';
+comment on column bond_positions_v.realized_pnl is '처분손익 누계';
+comment on column bond_positions_v.interest is '이자수익 누계';
+comment on column bond_positions_v.tax is '원천징수세액 누계';

@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.39 · 스키마 해시: `d188c1b9c3ff`
+ERD 버전: v2.40 · 스키마 해시: `fc79fd06ec82`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -163,6 +163,21 @@ erDiagram
         date period_end "이자 기간 끝일 (약정 지급일, 불포함)"
         numeric(18,10) interest "이자 (액면 10,000원당 원)"
         numeric(18,10) principal "원금 (액면 10,000원당 원, 마지막 회차만)"
+    }
+    bond_position_ledger {
+        bigint id PK "행 번호"
+        bigint event_seq FK,UK "원장 이벤트 순번"
+        text account_id FK "계좌 ID"
+        date date "일자 (체결은 매매일)"
+        text symbol FK "종목번호"
+        text kind "변동 유형 (공통코드 BOND_MOVE_KIND)"
+        text ref_id "참조 번호 (체결 ID, 이표는 종목-지급일)"
+        bigint face_delta "액면 증감"
+        bigint cost_delta "장부금액 증감 (경과이자 제외)"
+        bigint accrued_delta "미수수익 증감"
+        bigint realized_pnl "처분손익 (매도·상환)"
+        bigint interest "이자수익"
+        bigint tax "원천징수세액"
     }
     corporate_actions {
         bigint action_id PK "권리 번호"
@@ -1239,6 +1254,8 @@ erDiagram
     trading_accounts ||--o{ audit_log : "account_id"
     instruments ||--o{ bond_issues : "isin"
     bond_issues ||--o{ bond_cashflows : "isin, version"
+    ledger_events ||--o{ bond_position_ledger : "event_seq, account_id"
+    instruments ||--o{ bond_position_ledger : "symbol"
     instruments ||--o{ corporate_actions : "symbol"
     corporate_actions ||--o{ corporate_actions : "cancels_id"
     master_loads ||--o{ instrument_master : "load_id"
@@ -1589,6 +1606,24 @@ erDiagram
 | `period_end` | 이자 기간 끝일 (약정 지급일, 불포함) | date | Y |  |
 | `interest` | 이자 (액면 10,000원당 원) | numeric(18,10) | Y |  |
 | `principal` | 원금 (액면 10,000원당 원, 마지막 회차만) | numeric(18,10) | Y |  |
+
+### bond_position_ledger — 채권 보유 원장 (채권 이벤트마다 한 줄, 합계가 보유) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `event_seq` | 원장 이벤트 순번 | bigint | Y | UK, FK → ledger_events.seq |
+| `account_id` | 계좌 ID | text | Y | FK → ledger_events.account_id |
+| `date` | 일자 (체결은 매매일) | date | Y |  |
+| `symbol` | 종목번호 | text | Y | FK → instruments.symbol |
+| `kind` | 변동 유형 (공통코드 BOND_MOVE_KIND) | text | Y |  |
+| `ref_id` | 참조 번호 (체결 ID, 이표는 종목-지급일) | text | Y |  |
+| `face_delta` | 액면 증감 | bigint | Y |  |
+| `cost_delta` | 장부금액 증감 (경과이자 제외) | bigint | Y |  |
+| `accrued_delta` | 미수수익 증감 | bigint | Y |  |
+| `realized_pnl` | 처분손익 (매도·상환) | bigint |  |  |
+| `interest` | 이자수익 | bigint | Y |  |
+| `tax` | 원천징수세액 | bigint | Y |  |
 
 ### corporate_actions — 권리 원장 (종목에 생긴 현금배당, 수량이 바뀌는 권리, 그 취소. 수정·삭제 불가) (테이블)
 
@@ -3005,6 +3040,19 @@ erDiagram
 | `qty` | 보유수량 | numeric |  |  |
 | `book_cost` | 장부금액 (매입금액) | numeric |  |  |
 
+### bond_positions_v — 채권 보유 (채권 보유 원장의 합) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `account_id` | 계좌 ID | text |  |  |
+| `symbol` | 종목번호 | text |  |  |
+| `face` | 보유 액면 | numeric |  |  |
+| `book_cost` | 장부금액 (경과이자 제외) | numeric |  |  |
+| `accrued` | 미수수익 | numeric |  |  |
+| `realized_pnl` | 처분손익 누계 | numeric |  |  |
+| `interest` | 이자수익 누계 | numeric |  |  |
+| `tax` | 원천징수세액 누계 | numeric |  |  |
+
 ### cash_balance_v — 계좌별 예수금 잔액 (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3424,3 +3472,4 @@ erDiagram
 | v2.37 | 2026-12-11 | 결제·배당 이벤트는 계좌마다 한 번(스펙 R-04 v1.94, 마이그레이션 `0037_event_once`, 12/11 코어 로직 점검, 초안). `ledger_events`에 부분 유일 인덱스 둘: 체결 하나에 결제 이벤트 하나(`ledger_events_settlement_key`), 권리 하나에 배당 인식·입금·취소 이벤트 하나씩(`ledger_events_dividend_key`). 테이블·컬럼은 그대로다. 메모리 원장만 지키던 규칙을 DB도 지킨다. |
 | v2.38 | 2026-12-11 | 병합 장부금액 대체(스펙 R-126 v1.96, 마이그레이션 `0038_book_cost_move`, 12/11 속성 기반 시험이 찾은 것, 사용자 결정 '남은 장부로 옮기기', 초안). 공통코드 JOURNAL_KIND에 `BOOK_COST_MOVE` 하나를 더한다. 테이블·컬럼·기존 행은 그대로. |
 | v2.39 | 2026-12-11 | 채권 종목과 자산별 거래 규칙(스펙 R-133·R-134 v1.97, 마이그레이션 `0039_bonds`, 12/11 사용자 결정 '다음 자산은 장내 국고채, 보유 목적 FVPL·FVOCI·AC 모두', 채권 원장의 첫 단계, 초안). 종목 `instruments`의 자산 유형에 `BOND`, 시장에 `KRX_BOND`(KRX 일반채권시장)를 더하고 채권이면 채권시장이어야 한다는 제약을 건다. 채권 종목 `bond_issues`(종목번호(ISIN)·버전마다 한 행: 종목명, 채권 분류, 발행일, 만기일, 표면이율, 이자 지급 주기, 이자 유형, 일수 계산 기준, 물가연동 여부, 출처, 사유, 등록한 사람. 고치지 않고 다음 버전을 더하며 2번째 버전부터 사유 필수), 채권 현금흐름표 `bond_cashflows`(종목 버전의 회차마다 이자 기간 시작·끝과 액면 10,000원당 이자·원금), 자산별 거래 규칙 `asset_rules`(자산 유형·적용시작일마다 수량 단위, 가격 기준 수량, 결제 주기, 수량 이름: 주식·ETF 1주·1주당·T+2, 채권 액면 1,000원·액면 10,000원당·당일) 신설. 셋 다 수정·삭제·비우기 금지. 법인 분개 매핑 `company_template_maps`의 자산 유형 조건에 `BOND`. 공통코드 그룹 셋(채권 분류, 채권 이자 유형, 채권 일수 계산)과 코드 여섯(시장 하나, 자산 유형 하나, 감사 행위 `BOND_ISSUE` 하나 포함). 기존 행은 바뀌지 않고 주식·ETF의 계산은 그대로다. 테이블 116개 |
+| v2.40 | 2026-12-11 | 채권 원장 FVPL(스펙 R-135~R-139 v1.98, 마이그레이션 `0040_bond_ledger`, 채권 원장의 둘째 단계, 초안). 채권 보유 원장 `bond_position_ledger`(채권 체결·이자 발생·이자 지급·만기 상환 이벤트마다 한 줄: 액면·장부금액(경과이자 제외)·미수수익의 증감, 처분손익, 이자수익, 원천징수세액. 수정·삭제 금지, 이벤트 하나에 한 줄)와 합계 뷰 `bond_positions_v`(채권 보유)를 만든다. 주식의 `position_ledger`와 따로 둔 까닭: 수량이 액면 금액이고 미수수익이 함께 움직인다. 계정과목 1050 미수수익, 1300 FVPL 채무증권, 1310 FVPL 채무증권 평가조정, 4060 채무증권 처분이익, 5060 채무증권 처분손실과 공통코드(BOND_MOVE_KIND 그룹, 이벤트 유형 4개, 전표 유형 5개, 예수금 변동 사유 2개)를 더한다. 평가·순자산 이벤트의 저장 형식에 채권 가격(`bond_prices`)이 붙을 수 있다(채권이 없으면 예전 그대로). 기존 행은 바뀌지 않는다. |

@@ -51,9 +51,9 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule", "book_journal"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "bonds", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "109개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "110개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -128,7 +128,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 19 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 20 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -470,6 +470,18 @@ def _a_bond_issue(conn, tmp_path):
                                          dt.date(2029, 6, 10), Decimal("3.25")), "점검", "tester")
 
 
+def _a_bond_fill(conn, tmp_path):
+    """채권 매수 하나 (R-135): 채권 보유 원장 한 줄. 표본 장부의 마지막 날 뒤 영업일에 기록해요."""
+    from ministp import bond_issues, bonds
+    from ministp.ledger import Side
+    if not conn.execute("select count(*) from bond_issues").fetchone()[0]:
+        _a_bond_issue(conn, tmp_path)
+    issue, flows = bond_issues.load(conn, "KR103501GE64")
+    led = load_books(conn, CAL, FEES).ledger
+    day = CAL.add_business_days(led.last_entry_date(), 1)
+    bonds.book_fill(led, issue, flows, "BOND-1", day, Side.BUY, 1_000_000, "10150", 0)
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -483,6 +495,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                                         "company_erp_settings"), _a_company_chart),
                        "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
                        **dict.fromkeys(("bond_issues", "bond_cashflows"), _a_bond_issue),
+                       "bond_position_ledger": _a_bond_fill,
                        **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
                                         "unallocated_executions", "allocation_fixes", "allocation_fix_decisions",

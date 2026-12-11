@@ -1292,6 +1292,7 @@ def book_cash(ledger, bl: "BookLedger") -> BookCash:
 def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) -> None:
     """계좌 원장 이벤트 하나를 장부에 반영해요 (book_ledger의 한 걸음)."""
     from .ledger import (
+        BondExecutionEvent,
         BookCashMoveEvent,
         CostCorrectionEvent,
         DividendAccrualEvent,
@@ -1307,6 +1308,13 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
         book_date,
     )
     kind = type(ev).__name__
+    # 채권 (R-135, v1.98): 계좌 원장의 채권 전표를 그대로 기본 장부에 실어요(FVPL). 장부별 배분과 AC·FVOCI 장부는 다음 단계.
+    if default:
+        for e in ledger.bond_entries(n):
+            bl.entries.append(BookEntry(default, e.date, e.kind, e.source_id, getattr(ev, "symbol", ""),
+                                        tuple(BookLine(ln.account.code, ln.debit, ln.credit) for ln in e.lines)))
+        if isinstance(ev, BondExecutionEvent):
+            pay.setdefault(ev.exec_id, []).append((default, ledger.execution_result(ev.exec_id).net, ev.side is Side.BUY))
     if isinstance(ev, OpeningPositionEvent) and default:
         p = pos(default, ev.symbol)
         p.exact = p.exact_cost + ev.book_cost

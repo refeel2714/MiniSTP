@@ -146,7 +146,11 @@ SEED: tuple[CodeGroup, ...] = (
                   ("AdjustmentEvent", "수동 조정", "원장이 계산할 수 없는 예수금 변동을 사유와 함께 기록"),
                   ("AdjustmentCancelEvent", "수동 조정 취소", "조정을 반대 전표로 되돌림"),
                   ("ShareChangeEvent", "수량 변경 권리", "분할·병합, 무상증자·주식배당으로 보유 수량만 바뀜 (R-126)"),
-                  ("BookCashMoveEvent", "장부 간 자금 대체", "같은 계좌의 장부 사이에 예치금을 옮김, 계좌 전표 없음 (R-120)"))),
+                  ("BookCashMoveEvent", "장부 간 자금 대체", "같은 계좌의 장부 사이에 예치금을 옮김, 계좌 전표 없음 (R-120)"),
+                  ("BondExecutionEvent", "채권 체결", "채권 매수·매도 체결. 수량은 액면, 체결금액에 경과이자 포함 (R-135)"),
+                  ("BondAccrualEvent", "채권 이자 발생", "그날까지의 이자를 미수수익으로 인식 (R-136)"),
+                  ("BondCouponEvent", "채권 이자 지급", "이표 이자가 세금을 떼고 예치금으로 들어옴 (R-137)"),
+                  ("BondRedemptionEvent", "채권 만기 상환", "만기에 원금을 받고 보유가 끝남 (R-138)"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
         ("DEPOSIT", "입금", ""),
         ("OPENING", "시작 보유", ""),
@@ -165,7 +169,12 @@ SEED: tuple[CodeGroup, ...] = (
         ("ADJUSTMENT", "수동 조정", "사유 코드가 정한 계정으로 기록"),
         ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정 전표의 반대 전표"),
         ("BOOK_CASH_MOVE", "장부 간 자금 대체", "장부별 원장에만, 보내는 장부와 받는 장부의 전표 한 쌍"),
-        ("BOOK_COST_MOVE", "병합 장부금액 대체", "병합으로 0주가 된 장부의 장부금액을 주식이 남은 장부로, 장부별 원장에만 (R-126)"))),
+        ("BOOK_COST_MOVE", "병합 장부금액 대체", "병합으로 0주가 된 장부의 장부금액을 주식이 남은 장부로, 장부별 원장에만 (R-126)"),
+        ("INTEREST_ACCRUAL", "이자 발생", "채권 이자를 미수수익과 이자수익으로 인식 (R-136)"),
+        ("COUPON", "이자 지급", "이표 이자를 증권예치금과 선납세금(원천징수)으로 정리 (R-137)"),
+        ("REDEMPTION", "만기 상환", "원금을 받고 채무증권 장부금액을 없앰 (R-138)"),
+        ("BOND_VALUATION", "채권 평가", "채권 평가손익. 가격에서 미수수익을 뺀 금액과 장부금액의 차이 (R-139)"),
+        ("BOND_VALUATION_REVERSAL", "채권 평가 환입", "전일 채권 평가분을 되돌림"))),
     CodeGroup("CASH_REASON", "예수금 변동 사유", "예수금이 움직인 이유. 예수금은 결제일에만 변해요 (R-13).",
               "cash_ledger.reason", (
                   ("DEPOSIT", "입금", ""),
@@ -175,7 +184,9 @@ SEED: tuple[CodeGroup, ...] = (
                   ("TRANSFER_OUT", "대체 출금", "다른 계좌로 보낸 돈"),
                   ("TRANSFER_IN", "대체 입금", "다른 계좌에서 받은 돈"),
                   ("ADJUSTMENT", "수동 조정", "예탁금 이용료, 수수료·세금·배당 차이"),
-                  ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정을 되돌림"))),
+                  ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정을 되돌림"),
+                  ("COUPON", "이자 지급", "세금을 뗀 채권 이표 이자 수령 (R-137)"),
+                  ("REDEMPTION", "만기 상환", "채권 만기 원금 수령 (R-138)"))),
     CodeGroup("NORMAL_SIDE", "정상잔액 방향", "계정과목의 잔액이 늘어나는 쪽.", "accounts_chart.normal_side", (
         ("D", "차변", "자산, 비용"),
         ("C", "대변", "부채, 자본, 수익"))),
@@ -679,6 +690,13 @@ SEED: tuple[CodeGroup, ...] = (
         ("COUPON", "이표채", "이자 주기마다 표면이자를 지급하고 만기에 원금을 한 번에 상환해요"),)),
     CodeGroup("BOND_DAY_COUNT", "채권 일수 계산", "경과이자와 이자 발생의 일수 기준 (R-134).", "bond_issues.day_count", (
         ("ACT_ACT", "실제일수/실제일수", "실제 경과 일수 ÷ 그 이자 기간의 실제 일수 (국고채 관행)"),)),
+    CodeGroup("BOND_MOVE_KIND", "채권 보유 변동 유형", "채권 보유 원장의 한 줄이 생긴 이유 (R-135~R-138).",
+              "bond_position_ledger.kind", (
+                  ("BUY", "매수", "액면과 장부금액이 늘고, 치른 경과이자가 미수수익에 더해져요"),
+                  ("SELL", "매도", "액면과 장부금액(이동평균)이 줄고 처분손익이 생겨요"),
+                  ("ACCRUAL", "이자 발생", "그날까지의 이자를 미수수익으로 잡아요"),
+                  ("COUPON", "이자 지급", "이표를 받아 미수수익이 줄어요"),
+                  ("REDEMPTION", "만기 상환", "원금을 받고 보유가 끝나요"))),
 )
 
 
@@ -723,7 +741,7 @@ def program_codes() -> dict[str, set[str]]:
     from . import approval
     from .accounts import STATUSES
     from .instruments import AssetType, Market
-    from .ledger import ADJUSTMENT_ACCOUNTS, DIVIDEND_STATUSES, Side
+    from .ledger import ADJUSTMENT_ACCOUNTS, BOND_MOVE_KINDS, DIVIDEND_STATUSES, Side
     from . import cash, closeboard, erp, group_orders
     from .master_db import MATCH_STATUSES
     from .rights import ACTION_TYPES
@@ -739,6 +757,7 @@ def program_codes() -> dict[str, set[str]]:
         "ASSET_TYPE": {a.value for a in AssetType},
         "BOND_CLASS": set(bonds.BOND_CLASSES), "BOND_INTEREST_TYPE": set(bonds.INTEREST_TYPES),
         "BOND_DAY_COUNT": set(bonds.DAY_COUNTS),
+        "BOND_MOVE_KIND": set(BOND_MOVE_KINDS),
         "EVENT_TYPE": set(EVENT_TYPES),
         "ORDER_SIDE": {s.value for s in Side},
         "ORDER_STATUS": {s.value for s in OrderStatus},
@@ -951,7 +970,7 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"order_request_lines.side": "ORDER_SIDE",
               "unallocated_executions.side": "ORDER_SIDE", "group_orders.side": "ORDER_SIDE",
-              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
+              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",

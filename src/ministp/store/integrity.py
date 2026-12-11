@@ -21,7 +21,7 @@ import psycopg
 from .. import audit
 from ..accounting import Account
 from ..ledger import DayClosedEvent, ExecutionEvent, Ledger, OpeningPositionEvent, Side
-from .postgres import DEFAULT_ACCOUNT, cash_rows, close_row, from_payload, position_row
+from .postgres import DEFAULT_ACCOUNT, bond_row, cash_rows, close_row, from_payload, position_row
 
 # Tables no one may UPDATE, DELETE or TRUNCATE (R-04). Same list as the loop in schema.sql;
 # tests/unit/test_integrity_tables.py keeps the two in step.
@@ -53,7 +53,7 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "ai_kill_switch", "ai_model_settings", "ai_limits", "ai_worker_events",
                       "block_requests", "block_request_links", "block_request_events",
                       "strategy_mandates", "strategy_mandate_events", "mandate_orders", "mandate_confirmations",
-                      "strategy_backtests", "asset_rules", "bond_issues", "bond_cashflows")
+                      "strategy_backtests", "asset_rules", "bond_issues", "bond_cashflows", "bond_position_ledger")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
                     "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
@@ -495,6 +495,30 @@ def check_movements(conn: psycopg.Connection, ledger: Ledger, account_id: str = 
                  f"입출금·대체 {len(mem):,}건 일치, 투자원금 {capital:,}원, 좌수 {ledger.units:,}")
 
 
+def check_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
+    """R-135~R-138: the bond position ledger holds one row per bond event, the rows a replay makes, and its
+    totals are the bond holdings (액면·장부금액·미수수익)."""
+    stored = conn.execute("select date, symbol, kind, ref_id, face_delta, cost_delta, accrued_delta, realized_pnl,"
+                          " interest, tax from bond_position_ledger where account_id = %s", (account_id,)).fetchall()
+    expected = [bond_row(m) for m in ledger.bond_moves()]
+    diff = _row_diff(stored, expected, lambda r: f"{r[0]} {r[2]} {r[3]}({r[1]} 액면 {r[4]:+,} {r[5]:+,}원)")
+    totals = {s: (int(f), int(c), int(a)) for s, f, c, a in conn.execute(
+        "select symbol, face, book_cost, accrued from bond_positions_v where account_id = %s", (account_id,))}
+    mem = {s: (p.face, p.book_cost, p.receivable) for s, p in ledger.bond_positions().items()}
+    diff += [f"{s} 저장 {totals.get(s)} / 재생 {mem.get(s)}" for s in sorted(set(totals) | set(mem))
+             if totals.get(s) != mem.get(s)]
+    cost, accrued = sum(c for _, c, _ in mem.values()), sum(a for _, _, a in mem.values())
+    for account, have in ((Account.FVPL_BOND, cost), (Account.ACCRUED_INTEREST, accrued)):
+        if ledger.account_balance(account) != have:
+            diff.append(f"{account.code} {account.value[1]} {ledger.account_balance(account):,} / 보유 합계 {have:,}")
+    if diff:
+        return Check("bonds", "채권 보유", False, f"다른 행: {_some(diff)}")
+    if not stored:
+        return Check("bonds", "채권 보유", True, "채권 기록이 아직 없어요")
+    return Check("bonds", "채권 보유", True,
+                 f"채권 보유 원장 {len(stored):,}행, {len(mem)}종목의 액면·장부금액·미수수익 일치")
+
+
 def check_adjustments(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
     """R-66: the adjustment view says what a replay says, and a break an adjustment names is a break of
     this account."""
@@ -526,7 +550,8 @@ def projection_checks(conn: psycopg.Connection, ledger: Ledger, account_id: str 
     checks = [check_journal(conn, ledger, account_id), check_accounts(conn, ledger, account_id),
               check_positions(conn, ledger, account_id), check_cash(conn, ledger, account_id),
               check_closes(conn, ledger, account_id), check_dividends(conn, ledger, account_id),
-              check_movements(conn, ledger, account_id), check_adjustments(conn, ledger, account_id)]
+              check_movements(conn, ledger, account_id), check_adjustments(conn, ledger, account_id),
+              check_bonds(conn, ledger, account_id)]
     return [replace(c, account=account_id) for c in checks]
 
 

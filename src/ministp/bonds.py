@@ -232,3 +232,87 @@ def pay_date(flow: Cashflow, calendar: BusinessCalendar) -> dt.date:
     """실제 지급일: 약정 지급일이 영업일이 아니면 다음 영업일. 그 해 휴장일이 아직 달력에 없으면 달력이 오류를 내요."""
     day = flow.period_end
     return day if calendar.is_business_day(day) else calendar.add_business_days(day, 1)
+
+
+# ---------- 원장에 기록 (R-135~R-138): 현금흐름표에서 숫자를 계산해 `Ledger`의 채권 명령을 불러요 ----------
+# 원장은 현금흐름표를 들고 있지 않아요. 이벤트가 경과이자·이자 기간·이표 금액을 싣고(D10), 그 숫자는 여기서 만들어요.
+
+INTEREST_INCOME_TAX = Decimal("0.14")     # 법인세 원천징수 (이자소득)
+INTEREST_LOCAL_TAX = Decimal("0.014")     # 지방소득세
+
+
+def interest_withholding(taxable: int) -> int:
+    """법인이 받는 채권 이자에서 떼는 세금의 기본값: 보유기간 이자에 법인세 14% + 지방소득세 1.4%, 각각 원 미만 절사.
+    실제로 뗀 금액이 다르면 그 금액을 적어요 (실계좌에서 실측하기 전의 추정값)."""
+    if taxable <= 0:
+        return 0
+    return math.floor(taxable * INTEREST_INCOME_TAX) + math.floor(taxable * INTEREST_LOCAL_TAX)
+
+
+def settle_date_of(trade_date: dt.date, calendar: BusinessCalendar) -> dt.date:
+    from . import asset_rules
+    from .instruments import AssetType
+    return calendar.add_business_days(trade_date, asset_rules.rule_for(AssetType.BOND, trade_date).settle_days)
+
+
+def book_fill(ledger, issue: BondIssue, flows: tuple[Cashflow, ...], exec_id: str, trade_date: dt.date, side,
+              face: int, price: Decimal | int | str, commission: int = 0, tax: int | None = None):
+    """채권 체결을 원장에 기록해요 (R-135). 경과이자는 결제일(당일 결제) 기준이고, 매도의 원천징수(`tax`)를 주지 않으면
+    보유기간 이자(경과이자 − 살 때 치른 경과이자 중 판 몫)로 추정해요. 호가단위에 맞지 않는 가격은 거절해요."""
+    price = check_price(issue, trade_date, price)
+    settle = settle_date_of(trade_date, ledger.calendar)
+    period = period_on(flows, settle)
+    accrued = accrued_interest(flows, face, settle)
+    if side.value == "SELL" and tax is None:
+        pos = ledger.bond_position(issue.isin).rolled(period.period_end, issue.isin)
+        paid_for = pos.bought * face // pos.face if pos.face else 0
+        tax = interest_withholding(accrued - paid_for)
+    return ledger.execute_bond(exec_id, trade_date, issue.isin, side, face, price, accrued, period.period_end,
+                               commission, tax or 0)
+
+
+def book_accrual(ledger, issue: BondIssue, flows: tuple[Cashflow, ...], day: dt.date) -> int:
+    """그날까지의 이자를 미수수익으로 잡아요 (R-136, 누적 목표 − 이미 잡은 금액). 잡은 금액을 돌려줘요.
+    이자 기간이 바뀐 뒤 처음이면 지난 기간의 남은 이자를 먼저 채워요(이표 금액까지). 만기일부터는 더 발생하지 않아요."""
+    pos = ledger.bond_position(issue.isin)
+    if not pos.face:
+        return 0
+    booked = 0
+    cur = period_on(flows, day) if day < issue.maturity else None
+    old = pos.period_end
+    if old is not None and (cur is None or old < cur.period_end) and (pos.paid_through is None or pos.paid_through < old):
+        ended = next(f for f in flows if f.period_end == old)     # 넘어온 뒤 거래가 없었으니 액면은 그대로
+        booked += ledger.accrue_bond(day, issue.isin, old, coupon_amount(ended, pos.face))
+    if cur is not None:
+        booked += ledger.accrue_bond(day, issue.isin, cur.period_end, accrued_through(flows, pos.face, day))
+    return booked
+
+
+def book_coupon(ledger, issue: BondIssue, flows: tuple[Cashflow, ...], day: dt.date, gross: int | None = None,
+                tax: int | None = None) -> tuple[int, int] | None:
+    """지급일이 지난 이표를 받아요 (R-137). (세전 이자, 원천징수)를 돌려주고, 받을 이표가 없으면 None.
+    금액을 주지 않으면 잡아 둔 미수수익을 이표 금액으로, 세금은 보유기간 이자(이표 − 살 때 치른 경과이자)로 추정해요."""
+    book_accrual(ledger, issue, flows, day)       # 지난 기간의 남은 이자를 먼저 채워요
+    pos = ledger.bond_position(issue.isin)
+    paid = pos.paid_through
+    if pos.coupon_due:                             # 이미 다음 기간으로 넘어간 이표
+        due, paid_for = pos.coupon_due, pos.due_bought
+        period_end = max(f.period_end for f in flows if f.period_end < pos.period_end)
+    elif pos.period_end is not None and pos.period_end <= day and pos.accrued and (paid is None or paid < pos.period_end):
+        due, paid_for, period_end = pos.accrued, pos.bought, pos.period_end
+    else:
+        return None
+    gross = due if gross is None else gross
+    tax = interest_withholding(gross - paid_for) if tax is None else tax
+    ledger.pay_bond_coupon(day, issue.isin, period_end, gross, tax)
+    return gross, tax
+
+
+def book_redemption(ledger, issue: BondIssue, flows: tuple[Cashflow, ...], day: dt.date) -> int | None:
+    """만기 상환 원금을 받아요 (R-138). 마지막 이자를 먼저 받은 뒤예요. 처분손익을 돌려주고, 보유가 없으면 None."""
+    pos = ledger.bond_position(issue.isin)
+    if not pos.face:
+        return None
+    if day < issue.maturity:
+        raise BondError(f"{issue.isin}: 만기일 {issue.maturity} 전에는 상환되지 않아요")
+    return ledger.redeem_bond(day, issue.isin, principal_amount(flows[-1], pos.face))

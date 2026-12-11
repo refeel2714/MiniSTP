@@ -308,11 +308,27 @@ def compare_adjustments(conn: psycopg.Connection, ledger: Ledger, account_id: st
                      "하나도 없어야 함")]
 
 
+def compare_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Compared]:
+    """R-135~R-138: the bond position ledger against a replay, and its totals against the accounts."""
+    from .postgres import bond_row
+    stored = conn.execute("select date, symbol, kind, ref_id, face_delta, cost_delta, accrued_delta, realized_pnl,"
+                          " interest, tax from bond_position_ledger where account_id = %s", (account_id,)).fetchall()
+    expected = [bond_row(m) for m in ledger.bond_moves()]
+    held = ledger.bond_positions().values()
+    return [Compared("채권 보유 원장 행 수", len(stored), len(expected), REPLAY),
+            Compared("한쪽에만 있는 채권 보유 행 수", _unlike(stored, expected), 0, "하나도 없어야 함"),
+            Compared("보유 액면 합계", int(sum(r[4] for r in stored)), sum(p.face for p in held), REPLAY),
+            Compared("채무증권 장부금액 합계", int(sum(r[5] for r in stored)),
+                     ledger.account_balance(Account.FVPL_BOND), "계정 1300 잔액"),
+            Compared("미수수익 합계", int(sum(r[6] for r in stored)),
+                     ledger.account_balance(Account.ACCRUED_INTEREST), "계정 1050 잔액")]
+
+
 PLAIN = {"events": compare_events, "guards": compare_guards, "balanced": compare_balanced, "rights": compare_rights,
          "transfers": compare_transfers, "master": compare_master, "erp": compare_erp,
          "audit": compare_audit}
 REPLAYED = {"journal": compare_journal, "accounts": compare_accounts, "positions": compare_positions,
-            "cash": compare_cash, "closes": compare_closes, "dividends": compare_dividends, "movements": compare_movements, "adjustments": compare_adjustments, "ties": compare_ties, "cost_rule": compare_cost_rule,
+            "cash": compare_cash, "closes": compare_closes, "dividends": compare_dividends, "movements": compare_movements, "adjustments": compare_adjustments, "bonds": compare_bonds, "ties": compare_ties, "cost_rule": compare_cost_rule,
             "book_journal": compare_book_journal}
 
 
