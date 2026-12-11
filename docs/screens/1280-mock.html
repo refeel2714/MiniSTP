@@ -1,0 +1,82 @@
+<!doctype html><html lang='ko'><head><meta charset='utf-8'><title>STP-1280 단기금융 거래 그림</title><style>
+:root{--line:#e3e6eb;--blue:#1f5fbf;--muted:#6b7280;--bg:#f5f6f8;--sel:#e8f0fd}
+*{box-sizing:border-box}body{margin:0;font:13px/1.45 "Noto Sans KR",system-ui,sans-serif;background:var(--bg);color:#1f2328}
+.top{background:#1d2430;color:#fff;padding:10px 18px;font-weight:600}
+.wrap{padding:14px 18px}.crumb{color:var(--muted);font-size:12px}h1{font-size:18px;margin:2px 0 4px}h1 code{font-size:14px;color:#4b5563;margin-right:6px}
+.sub{color:var(--muted);margin:0 0 12px}
+.cols{display:grid;grid-template-columns:64fr 36fr;gap:12px}
+.card{background:#fff;border:1px solid var(--line);border-radius:6px;overflow:hidden;margin-bottom:12px}
+.hd{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line);font-weight:700}
+.hd .tx{margin-left:auto;font:11px monospace;color:var(--muted);font-weight:400}
+.btn{border:1px solid #cfd5dd;border-radius:4px;padding:3px 9px;font-weight:600;background:#fff;font-size:12px}
+table{width:100%;border-collapse:collapse}th{background:#f7f8fa;text-align:left;font-weight:500;color:#374151;padding:6px 8px;border-bottom:1px solid var(--line);font-size:12px}
+td{white-space:nowrap;padding:7px 8px;border-bottom:1px solid #eef0f3}td.r,th.r{text-align:right}
+tr.sel td{background:var(--sel)}.nm b{display:block}.nm span{font-size:11px;color:var(--muted)}
+.buy{color:#d0312d}.sell{color:#1f5fbf}.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11.5px}
+.ok{background:#e5f5ea;color:#1c7c3a}.multi{background:#eef2ff;color:#3446a8;border:1px solid #c7d0f5}
+.bk{display:inline-flex;gap:6px;align-items:center}.ic{font-size:11px;color:var(--blue)}
+.tag{font-size:11px;border:1px solid;border-radius:3px;padding:0 5px}.fvpl{color:#1c7c3a;border-color:#9fd3b0}.fvoci{color:#8a4bd0;border-color:#cdb2f0}
+.note{font-size:12px;color:var(--muted);padding:8px 12px;background:#fafbfc}
+.call{position:absolute;background:#fff7d6;border:1px solid #e6c84a;border-radius:6px;padding:6px 9px;font-size:12px;max-width:240px;box-shadow:0 2px 6px rgba(0,0,0,.08)}
+.call b{color:#8a6200}
+.pop{border:1px solid #b9c3d3;border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.18);background:#fff}
+.pop .hd{background:#f3f6fb}.qty{width:70px;border:1px solid #cfd5dd;border-radius:4px;padding:3px 6px;text-align:right}
+.sum{display:flex;justify-content:space-between;padding:8px 12px;font-weight:600}.sum .good{color:#1c7c3a}
+.page{position:relative;width:1500px}
+
+.cols3{display:grid;grid-template-columns:58fr 42fr;gap:12px}
+.src{white-space:pre-wrap;padding:10px 12px;font-size:13px;line-height:1.7}
+.hl1{background:#fff3c4}.hl2{background:#dff0ff}.hl3{background:#e8f6e8}.hl4{background:#f6e3ff}
+.links{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px}.lk{border:1px solid #c7d0f5;background:#f5f7ff;color:#3446a8;border-radius:4px;padding:3px 9px;font-size:12px}
+.q{padding:8px 12px;border-bottom:1px solid #eef0f3}.q .a{margin-top:4px;display:flex;gap:6px}.q input{border:1px solid #cfd5dd;border-radius:4px;padding:2px 6px;width:120px}
+.st{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11.5px}.draft{background:#fff1d6;color:#8a5a00}.appr{background:#e5f5ea;color:#1c7c3a}.wait{background:#f1f1f1;color:#555}.warn{background:#fde8e8;color:#b42318}
+.ai{font-size:11px;color:#3446a8;border:1px solid #c7d0f5;border-radius:3px;padding:0 5px;margin-left:4px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;padding:10px 12px;font-size:12.5px}.kv div:nth-child(odd){color:var(--muted)}
+.mono{font-family:monospace;font-size:12px}
+
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:0 12px;background:#fafbfc}.tabs span{padding:7px 12px;font-size:12.5px;color:var(--muted)}.tabs .on{color:#1f2328;font-weight:700;border-bottom:2px solid var(--blue)}
+.bar{display:flex;gap:18px;padding:8px 12px;background:#fff;border:1px solid var(--line);border-radius:6px;margin-bottom:12px;font-size:12.5px}.bar b{font-weight:700}
+.chat{padding:10px 12px;font-size:12.5px;line-height:1.6}.chat .u{background:#f1f4f9;border-radius:6px;padding:6px 10px;margin-bottom:8px}.chat .t{font:11.5px monospace;color:#3446a8;background:#f5f7ff;border:1px solid #dfe4fb;border-radius:4px;padding:3px 8px;margin:4px 0;display:block}
+.todo{background:#fff8e6;border-top:1px solid #f0dca8;padding:8px 12px;font-size:12.5px}
+.kill{background:#b42318;color:#fff;border-color:#b42318}
+.sw{display:inline-block;width:30px;height:16px;border-radius:9px;background:#1c7c3a;position:relative;vertical-align:middle}.sw:after{content:'';position:absolute;right:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#fff}.sw.off{background:#c9ced6}.sw.off:after{left:2px;right:auto}
+</style></head><body>
+<div class='page'><div class='top'>MiniSTP STP-UI</div><div class='wrap'>
+<div class="crumb">주문·잔고 › 주문·체결 › 단기금융</div>
+<h1><code>STP-1280</code>단기금융 거래 <span class="pill multi" style="font-weight:400">그림 (구현 전 시안)</span></h1>
+<p class="sub">예금·RP·발행어음·CMA의 가입, 이자, 만기를 약정서를 보고 넣어요. 넣는 순간 전표가 만들어져요. 수익증권(MMF·펀드)은 같은 구성의 STP-1240이에요.</p>
+<div class="bar"><span>기준일 <b>20261211</b></span><span>계좌 <b>A0001 기본 계좌</b></span><span>상품 유형 <b>전체 ▾</b></span><span>상태 <b>보유 중 ▾</b></span>
+<span style="margin-left:auto"><span class="btn">초기화</span> <span class="btn" style="background:#1f5fbf;color:#fff;border-color:#1f5fbf">조회</span></span></div>
+<div class="bar"><span>원금 합계 <b>3,500,000,000</b></span><span>미수이자 <b>13,169,176</b></span><span>7일 안 만기 <b class="st draft">1건 1,000,000,000</b></span><span>오늘 이자 발생 <b>290,410</b></span><span style="margin-left:auto;color:var(--muted)">이자는 일 마감 전에 하루치씩 자동 발생(미수수익)</span></div>
+<div class="cols3"><div>
+<div class="card"><div class="hd">보유 계약 <span class="tx">STP1280R01</span><span class="btn">추가</span><span class="btn">수정</span><span class="btn">삭제</span><span class="btn">만기·해지</span><span class="btn">이자 수령</span></div>
+<table><tr><th>계약번호</th><th>유형</th><th>상품</th><th>기관</th><th>장부</th><th class="r">원금</th><th class="r">이율</th><th>가입일</th><th>만기일</th><th class="r">남은 일수</th><th class="r">미수이자</th></tr>
+<tr class="sel"><td>H0001</td><td>발행어음</td><td>발행어음 91일</td><td>한국투자증권</td><td>기본 장부</td><td class="r">1,000,000,000</td><td class="r">3.20%</td><td>20260916</td><td>20261216</td><td class="r"><span class="st draft">5</span></td><td class="r">7,627,397</td></tr>
+<tr><td>H0002</td><td>정기예금</td><td>정기예금 6개월</td><td>국민은행</td><td>신사업부</td><td class="r">1,500,000,000</td><td class="r">3.05%</td><td>20261102</td><td>20270503</td><td class="r">143</td><td class="r">5,013,698</td></tr>
+<tr><td>H0003</td><td>RP</td><td>RP 7일물</td><td>한국투자증권</td><td>기본 장부</td><td class="r">500,000,000</td><td class="r">2.95%</td><td>20261209</td><td>20261216</td><td class="r"><span class="st draft">5</span></td><td class="r">121,232</td></tr>
+<tr><td>H0004</td><td>CMA</td><td>CMA RP형</td><td>한국투자증권</td><td>기본 장부</td><td class="r">500,000,000</td><td class="r">2.70%</td><td>20261201</td><td>수시</td><td class="r">-</td><td class="r">406,849</td></tr>
+</table><div class="note">추가는 계약번호를 받지 않아요(자동 채번). 수정·삭제는 고치지 않고 반대 전표로 되돌린 뒤 다시 넣어요. 장부 배분 계좌는 가입 때 장부 하나를 골라요.</div></div>
+<div class="card"><div class="hd">거래 이력 · H0001 <span class="tx">STP1280R02</span></div>
+<table><tr><th>거래일</th><th>사건명</th><th class="r">원금</th><th class="r">이자(세전)</th><th class="r">원천징수</th><th class="r">예치금 증감</th><th>처리 주체</th></tr>
+<tr><td>20260916</td><td>가입</td><td class="r">1,000,000,000</td><td class="r"></td><td class="r"></td><td class="r sell">-1,000,000,000</td><td>김자금</td></tr>
+<tr><td>20260916 ~ 20261211</td><td>이자 발생 (87일)</td><td class="r"></td><td class="r">7,627,397</td><td class="r"></td><td class="r"></td><td>일 마감</td></tr>
+<tr><td>20261216</td><td><span class="st wait">만기 예정</span></td><td class="r">1,000,000,000</td><td class="r">7,978,082</td><td class="r">1,228,620</td><td class="r buy">+1,006,749,462</td><td></td></tr>
+</table></div>
+</div><div>
+<div class="card"><div class="hd">만기·해지 입력 · H0001</div>
+<div class="kv"><div>거래일</div><div><span class="qty" style="display:inline-block;width:110px">20261216</span></div>
+<div>돌려받는 원금</div><div><span class="qty" style="display:inline-block;width:150px">1,000,000,000</span> <span style="color:var(--muted)">전액 (일부 해지도 가능)</span></div>
+<div>이자(세전)</div><div><span class="qty" style="display:inline-block;width:150px">7,978,082</span> <span style="color:var(--muted)">약정 계산값, 확인서와 다르면 고쳐요</span></div>
+<div>원천징수</div><div><span class="qty" style="display:inline-block;width:150px">1,228,620</span> <span style="color:var(--muted)">법인세 14% + 지방소득세 1.4%</span></div>
+<div>입금액</div><div><b>1,006,749,462</b></div>
+<div>증빙</div><div><span class="btn">만기 확인서 첨부</span></div></div>
+<div class="hd" style="border-top:1px solid var(--line)">만들어질 전표 <span class="ai">분개 모형 JT-50 만기 상환</span></div>
+<table><tr><th>적요</th><th>차변</th><th class="r">금액</th><th>대변</th><th class="r">금액</th></tr>
+<tr><td rowspan="3" style="white-space:nowrap">H0001 만기 상환</td><td>1010 증권예치금</td><td class="r">1,006,749,462</td><td>1200 단기금융상품</td><td class="r">1,000,000,000</td></tr>
+<tr><td>1040 선납세금</td><td class="r">1,228,620</td><td>1050 미수수익</td><td class="r">7,627,397</td></tr>
+<tr><td></td><td class="r"></td><td>4040 이자수익</td><td class="r">350,685</td></tr>
+</table>
+<div class="todo"><b>검증</b> · 원금 ≤ 계약 잔액, 거래일 ≥ 마지막 기록일, 마감한 날 아님, 세금 &lt; 이자. 통과하면 <b>결재 요청</b>으로 넘어가고 승인 뒤 원장에 기록돼요.</div>
+<div class="sum"><span class="btn">초기화</span><span class="btn" style="background:#1f5fbf;color:#fff;border-color:#1f5fbf">결재 요청</span></div></div>
+</div></div>
+</div></div></body></html>

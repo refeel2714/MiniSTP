@@ -75,6 +75,11 @@ class AdjustmentError(ValueError):
     """R-66: an adjustment the rules do not allow (an unknown reason, no memo, cancelled twice, ...)."""
 
 
+class ProductError(ValueError):
+    """R-133: a step of a cash product (단기금융상품·수익증권) the books cannot take: a contract number used
+    twice, more principal or units than are held, an amount that does not follow from the units and the NAV."""
+
+
 class BehindBooksError(ValueError):
     """R-55, R-57 (v1.93): a valuation, a NAV or a dividend dated before the last entry of the books. The books
     have moved on: what is held now is not what was held that day, and the NAVs struck since did not know it."""
@@ -166,14 +171,17 @@ class CostCorrectionEvent:
 
 @dataclass(frozen=True)
 class RevaluationEvent:
+    """`navs` (R-133): 수익증권 상품마다 그날 기준가 (상품 ID, "1012.34"). 수익증권이 없으면 비어 있고 저장하지 않아요."""
     date: dt.date
     closes: tuple[tuple[str, int], ...]
+    navs: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
 class NavEvent:
     date: dt.date
     closes: tuple[tuple[str, int], ...]
+    navs: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -289,10 +297,84 @@ class AdjustmentCancelEvent:
     memo: str
 
 
+# ---------- 법인 자금 운용 (R-133): 단기금융상품(원리금형)과 수익증권(좌수형) ----------
+# 약정서·확인서를 보고 넣는 사후처리라서 이벤트가 자기 숫자를 모두 싣고 있어요(D10 입력이 곧 전표다).
+# 계약(holding_id) 하나는 장부 하나에 속해요(`book`, 비우면 계좌의 기본 장부). 이율과 기준가는 문자열(Decimal)로 실어요.
+
+@dataclass(frozen=True)
+class TermPlacementEvent:
+    """예금·CMA·RP·발행어음 가입 (차 단기금융상품 / 대 증권예치금). 이미 있는 계약번호면 추가 입금이고, 만기가 없는
+    계약(CMA)만 받아요. `rate`는 연 이율 %, `maturity`는 만기일(그날은 이자가 붙지 않아요), 수시 상품은 None."""
+    date: dt.date
+    holding_id: str
+    product_id: str
+    amount: int
+    rate: str
+    maturity: dt.date | None = None
+    book: str | None = None
+
+
+@dataclass(frozen=True)
+class TermRateEvent:
+    """계약의 약정 이율이 `date`부터 바뀜 (CMA·수시 RP). 전표는 없고 그날부터의 이자 발생만 달라져요."""
+    date: dt.date
+    holding_id: str
+    rate: str
+
+
+@dataclass(frozen=True)
+class TermAccrualEvent:
+    """`date`까지의 이자 발생 (계약마다 차 미수수익 / 대 이자수익). `accruals`는 (계약번호, 금액)이고 금액은 기록할 때
+    계산해 실어요: 그날까지의 누적 이자(원 미만 절사) − 이미 잡은 금액."""
+    date: dt.date
+    accruals: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class TermRedemptionEvent:
+    """만기 상환·중도 해지·일부 출금·이자 수령. `principal`은 돌려받은 원금(0이면 이자만), `interest`는 세전 이자,
+    `tax`는 원천징수(선납세금). 원금이 다 빠지면 계약이 끝나고 남은 미수수익을 모두 지워요. 받은 이자와 잡아 둔
+    미수수익의 차이는 이자수익으로 가요."""
+    date: dt.date
+    holding_id: str
+    principal: int
+    interest: int
+    tax: int
+
+
+@dataclass(frozen=True)
+class FundTradeEvent:
+    """수익증권 설정(BUY)·환매(SELL) 확정. `date`는 기준가 적용일(확정일), `settle_date`는 대금이 오가는 날이고
+    결제는 주식과 같은 SettlementEvent(exec_id = trade_id)로 기록해요. `amount`는 세전 금액(좌수 × 기준가 ÷ 1,000과
+    기준가 한 단위 안에서 맞아야 해요), `tax`는 환매 때 원천징수."""
+    trade_id: str
+    date: dt.date
+    holding_id: str
+    product_id: str
+    side: Side
+    units: int
+    nav: str
+    amount: int
+    tax: int
+    settle_date: dt.date
+    book: str | None = None
+
+
+@dataclass(frozen=True)
+class FundReinvestEvent:
+    """결산 재투자: 분배금이 현금으로 나오지 않고 좌수로 늘어요 (차 수익증권·선납세금 / 대 분배금수익)."""
+    date: dt.date
+    holding_id: str
+    gross: int
+    tax: int
+    units: int
+
+
 Event = (DepositEvent | OpeningPositionEvent | ExecutionEvent | SettlementEvent | CostCorrectionEvent | RevaluationEvent | NavEvent
          | LateExecutionEvent | DayClosedEvent | DividendAccrualEvent | DividendPaymentEvent | DividendCancelEvent
          | WithdrawalEvent | TransferOutEvent | TransferInEvent | AdjustmentEvent | AdjustmentCancelEvent
-         | ShareChangeEvent | BookCashMoveEvent)
+         | ShareChangeEvent | BookCashMoveEvent | TermPlacementEvent | TermRateEvent | TermAccrualEvent
+         | TermRedemptionEvent | FundTradeEvent | FundReinvestEvent)
 
 
 def adjustment_ref(adjustment_id: int) -> str:
@@ -375,6 +457,7 @@ class NavRow:
     net_assets: int
     units: int
     nav_per_1000: Decimal
+    products: int = 0                  # R-133: 단기금융 원금 + 미수수익 + 수익증권 평가금액 (순자산에 들어가요)
 
 
 @dataclass(frozen=True)
@@ -423,6 +506,68 @@ class Adjustment:
     @property
     def ref(self) -> str:
         return adjustment_ref(self.adjustment_id)
+
+
+DAYS_IN_YEAR = 365                     # R-133: 이자 일수 기준 (원화 예금·RP·발행어음)
+INTEREST_TAX_RATES = (Decimal("0.14"), Decimal("0.014"))   # 법인 이자·투자신탁 이익 원천징수: 법인세, 지방소득세
+
+
+def interest_withholding(gross: int) -> int:
+    """R-133: 이자·환매 이익 원천징수의 기본값. 법인세 14%와 지방소득세 1.4%를 각각 10원 미만 절사.
+    실제로 뗀 금액이 다르면 입력할 때 적어요."""
+    return sum(truncate_won(gross * r) // 10 * 10 for r in INTEREST_TAX_RATES) if gross > 0 else 0
+
+
+def fund_value(units: int, nav: Decimal) -> int:
+    """좌수 × 기준가 ÷ 1,000, 원 미만 절사 (기준가는 1,000좌당 값)."""
+    return truncate_won(Decimal(units) * nav / 1000)
+
+
+@dataclass(frozen=True)
+class TermHolding:
+    """단기금융상품 계약 하나 (원리금형, 상각후원가)."""
+    holding_id: str
+    product_id: str
+    book: str | None
+    opened_on: dt.date
+    maturity: dt.date | None
+    rate: Decimal                       # 지금 약정 이율 (연 %)
+    principal: int = 0                  # 남은 원금 (1200)
+    accrued: int = 0                    # 아직 받지 않은 발생 이자 (1050)
+    accrued_total: int = 0              # 지금까지 발생시킨 이자 합 (누적 목표와 비교하는 값)
+    received: int = 0                   # 받은 세전 이자 합
+    tax: int = 0                        # 원천징수 합
+    segments: tuple[tuple[dt.date, int, Decimal], ...] = ()   # (그날부터, 원금, 이율): 이자 계산 구간
+    closed_on: dt.date | None = None
+
+    def interest_through(self, date: dt.date) -> int:
+        """가입일부터 `date`까지(그날 포함) 약정대로 붙는 이자의 누적, 원 미만 절사. 만기일부터는 붙지 않아요."""
+        end = date + dt.timedelta(days=1)
+        if self.maturity is not None:
+            end = min(end, self.maturity)
+        total = Fraction(0)
+        for i, (start, principal, rate) in enumerate(self.segments):
+            stop = min(end, self.segments[i + 1][0]) if i + 1 < len(self.segments) else end
+            if stop > start:
+                total += Fraction(principal) * Fraction(rate) * (stop - start).days / (100 * DAYS_IN_YEAR)
+        return math.floor(total)
+
+
+@dataclass(frozen=True)
+class FundHolding:
+    """수익증권 계약 하나 (좌수형, FVPL). 장부금액은 이동평균."""
+    holding_id: str
+    product_id: str
+    book: str | None
+    opened_on: dt.date
+    units: int = 0
+    book_cost: int = 0
+    exact: Fraction | None = field(default=None, compare=False)
+    realized: int = 0
+
+    @property
+    def exact_cost(self) -> Fraction:
+        return Fraction(self.book_cost) if self.exact is None else self.exact
 
 
 DIVIDEND_STATUSES = ("ACCRUED", "PAID", "CANCELED")
@@ -477,6 +622,12 @@ class _State:
     # R-110: symbol -> book cost − broker 매입금액 still held (an opening at a company book value)
     opening_gaps: dict[str, int] = field(default_factory=dict)
     last_entry: dt.date | None = None    # the latest book date of any event, kept as events are recorded
+    terms: dict[str, TermHolding] = field(default_factory=dict)       # R-133: 계약번호 -> 단기금융상품 계약
+    funds: dict[str, FundHolding] = field(default_factory=dict)       # R-133: 계약번호 -> 수익증권 계약
+    fund_trades: dict[str, FundTradeEvent] = field(default_factory=dict)
+    fund_valuations: dict[str, JournalEntry] = field(default_factory=dict)   # 계약번호 -> 다음 평가 때 되돌릴 전표
+    fund_navs: dict[str, Decimal] = field(default_factory=dict)       # 상품 ID -> 마지막 평가 기준가
+    entry_events: list[int] = field(default_factory=list)             # journal 차례 -> 그 전표를 만든 이벤트 차례
 
 
 class Ledger:
@@ -642,16 +793,195 @@ class Ledger:
         if last is not None and date < last:
             raise BehindBooksError(f"{what} dated {date} is behind the books: the last entry is dated {last}")
 
-    def revalue(self, date: dt.date, closes: dict[str, int]) -> None:
-        """R-55: reverse yesterday's valuation entry, book today's. Not behind the last entry."""
+    def revalue(self, date: dt.date, closes: dict[str, int], navs: dict[str, Decimal] | None = None) -> None:
+        """R-55: reverse yesterday's valuation entry, book today's. Not behind the last entry.
+        `navs` (R-133): 수익증권 상품마다 그날 기준가. 수익증권을 들고 있으면 빠짐없이 있어야 해요."""
         self.check_not_behind(date, "a valuation")
-        self._record(RevaluationEvent(date, tuple(sorted(closes.items()))))
+        self._record(RevaluationEvent(date, tuple(sorted(closes.items())), self._navs(navs)))
 
-    def nav(self, date: dt.date, closes: dict[str, int]) -> NavRow:
+    def nav(self, date: dt.date, closes: dict[str, int], navs: dict[str, Decimal] | None = None) -> NavRow:
         """R-60~63: strike the day's NAV (recorded, used for later unit issuance). Not behind the last entry."""
         self.check_not_behind(date, "a NAV")
-        self._record(NavEvent(date, tuple(sorted(closes.items()))))
-        return self._nav_row(date, closes)
+        ev = NavEvent(date, tuple(sorted(closes.items())), self._navs(navs))
+        self._record(ev)
+        return self._nav_row(date, closes, dict(ev.navs))
+
+    def _navs(self, navs: dict[str, Decimal] | None) -> tuple[tuple[str, str], ...]:
+        """이벤트에 싣는 기준가: 들고 있는 수익증권 상품의 것만, 상품 ID 순, 문자열로."""
+        held = {h.product_id for h in self._s.funds.values() if h.units}
+        out = []
+        for pid, nav in sorted((navs or {}).items()):
+            if pid in held:
+                nav = Decimal(str(nav))
+                if nav <= 0:
+                    raise ProductError(f"{pid}: 기준가는 0보다 커야 해요 ({nav})")
+                out.append((pid, str(nav)))
+        return tuple(out)
+
+    # ----- 법인 자금 운용 (R-133) -----
+
+    def _new_holding_id(self, holding_id: str) -> None:
+        if not holding_id or holding_id in self._s.terms or holding_id in self._s.funds:
+            raise ProductError(f"계약번호 {holding_id!r}는 이미 있거나 비어 있어요")
+
+    def place_term(self, date: dt.date, holding_id: str, product_id: str, amount: int, rate: Decimal | str,
+                   maturity: dt.date | None = None, book: str | None = None) -> TermHolding:
+        """R-133: 단기금융상품 가입 또는 추가 입금 (차 단기금융상품 / 대 증권예치금). 출금가능금액 안에서만."""
+        rate = Decimal(str(rate))
+        if amount <= 0 or rate < 0 or not product_id:
+            raise ProductError("금액은 0보다 크고 이율은 0 이상이어야 해요")
+        h = self._s.terms.get(holding_id)
+        if h is None:
+            self._new_holding_id(holding_id)
+            if maturity is not None and maturity <= date:
+                raise ProductError(f"만기일 {maturity}은 가입일 {date} 뒤여야 해요")
+        else:
+            if h.closed_on:
+                raise ProductError(f"{holding_id}는 {h.closed_on}에 끝난 계약이에요")
+            if h.maturity is not None or maturity is not None:
+                raise ProductError(f"{holding_id}는 만기가 있는 계약이라 추가 입금을 받지 않아요. 새 계약으로 가입해 주세요")
+            if product_id != h.product_id or rate != h.rate or book not in (None, h.book):
+                raise ProductError(f"{holding_id}의 상품·이율·장부와 달라요 (이율 변경은 따로 기록해요)")
+            book = h.book
+        self.check_cash(date, amount, out=True)
+        self._record(TermPlacementEvent(date, holding_id, product_id, amount, str(rate), maturity, book))
+        return self._s.terms[holding_id]
+
+    def _open_term(self, holding_id: str) -> TermHolding:
+        h = self._s.terms.get(holding_id)
+        if h is None or h.closed_on:
+            raise ProductError(f"{holding_id}는 보유 중인 단기금융상품 계약이 아니에요")
+        return h
+
+    def set_term_rate(self, date: dt.date, holding_id: str, rate: Decimal | str) -> TermHolding:
+        """R-133: 약정 이율 변경. 그날부터의 이자 발생에 쓰여요. 이미 이자를 잡은 날보다 앞이면 거절."""
+        h, rate = self._open_term(holding_id), Decimal(str(rate))
+        if rate < 0 or rate == h.rate:
+            raise ProductError(f"{holding_id}: 이율 {rate}%는 지금 이율과 같거나 0보다 작아요")
+        if date < h.segments[-1][0]:
+            raise ProductError(f"{holding_id}: {date}는 마지막 원금·이율 변경일 {h.segments[-1][0]}보다 앞이에요")
+        self.check_not_behind(date, "a rate change")
+        self._record(TermRateEvent(date, holding_id, str(rate)))
+        return self._s.terms[holding_id]
+
+    def interest_due(self, date: dt.date) -> dict[str, int]:
+        """`date`까지 더 잡아야 할 이자: 계약마다 누적 목표 − 이미 잡은 금액 (0보다 큰 것만)."""
+        out = {}
+        for hid, h in self._s.terms.items():
+            if not h.closed_on:
+                more = h.interest_through(date) - h.accrued_total
+                if more > 0:
+                    out[hid] = more
+        return out
+
+    def accrue_interest(self, date: dt.date) -> dict[str, int]:
+        """R-133: 그날까지의 이자를 발생시켜요 (차 미수수익 / 대 이자수익). 더 잡을 것이 없으면 아무것도 기록하지 않아요."""
+        due = self.interest_due(date)
+        if due:
+            self.check_not_behind(date, "an interest accrual")
+            self._record(TermAccrualEvent(date, tuple(sorted(due.items()))))
+        return due
+
+    def redeem_term(self, date: dt.date, holding_id: str, principal: int, interest: int = 0,
+                    tax: int | None = None) -> TermHolding:
+        """R-133: 만기 상환·해지·일부 출금·이자 수령 (차 증권예치금·선납세금 / 대 단기금융상품·미수수익·이자수익).
+        세금을 비우면 기본 원천징수(`interest_withholding`)예요."""
+        h = self._open_term(holding_id)
+        tax = interest_withholding(interest) if tax is None else tax
+        if principal < 0 or interest < 0 or principal + interest <= 0:
+            raise ProductError("돌려받은 원금이나 이자 가운데 하나는 0보다 커야 해요")
+        if principal > h.principal:
+            raise ProductError(f"{holding_id}: 원금 {principal:,}은 남은 원금 {h.principal:,}보다 커요")
+        if not 0 <= tax <= interest or (tax and tax == interest):
+            raise ProductError(f"{holding_id}: 원천징수 {tax:,}은 이자 {interest:,}보다 작아야 해요")
+        if date < h.segments[-1][0]:
+            raise ProductError(f"{holding_id}: {date}는 마지막 원금·이율 변경일 {h.segments[-1][0]}보다 앞이에요")
+        self.check_not_behind(date, "a redemption")
+        self._record(TermRedemptionEvent(date, holding_id, principal, interest, tax))
+        return self._s.terms[holding_id]
+
+    def trade_fund(self, trade_id: str, date: dt.date, holding_id: str, product_id: str, side: Side, units: int,
+                   nav: Decimal | str, amount: int | None = None, tax: int = 0, settle_date: dt.date | None = None,
+                   book: str | None = None) -> FundHolding:
+        """R-133: 수익증권 설정·환매 확정. 금액을 비우면 좌수 × 기준가 ÷ 1,000(원 미만 절사). 대금은 `settle_date`에
+        `settle_due`가 결제해요(비우면 확정일)."""
+        nav = Decimal(str(nav))
+        if not trade_id or trade_id in self._s.settlements or trade_id in self._s.results:
+            raise ProductError(f"거래번호 {trade_id!r}는 이미 있거나 비어 있어요")
+        if units <= 0 or nav <= 0:
+            raise ProductError("좌수와 기준가는 0보다 커야 해요")
+        amount = fund_value(units, nav) if amount is None else amount
+        if amount <= 0 or abs(Decimal(units) * nav / 1000 - amount) > nav / 1000 + 1:
+            raise ProductError(f"금액 {amount:,}이 좌수 × 기준가 ÷ 1,000 ({fund_value(units, nav):,})과 맞지 않아요")
+        settle_date = settle_date or date
+        if settle_date < date:
+            raise ProductError(f"결제일 {settle_date}이 확정일 {date}보다 앞이에요")
+        h = self._s.funds.get(holding_id)
+        if h is None:
+            if side is Side.SELL:
+                raise ProductError(f"{holding_id}는 보유 중인 수익증권 계약이 아니에요")
+            self._new_holding_id(holding_id)
+        else:
+            if product_id != h.product_id or book not in (None, h.book):
+                raise ProductError(f"{holding_id}의 상품·장부와 달라요")
+            book = h.book
+            if side is Side.SELL and units > h.units:
+                raise ProductError(f"{holding_id}: 환매 {units:,}좌가 보유 {h.units:,}좌보다 많아요")
+        if side is Side.BUY and tax:
+            raise ProductError("설정에는 원천징수가 없어요")
+        if not 0 <= tax < amount:
+            raise ProductError(f"원천징수 {tax:,}은 금액 {amount:,}보다 작아야 해요")
+        self.check_not_behind(date, "a fund trade")
+        self._record(FundTradeEvent(trade_id, date, holding_id, product_id, side, units, str(nav), amount, tax,
+                                    settle_date, book))
+        return self._s.funds[holding_id]
+
+    def reinvest_fund(self, date: dt.date, holding_id: str, gross: int, units: int, tax: int | None = None) -> FundHolding:
+        """R-133: 결산 재투자. 세후 분배금만큼 장부금액이, `units`만큼 좌수가 늘어요."""
+        h = self._s.funds.get(holding_id)
+        if h is None or not h.units:
+            raise ProductError(f"{holding_id}는 보유 중인 수익증권 계약이 아니에요")
+        tax = interest_withholding(gross) if tax is None else tax
+        if gross <= 0 or units <= 0 or not 0 <= tax < gross:
+            raise ProductError("분배금과 늘어난 좌수는 0보다 크고 원천징수는 분배금보다 작아야 해요")
+        self.check_not_behind(date, "a reinvestment")
+        self._record(FundReinvestEvent(date, holding_id, gross, tax, units))
+        return self._s.funds[holding_id]
+
+    def term_holdings(self, open_only: bool = False) -> dict[str, TermHolding]:
+        """단기금융상품 계약, 가입한 차례대로 (R-133)."""
+        return {k: v for k, v in self._s.terms.items() if not (open_only and v.closed_on)}
+
+    def fund_holdings(self, open_only: bool = False) -> dict[str, FundHolding]:
+        """수익증권 계약, 처음 설정한 차례대로 (R-133)."""
+        return {k: v for k, v in self._s.funds.items() if not (open_only and not v.units)}
+
+    def fund_trades(self) -> dict[str, FundTradeEvent]:
+        return dict(self._s.fund_trades)
+
+    def holding_book(self, ref: str) -> str | None:
+        """전표의 source_id(계약번호 또는 수익증권 거래번호)가 속한 장부. 정하지 않았으면 None(기본 장부)."""
+        t = self._s.fund_trades.get(ref)
+        hid = t.holding_id if t else ref
+        h = self._s.terms.get(hid) or self._s.funds.get(hid)
+        return h.book if h else None
+
+    def is_product_ref(self, ref: str) -> bool:
+        return ref in self._s.terms or ref in self._s.funds or ref in self._s.fund_trades
+
+    def product_value(self, navs: dict[str, Decimal] | None = None) -> int:
+        """단기금융 원금 + 미수수익 + 수익증권 평가금액 (기준가가 없는 상품은 장부금액)."""
+        navs = self._s.fund_navs if navs is None else navs
+        total = sum(h.principal + h.accrued for h in self._s.terms.values())
+        for h in self._s.funds.values():
+            if h.units:
+                nav = navs.get(h.product_id)
+                total += fund_value(h.units, Decimal(str(nav))) if nav is not None else h.book_cost
+        return total
+
+    def journal_events(self) -> tuple[int, ...]:
+        """journal의 전표마다 그 전표를 만든 이벤트의 차례(events 안 위치)."""
+        return tuple(self._s.entry_events)
 
     def accrue_dividend(self, date: dt.date, action_id: int, symbol: str, qty: int, gross: int) -> None:
         """R-57: recognise a dividend this account is entitled to (차 미수배당금 / 대 배당수익)."""
@@ -930,7 +1260,7 @@ class Ledger:
             led._record(ev)
             if isinstance(ev, NavEvent):
                 journal = led.journal
-                steps.append((led._nav_row(ev.date, dict(ev.closes)), journal[since:]))
+                steps.append((led._nav_row(ev.date, dict(ev.closes), dict(ev.navs)), journal[since:]))
                 since = len(journal)
         return steps
 
@@ -945,7 +1275,7 @@ class Ledger:
         for ev in self._events:
             led._record(ev)
             if isinstance(ev, NavEvent):   # struck again before the close (R-75): the last one is the day's NAV
-                rows[ev.date] = led._nav_row(ev.date, dict(ev.closes))
+                rows[ev.date] = led._nav_row(ev.date, dict(ev.closes), dict(ev.navs))
         return list(rows.values())
 
     @classmethod
@@ -980,6 +1310,7 @@ class Ledger:
         if self._s.last_entry is None or book_date(ev) > self._s.last_entry:
             self._s.last_entry = book_date(ev)
         new_entries = tuple(self._s.journal[n:])
+        self._s.entry_events.extend([len(self._events) - 1] * len(new_entries))
         for listener in self._listeners:
             try:
                 listener(self, len(self._events), ev, new_entries)
@@ -1011,7 +1342,7 @@ class Ledger:
             case RevaluationEvent():
                 self._apply_revaluation(ev)
             case NavEvent():
-                self._s.last_nav_row = self._nav_row(ev.date, dict(ev.closes))
+                self._s.last_nav_row = self._nav_row(ev.date, dict(ev.closes), dict(ev.navs))
                 self._s.navs.append((ev.date, self._s.last_nav_row.nav_per_1000))
             case DividendAccrualEvent():
                 self._s.dividends[ev.action_id] = Dividend(ev.action_id, ev.symbol, ev.qty, ev.gross, ev.date)
@@ -1041,6 +1372,41 @@ class Ledger:
                 self._s.share_changes[ev.action_id] = ev
             case BookCashMoveEvent():   # R-120 v1.85: the books move, the account does not
                 self._s.book_cash_moves[ev.move_id] = ev
+            case TermPlacementEvent():
+                h = self._s.terms.get(ev.holding_id)
+                rate = Decimal(ev.rate)
+                if h is None:
+                    h = TermHolding(ev.holding_id, ev.product_id, ev.book, ev.date, ev.maturity, rate)
+                elif h.closed_on or ev.date < h.segments[-1][0]:
+                    raise ProductError(f"{ev.holding_id}: {ev.date}에는 추가 입금을 받을 수 없어요")
+                principal = h.principal + ev.amount
+                self._s.terms[ev.holding_id] = replace(h, principal=principal,
+                                                       segments=h.segments + ((ev.date, principal, h.rate),))
+                self._s.journal.append(entry(ev.date, "TERM_PLACEMENT", ev.holding_id,
+                                             Dr(Account.TERM_DEPOSIT, ev.amount), Cr(Account.CASH, ev.amount)))
+            case TermRateEvent():
+                h = self._s.terms[ev.holding_id]
+                self._s.terms[ev.holding_id] = replace(
+                    h, rate=Decimal(ev.rate), segments=h.segments + ((ev.date, h.principal, Decimal(ev.rate)),))
+            case TermAccrualEvent():
+                for hid, amount in ev.accruals:
+                    h = self._s.terms[hid]
+                    self._s.terms[hid] = replace(h, accrued=h.accrued + amount, accrued_total=h.accrued_total + amount)
+                    self._s.journal.append(entry(ev.date, "TERM_ACCRUAL", hid,
+                                                 Dr(Account.ACCRUED_INTEREST, amount),
+                                                 Cr(Account.INTEREST_INCOME, amount)))
+            case TermRedemptionEvent():
+                self._apply_term_redemption(ev)
+            case FundTradeEvent():
+                self._apply_fund_trade(ev)
+            case FundReinvestEvent():
+                h = self._s.funds[ev.holding_id]
+                net = ev.gross - ev.tax
+                self._s.funds[ev.holding_id] = replace(h, units=h.units + ev.units, book_cost=h.book_cost + net,
+                                                       exact=h.exact_cost + net)
+                self._s.journal.append(entry(ev.date, "FUND_REINVEST", ev.holding_id,
+                                             Dr(Account.FUND, net), Dr(Account.PREPAID_TAX, ev.tax),
+                                             Cr(Account.DISTRIBUTION_INCOME, ev.gross)))
             case DayClosedEvent():
                 self._s.closed_through = ev.date
                 self._s.closed_days[ev.date] = self._s.last_nav_row
@@ -1063,6 +1429,73 @@ class Ledger:
                                      Cr(Account.DIVIDEND_RECEIVABLE, d.accrued),
                                      Cr(income, max(more, 0)),
                                      Dr(income, max(-more, 0))))   # R-57, R-23
+
+    def _apply_term_redemption(self, ev: TermRedemptionEvent) -> None:
+        h = self._s.terms[ev.holding_id]
+        if h.closed_on or ev.principal > h.principal:
+            raise ProductError(f"{ev.holding_id}: 원금 {ev.principal:,}을 돌려받을 수 없어요 (남은 원금 {h.principal:,})")
+        left = h.principal - ev.principal
+        closing = left == 0
+        cleared = h.accrued if closing else min(h.accrued, ev.interest)   # 끝나는 계약은 남은 미수수익을 모두 지워요
+        more = ev.interest - cleared
+        segments = h.segments if closing or not ev.principal else h.segments + ((ev.date, left, h.rate),)
+        self._s.terms[ev.holding_id] = replace(
+            h, principal=left, accrued=h.accrued - cleared, received=h.received + ev.interest, tax=h.tax + ev.tax,
+            segments=segments, closed_on=ev.date if closing else None)
+        self._s.journal.append(entry(ev.date, "TERM_REDEMPTION", ev.holding_id,
+                                     Dr(Account.CASH, ev.principal + ev.interest - ev.tax),
+                                     Dr(Account.PREPAID_TAX, ev.tax),
+                                     Cr(Account.TERM_DEPOSIT, ev.principal),
+                                     Cr(Account.ACCRUED_INTEREST, cleared),
+                                     Cr(Account.INTEREST_INCOME, max(more, 0)),
+                                     Dr(Account.INTEREST_INCOME, max(-more, 0))))
+
+    def _apply_fund_trade(self, ev: FundTradeEvent) -> None:
+        h = self._s.funds.get(ev.holding_id) or FundHolding(ev.holding_id, ev.product_id, ev.book, ev.date)
+        if ev.side is Side.BUY:
+            net = ev.amount
+            self._s.funds[ev.holding_id] = replace(h, units=h.units + ev.units, book_cost=h.book_cost + ev.amount,
+                                                   exact=h.exact_cost + ev.amount)
+            kind = "FUND_SUBSCRIPTION"
+            lines = (Dr(Account.FUND, ev.amount), Cr(Account.BUY_PAYABLE, ev.amount))
+        else:
+            if ev.units > h.units:
+                raise ProductError(f"{ev.holding_id}: 환매 {ev.units:,}좌가 보유 {h.units:,}좌보다 많아요")
+            left = h.units - ev.units
+            exact = h.exact_cost * left / h.units          # 평균단가는 그대로, 남은 장부금액 절사 (R-32 v2와 같은 규칙)
+            cost_of_sale = h.book_cost - int(exact)
+            pnl = ev.amount - cost_of_sale
+            net = ev.amount - ev.tax
+            self._s.funds[ev.holding_id] = replace(h, units=left, book_cost=h.book_cost - cost_of_sale, exact=exact,
+                                                   realized=h.realized + pnl)
+            kind = "FUND_REDEMPTION"
+            lines = (Dr(Account.SELL_RECEIVABLE, net), Dr(Account.PREPAID_TAX, ev.tax),
+                     Cr(Account.FUND, cost_of_sale), Cr(Account.TRADING_GAIN, max(pnl, 0)),
+                     Dr(Account.TRADING_LOSS, max(-pnl, 0)))
+        self._s.journal.append(entry(ev.date, "FUND_SUBSCRIPTION" if kind == "FUND_SUBSCRIPTION" else "FUND_REDEMPTION",
+                                     ev.trade_id, *lines))
+        self._s.fund_trades[ev.trade_id] = ev
+        self._s.settlements[ev.trade_id] = Settlement(ev.trade_id, ev.date, ev.settle_date, ev.side, net)
+
+    def _revalue_funds(self, date: dt.date, navs: dict[str, Decimal]) -> None:
+        """수익증권 기준가 평가 (R-133): 계약마다 직전 평가 전표를 되돌리고 좌수 × 기준가 ÷ 1,000 − 장부금액을 새로 잡아요."""
+        for hid, prev in list(self._s.fund_valuations.items()):
+            swapped = tuple(Dr(ln.account, ln.credit) if ln.credit else Cr(ln.account, ln.debit) for ln in prev.lines)
+            self._s.journal.append(entry(date, "FUND_VALUATION_REVERSAL", hid, *swapped, reverses=prev))
+            del self._s.fund_valuations[hid]
+        for hid, h in self._s.funds.items():
+            if not h.units:
+                continue
+            diff = fund_value(h.units, navs[h.product_id]) - h.book_cost
+            if diff:
+                if diff > 0:
+                    lines = (Dr(Account.FUND_VALUATION, diff), Cr(Account.VALUATION_GAIN, diff))
+                else:
+                    lines = (Dr(Account.VALUATION_LOSS, -diff), Cr(Account.FUND_VALUATION, -diff))
+                e = entry(date, "FUND_VALUATION", hid, *lines)
+                self._s.journal.append(e)
+                self._s.fund_valuations[hid] = e
+        self._s.fund_navs = dict(navs)
 
     def _apply_adjustment(self, ev: AdjustmentEvent) -> None:
         income, expense = ADJUSTMENT_ACCOUNTS[ev.reason]
@@ -1111,7 +1544,8 @@ class Ledger:
         """No cash, no holding, nothing to receive or to pay."""
         return not self.positions() and not any(
             self.account_balance(a) for a in (Account.CASH, Account.SELL_RECEIVABLE, Account.BUY_PAYABLE,
-                                              Account.DIVIDEND_RECEIVABLE))
+                                              Account.DIVIDEND_RECEIVABLE, Account.TERM_DEPOSIT,
+                                              Account.ACCRUED_INTEREST, Account.FUND))
 
     def _apply_opening(self, ev: OpeningPositionEvent) -> None:
         self._s.positions[ev.symbol] = Position(ev.qty, ev.book_cost)
@@ -1198,6 +1632,10 @@ class Ledger:
         missing = sorted(set(held) - set(closes))
         if missing:   # before the reversal below: a refused revaluation must leave the last one standing
             raise ValueError(f"no close for {', '.join(missing)}: every holding is valued or none is (R-55)")
+        navs = {pid: Decimal(nav) for pid, nav in ev.navs}
+        no_nav = sorted({h.product_id for h in self._s.funds.values() if h.units} - set(navs))
+        if no_nav:
+            raise ProductError(f"수익증권 {', '.join(no_nav)}의 기준가가 없어요: 들고 있는 것은 모두 평가해요 (R-55, R-133)")
         prev = self._s.last_valuation
         if prev is not None:
             swapped = tuple(Dr(ln.account, ln.credit) if ln.credit else Cr(ln.account, ln.debit)
@@ -1214,13 +1652,15 @@ class Ledger:
             e = entry(ev.date, "VALUATION", ev.date.isoformat(), *lines)
             self._s.journal.append(e)
             self._s.last_valuation = e
+        self._revalue_funds(ev.date, navs)
 
-    def _nav_row(self, date: dt.date, closes: dict[str, int]) -> NavRow:
+    def _nav_row(self, date: dt.date, closes: dict[str, int], navs: dict | None = None) -> NavRow:
         cash = self.cash_balance()
         recv = self.account_balance(Account.SELL_RECEIVABLE) + self.account_balance(Account.DIVIDEND_RECEIVABLE)
         pay = self.account_balance(Account.BUY_PAYABLE)
         mv = sum(p.qty * closes[sym] for sym, p in self.positions().items())
-        net = cash + recv - pay + mv  # R-60
+        products = self.product_value(None if navs is None else {**self._s.fund_navs, **navs})   # R-133
+        net = cash + recv - pay + mv + products  # R-60
         units = self._s.units
         per1000 = round2(Decimal(net) / units * 1000) if units else INITIAL_NAV  # R-62
-        return NavRow(date, cash, recv, pay, mv, net, units, per1000)
+        return NavRow(date, cash, recv, pay, mv, net, units, per1000, products)

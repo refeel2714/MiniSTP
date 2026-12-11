@@ -17,16 +17,19 @@ import psycopg
 
 from ..accounting import Account
 from ..ledger import (AdjustmentCancelEvent, AdjustmentEvent, BookCashMoveEvent, CostCorrectionEvent, DayClosedEvent, DepositEvent, DividendAccrualEvent,
-                      DividendCancelEvent, DividendPaymentEvent, ExecutionEvent, LateExecutionEvent, Ledger, NavEvent,
-                      OpeningPositionEvent, RevaluationEvent, SettlementEvent, ShareChangeEvent, Side, TransferInEvent,
-                      TransferOutEvent, WithdrawalEvent)
+                      DividendCancelEvent, DividendPaymentEvent, ExecutionEvent, FundReinvestEvent, FundTradeEvent,
+                      LateExecutionEvent, Ledger, NavEvent, OpeningPositionEvent, RevaluationEvent, SettlementEvent,
+                      ShareChangeEvent, Side, TermAccrualEvent, TermPlacementEvent, TermRateEvent, TermRedemptionEvent,
+                      TransferInEvent, TransferOutEvent, WithdrawalEvent)
 
 EVENT_TYPES = {cls.__name__: cls for cls in
                (DepositEvent, OpeningPositionEvent, ExecutionEvent, SettlementEvent, RevaluationEvent,
                 NavEvent, LateExecutionEvent, DayClosedEvent, DividendAccrualEvent, DividendPaymentEvent,
                 DividendCancelEvent, WithdrawalEvent, TransferOutEvent, TransferInEvent, AdjustmentEvent,
-                AdjustmentCancelEvent, CostCorrectionEvent, ShareChangeEvent, BookCashMoveEvent)}
-DATE_FIELDS = {"date", "trade_date", "booked_on", "effective"}
+                AdjustmentCancelEvent, CostCorrectionEvent, ShareChangeEvent, BookCashMoveEvent,
+                TermPlacementEvent, TermRateEvent, TermAccrualEvent, TermRedemptionEvent, FundTradeEvent,
+                FundReinvestEvent)}
+DATE_FIELDS = {"date", "trade_date", "booked_on", "effective", "maturity", "settle_date"}
 DEFAULT_ACCOUNT = "A0001"    # the account every pre-v2.0 row belongs to
 DEFAULT_COMPANY = "C0001"
 # The 0033 migration's seed (R-125): each account's company and each book's account as their first mapping rows.
@@ -43,6 +46,7 @@ class SchemaError(RuntimeError):
 
 
 OMIT_IF_NONE = {"broker_cost"}   # v2.20: an opening from the broker keeps the payload it always had
+OMIT_IF_EMPTY = {"navs"}         # v2.39: a valuation or a NAV without a fund keeps the payload it always had
 
 
 def to_payload(ev) -> dict:
@@ -53,9 +57,11 @@ def to_payload(ev) -> dict:
             v = v.isoformat()
         elif isinstance(v, Side):
             v = v.value
-        elif f.name == "closes":
+        elif f.name in ("closes", "navs", "accruals"):
             v = [list(x) for x in v]
         if v is None and f.name in OMIT_IF_NONE:
+            continue
+        if not v and f.name in OMIT_IF_EMPTY:
             continue
         out[f.name] = v
     return out
@@ -66,11 +72,13 @@ def from_payload(event_type: str, payload: dict):
     kw = {}
     for k, v in payload.items():
         if k in DATE_FIELDS:
-            v = dt.date.fromisoformat(v)
+            v = dt.date.fromisoformat(v) if v is not None else None
         elif k == "side":
             v = Side(v)
-        elif k == "closes":
+        elif k in ("closes", "accruals"):
             v = tuple((s, int(p)) for s, p in v)
+        elif k == "navs":
+            v = tuple((s, str(p)) for s, p in v)
         kw[k] = v
     return cls(**kw)
 

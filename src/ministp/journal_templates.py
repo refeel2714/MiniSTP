@@ -68,6 +68,9 @@ KIND_NAMES = {
     "TRANSFER_IN": "대체 입금", "ADJUSTMENT": "수동 조정", "ADJUSTMENT_CANCEL": "수동 조정 취소",
     "COST_CORRECTION": "장부금액 정정", "BOOK_CASH_MOVE": "장부 간 자금 대체",
     "BOOK_COST_MOVE": "병합 장부금액 대체",
+    "TERM_PLACEMENT": "단기금융 가입", "TERM_ACCRUAL": "이자 발생", "TERM_REDEMPTION": "단기금융 상환",
+    "FUND_SUBSCRIPTION": "수익증권 설정", "FUND_REDEMPTION": "수익증권 환매", "FUND_REINVEST": "결산 재투자",
+    "FUND_VALUATION": "수익증권 평가", "FUND_VALUATION_REVERSAL": "수익증권 평가 환입",
 }
 SIDE_NAMES = {"D": "차변", "C": "대변"}
 
@@ -93,6 +96,9 @@ EVENT_NAMES = {
     "JT-42": "장부 자금 내보냄", "JT-43": "장부 자금 받음",
     "JT-44": "병합 장부금액 내보냄", "JT-45": "병합 장부금액 받음",
     "JT-46": "FVOCI 병합 장부금액 내보냄", "JT-47": "FVOCI 병합 장부금액 받음",
+    "JT-48": "단기금융 가입", "JT-49": "이자 발생", "JT-50": "단기금융 상환·이자 수령",
+    "JT-51": "수익증권 설정", "JT-52": "수익증권 환매 이익", "JT-53": "수익증권 환매 손실",
+    "JT-54": "결산 재투자", "JT-55": "수익증권 평가 이익", "JT-56": "수익증권 평가 손실", "JT-57": "수익증권 평가 환입",
 }
 
 
@@ -334,6 +340,62 @@ TEMPLATES += (
 )
 
 
+# 법인 자금 운용 (R-133, v1.97): 단기금융상품(예금·CMA·RP·발행어음)은 상각후원가로 원금과 미수수익을, 수익증권(MMF·펀드)은
+# FVPL로 좌수 × 기준가를 잡아요. 계약 하나가 전표 하나이고(source_id = 계약번호, 설정·환매는 거래번호), 수익증권 대금
+# 결제는 주식과 같은 결제 모형(JT-06·07)이에요.
+TEMPLATES += (
+    JournalTemplate("JT-48", "TermPlacementEvent", "TERM_PLACEMENT", "가입·추가 입금", (
+        D(A.TERM_DEPOSIT, "가입 금액", "R-133"),
+        C(A.CASH, "가입 금액", "R-133")),
+        "예금·CMA·RP·발행어음. 출금가능금액 안에서만", asset="TERM"),
+    JournalTemplate("JT-49", "TermAccrualEvent", "TERM_ACCRUAL", "이자 발생 (계약마다)", (
+        D(A.ACCRUED_INTEREST, "그날까지의 누적 이자 − 이미 잡은 이자", "R-133"),
+        C(A.INTEREST_INCOME, "그날까지의 누적 이자 − 이미 잡은 이자", "R-133")),
+        "원금 × 이율 × 일수 ÷ 365, 가입일 포함·만기일 불포함, 누적을 원 미만 절사", asset="TERM"),
+    JournalTemplate("JT-50", "TermRedemptionEvent", "TERM_REDEMPTION", "만기 상환·해지·일부 출금·이자 수령", (
+        D(A.CASH, "원금 + 세전 이자 − 원천징수", "R-133"),
+        D(A.PREPAID_TAX, "원천징수 (선납세금)"),
+        C(A.TERM_DEPOSIT, "돌려받은 원금"),
+        C(A.ACCRUED_INTEREST, "지우는 미수수익 (계약이 끝나면 전부)"),
+        C(A.INTEREST_INCOME, "더 받은 만큼 (세전 이자 − 미수수익)"),
+        D(A.INTEREST_INCOME, "덜 받은 만큼 (미수수익 − 세전 이자)")),
+        "받은 이자가 잡아 둔 미수수익과 다르면 이자수익이 차이만큼 움직여요", asset="TERM"),
+    JournalTemplate("JT-51", "FundTradeEvent", "FUND_SUBSCRIPTION", "설정 확정", (
+        D(A.FUND, "설정 금액 (좌수 × 기준가 ÷ 1,000)", "R-133"),
+        C(A.BUY_PAYABLE, "설정 금액", "R-51")),
+        "대금 결제일에 예치금에서 나가요 (JT-06)", asset="FUND"),
+    JournalTemplate("JT-52", "FundTradeEvent", "FUND_REDEMPTION", "환매 확정, 이익", (
+        D(A.SELL_RECEIVABLE, "환매 금액 − 원천징수", "R-133"),
+        D(A.PREPAID_TAX, "원천징수 (선납세금)"),
+        C(A.FUND, "매도원가 (이동평균)", "R-133"),
+        C(A.TRADING_GAIN, "환매 금액 − 매도원가")),
+        "대금 지급일에 예치금으로 들어와요 (JT-07)", asset="FUND"),
+    JournalTemplate("JT-53", "FundTradeEvent", "FUND_REDEMPTION", "환매 확정, 손실", (
+        D(A.SELL_RECEIVABLE, "환매 금액 − 원천징수", "R-133"),
+        D(A.PREPAID_TAX, "원천징수 (선납세금)"),
+        D(A.TRADING_LOSS, "매도원가 − 환매 금액"),
+        C(A.FUND, "매도원가 (이동평균)", "R-133")),
+        "대금 지급일에 예치금으로 들어와요 (JT-07)", asset="FUND"),
+    JournalTemplate("JT-54", "FundReinvestEvent", "FUND_REINVEST", "결산 재투자 (좌수 증가)", (
+        D(A.FUND, "세전 분배금 − 원천징수", "R-133"),
+        D(A.PREPAID_TAX, "원천징수 (선납세금)"),
+        C(A.DISTRIBUTION_INCOME, "세전 분배금")),
+        "현금은 움직이지 않고 좌수와 장부금액이 늘어요", asset="FUND"),
+    JournalTemplate("JT-55", "RevaluationEvent", "FUND_VALUATION", "수익증권 평가이익 (계약마다)", (
+        D(A.FUND_VALUATION, "좌수 × 기준가 ÷ 1,000 − 장부금액", "R-133"),
+        C(A.VALUATION_GAIN, "좌수 × 기준가 ÷ 1,000 − 장부금액")),
+        "매일 어제 평가를 되돌린 뒤(JT-57) 오늘 기준가로", asset="FUND"),
+    JournalTemplate("JT-56", "RevaluationEvent", "FUND_VALUATION", "수익증권 평가손실 (계약마다)", (
+        D(A.VALUATION_LOSS, "장부금액 − 좌수 × 기준가 ÷ 1,000", "R-133"),
+        C(A.FUND_VALUATION, "장부금액 − 좌수 × 기준가 ÷ 1,000")),
+        "매일 어제 평가를 되돌린 뒤(JT-57) 오늘 기준가로", asset="FUND"),
+    JournalTemplate("JT-57", "RevaluationEvent", "FUND_VALUATION_REVERSAL", "직전 수익증권 평가가 있을 때 먼저", (
+        D(None, "직전 수익증권 평가 전표의 대변 줄 그대로"),
+        C(None, "직전 수익증권 평가 전표의 차변 줄 그대로")),
+        "계약마다 되돌려요", asset="FUND"),
+)
+
+
 def template_of(e: JournalEntry) -> JournalTemplate | None:
     """The template a journal entry fits, or None (the ledger made an entry this table does not describe)."""
     return next((t for t in TEMPLATES if t.fits(e)), None)
@@ -347,7 +409,8 @@ TEMPLATES_BY_CODE = {t.code: t for t in TEMPLATES}
 REVERSALS = frozenset(t.code for t in TEMPLATES if any(ln.account is None for ln in t.lines))
 # 손익이 0인 매도처럼 줄 하나가 빠지면 두 모형이 다 맞아요. 이 쌍의 공통 줄은 법인 계정도 같아야 해요.
 # 무작위 장부 시험(tests/unit/test_ledger_properties.py)이 이 쌍 밖에서는 두 모형이 함께 맞는 전표가 없는지 확인해요.
-CO_FIT: tuple[tuple[str, str], ...] = (("JT-04", "JT-05"), ("JT-14", "JT-15"), ("JT-30", "JT-31"), ("JT-40", "JT-41"))
+CO_FIT: tuple[tuple[str, str], ...] = (("JT-04", "JT-05"), ("JT-14", "JT-15"), ("JT-30", "JT-31"), ("JT-40", "JT-41"),
+                                      ("JT-52", "JT-53"))
 
 
 def line_keys(t: JournalTemplate) -> list[tuple[str, str]]:

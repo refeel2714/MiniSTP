@@ -109,7 +109,7 @@ def test_a_line_is_found_by_its_template_side_and_account():
     twice = [t.code for t in TEMPLATES if len([(ln.side, ln.account) for ln in t.lines if ln.account])
              != len(line_keys(t))]
     assert twice == ["JT-26"]
-    assert REVERSALS == {"JT-08", "JT-28"}
+    assert REVERSALS == {"JT-08", "JT-28", "JT-57"}
 
 
 def test_a_sell_with_no_gain_fits_both_sell_templates_and_they_share_their_lines():

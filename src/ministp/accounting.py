@@ -16,10 +16,14 @@ class Account(Enum):
     SELL_RECEIVABLE = ("1020", "매도미수금", "D")
     DIVIDEND_RECEIVABLE = ("1030", "미수배당금", "D")
     PREPAID_TAX = ("1040", "선납세금", "D")
+    ACCRUED_INTEREST = ("1050", "미수수익", "D")                 # R-133: 단기금융상품의 발생 이자
     FVPL_STOCK = ("1100", "FVPL 금융자산", "D")
     FVPL_VALUATION = ("1110", "FVPL 금융자산 평가조정", "D")
     FVOCI_STOCK = ("1120", "FVOCI 금융자산", "D")                 # R-120: 장부 배분의 FVOCI 장부만 써요
     FVOCI_VALUATION = ("1130", "FVOCI 금융자산 평가조정", "D")
+    FUND = ("1140", "FVPL 수익증권", "D")                         # R-133: MMF·펀드 (좌수 × 기준가, FVPL)
+    FUND_VALUATION = ("1150", "FVPL 수익증권 평가조정", "D")
+    TERM_DEPOSIT = ("1200", "단기금융상품", "D")                  # R-133: 예금·CMA·RP·발행어음 원금 (상각후원가)
     BUY_PAYABLE = ("2010", "매수미지급금", "C")
     CONTRIBUTED_CAPITAL = ("3010", "본사 자금 대체", "C")
     FVOCI_OCI = ("3110", "FVOCI 평가손익(기타포괄)", "C")

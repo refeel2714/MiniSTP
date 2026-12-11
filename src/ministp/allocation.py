@@ -1066,7 +1066,12 @@ ACCOUNTS = {   # 장부 분개에 쓰는 계정. FVOCI 넷(1120·1130·3110·312
     "1120": "FVOCI 금융자산", "1130": "FVOCI 금융자산 평가조정", "2010": "매수미지급금", "3010": "본사 자금 대체",
     "3110": "FVOCI 평가손익(기타포괄)", "3120": "이익잉여금(FVOCI 처분 대체)", "4010": "매매이익",
     "4020": "평가이익", "4030": "배당금수익", "4050": "분배금수익", "5010": "매매손실", "5020": "평가손실", "5030": "지급수수료", "5040": "세금과공과",
+    "1050": "미수수익", "1140": "FVPL 수익증권", "1150": "FVPL 수익증권 평가조정", "1200": "단기금융상품", "4040": "이자수익",
 }
+# 법인 자금 운용 (R-133): 계약 하나가 장부 하나에 속해요. 이 전표들(과 수익증권 거래의 결제 전표)은 계좌 전표를 그대로
+# 그 계약의 장부(정하지 않았으면 기본 장부) 전표로 옮겨요. 그래서 계좌 합 = 장부 합이 끝수 없이 맞아요.
+PRODUCT_KINDS = frozenset({"TERM_PLACEMENT", "TERM_ACCRUAL", "TERM_REDEMPTION", "FUND_SUBSCRIPTION", "FUND_REDEMPTION",
+                           "FUND_REINVEST", "FUND_VALUATION", "FUND_VALUATION_REVERSAL"})
 
 
 @dataclass
@@ -1240,6 +1245,10 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.d
     seqs = [q for (q,) in conn.execute("select seq from ledger_events where account_id = %s order by seq",
                                        (account_id,))] if cash_books else []
     common = iter([e for e in ledger.journal if e.kind in CASH_KINDS])   # 입출금·대체·조정 이벤트 하나 = 전표 하나
+    products: dict[int, list] = {}         # 이벤트 차례 -> 그 이벤트가 만든 자금 운용 상품의 계좌 전표 (R-133)
+    for je, n in zip(ledger.journal, ledger.journal_events()):
+        if je.kind in PRODUCT_KINDS or (je.kind == "SETTLEMENT" and ledger.is_product_ref(je.source_id)):
+            products.setdefault(n, []).append(je)
 
     def pos(book, sym):
         return bl.positions.setdefault(book, {}).setdefault(sym, BookPosition())
@@ -1252,6 +1261,11 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.d
         if je is not None:
             _book_cash(bl, je, cash_books.get(seqs[n]) if n < len(seqs) else None)
         _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos)
+        for pje in products.get(n, ()):
+            book = ledger.holding_book(pje.source_id) or default
+            if book is not None:
+                bl.entries.append(BookEntry(book, pje.date, pje.kind, pje.source_id, "",
+                                            tuple(BookLine(ln.account.code, ln.debit, ln.credit) for ln in pje.lines)))
         bl.entries[e0:] = [dataclasses.replace(e, event=n) for e in bl.entries[e0:]]
         bl.moves[m0:] = [dataclasses.replace(m, event=n) for m in bl.moves[m0:]]
     return bl
@@ -1655,6 +1669,10 @@ def book_vouchers(conn: psycopg.Connection, ledger, account_id: str, bl: "BookLe
         rev = last_val.get(e.book_id) if e.kind == "VALUATION_REVERSAL" else None
         if e.kind == "VALUATION":
             last_val[e.book_id] = (seq, k)
+        elif e.kind == "FUND_VALUATION":        # 수익증권 평가는 계약마다 (R-133): 다음 환입이 같은 계약의 이 전표를 되돌려요
+            last_val[f"F:{e.source_id}"] = (seq, k)
+        elif e.kind == "FUND_VALUATION_REVERSAL":
+            rev = last_val.pop(f"F:{e.source_id}", None)
         elif e.kind == "ADJUSTMENT":            # 조정 취소는 같은 장부의 그 조정 전표를 되돌려요 (v1.84)
             adjusted[e.source_id] = (seq, k)
         elif e.kind == "ADJUSTMENT_CANCEL":

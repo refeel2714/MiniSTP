@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.38  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.39  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -4385,3 +4385,85 @@ begin
         execute 'grant usage on sequence mcp_calls_id_seq to ministp_reader';
     end if;
 end $$;
+
+-- 법인 자금 운용 (ERD v2.39, R-133): 단기금융상품(예금·CMA·RP·발행어음)과 수익증권(MMF·펀드)의 상품 마스터,
+-- 수익증권 결제일 규칙 이력, 기준가. 계약과 거래는 원장 이벤트(TermPlacementEvent 등)이고 프로젝션 테이블은 없다.
+create table if not exists cash_products (
+    product_id  text primary key check (product_id ~ '^M[0-9]{4}$'),
+    family      text not null check (family in ('TERM', 'FUND')),
+    kind        text not null check (kind in ('DEPOSIT', 'CMA', 'RP', 'ISSUED_NOTE', 'MMF', 'BOND_FUND', 'OTHER_FUND')),
+    name        text not null check (btrim(name) <> ''),
+    inst_id     text references institutions (inst_id),
+    fund_code   text not null default '' check (fund_code ~ '^[A-Z0-9]{0,12}$'),
+    created_by  text not null check (created_by <> ''),
+    created_at  timestamptz not null default now(),
+    constraint cash_products_kind_family check ((family = 'TERM') = (kind in ('DEPOSIT', 'CMA', 'RP', 'ISSUED_NOTE')))
+);
+
+create table if not exists cash_product_rules (
+    product_id       text not null references cash_products (product_id),
+    effective_from   date not null,
+    sub_nav_days     integer not null check (sub_nav_days between 0 and 10),
+    sub_settle_days  integer not null check (sub_settle_days between 0 and 10),
+    red_nav_days     integer not null check (red_nav_days between 0 and 10),
+    red_settle_days  integer not null check (red_settle_days between 0 and 10),
+    reason           text not null check (btrim(reason) <> ''),
+    set_by           text not null check (set_by <> ''),
+    set_at           timestamptz not null default now(),
+    primary key (product_id, effective_from),
+    check (sub_nav_days <= sub_settle_days and red_nav_days <= red_settle_days)
+);
+
+create table if not exists fund_navs (
+    product_id  text not null references cash_products (product_id),
+    nav_date    date not null,
+    nav         numeric(14, 2) not null check (nav > 0),
+    source      text not null check (source in ('MANUAL', 'CSV', 'KOFIA')),
+    loaded_by   text not null check (loaded_by <> ''),
+    loaded_at   timestamptz not null default now(),
+    primary key (product_id, nav_date)
+);
+
+-- 수익증권 거래번호는 계좌마다 한 번 (R-133). 결제 이벤트는 이 번호를 exec_id로 써요(ledger_events_settlement_key).
+create unique index if not exists ledger_events_fund_trade_key on ledger_events (account_id, (payload ->> 'trade_id'))
+    where event_type = 'FundTradeEvent';
+
+do $$
+declare t text;
+begin
+    foreach t in array array['cash_products', 'cash_product_rules', 'fund_navs'] loop
+        if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
+            execute format('create trigger %I before update or delete on %I
+                            for each row execute function ministp_forbid_change()', t || '_append_only', t);
+            execute format('create trigger %I before truncate on %I
+                            for each statement execute function ministp_forbid_change()', t || '_no_truncate', t);
+        end if;
+    end loop;
+end $$;
+
+comment on table cash_products is '자금 운용 상품 (단기금융상품·수익증권, 상품 ID는 M + 순번 4자리, 수정·삭제 불가)';
+comment on column cash_products.product_id is '상품 ID';
+comment on column cash_products.family is '상품군';
+comment on column cash_products.kind is '상품 유형';
+comment on column cash_products.name is '상품명';
+comment on column cash_products.inst_id is '기관 ID';
+comment on column cash_products.fund_code is '표준코드';
+comment on column cash_products.created_by is '등록자';
+comment on column cash_products.created_at is '등록 시각';
+comment on table cash_product_rules is '수익증권 결제일 규칙 이력 (적용시작일마다 한 행, 수정·삭제 불가)';
+comment on column cash_product_rules.product_id is '상품 ID';
+comment on column cash_product_rules.effective_from is '적용시작일';
+comment on column cash_product_rules.sub_nav_days is '설정 기준가 영업일';
+comment on column cash_product_rules.sub_settle_days is '설정 결제 영업일';
+comment on column cash_product_rules.red_nav_days is '환매 기준가 영업일';
+comment on column cash_product_rules.red_settle_days is '환매 지급 영업일';
+comment on column cash_product_rules.reason is '사유';
+comment on column cash_product_rules.set_by is '등록자';
+comment on column cash_product_rules.set_at is '등록 시각';
+comment on table fund_navs is '수익증권 기준가 (1,000좌당, 상품·기준일마다 한 행, 수정·삭제 불가)';
+comment on column fund_navs.product_id is '상품 ID';
+comment on column fund_navs.nav_date is '기준일';
+comment on column fund_navs.nav is '기준가';
+comment on column fund_navs.source is '출처';
+comment on column fund_navs.loaded_by is '등록자';
+comment on column fund_navs.loaded_at is '등록 시각';
