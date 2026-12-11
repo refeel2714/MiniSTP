@@ -55,8 +55,10 @@ def test_every_grid_column_comes_from_its_transaction(conn, sample, tmp_path):
     ctx = TxContext(conn, CAL, FEES, sample.last_day, dart_key="K", dart_dir=tmp_path,
                     dart_download=FakeDart(filings_near(sample.last_day)))
     # 계좌가 하나인 샘플에는 그룹 주문이 없어요 (그 그리드는 test_ui_accounts의 세 계좌 샘플에서 확인)
+    # 샘플에는 채권 종목만 있고 보유가 없어요 (그 그리드는 test_bond_screens에서 매수를 넣어 확인)
     with audit.acting_as("UI"):     # 화면 서버처럼 이 PC 사용자로 (AI 작업함은 보는 사람의 권한만큼 보여요)
-        assert output_problems(load_screens(), ctx) == ["STP-1320 members: 마스터 groups에 행이 없어 확인하지 못했어요"]
+        assert output_problems(load_screens(), ctx) == ["STP-1320 members: 마스터 groups에 행이 없어 확인하지 못했어요",
+                                                        "STP-1420 moves: 마스터 holdings에 행이 없어 확인하지 못했어요"]
 
 
 def test_committed_screen_docs_are_current(conn):
@@ -125,7 +127,7 @@ def test_every_page_carries_the_menu_tree_and_a_screen_its_place_in_it(client, c
     assert "DATA.tree" in script and 'class: "tree"' in script
     assert "| **3 원장·회계**" in index["README.md"] and "| 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |" in index["README.md"]
     assert "분류: 원장·회계 > 분개" in index["STP-3200.md"]
-    assert "[STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력)" in index["README.md"]
+    assert "[STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력, [STP-7102](STP-7102.md) 채권 현금흐름)" in index["README.md"]
     assert "딸린 화면: [STP-7100](STP-7100.md)에서 들어와요" in index["STP-7101.md"]
 
 

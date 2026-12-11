@@ -385,6 +385,55 @@ def _market_form(c: TxContext, p) -> TxResult:
         raise TxError(e.args[0]) from e
 
 
+# ----- 채권: STP-7100 채권 탭 · STP-7102 채권 현금흐름 · STP-1420 채권 보유 (R-134~R-139) -----
+
+def _bond(p) -> str:
+    if not p.get("symbol"):
+        raise TxError("채권 종목번호가 필요해요")
+    return p["symbol"].strip().upper()
+
+
+def _bond_issues(c: TxContext, p) -> TxResult:
+    day = p.get("date") or c.today
+    data = q.bond_issue_list(c.conn, day, p.get("keyword"))
+    return TxResult({"main": data}, {"base_date": day.isoformat(), "shown": f"{len(data):,}종목"})
+
+
+def _bond_terms(c: TxContext, p) -> TxResult:
+    from ..bonds import BondError
+    try:
+        return TxResult({"main": q.bond_terms(c.conn, _bond(p), p.get("date") or c.today)})
+    except BondError as e:
+        raise TxError(str(e)) from e
+
+
+def _bond_cashflows(c: TxContext, p) -> TxResult:
+    from ..bonds import BondError
+    face = p.get("face") or 10_000
+    if not p.get("symbol"):     # 종목 없이 열면 첫 채권을 보여요 (채권이 하나도 없으면 아래에서 안내)
+        first = c.conn.execute("select min(isin) from bond_issues").fetchone()[0]
+        p = {**p, "symbol": first}
+    try:
+        data = q.bond_cashflow_rows(c.conn, _bond(p), c.calendar, p.get("date") or c.today, face)
+    except BondError as e:
+        raise TxError(str(e)) from e
+    rows = data.records()
+    return TxResult({"main": data}, {"face": f"{face:,}원", "interest_total": f"{sum(r['interest'] for r in rows):,}원",
+                                     "principal_total": f"{sum(r['principal'] for r in rows):,}원"})
+
+
+def _bond_holdings(c: TxContext, p) -> TxResult:
+    data = q.bond_holdings(c.books, c.today)
+    rows = data.records()
+    return TxResult({"main": data}, {"face": f"{sum(r['face'] for r in rows):,}원",
+                                     "book_cost": f"{sum(r['book_cost'] for r in rows):,}원",
+                                     "receivable": f"{sum(r['accrued'] + r['coupon_due'] for r in rows):,}원"})
+
+
+def _bond_moves(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.bond_position_moves(c.conn, c.account_id, _bond(p))})
+
+
 def _market_history(c: TxContext, p) -> TxResult:
     if not p.get("symbol"):
         raise TxError("종목코드가 필요해요")
@@ -4368,6 +4417,12 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP7100R02", "종목에 적용되는 거래 기준", {"symbol": "text", "date": "date"}, _instrument_rules),
     Tx("STP7100R01", "등록 종목 (종목 찾기)", {}, _instruments),
     Tx("STP7100R06", "기준일의 종목 속성 (한 줄에 항목 하나)", {"symbol": "text", "date": "date"}, _market_form),
+    Tx("STP7100R07", "채권 종목 (등록한 발행 조건)", {"date": "date", "keyword": "text"}, _bond_issues),
+    Tx("STP7100R08", "채권 종목의 발행 조건과 거래 규칙 (한 줄에 항목 하나)", {"symbol": "text", "date": "date"}, _bond_terms),
+    Tx("STP7102R01", "채권 현금흐름표 (회차별 이자·원금)", {"symbol": "text", "date": "date", "face": "int"}, _bond_cashflows),
+    Tx("STP7102R02", "채권 종목의 발행 조건과 거래 규칙", {"symbol": "text", "date": "date"}, _bond_terms),
+    Tx("STP1420R01", "채권 보유", {}, _bond_holdings),
+    Tx("STP1420R02", "채권 보유 원장 (한 종목)", {"symbol": "text"}, _bond_moves),
     Tx("STP7101R01", "마스터 적재 기록", {"date_from": "date", "date_to": "date", "load_id": "int"}, _master_loads),
     Tx("STP7101R02", "적재에서 바뀐 종목", {"load_id": "int", "change": "text"}, _master_changes),
     Tx("STP7200R01", "공시를 내는 등록 종목", {}, _issuers),

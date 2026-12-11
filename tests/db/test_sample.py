@@ -162,7 +162,8 @@ def test_every_screen_still_answers_on_the_three_account_sample(conn, tmp_path):
     ctx = TxContext(conn, CAL, FEES, s.last_day, dart_key="K", dart_dir=tmp_path,   # 공시 화면(R-117)은 가짜 DART로
                     dart_download=FakeDart(filings_near(s.last_day)))
     with audit.acting_as("UI"):     # 화면 서버처럼 이 PC 사용자로
-        assert output_problems(load_screens(), ctx) == []
+        # 샘플에는 채권 종목만 있고 보유가 없어요 (그 그리드는 test_bond_screens에서 매수를 넣어 확인)
+        assert output_problems(load_screens(), ctx) == ["STP-1420 moves: 마스터 holdings에 행이 없어 확인하지 못했어요"]
 
 
 def test_the_sample_has_money_coming_in_and_going_out(conn):

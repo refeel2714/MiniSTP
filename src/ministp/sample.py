@@ -180,6 +180,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
     _sample_allocation(conn, calendar, fees, summary.last_day)
     _sample_group(conn, calendar, fees, summary.last_day)
     _sample_institutions(conn, summary.first_day, summary.last_day)
+    _sample_bonds(conn)
     _sample_disclosures(conn, calendar, summary.first_day, summary.last_day)
     _sample_strategies(conn, summary.last_day)
     _sample_ai(conn, calendar, fees, summary.first_day, summary.last_day)
@@ -514,6 +515,25 @@ def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
             limits.set_limit(conn, "G02", kind, value, start, why, day)
         if "A0002" in opened:
             limits.assign(conn, "A0002", "G02", max(start, opened["A0002"]), "샘플: 소형주 편입 계좌", day)
+
+
+# 채권 종목 (ERD v2.39, R-134): 국고채 세 종목의 발행 조건과 현금흐름표예요. 잔존만기가 달라 호가단위가 종목마다
+# 다르게 보여요. 종목번호와 종목명은 지어낸 값이에요. 보유와 매매는 아직 없어요(채권 주문은 다음 단계).
+SAMPLE_BONDS = [  # (종목번호, 종목명, 발행일, 만기일, 표면이율 %)
+    ("KR103501GE64", "국고03250-2906(26-4)", dt.date(2026, 6, 10), dt.date(2029, 6, 10), "3.25"),
+    ("KR103502GE30", "국고03500-3603(26-2)", dt.date(2026, 3, 10), dt.date(2036, 3, 10), "3.5"),
+    ("KR103501GD99", "국고02875-2712(25-9)", dt.date(2025, 12, 10), dt.date(2027, 12, 10), "2.875"),
+]
+
+
+def _sample_bonds(conn) -> None:
+    from decimal import Decimal
+
+    from . import bond_issues
+    from .bonds import BondIssue
+    with audit.acting_as("SYSTEM", "sample"):
+        for isin, name, issued, maturity, rate in SAMPLE_BONDS:
+            bond_issues.register(conn, BondIssue(isin, name, issued, maturity, Decimal(rate)), "샘플", "sample")
 
 
 # 기관 정보 (ERD v2.23, R-113·109): 증권사·운용사·평가사·신평사를 손으로 등록하고 ETF를 운용사에 연결해요. 첫날

@@ -1,0 +1,64 @@
+id: STP-1420
+title: 채권 보유
+layout: split
+left: 52
+purpose: 이 계좌가 들고 있는 채권이에요. 채권은 수량이 주식 수가 아니라 액면 금액이고, 가격이 액면 1만원당 값이며 그 안에 경과이자가 들어 있어요. 그래서 체결금액을 장부금액(경과이자를 뺀 취득원가)과 미수수익(경과이자)으로 나눠 들어요. 장부금액은 이동평균이고, 미수수익은 매일 그날까지의 누적 이자에서 이미 잡은 금액을 뺀 만큼 늘어요. 이자 기간이 끝나면 그 기간의 미수수익은 받을 이표가 되고, 이표가 들어오면 없어져요. 왼쪽에서 종목을 고르면 오른쪽에 그 종목의 채권 보유 원장(매수, 매도, 이자 발생, 이자 지급, 만기 상환마다 한 줄)과 그때까지의 누계가 나와요. 종목을 두 번 누르면 채권 현금흐름(STP-7102)으로 가요. 계좌 원장의 채권은 FVPL로 기록해요. 장부별 보유와 상각후원가·FVOCI 장부의 유효이자율 상각, 평가가격은 다음 단계에서 이 화면에 더해요.
+summary: 계좌의 채권 보유(액면·장부금액·미수수익)와 종목별 채권 보유 원장을 봐요.
+guide:
+  - target: grid.holdings
+    title: 채권 보유
+    text: 종목마다 보유 액면, 장부금액(경과이자 제외), 이번 이자 기간의 미수수익, 받을 이표예요. 두 번 누르면 현금흐름표로 가요.
+    rule: R-135
+  - target: grid.holdings.col.accrued
+    title: 미수수익
+    text: 살 때 치른 경과이자와 그 뒤 매일 발생한 이자예요. 누적 목표에서 이미 잡은 금액을 빼서 잡으니 끝수가 쌓이지 않아요.
+    rule: R-136
+  - target: grid.holdings.col.coupon_due
+    title: 받을 이표
+    text: 이자 기간이 끝났는데 아직 들어오지 않은 이자예요. 이표가 들어오면 0이 돼요.
+    rule: R-137
+  - target: grid.moves
+    title: 채권 보유 원장
+    text: 고른 종목의 채권 이벤트마다 한 줄이에요. 증감과 그때까지의 누계가 같이 나와요. 고치지 못하는 기록이에요.
+    rule: R-135
+grids:
+  - id: holdings
+    title: 채권 보유
+    live: true
+    tx: STP1420R01
+    load: open
+    key: symbol
+    meta: {face: 액면 합계, book_cost: 장부금액 합계, receivable: 미수수익 합계}
+    drill: {screen: STP-7102, params: {symbol: symbol}}
+    columns:
+      - {name: symbol, source: bond_positions_v.symbol, format: code, hidden: true}
+      - {name: name, source: bond_issues.name, display: badge, code: symbol}
+      - {name: face, source: bond_positions_v.face, format: money}
+      - {name: book_cost, source: bond_positions_v.book_cost, format: money}
+      - {name: avg_price, label: 평균단가, format: rate, help: "액면 1만원당 장부금액 (경과이자 제외)"}
+      - {name: accrued, label: 미수수익, format: money}
+      - {name: coupon_due, label: 받을 이표, format: money}
+      - {name: coupon_rate, source: bond_issues.coupon_rate, format: rate}
+      - {name: next_coupon, label: 다음 이자지급일, format: date}
+      - {name: maturity_date, source: bond_issues.maturity_date, format: date}
+      - {name: remaining, label: 잔존만기}
+  - id: moves
+    title: 채권 보유 원장
+    tx: STP1420R02
+    load: master
+    master: holdings
+    link: {symbol: symbol}
+    columns:
+      - {name: date, source: bond_position_ledger.date, format: date}
+      - {name: kind, source: bond_position_ledger.kind, format: code}
+      - {name: ref_id, source: bond_position_ledger.ref_id, format: code}
+      - {name: face_delta, source: bond_position_ledger.face_delta, format: money}
+      - {name: cost_delta, source: bond_position_ledger.cost_delta, format: money}
+      - {name: accrued_delta, source: bond_position_ledger.accrued_delta, format: money}
+      - {name: realized_pnl, source: bond_position_ledger.realized_pnl, format: money}
+      - {name: interest, source: bond_position_ledger.interest, format: money}
+      - {name: tax, source: bond_position_ledger.tax, format: money}
+      - {name: face, label: 액면 누계, format: money}
+      - {name: book_cost, label: 장부금액 누계, format: money}
+      - {name: accrued, label: 미수수익 누계, format: money}
+      - {name: event_seq, source: bond_position_ledger.event_seq, format: number, hidden: true}
