@@ -103,3 +103,26 @@ def test_attach_refuses_mismatched_stream(store, calendar, instruments):
     with pytest.raises(SchemaError):
         store.attach(led)
 
+
+
+def test_db_takes_a_settlement_and_a_dividend_step_only_once(store, ledger, conn):
+    """ERD v2.37 (R-04 v1.94): 체결 하나의 결제, 권리 하나의 배당 인식·입금·취소는 계좌마다 한 번이에요. 메모리 원장이
+    지키던 규칙을 DB도 지켜서, 원장 밖에서 같은 이벤트가 또 들어오면 DB가 거부해요."""
+    from psycopg.types.json import Jsonb
+    store.attach(ledger)
+    ledger.deposit(d("11-02"), 10_000_000)
+    ledger.execute("X1", d("11-02"), "A", Side.BUY, 10, 10_000)
+    ledger.settle_due(d("11-04"))
+    ledger.accrue_dividend(d("11-05"), 1, "A", 10, 5_000)
+    ledger.pay_dividend(d("11-06"), 1)
+    ledger.accrue_dividend(d("11-06"), 2, "A", 10, 1_000)
+    ledger.cancel_dividend(d("11-06"), 2)
+    n = conn.execute("select max(seq) from ledger_events").fetchone()[0]
+    for kind in ("SettlementEvent", "DividendAccrualEvent", "DividendPaymentEvent", "DividendCancelEvent"):
+        payload = conn.execute("select payload from ledger_events where event_type = %s order by seq limit 1",
+                               (kind,)).fetchone()[0]
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute("insert into ledger_events (seq, event_type, payload, account_id) values (%s, %s, %s, 'A0001')",
+                         (n + 1, kind, Jsonb(payload)))
+    assert conn.execute("select max(seq) from ledger_events").fetchone()[0] == n
+    assert store.verify(ledger) == []
