@@ -199,3 +199,54 @@ def test_dates_after_the_verified_holidays_raise_instead_of_guessing():
 def test_calendar_without_a_verified_limit_is_unchanged():
     cal = BusinessCalendar({2027}, set())
     assert cal.verified_until is None and cal.is_business_day(dt.date(2027, 2, 1))
+
+
+def test_a_refused_valuation_leaves_the_books_as_they_were(ledger, calendar, instruments):
+    """v1.93: 종가가 하나라도 빠진 평가는 통째로 거부해요. 예전에는 앞 평가의 환입 전표만 메모리 원장에 남고 이벤트는
+    기록되지 않아, 프로세스가 사는 동안 메모리 장부가 저장된 이벤트와 달랐어요."""
+    from ministp.fees import FeeSchedule
+    from ministp.ledger import Ledger
+    ledger.deposit(d("11-02"), 10_000_000)
+    ledger.execute("X1", d("11-02"), "A", Side.BUY, 10, 10_000)
+    ledger.execute("X2", d("11-02"), "B", Side.BUY, 10, 10_000)
+    ledger.revalue(d("11-02"), {"A": 11_000, "B": 11_000})
+    ledger.nav(d("11-02"), {"A": 11_000, "B": 11_000})
+    events, journal = ledger.events, ledger.journal
+    with pytest.raises(ValueError, match="no close for B"):
+        ledger.revalue(d("11-03"), {"A": 12_000})
+    assert (ledger.events, ledger.journal) == (events, journal)
+    assert Ledger.replay(events, calendar, FeeSchedule.spec_v1(), instruments).journal == ledger.journal
+    ledger.revalue(d("11-03"), {"A": 12_000, "B": 9_000})          # 앞 평가는 그대로 있다가 이번에 환입돼요
+    assert [e.kind for e in ledger.journal[len(journal):]] == ["VALUATION_REVERSAL", "VALUATION"]
+
+
+def test_an_event_applied_in_part_halts_the_ledger(ledger, monkeypatch):
+    """규칙은 모두 첫 변경 전에 확인하지만, 혹시 전표를 남긴 채 실패하는 이벤트가 생기면 그 원장은 더 쓰지 못해요."""
+    from ministp.ledger import LedgerHaltedError
+    ledger.deposit(d("11-02"), 1_000_000)
+    apply = ledger._apply
+
+    def broken(ev):
+        apply(ev)
+        raise RuntimeError("after the entry")
+    monkeypatch.setattr(ledger, "_apply", broken)
+    with pytest.raises(LedgerHaltedError, match="applied in part"):
+        ledger.deposit(d("11-02"), 1)
+    monkeypatch.undo()
+    with pytest.raises(LedgerHaltedError):
+        ledger.deposit(d("11-02"), 1)
+
+
+def test_dividends_are_not_booked_behind_the_books(ledger):
+    """v1.93: 배당 인식·입금·취소도 입출금처럼(R-56) 장부의 마지막 기록보다 앞선 날짜로는 넣지 않아요."""
+    from ministp.ledger import BehindBooksError
+    ledger.deposit(d("11-02"), 10_000_000)
+    ledger.execute("X1", d("11-02"), "A", Side.BUY, 10, 10_000)
+    ledger.accrue_dividend(d("11-03"), 1, "A", 10, 5_000)
+    ledger.execute("X2", d("11-05"), "A", Side.BUY, 1, 10_000)
+    for step in (lambda: ledger.accrue_dividend(d("11-04"), 2, "A", 10, 1_000),
+                 lambda: ledger.pay_dividend(d("11-04"), 1),
+                 lambda: ledger.cancel_dividend(d("11-04"), 1)):
+        with pytest.raises(BehindBooksError):
+            step()
+    assert ledger.pay_dividend(d("11-05"), 1).status == "PAID"

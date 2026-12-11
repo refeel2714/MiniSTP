@@ -389,3 +389,54 @@ def test_a_lost_notice_between_two_that_came_is_filled_in_from_the_query(session
     (rest,) = session.sync(DAY, gap="grace")
     assert session.ledger.execution_result(rest).gross == 150_150
     assert session.ledger.position("A").book_cost == 50_000 + 150_150 + 100_200 and session.anomalies == []
+
+
+def test_a_fill_the_ledger_refuses_is_not_taken_as_an_overfill(session):
+    """v1.93: 원장이 체결을 거부하면(여기서는 결제일이 휴장일 확인 기한 밖) 주문 이력에도 남기지 않아요. 예전에는 이력에
+    먼저 적어서, 다음 조회가 같은 체결을 초과체결로 보고 킬 스위치를 걸었어요. 달력을 고치면 그 체결이 그대로 반영돼요."""
+    from ministp.calendar import BusinessCalendar
+    led = session.ledger
+    ok, led.calendar = led.calendar, BusinessCalendar({2026}, set(), verified_until=DAY)   # T+2는 기한 밖
+    cid = session.submit(DAY, "A", Side.BUY, 3)
+    session.broker.fill("0000000001", 3, 50_000)
+    events = led.events
+    for _ in range(3):                                   # 몇 번을 조회해도
+        assert session.sync(DAY) == []
+    o = session.oms.orders[cid]
+    assert (o.filled_qty, o.status, session.oms.halted) == (0, OrderStatus.SUBMITTED, False)
+    assert led.events == events and session.executions_of(cid) == []
+    assert [a.kind for a in session.anomalies] == ["BOOK_FAILED"]            # 같은 실패는 한 번만 알려요
+    assert "휴장일" in session.anomalies[0].detail
+    assert [(r.item, r.internal, r.broker) for r in session.reconcile(DAY) if r.item == "EXEC_QTY"] == [
+        ("EXEC_QTY", 0, 3)]                                                  # 대사가 빠진 체결을 드러내요
+
+    led.calendar = ok                                    # 휴장일을 반영한 뒤
+    assert session.sync(DAY) == ["20261102-0000000001-1"]
+    assert (o.filled_qty, o.status) == (3, OrderStatus.FILLED)
+    assert session.sync(DAY) == []
+
+
+def test_a_refused_fill_keeps_its_notice_and_its_own_price(session):
+    """원장이 거부한 체결의 통보는 버리지 않고 기다려요: 반영할 수 있게 되면 통보에 담긴 체결별 가격으로 들어가요."""
+    from ministp.calendar import BusinessCalendar
+    led = session.ledger
+    ok, led.calendar = led.calendar, BusinessCalendar({2026}, set(), verified_until=DAY)
+    session.submit(DAY, "A", Side.BUY, 3)
+    b = session.broker
+    b.fill("0000000001", 1, 50_000)
+    b.fill("0000000001", 2, 50_100)
+    notes = [notice("0000000001", 1, 50_000, "100001"), notice("0000000001", 2, 50_100, "100002")]
+    assert session.sync(DAY, notices=notes, gap="hold") == []
+    assert session.sync(DAY, gap="now") == []            # 통보가 기다리는 동안은 조회 평균으로도 넣지 않아요
+    led.calendar = ok
+    booked = session.sync(DAY, gap="hold")
+    assert [led.execution_result(e).gross for e in booked] == [50_000, 100_200]
+    assert [a.kind for a in session.anomalies] == ["BOOK_FAILED"]
+
+
+def test_a_real_overfill_still_engages_the_kill_switch_and_books_nothing(session):
+    cid = session.submit(DAY, "A", Side.BUY, 2)
+    session.broker.fill("0000000001", 3, 50_000)
+    with pytest.raises(OverfillError):
+        session.sync(DAY)
+    assert session.oms.halted and session.ledger.position("A").qty == 0 and session.executions_of(cid) == []

@@ -153,15 +153,18 @@ def open_books(books: Books, broker: BrokerGateway, day: dt.date) -> None:
     if bal.cash_d0 != bal.cash_projected:
         raise OpsError(f"미결제 거래가 있어요 (D+0 {bal.cash_d0:,} / D+2 {bal.cash_projected:,}). "
                        "결제가 끝난 뒤(다음 영업일 이후) 다시 실행해 주세요.")
-    register_from_master(books, bal.positions)
-    _snapshot(books.conn, day, "OPENING_BALANCE", list(bal.raw), books.account_id)
-    if bal.cash_d0:   # an account that is still empty starts with no event: its first deposit opens the books
-        books.ledger.deposit(day, bal.cash_d0)
-    for sym in sorted(bal.positions):
-        p = bal.positions[sym]
-        books.ledger.open_position(day, sym, p.qty, p.purchase_amount)
-    audit.record(books.conn, "OPEN", account_id=books.account_id, target=day.isoformat(),
-                 detail={"cash": bal.cash_d0, "positions": len(bal.positions)})
+    # One transaction (v1.93): the opening is recorded once, so half of it (the cash without the holdings, when
+    # the process stops in between) could never be completed by running `open` again.
+    with books.conn.transaction():
+        register_from_master(books, bal.positions)
+        _snapshot(books.conn, day, "OPENING_BALANCE", list(bal.raw), books.account_id)
+        if bal.cash_d0:   # an account that is still empty starts with no event: its first deposit opens the books
+            books.ledger.deposit(day, bal.cash_d0)
+        for sym in sorted(bal.positions):
+            p = bal.positions[sym]
+            books.ledger.open_position(day, sym, p.qty, p.purchase_amount)
+        audit.record(books.conn, "OPEN", account_id=books.account_id, target=day.isoformat(),
+                     detail={"cash": bal.cash_d0, "positions": len(bal.positions)})
 
 
 # ---------- orders ----------
@@ -465,8 +468,11 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         if isinstance(e, LateExecutionEvent):   # R-78: the day was closed, so the fill is a correction
             notes.append(f"마감 후 체결 {e.exec_id}: {e.trade_date}은 마감한 날이라 {e.booked_on} 장부에 정정으로 기록했어요.")
 
-    # 2b. dividends from the register: recognised, paid, taken back (R-57~59). A closed day takes none.
-    if not ledger.is_closed(day):
+    # 2b. dividends from the register: recognised, paid, taken back (R-57~59). A closed day takes none, and
+    #     neither does a day the books have already moved past (v1.93): the next daily of the open day books them.
+    last = ledger.last_entry_date()
+    behind = last is not None and last > day
+    if not ledger.is_closed(day) and not behind:
         from .rights import apply_due   # rights builds on this module
         dividends = apply_due(books, day)
         notes += dividends
@@ -480,6 +486,10 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         notes.append(f"{day}은 이미 마감한 날이라 대사만 다시 실행했어요.")
     elif has_nav and not _nav_outdated(ledger, day):
         notes.append("오늘 NAV는 이미 기록돼 있어 대사만 다시 실행했어요.")
+    elif behind:
+        # 뒤 날짜 장부가 이미 있어요: 지금 보유는 그날 보유가 아니라서 그날 기준가를 내면 뒤의 체결까지 들어가요 (v1.93)
+        notes.append(f"{last} 장부가 이미 시작돼 {day} 기준가는 산출하지 않았어요(지금 보유는 {day}의 보유가 아니에요). "
+                     f"대사만 실행했고, {day}은 다음 마감이 함께 닫아요.")
     elif stale and (missing := [s for s in sorted(ledger.positions()) if s not in given]):
         # 지난 날짜인데 그 뒤로 장이 열렸어요: 지금 현재가로 평가하면 그날 기준가가 조용히 틀려요
         notes.append(f"{day} 종가를 지금은 증권사에서 받을 수 없어요({day} 뒤로 장이 다시 열려, 현재가는 그날 종가가 아니에요). "
@@ -499,12 +509,13 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
     # 4. reconciliation, broker answers stored first (R-70)
     results = session.reconcile(day)
     orders = broker.daily_orders(day)
-    run_id = _snapshot(books.conn, day, "DAILY_RECON", {
-        "balance": list(session.last_balance.raw),
-        "orders": [o.__dict__ for o in orders],
-        "anomalies": [a.__dict__ | {"day": a.day.isoformat()} for a in session.anomalies],
-    }, books.account_id)
-    _insert_results(books.conn, run_id, results, books.account_id)
+    with books.conn.transaction():   # the run and its rows together: a run with no rows would not count as a recon
+        run_id = _snapshot(books.conn, day, "DAILY_RECON", {
+            "balance": list(session.last_balance.raw),
+            "orders": [o.__dict__ for o in orders],
+            "anomalies": [a.__dict__ | {"day": a.day.isoformat()} for a in session.anomalies],
+        }, books.account_id)
+        _insert_results(books.conn, run_id, results, books.account_id)
 
     # 5. close the day when the recon is clean (R-77). A day with a break waits for the owner's judgement.
     closed = False
@@ -674,8 +685,9 @@ def _insert_results(conn: psycopg.Connection, run_id: int, results, account_id: 
 
 def store_recon(conn: psycopg.Connection, day: dt.date, kind: str, payload, results,
                 account_id: str = DEFAULT_ACCOUNT) -> int:
-    run_id = _snapshot(conn, day, kind, payload, account_id)
-    _insert_results(conn, run_id, results, account_id)
+    with conn.transaction():
+        run_id = _snapshot(conn, day, kind, payload, account_id)
+        _insert_results(conn, run_id, results, account_id)
     return run_id
 
 

@@ -445,3 +445,47 @@ def test_v1_sell_cost_leaves_one_won_then_cost_fix_closes_it(conn, broker, capsy
     nxt = D("2026-12-02")
     broker.set_day(nxt)
     assert daily_close(books(conn), broker, nxt).clean                     # 다음 날부터 일치
+
+
+def test_open_is_all_or_nothing(conn, broker):
+    """v1.93: 시작값(예수금 입금 + 보유 종목)은 한 트랜잭션이에요. 중간에 끊기면 아무것도 남지 않아 다시 실행할 수 있어요.
+    예전에는 입금만 남아 '이미 시작됐어요'로 막혔어요."""
+    from ministp.ledger import Ledger
+    broker.set_day(D("2026-11-20"))
+    b, real = books(conn), Ledger.open_position
+
+    def fail(self, *a, **k):
+        raise RuntimeError("전원이 나갔어요")
+    Ledger.open_position = fail
+    try:
+        with pytest.raises(RuntimeError):
+            open_books(b, broker, D("2026-11-20"))
+    finally:
+        Ledger.open_position = real
+    assert conn.execute("select (select count(*) from ledger_events), (select count(*) from broker_snapshots),"
+                        " (select count(*) from audit_log where action = 'OPEN')").fetchone() == (0, 0, 0)
+    open_books(books(conn), broker, D("2026-11-20"))                  # 새 프로세스가 처음부터 다시
+    led = books(conn).ledger
+    assert (led.cash_balance(), led.position("069500").qty) == (99_919_450, 1)
+
+
+def test_daily_of_a_day_the_books_have_passed_strikes_no_nav(conn, broker):
+    """v1.93: 뒤 날짜 장부가 이미 있으면 지난 날짜의 평가·기준가·배당을 기록하지 않아요(지금 보유는 그날 보유가 아니에요).
+    대사만 남기고, 그날은 다음 마감이 함께 닫아요."""
+    from ministp.ledger import NavEvent, RevaluationEvent
+    broker.set_day(D("2026-11-20"))
+    open_books(books(conn), broker, D("2026-11-20"))
+    let_me_order(conn)
+    broker.set_day(D("2026-11-23"))                                    # 11-20 daily를 빠뜨린 채 다음 영업일에 매수
+    no = broker.place_order("069500", "BUY", 1, None).order_no
+    b = books(conn)
+    b.ledger.execute("20261123-X-1", D("2026-11-23"), "069500", Side.BUY, 1, 80_000)
+    broker.orders[D("2026-11-23")].pop(no)
+    n = len(b.ledger.events)
+    rep = daily_close(books(conn), broker, D("2026-11-20"))
+    led = books(conn).ledger
+    assert rep.nav is None and not rep.closed
+    assert any("기준가는 산출하지 않았어요" in x for x in rep.notes)
+    assert not any(isinstance(e, (NavEvent, RevaluationEvent)) for e in led.events[n:])
+    assert rep.run_id and conn.execute("select count(*) from recon_results where run_id = %s",
+                                       (rep.run_id,)).fetchone()[0] == len(rep.results)
