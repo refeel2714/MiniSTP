@@ -438,14 +438,20 @@ def _bond_orders(c: TxContext, p) -> TxResult:
     start, end = _period(p, c.today)
     data = q.bond_order_rows(c.books, start, end)
     rows = data.records()
+    user, rights = _who(c)
+    write = "" if rights.get("ORDER_WRITE") else f"{user}에게 이 계좌의 주문 작성 권한이 없어요"
+    right = rights.get("ORDER_APPROVE")
+    approve = "" if right else f"{user}에게 이 계좌의 주문 승인 권한이 없어요"
+    send = write or approve or ("" if right.self_approve else f"{user}의 승인 권한에 셀프 승인 허용이 없어요")
     return TxResult({"main": data}, {"orders": f"{len(rows):,}건", "filled": f"{sum(r['filled_face'] for r in rows):,}원",
-                                     "open": f"{sum(r['remaining'] for r in rows):,}원"})
+                                     "open": f"{sum(r['remaining'] for r in rows):,}원",
+                                     "waiting": f"{sum(r['status'] == 'PENDING' for r in rows):,}건", "user": user,
+                                     "request_lock": write, "send_lock": send, "approve_lock": approve})
 
 
 def _bond_order_fills(c: TxContext, p) -> TxResult:
-    if not p.get("client_id"):
-        raise TxError("채권 주문번호가 필요해요")
-    return TxResult({"main": q.bond_order_fills(c.conn, c.account_id, p["client_id"])})
+    # 아직 나가지 않은 요청(주문번호 없음)은 체결이 없어요
+    return TxResult({"main": q.bond_order_fills(c.conn, c.account_id, p.get("client_id") or "")})
 
 
 def _market_history(c: TxContext, p) -> TxResult:

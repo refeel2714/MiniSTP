@@ -805,6 +805,8 @@ class IntradayRunner:
         next poll (its notice may be on the way); without the feed it is booked at once."""
         self.settle()
         booked = self.session.sync(self.day, gap=gap or ("grace" if self.feed_up else "now"))
+        from . import bond_orders
+        booked = booked + [getattr(e, 'exec_id', str(e)) for e in bond_orders.sync(self.books, self.broker, self.day)]   # R-141
         self._last_poll = self.monotonic()
         if booked:
             self.stats.polls_booked += len(booked)
@@ -978,10 +980,24 @@ class IntradayRunner:
             return
         self.send_requests()
 
+    def _send_bond_requests(self) -> None:
+        """승인된 오늘 채권 요청을 보내요 (R-148). 증권사 연결이 채권을 받을 때만 해요."""
+        from . import bond_approval
+        for s in bond_approval.send_approved(self.books, self.broker, self.day):
+            at, no = f"[{self.now():%H:%M:%S}]", f"채권 요청 {s.key.request_no}"
+            if s.unknown:
+                self.out(f"{at} {no} → 주문 {s.client_id} 증권사 답 없음. 다시 보내지 않아요. 증권사 주문내역에서 찾아 "
+                         "맺을 때까지 다른 채권 요청도 멈춰요.")
+            elif s.reason:
+                self.out(f"{at} {no} 전송 실패: {s.reason}")
+            else:
+                self.out(f"{at} {no} → 주문 {s.client_id} 접수.")
+
     def send_requests(self) -> None:
         """승인된 오늘 요청을 보내요 (R-101). 보내기 직전에 묶음 검증을 다시 해요."""
         from . import approval
         self._last_send = self.monotonic()
+        self._send_bond_requests()
         waiting = self.session.unacked
         if waiting and self.monotonic() - self._last_poll >= UNACKED_POLL:
             self.poll("답 없는 주문 찾기")    # 주기 조회(1분)를 기다리지 않고 증권사 주문내역에서 먼저 찾아봐요
@@ -1122,6 +1138,10 @@ class IntradayRunner:
         from . import approval
         closed = self.now().time() >= until     # quit으로 일찍 끝내면 승인된 요청은 그대로 둬요
         expired = approval.expire(self.books.conn, self.books.account_id, self.day, through_today=True) if closed else []
+        if closed:
+            from . import bond_approval
+            expired = expired + [f"채권 {k}" for k in bond_approval.expire(self.books.conn, self.books.account_id, self.day,
+                                                                         through_today=True)]
         if expired:
             self.out(f"오늘 나가지 않은 주문 요청 {len(expired)}건을 만료했어요: {', '.join(expired)}")
         self.poll("종료 전 확인", gap="now")    # 통보를 더 기다리지 않아요: 남은 체결은 조회 값으로

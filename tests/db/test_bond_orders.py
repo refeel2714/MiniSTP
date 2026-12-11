@@ -148,7 +148,9 @@ def test_bond_order_screen_shows_each_order_and_what_its_fills_moved(conn):  # n
     (o,) = res.datasets["main"].records()
     assert (o["client_id"], o["side"], o["face"], o["amount"], o["filled_face"], o["remaining"], o["state"]) == (
         cid, "BUY", 100_000_000, 101_500_000, 90_000_000, 10_000_000, "일부 체결")
-    assert res.meta == {"orders": "1건", "filled": "90,000,000원", "open": "10,000,000원"}
+    assert (o["request_key"], o["request_no"], o["status"]) == (cid, None, None)     # 요청 없이 나간 주문
+    assert {k: res.meta[k] for k in ("orders", "filled", "open", "waiting")} == {
+        "orders": "1건", "filled": "90,000,000원", "open": "10,000,000원", "waiting": "0건"}
     first, second = run_tx("STP1240R02", ctx, {"client_id": cid}).datasets["main"].records()
     assert (first["exec_id"], first["face"], first["amount"], first["accrued"], first["commission"], first["cash"]) == (
         f"{cid}-1", 60_000_000, 60_900_000, 959_016, 9_130, -60_909_130)

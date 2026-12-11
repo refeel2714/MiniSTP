@@ -4,7 +4,8 @@
 금액과 체결 반영의 계산이 달라요. 원장에 남는 숫자는 `bonds.book_*`가 현금흐름표에서 만들어요.
 
 증권사 연결이 채권을 받을 때만(`broker.base.trades_bonds`) 써요. 지금은 모의 증권사(`SimBroker`)만 받아요.
-결재(R-100~101)는 아직 거치지 않아 `ops.place_order`처럼 샘플 DB와 시험에서만 쓰는 낮은 단계 경로예요.
+사람이 내는 주문은 결재(`bond_approval`, R-147~R-148)를 거쳐 여기 `place`로 나가요. 요청 없이 `place`를 바로 부르는
+길은 `ops.place_order`처럼 샘플 DB와 시험에서만 써요.
 """
 import datetime as dt
 from dataclasses import dataclass
@@ -98,16 +99,21 @@ def orders(books, day: dt.date | None = None) -> list[BondOrder]:
             for cid, d, sym, side, face, price, book, outcome, order_no, canceled in rows]
 
 
-def _reserved(books, day: dt.date, quote_of) -> tuple[int, dict[tuple[str, str | None], int]]:
-    """아직 체결되지 않은 오늘 주문이 잡아 둔 몫: (매수 결제금액 합, (종목, 장부)별 매도 액면). 결과를 모르는 주문도 잡아요."""
+def _reserved(books, day: dt.date, quote_of, request=None, sending: bool = False) -> tuple[int, dict[tuple[str, str | None], int]]:
+    """아직 체결되지 않은 오늘 주문과 아직 나가지 않은 오늘 결재 요청(결재 대기·승인, R-147)이 잡아 둔 몫:
+    (매수 결제금액 합, (종목, 장부)별 매도 액면). 결과를 모르는 주문도 잡아요. `request`: 지금 보는 요청 자신은 빼요.
+    `sending`: 보내는 순간에는 나간 주문만 봐요. 아직 나가지 않은 다른 요청은 자기 차례에 다시 확인받아요."""
     cash, selling = 0, {}
-    for o in orders(books, day):
-        if not o.remaining:
-            continue
-        if o.side is Side.BUY:
-            cash += quote_of(o.symbol, o.remaining, o.price)
+    held = [(o.symbol, o.side, o.remaining, o.price, o.book_id) for o in orders(books, day) if o.remaining]
+    held += [] if sending else [(sym, Side(side), face, price, book) for d, no, sym, side, face, price, book in books.conn.execute(
+        "select trade_date, request_no, symbol, side, face, limit_price, book_id from bond_order_requests_v"
+        " where account_id = %s and trade_date = %s and status in ('PENDING', 'APPROVED')", (books.account_id, day))
+        if request is None or (d, no) != (request.trade_date, request.request_no)]
+    for symbol, side, face, price, book in held:
+        if side is Side.BUY:
+            cash += quote_of(symbol, face, price)
         else:
-            selling[(o.symbol, o.book_id)] = selling.get((o.symbol, o.book_id), 0) + o.remaining
+            selling[(symbol, book)] = selling.get((symbol, book), 0) + face
     return cash, selling
 
 
@@ -122,7 +128,8 @@ def _book_faces(books, symbol: str) -> tuple[dict[str | None, int], str | None]:
     return {b.book_id: faces.get(b.book_id, {}).get(symbol, 0) for b in mine}, default
 
 
-def quote(books, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None) -> BondQuote:
+def quote(books, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None,
+          request=None, sending: bool = False) -> BondQuote:
     """주문 한 건의 결제금액과 주문가능 금액·액면. 조건에 맞지 않는 액면·가격·종목·장부는 `BondError`.
     `book`: 받을(팔) 장부. 비우면 기본 장부예요. 팔 수 있는 액면은 그 장부가 가진 만큼이에요 (R-144)."""
     issue, flows = bond_issues.load(books.conn, symbol)
@@ -140,7 +147,7 @@ def quote(books, day: dt.date, symbol: str, side: Side, face: int, price, book: 
     amount = bonds.trade_amount(face, price)
     commission = fees.costs(inst, side is Side.SELL, amount, day).commission
     accrued = bonds.accrued_interest(flows, face, bonds.settle_date_of(day, books.ledger.calendar))
-    reserved_cash, selling = _reserved(books, day, buy_cost)
+    reserved_cash, selling = _reserved(books, day, buy_cost, request, sending)
     faces, default = _book_faces(books, symbol)
     if book is not None and book not in faces:
         raise BondError(f"{book}은 이 계좌의 장부가 아니에요")
@@ -160,8 +167,9 @@ def quote(books, day: dt.date, symbol: str, side: Side, face: int, price, book: 
                      available, max(held - waiting, 0))
 
 
-def check(books, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None) -> BondQuote:
-    """주문 전 확인 (R-140). 걸리면 사유 코드를 단 `BondOrderError`."""
+def check(books, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None,
+          request=None, sending: bool = False) -> BondQuote:
+    """주문 전 확인 (R-140). 걸리면 사유 코드를 단 `BondOrderError`. `request`: 이 주문의 결재 요청 (주문일, 번호)."""
     ledger = books.ledger
     if books.status != "OPEN":
         raise BondOrderError("이 계좌는 주문을 받지 않는 상태예요", "ACCOUNT_NOT_OPEN")
@@ -170,7 +178,7 @@ def check(books, day: dt.date, symbol: str, side: Side, face: int, price, book: 
     if ledger.is_closed(day):
         raise BondOrderError(f"{day}은 이미 마감한 날이에요", "DAY_CLOSED")
     try:
-        q = quote(books, day, symbol, side, face, price, book)
+        q = quote(books, day, symbol, side, face, price, book, request, sending)
     except (BondError, KeyError) as exc:
         raise BondOrderError(str(exc.args[0]) if exc.args else str(exc), "BAD_ORDER") from exc
     if side is Side.BUY and q.cash > q.available_cash:
@@ -192,7 +200,8 @@ def _detail(symbol, side, face, price, book=None) -> dict:
         {"book": book} if book else {})
 
 
-def place(books, broker, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None) -> str:
+def place(books, broker, day: dt.date, symbol: str, side: Side, face: int, price, book: str | None = None,
+          request=None) -> str:
     """채권 지정가 주문 한 건을 보내고 주문번호를 돌려줘요. 의도를 먼저 남기고 보내요(R-103과 같은 순서).
 
     확인에서 걸리면 `BondOrderError`(주문 표에 남지 않음), 증권사가 거부하면 거부로 남기고 `OrderRejected`,
@@ -204,15 +213,16 @@ def place(books, broker, day: dt.date, symbol: str, side: Side, face: int, price
         if unknown:   # R-103: 결과를 모르는 주문이 있으면 찾을 때까지 다음 주문을 멈춰요
             raise BondOrderError(f"접수 결과를 모르는 채권 주문이 있어요({', '.join(unknown)}). 먼저 확인해 주세요",
                                  "UNACKED_ORDER")
-        q = check(books, day, symbol, side, face, price, book)
+        q = check(books, day, symbol, side, face, price, book, request, sending=request is not None)
     except BondOrderError as exc:
         audit.record(books.conn, "ORDER", "REFUSED", account_id=books.account_id, message=str(exc),
                      detail=_detail(symbol, side, face, price, book) | {"date": day, "reason": exc.reason})
         raise
     cid = _next_id(books.conn, day)
     books.conn.execute("insert into bond_orders (client_id, trade_date, symbol, side, face, limit_price, account_id,"
-                       " book_id) values (%s, %s, %s, %s, %s, %s, %s, %s)",
-                       (cid, day, symbol, side.value, face, q.price, books.account_id, book))
+                       " book_id, request_date, request_no) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                       (cid, day, symbol, side.value, face, q.price, books.account_id, book,
+                        *((request.trade_date, request.request_no) if request else (None, None))))
     asked = _detail(symbol, side, face, q.price, book)
     try:
         ack = broker.place_bond_order(symbol, side.value, face, str(q.price))

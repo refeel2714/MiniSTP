@@ -974,7 +974,7 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"order_request_lines.side": "ORDER_SIDE",
               "unallocated_executions.side": "ORDER_SIDE", "group_orders.side": "ORDER_SIDE",
-              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "bond_orders.side": "ORDER_SIDE", "bond_order_acks.outcome": "ORDER_ACK", "company_accounts.normal_side": "NORMAL_SIDE",
+              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "bond_orders.side": "ORDER_SIDE", "bond_order_acks.outcome": "ORDER_ACK", "bond_order_requests.side": "ORDER_SIDE", "bond_order_approvals.action": "APPROVAL_ACTION", "bond_order_requests_v.status": "REQUEST_STATUS", "bond_order_requests_v.side": "ORDER_SIDE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",

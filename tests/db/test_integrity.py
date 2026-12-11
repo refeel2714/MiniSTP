@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "bonds", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "113개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "116개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -497,6 +497,30 @@ def _a_bond_order(conn, tmp_path):
     bond_orders.cancel(books, broker, day, cid)
 
 
+def _a_bond_request(conn, tmp_path):
+    """채권 결재 요청 하나 (R-147~R-148): 셀프 승인한 뒤 돈을 빼서 보내기 직전 확인에서 걸려 전송 실패로 남아요."""
+    from ministp import approval, audit, bond_approval, bond_issues
+    from ministp.broker.sim import SimBroker
+    from ministp.ledger import Side
+    if not conn.execute("select count(*) from bond_issues").fetchone()[0]:
+        _a_bond_issue(conn, tmp_path)
+    if not conn.execute("select count(*) from app_users").fetchone()[0]:
+        _an_approval_flow(conn, tmp_path)
+    books = load_books(conn, CAL, FEES)
+    day = CAL.add_business_days(books.ledger.last_entry_date(), 1)
+    broker = SimBroker(CAL, FEES, books.instruments, 0, {}, day)
+    broker.bonds = bond_issues.load_all(conn)
+    user = conn.execute("select user_id from user_rights where right_code = 'ORDER_APPROVE' and self_approve"
+                        " order by right_row_id limit 1").fetchone()[0]
+    with audit.acting_as("CLI", user):
+        key = bond_approval.submit(books, day, day, "KR103501GE64", Side.BUY, 1_000_000, "10150", self_approve=True)
+    out = books.ledger.withdrawable()
+    books.ledger.withdraw(day, out)
+    (sent,) = bond_approval.send_approved(load_books(conn, CAL, FEES), broker, day, keys=[key])
+    assert sent.client_id is None and sent.reason
+    load_books(conn, CAL, FEES).ledger.deposit(day, out)      # 뒤의 준비 함수들이 쓸 돈을 돌려놔요
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -512,6 +536,8 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        **dict.fromkeys(("bond_issues", "bond_cashflows"), _a_bond_issue),
                        "bond_position_ledger": _a_bond_fill,
                        **dict.fromkeys(("bond_orders", "bond_order_acks", "bond_order_cancels"), _a_bond_order),
+                       **dict.fromkeys(("bond_order_requests", "bond_order_approvals", "bond_order_send_fails"),
+                                       _a_bond_request),
                        **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
                                         "unallocated_executions", "allocation_fixes", "allocation_fix_decisions",

@@ -2207,14 +2207,33 @@ BOND_ORDER_STATUS_NAMES = {"ACCEPTED": "접수", "PARTIAL": "일부 체결", "FI
 
 
 def bond_order_rows(books, date_from: dt.date, date_to: dt.date) -> Dataset:
-    """STP-1240: 기간의 채권 주문과 지금 상태. 주문금액은 주문 액면 × 지정가 ÷ 10,000 (경과이자 포함)."""
-    from . import bond_orders, bonds
+    """STP-1240: 기간의 채권 결재 요청과 그 요청으로 나간 주문, 요청 없이 나간 주문(샘플·시험)의 지금 상태.
+    주문금액은 액면 × 지정가 ÷ 10,000 (경과이자 포함). 진행은 나간 주문이 있으면 주문 상태, 없으면 요청 상태예요."""
+    from . import approval, bond_approval, bond_orders, bonds
     names = dict(books.conn.execute("select symbol, name from instruments where asset_type = 'BOND'"))
-    rows = [(o.client_id, o.trade_date, o.symbol, names.get(o.symbol), o.side.value, o.face, o.price,
-             bonds.trade_amount(o.face, o.price), o.filled_face, o.remaining, BOND_ORDER_STATUS_NAMES[o.status], o.order_no)
-            for o in bond_orders.orders(books) if date_from <= o.trade_date <= date_to]
-    return Dataset(("client_id", "trade_date", "symbol", "name", "side", "face", "limit_price", "amount", "filled_face",
-                    "remaining", "state", "order_no"), tuple(sorted(rows, reverse=True)))
+    book_names = dict(books.conn.execute("select book_id, name from ledger_books where account_id = %s", (books.account_id,)))
+    placed = {o.client_id: o for o in bond_orders.orders(books)}
+    rows, seen = [], set()
+
+    def row(key, no, day, symbol, side, face, price, book, status, state, by, approver, reason, o):
+        return (key, no, day, symbol, names.get(symbol), side.value, face, price, bonds.trade_amount(face, price), book,
+                book_names.get(book), o.filled_face if o else 0, o.remaining if o else 0, status, state, by, approver,
+                reason, o.client_id if o else None, o.order_no if o else None)
+
+    for r in bond_approval.requests(books.conn, account_id=books.account_id, date_from=date_from, date_to=date_to):
+        o = placed.get(r.client_id)
+        seen.add(r.client_id)
+        state = BOND_ORDER_STATUS_NAMES[o.status] if o and o.outcome == "ACCEPTED" else approval.STATUSES[r.status]
+        rows.append(row(str(r.key), r.request_no, r.trade_date, r.symbol, r.side, r.face, r.price, r.book_id, r.status,
+                        state, r.created_by, r.approved_by, r.last_reason, o))
+    for o in placed.values():
+        if o.client_id not in seen and date_from <= o.trade_date <= date_to:
+            rows.append(row(o.client_id, None, o.trade_date, o.symbol, o.side, o.face, o.price, o.book_id, None,
+                            BOND_ORDER_STATUS_NAMES[o.status], None, None, None, o))
+    rows.sort(key=lambda x: (x[2], x[1] is None, x[1] or 0, x[0]), reverse=True)
+    return Dataset(("request_key", "request_no", "trade_date", "symbol", "name", "side", "face", "limit_price", "amount",
+                    "book_id", "book_name", "filled_face", "remaining", "status", "state", "created_by", "approved_by",
+                    "last_reason", "client_id", "order_no"), tuple(rows))
 
 
 def bond_order_fills(conn: psycopg.Connection, account_id: str, client_id: str) -> Dataset:
