@@ -193,7 +193,10 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
         if g.live:
             facts.append(f"- 실시간: DB가 바뀌면 마지막 조회조건으로 다시 조회, 바뀐 칸 강조 (행 식별 열 `{g.key or g.columns[0].name}`)")
         if g.chart:
-            facts.append(f"- 차트: `{g.chart['x']}` 대비 `{g.chart['y']}` 선 그래프")
+            facts.append(f"- 원형 그래프: `{g.chart['label']}`별 `{g.chart['value']}` 몫 (현재)"
+                         + (f", `{g.chart['target']}` 몫 (목표)를 옆에" if g.chart.get("target") else "")
+                         + ". 조각·범례를 누르면 그 행을 골라요" if g.chart.get("kind") == "pie"
+                         else f"- 차트: `{g.chart['x']}` 대비 `{g.chart['y']}` 선 그래프")
         out += facts + ["", "| 열 | 한글명 | DB 컬럼 | DB 주석 | 형식 | 정렬 | 색 | 표시 |", "|---|---|---|---|---|---|---|---|"]
         for c, cd in zip(g.columns, gd["columns"]):
             comment = column_comment(catalog, c.source) if c.source else "(화면 계산·집계 값)"

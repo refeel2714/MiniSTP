@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.45 · 스키마 해시: `2494de002d40`
+ERD 버전: v2.46 · 스키마 해시: `ccee53fee9e5`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -1329,6 +1329,43 @@ erDiagram
         text run_by "실행자"
         timestamptz run_at "실행 시각"
     }
+    allocation_symbol_targets {
+        bigint set_id PK,FK "목표 번호"
+        text class_code PK,FK "자산군"
+        text symbol PK "종목코드"
+        numeric(5,2) weight_pct "자산군 안 비중 (%)"
+    }
+    rebalance_schedules {
+        bigint schedule_id PK "일정 번호"
+        text account_id FK "계좌 ID"
+        text frequency "주기 (OFF 끔 / MONTH_END 월말 / QUARTER_END 분기말 / HALF_END 반기말 / YEAR_END 연말 / MONTH_DAY 매월 N일)"
+        smallint month_day "매월 날짜 (매월 N일만)"
+        text scope "대상 (OUT_OF_RANGE 범위 밖만 / ALL 전부)"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        text set_by "정한 사람"
+        timestamptz created_at "기록 시각"
+    }
+    rebalance_runs {
+        bigint run_id PK "실행 번호"
+        text account_id FK "계좌 ID"
+        date base_date "기준일"
+        text kind "구분 (SCHEDULED 정기 / MANUAL 수동)"
+        bigint schedule_id FK "일정 번호"
+        text scope "대상"
+        text status "결과 (REQUESTED 결재 요청 / IN_RANGE 범위 안 / NO_LINES 낼 줄 없음 / FAILED 못 함)"
+        text guide_id "지침 ID"
+        bigint target_set_id FK "목표 번호"
+        bigint total_assets "총자산"
+        numeric(6,2) drift_pct "괴리 (%p)"
+        date trade_date FK "주문일"
+        integer request_no FK "요청 번호"
+        integer lines "주문 줄 수"
+        text note "비고"
+        jsonb inputs "근거 (비중·주문안, JSON)"
+        text run_by "실행자"
+        timestamptz created_at "기록 시각"
+    }
     schema_migrations {
         integer version PK "마이그레이션 번호"
         text name "마이그레이션 이름"
@@ -1509,6 +1546,12 @@ erDiagram
     strategy_mandates ||--o{ mandate_orders : "mandate_id"
     mandate_orders ||--o{ mandate_confirmations : "trade_date, request_no"
     strategy_versions ||--o{ strategy_backtests : "strategy_id, version"
+    allocation_targets ||--o{ allocation_symbol_targets : "set_id, class_code"
+    trading_accounts ||--o{ rebalance_schedules : "account_id"
+    trading_accounts ||--o{ rebalance_runs : "account_id"
+    rebalance_schedules ||--o{ rebalance_runs : "schedule_id"
+    allocation_target_sets ||--o{ rebalance_runs : "target_set_id"
+    order_requests ||--o{ rebalance_runs : "trade_date, request_no"
 ```
 
 ## 데이터 사전
@@ -1870,7 +1913,7 @@ erDiagram
 | `net_income` | 당기순이익 (KIS 재무 요약, 폭 5자리) | bigint |  |  |
 | `roe` | ROE (KIS 재무 요약, %) | numeric |  |  |
 
-### etf_pdf_loads — ETF 구성종목 적재 (받은 파일 하나 = ETF × 기준일 × 출처, 수정·삭제 불가, R-152) (테이블)
+### etf_pdf_loads — ETF 구성종목 적재 (받은 파일 하나 = ETF × 기준일 × 출처, 수정·삭제 불가, R-153) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
@@ -3212,6 +3255,52 @@ erDiagram
 | `run_by` | 실행자 | text | Y |  |
 | `run_at` | 실행 시각 | timestamp with time zone | Y |  |
 
+### allocation_symbol_targets — 종목 목표 (목표 한 벌 안에서 자산군 안 종목 비중 %, 자산군마다 합계 100, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `set_id` | 목표 번호 | bigint | Y | PK, FK → allocation_targets.set_id |
+| `class_code` | 자산군 | text | Y | PK, FK → allocation_targets.class_code |
+| `symbol` | 종목코드 | text | Y | PK |
+| `weight_pct` | 자산군 안 비중 (%) | numeric(5,2) | Y |  |
+
+### rebalance_schedules — 정기 리밸런싱 일정 (계좌마다 적용 시작일이 있는 이력, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `schedule_id` | 일정 번호 | bigint | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `frequency` | 주기 (OFF 끔 / MONTH_END 월말 / QUARTER_END 분기말 / HALF_END 반기말 / YEAR_END 연말 / MONTH_DAY 매월 N일) | text | Y |  |
+| `month_day` | 매월 날짜 (매월 N일만) | smallint |  |  |
+| `scope` | 대상 (OUT_OF_RANGE 범위 밖만 / ALL 전부) | text | Y |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 정한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### rebalance_runs — 리밸런싱 실행 (정기·수동 한 번의 결과와 근거, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `run_id` | 실행 번호 | bigint | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `base_date` | 기준일 | date | Y |  |
+| `kind` | 구분 (SCHEDULED 정기 / MANUAL 수동) | text | Y |  |
+| `schedule_id` | 일정 번호 | bigint |  | FK → rebalance_schedules.schedule_id |
+| `scope` | 대상 | text | Y |  |
+| `status` | 결과 (REQUESTED 결재 요청 / IN_RANGE 범위 안 / NO_LINES 낼 줄 없음 / FAILED 못 함) | text | Y |  |
+| `guide_id` | 지침 ID | text |  |  |
+| `target_set_id` | 목표 번호 | bigint |  | FK → allocation_target_sets.set_id |
+| `total_assets` | 총자산 | bigint |  |  |
+| `drift_pct` | 괴리 (%p) | numeric(6,2) |  |  |
+| `trade_date` | 주문일 | date |  | FK → order_requests.trade_date |
+| `request_no` | 요청 번호 | integer |  | FK → order_requests.request_no |
+| `lines` | 주문 줄 수 | integer | Y |  |
+| `note` | 비고 | text | Y |  |
+| `inputs` | 근거 (비중·주문안, JSON) | jsonb | Y |  |
+| `run_by` | 실행자 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
 ### schema_migrations — 스키마 마이그레이션 적용 기록 (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3771,4 +3860,5 @@ erDiagram
 | v2.43 | 2026-12-11 | 채권 주문 결재(스펙 R-147~R-148 v1.105, 마이그레이션 `0043_bond_order_requests`, 초안). 채권 결재 요청 `bond_order_requests`(요청 한 건 = 채권 주문 한 건), 결재 이력 `bond_order_approvals`, 전송 실패 `bond_order_send_fails`(셋 다 수정·삭제 금지), 요청 현황 뷰 `bond_order_requests_v`. `bond_orders.request_date`·`request_no`로 주문과 요청을 잇고, 결재 순서(요청 → 승인·반려·취소·만료)와 "승인된 요청마다 주문 한 건, 요청과 같은 내용"을 DB 트리거가 지킨다. 테이블 123개, 추가 전용 116개. 기존 행은 그대로다. |
 | v2.44 | 2026-12-12 | 평가가격 원장(스펙 R-149~R-151 v1.108, 마이그레이션 `0044_valuation_prices`, 채권 원장의 다섯째 단계, 초안). 받은 평가가격 `valuation_prices`(기준일·종목·가격·가격 유형·출처·공정가치 서열·받은 사람), 가격마다 한 번인 판정 `valuation_price_decisions`(채택·버림, 자동 채택 여부, 사유), 둘 다 수정·삭제 금지. 상태를 붙여 보는 뷰 `valuation_prices_v`(채택·버림·승인 대기). 공통코드 그룹 `PRICE_TYPE`·`PRICE_SOURCE`·`PRICE_DECISION`·`PRICE_STATUS`, 감사 로그 유형 `PRICE_ADD`·`PRICE_DECIDE`. 테이블 125개, 추가 전용 118개. 기존 행은 그대로다. |
 | v2.42 | 2026-12-11 | 채권 장부(스펙 R-144~R-146 v1.104, 마이그레이션 `0042_bond_books`, 채권 원장의 넷째 단계, 초안). 배분 장부의 보유 목적에 상각후원가 `AC` 추가(`ledger_books.purpose`), 채권 주문에 받을 장부 `bond_orders.book_id`(비우면 기본 장부). 계정과목 1320 FVOCI 채무증권, 1330 FVOCI 채무증권 평가조정, 1340 상각후원가 채무증권, 3130 FVOCI 채무증권 평가손익. 공통코드 보유 목적 `AC`, 전표 유형 `BOND_AMORTIZATION`(채권 상각). 기존 행은 바뀌지 않아요. |
-| v2.45 | 2026-12-12 | ETF 구성종목(스펙 R-152 v1.109, 마이그레이션 `0045_etf_pdf`, 12/12 사용자 결정 "KIS 주 출처 + KRX 엑셀 보조", "상위 30 + 기타 묶음, 필요할 때 KRX", 초안). 적재 `etf_pdf_loads`(받은 파일 하나 = ETF × 기준일 × 출처 KIS·KRX, 파일 SHA-256, ETF 기본의 구성종목 수·NAV·CU)와 구성종목 줄 `etf_pdf_items`(비중 큰 순, KIS는 상위 30 + 남은 비중 '기타' 한 줄, KRX는 CU당 수량까지 전체) 신설, 둘 다 수정·삭제 금지. 뷰 `etf_pdf_current_v`는 ETF·기준일마다 KRX가 있으면 KRX, 없으면 마지막 KIS. 공통코드 그룹 `ETF_PDF_SOURCE`와 감사 행위 `ETF_PDF_LOAD`. 기존 행은 바뀌지 않는다. |
+| v2.45 | 2026-12-12 | 포트폴리오 관리와 정기 리밸런싱(스펙 R-152 v1.109, 마이그레이션 `0045_portfolio_rebalance`, 12/12 사용자 '자산별/종목별 포트폴리오 관리화면, 지정한 날마다 목표값 리밸런싱', 초안). 종목 목표 `allocation_symbol_targets`(목표 한 벌 안에서 자산군마다 종목별 비중, 자산군 안 합계 100은 트랜잭션 끝 트리거, 현금성 제외), 리밸런싱 일정 `rebalance_schedules`(계좌마다 주기 월말·분기말·반기말·연말·매월 N일·끔과 대상 범위 밖만·전부, 적용 시작일 이력), 리밸런싱 실행 `rebalance_runs`(정기·수동 한 번의 결과 결재 요청·범위 안·낼 줄 없음·못 함, 주문지와 근거 JSON, 정기는 계좌·기준일마다 한 번)를 만들고(셋 다 수정·삭제 금지), 공통코드 그룹 넷(주기·대상·구분·결과)과 감사 행위 둘을 더한다. 기존 행은 그대로이고 적용 직후 동작은 전과 같다. 처음엔 0039·v2.39였는데 채권 원장(#187)이 먼저 머지돼 옮겼다. 테이블 128개, 추가 전용 121개. |
+| v2.46 | 2026-12-12 | ETF 구성종목(스펙 R-153 v1.110, 마이그레이션 `0046_etf_pdf`, 12/12 사용자 결정 "KIS 주 출처 + KRX 엑셀 보조", "상위 30 + 기타 묶음, 필요할 때 KRX", 초안). 적재 `etf_pdf_loads`(받은 파일 하나 = ETF × 기준일 × 출처 KIS·KRX, 파일 SHA-256, ETF 기본의 구성종목 수·NAV·CU)와 구성종목 줄 `etf_pdf_items`(비중 큰 순, KIS는 상위 30 + 남은 비중 '기타' 한 줄, KRX는 CU당 수량까지 전체) 신설, 둘 다 수정·삭제 금지. 뷰 `etf_pdf_current_v`는 ETF·기준일마다 KRX가 있으면 KRX, 없으면 마지막 KIS. 공통코드 그룹 `ETF_PDF_SOURCE`와 감사 행위 `ETF_PDF_LOAD`. 기존 행은 바뀌지 않는다. |

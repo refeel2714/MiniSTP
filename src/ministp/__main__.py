@@ -281,6 +281,14 @@ def audited(args, today: dt.date):
     if cmd == "alloc" and what == "target":
         return "TARGET_SET", None, args.guide_id, {"targets": args.spec, "reason": args.reason,
                                                    "effective_from": args.effective_from}
+    if cmd == "alloc" and what == "symbols":
+        return "TARGET_SET", None, args.guide_id, {"class": args.class_code, "symbols": args.weights,
+                                                   "reason": args.reason, "effective_from": args.effective_from}
+    if cmd == "rebalance" and what == "schedule":
+        return "REBALANCE_SCHEDULE", args.account, args.account, {"frequency": args.frequency, "scope": args.scope,
+                                                                  "reason": args.reason}
+    if cmd == "rebalance" and what == "run":
+        return "REBALANCE_RUN", args.account, None, {"scope": args.scope}
     if cmd == "alloc" and what == "rebalance" and args.request:
         return "ORDER_REQUEST", args.account, None, {"rebalance": True, "all": args.all or None}
     if cmd == "strategy" and what in STRATEGY_ACTIONS and (what != "signal" or args.request):
@@ -408,7 +416,7 @@ def _inst_fetch(args, environ, started: dt.datetime, download=None, connect=None
 
 
 def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime) -> int:
-    """`etf-pdf fetch`: 이 PC에서만 (KIS 키가 필요해요). 종목을 적지 않으면 등록 종목 중 ETF 전부. DB에는 쓰지 않아요 (R-152)."""
+    """`etf-pdf fetch`: 이 PC에서만 (KIS 키가 필요해요). 종목을 적지 않으면 등록 종목 중 ETF 전부. DB에는 쓰지 않아요 (R-153)."""
     from . import etf_pdf
     symbols = list(dict.fromkeys(args.symbols))
     if not symbols:
@@ -445,7 +453,7 @@ def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime)
             print(f"      응답에 없던 필드: {', '.join(c.missing)}")
         if c.count is not None and len(c.components) < c.count:
             print(f"      구성종목이 {c.count - len(c.components)}개 덜 왔어요: KIS는 비중 큰 순으로 일부만 줄 수 있어요."
-                  " 전체 구성은 KRX 정보데이터시스템 [13108] PDF 엑셀로 보완해요 (R-152).")
+                  " 전체 구성은 KRX 정보데이터시스템 [13108] PDF 엑셀로 보완해요 (R-153).")
         if args.keys:
             head = body.get("output1") or {}
             rows = body.get("output2") or []
@@ -455,7 +463,7 @@ def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime)
 
 
 def _etf_pdf(conn, args, today: dt.date, environ) -> int:
-    """`etf-pdf load | import | list` (R-152, ERD v2.45)."""
+    """`etf-pdf load | import | list` (R-153, ERD v2.46)."""
     from pathlib import Path
 
     from . import etf_pdf
@@ -1608,11 +1616,28 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--reason", required=True, metavar="사유")
     q = what.add_parser("targets", help="지침의 오늘 목표와 변경 이력")
     q.add_argument("guide_id", metavar="지침ID")
+    q = what.add_parser("symbols", help="자산군 하나의 종목 목표(자산군 안 %%, 합계 100)를 정해요. 비우면 대표 종목으로 돌아가요 (R-152)")
+    q.add_argument("guide_id", metavar="지침ID")
+    q.add_argument("class_code", metavar="자산군")
+    q.add_argument("weights", nargs="?", default="", metavar="종목=비중,...", help="예: 005930=50,000660=30,035420=20")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q.add_argument("--reason", required=True, metavar="사유")
     what.add_parser("status", parents=[by_account], help="계좌의 자산군 비중 대 목표 (보유 평가 + 결제 후 예수금)")
     q = what.add_parser("rebalance", parents=[by_account],
                         help="범위 밖 자산군의 목표까지 금액을 대표 종목 주문안으로. --request면 결재 요청(바스켓)으로 올려요")
     q.add_argument("--all", action="store_true", help="범위 안 자산군도 목표로 맞춰요")
     q.add_argument("--request", action="store_true", help="주문안을 결재 요청(바스켓) 한 건으로 올려요")
+    p = sub.add_parser("rebalance", help="정기 리밸런싱: 계좌의 주기·대상, 다음 기준일, 실행 이력, 지금 실행 (R-152)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("schedule", parents=[by_account], help="계좌의 정기 리밸런싱 일정을 정해요 (적용 시작일이 있는 새 행)")
+    q.add_argument("frequency", metavar="주기", help="월말·분기말·반기말·연말·끔 (MONTH_END, QUARTER_END, HALF_END, YEAR_END, OFF)"
+                   " 또는 매월 N일 (MONTH_DAY:15)")
+    q.add_argument("--scope", default="OUT_OF_RANGE", help="범위 밖만(OUT_OF_RANGE, 기본) 또는 전부(ALL)")
+    q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
+    q.add_argument("--reason", required=True, metavar="사유")
+    what.add_parser("show", parents=[by_account], help="계좌의 일정, 다음 기준일, 최근 실행")
+    q = what.add_parser("run", parents=[by_account], help="지금 리밸런싱: 주문안을 계산해 결재 요청(바스켓)까지 올리고 실행을 남겨요")
+    q.add_argument("--scope", help="범위 밖만(OUT_OF_RANGE) 또는 전부(ALL). 비우면 일정의 대상, 일정이 없으면 범위 밖만")
     p = sub.add_parser("strategy", help="전략 운용: 전략·버전(원문·명세)·승인, 오늘 신호와 결재 요청 (R-128)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list", parents=[by_account], help="계좌의 전략과 버전 상태")
@@ -1989,13 +2014,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--symbol", help="이 종목만 (보유하지 않은 종목도 됨)")
     p.add_argument("--all", action="store_true", help="임원·주요주주·대량보유자의 지분 보고도 보이기 (기본은 건수만)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)의 보유 종목으로")
-    p = sub.add_parser("etf-pdf", help="ETF 구성종목(PDF): KIS 구성종목시세를 날짜별 폴더에 그대로 받아 두기 (DB 안 씀, R-152)")
+    p = sub.add_parser("etf-pdf", help="ETF 구성종목(PDF): KIS 구성종목시세를 날짜별 폴더에 그대로 받아 두기 (DB 안 씀, R-153)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("fetch", help="지금 시점의 구성종목을 받아 data/etf-pdf/날짜/종목코드.json으로")
     q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만 (기본: 등록 종목 중 ETF 전부)")
     q.add_argument("--top", type=int, default=5, metavar="N", help="비중 큰 구성종목 N개를 보여요 (기본 5)")
     q.add_argument("--keys", action="store_true", help="응답의 필드 이름도 보여요 (첫 실응답 확인용)")
-    q = what.add_parser("load", help="받아 둔 KIS 응답을 구성종목 원장에 넣어요: 상위 30 + 남은 비중 '기타' 한 줄 (ERD v2.45)")
+    q = what.add_parser("load", help="받아 둔 KIS 응답을 구성종목 원장에 넣어요: 상위 30 + 남은 비중 '기타' 한 줄 (ERD v2.46)")
     q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만 (기본: 그날 받은 파일 전부)")
     q.add_argument("--date", type=dt.date.fromisoformat, help="받은 날 (기본 오늘)")
     q = what.add_parser("import", help="KRX 정보데이터시스템 [13108] PDF에서 내려받은 엑셀·CSV를 그날의 전체 구성으로 넣어요")
@@ -2145,9 +2170,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 전략은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _strategy(conn, args, today)
 
-            if args.cmd == "alloc" and args.what in ("classes", "set", "target", "targets"):
+            if args.cmd == "alloc" and args.what in ("classes", "set", "target", "targets", "symbols"):
                 require_current_schema(conn)    # 자산군·목표는 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _alloc(conn, args, today)
+
+            if args.cmd == "rebalance" and args.what in ("schedule", "show"):
+                require_current_schema(conn)    # 일정과 이력은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _rebalance(conn, args, today, calendar)
 
             if args.cmd in ("user", "right") or (args.cmd == "request" and args.what != "add"):
                 require_current_schema(conn)    # 결재는 원장에 쓰지 않아요: run이 떠 있어도 돼요
@@ -2206,6 +2235,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "alloc":       # status · rebalance: 바스켓과 같은 계좌의 지금 모습으로
                 return _alloc_account(conn, books, args, calendar, started)
+
+            if args.cmd == "rebalance":   # run: 바스켓과 같은 계좌의 지금 모습으로 (R-152)
+                return _rebalance_run(books, args, calendar, started)
 
             if args.cmd == "status":
                 led = books.ledger
@@ -2372,6 +2404,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 print(f"{verdict}. {gate_status(conn, calendar, books.ledger, day, args.account).line()}")
                 if report.closed:
                     print(f"장부 마감: {day}까지. 이 날짜로는 더 기록되지 않아요.")
+                if day == today:              # R-152: 오늘이 정기 리밸런싱 기준일이면 종가로 주문안 → 결재 요청
+                    _rebalance_due(books, calendar, day, started)
                 _close_check(conn, calendar, fees, today, day, args.account, "daily", quiet=True)
                 return 0 if report.clean and not report.needs_closes else 3
     except (OpsError, KisError, CalendarNotLoadedError, SchemaError, mg.MigrationError) as e:
@@ -2543,6 +2577,12 @@ def _alloc(conn, args, today: dt.date) -> int:
         print(f"{t.guide_id} 목표 자산배분 ({t.effective_from}부터):")
         _print_targets(conn, t)
         return 0
+    if args.what == "symbols":
+        t = aa.set_symbol_targets(conn, args.guide_id, args.class_code, aa.parse_weights(args.weights),
+                                  args.effective_from or today, args.reason, today)
+        print(f"{t.guide_id} 목표 자산배분 ({t.effective_from}부터, 종목 목표를 바꾼 새 한 벌):")
+        _print_targets(conn, t)
+        return 0
     if args.what == "targets":
         hist = aa.target_history(conn, args.guide_id.upper())
         if not hist:
@@ -2567,12 +2607,68 @@ def _alloc(conn, args, today: dt.date) -> int:
     return 0
 
 
+def _rebalance(conn, args, today: dt.date, calendar) -> int:
+    """`rebalance schedule | show` (R-152)."""
+    from . import rebalance as rb
+    if args.what == "schedule":
+        freq, mday = rb.parse_frequency(args.frequency)
+        s = rb.set_schedule(conn, args.account, freq, mday, rb.parse_scope(args.scope), args.effective_from or today,
+                            args.reason, today)
+        nxt = rb.next_base_date(calendar, s, max(today, s.effective_from))
+        print(f"계좌 {s.account_id} 정기 리밸런싱: {s.text} · {rb.SCOPES[s.scope]} ({s.effective_from}부터)"
+              + (f". 다음 기준일 {nxt}" if nxt else "") + ". 이전 일정은 이력에 남아요.")
+        return 0
+    s = rb.schedule_on(conn, args.account, today)
+    if s is None or not s.on:
+        print(f"계좌 {args.account}: 정기 리밸런싱 일정이 없어요" + (" (꺼 둠)" if s else "")
+              + ". rebalance schedule 월말 --reason ...으로 정해요. 수동 실행은 rebalance run.")
+    else:
+        nxt = rb.next_base_date(calendar, s, today)
+        print(f"계좌 {args.account} 정기 리밸런싱: {s.text} · {rb.SCOPES[s.scope]} ({s.effective_from}부터, {s.set_by})"
+              + (f" · 다음 기준일 {nxt} (그날 일 마감 뒤 종가로 계산, 다음 영업일 시가 주문)" if nxt else " · 다음 기준일은 달력이 없어 몰라요"))
+    found = rb.runs(conn, args.account, limit=10)
+    if found:
+        print("최근 실행:")
+    for r in found:
+        print(f"  [{r.run_id}] {r.summary}")
+    return 0
+
+
+def _rebalance_run(books, args, calendar, started: dt.datetime) -> int:
+    """`rebalance run` (R-152): 수동 실행."""
+    from . import rebalance as rb
+    from .basket import load_portfolio
+    today = started.date()
+    sched = rb.schedule_on(books.conn, books.account_id, today)
+    pf = load_portfolio(books, books.conn, today, started)
+    r = rb.run(books, pf, calendar, started, today, kind="MANUAL",
+               scope=rb.parse_scope(args.scope) if args.scope else None, sched=sched if sched and sched.on else None)
+    print(f"[{r.run_id}] {r.summary}")
+    if r.status == "REQUESTED":
+        print("다른 승인자가 주문 승인(STP-5100)에서 승인하면 장중 run이 보내요.")
+    return 1 if r.status == "FAILED" else 0
+
+
+def _rebalance_due(books, calendar, day: dt.date, started: dt.datetime) -> None:
+    """일 마감 뒤 정기 리밸런싱 (R-152). 실패해도 일 마감 결과는 그대로예요(실행 이력에 까닭이 남아요)."""
+    from . import rebalance as rb
+    try:
+        r = rb.run_due(books, calendar, day, started)
+    except Exception as e:      # noqa: BLE001 - 일 마감은 끝났어요. 리밸런싱은 다시 돌릴 수 있어요
+        print(f"정기 리밸런싱을 하지 못했어요: {e}. 고친 뒤 rebalance run으로 돌려 주세요.")
+        return
+    if r is not None:
+        print(f"정기 리밸런싱: {r.summary}")
+
+
 def _print_targets(conn, t) -> None:
     from . import asset_allocation as aa
     nm = aa.names(conn)
     for x in t.targets:
         print(f"  {nm.get(x.class_code, x.class_code):8} 목표 {x.target}% (범위 {x.lower}~{x.upper}%)"
               f" · 상한 초과 매수 {aa.OVER_BUY[x.over_buy]}" + (f" · 대표 종목 {x.rep_symbol}" if x.rep_symbol else ""))
+        for sym, w in t.symbols_of(x.class_code):
+            print(f"      종목 목표 {sym} {w}% (자산군 안)")
 
 
 def _alloc_account(conn, books, args, calendar, started: dt.datetime) -> int:
