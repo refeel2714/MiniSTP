@@ -262,7 +262,7 @@ def _sample_screen_rights(conn, day: dt.date) -> None:
     from . import login
     from . import screen_rights as sr
     from .ui.definitions import load_menu, load_screens, representative_screens
-    screens = [s["id"] for s in representative_screens(load_menu(), load_screens())]
+    screens = [s["id"] for s in representative_screens(load_menu(), load_screens()) if s["id"] not in sr.ADMIN_ONLY]
     me = audit.os_user()
     with audit.acting_as("SYSTEM", SAMPLE_USERS[0][0]):
         sr.add_user(conn, "park.audit", "박감사", day, dept="감사팀")

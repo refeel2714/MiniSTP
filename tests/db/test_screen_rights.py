@@ -178,10 +178,32 @@ def test_an_admin_always_keeps_the_rights_screen(sample, conn):
         choi = sr.access_of(conn, "choi.cfo", day)
         assert choi.roles == () and choi.level("STP-5200") == "WRITE" and choi.level("STP-1210") == "NONE"
         client = sample_client(sample, "choi.cfo")
-        assert screens_in(page(client)) == {"STP-0100", "STP-5200"}   # 화면 안내는 누구나 조회
+        own = sr.ADMIN_ONLY & set(load_screens())                    # 시스템 관리자 고유 화면이 있으면 그것도
+        assert screens_in(page(client)) == {"STP-0100", "STP-5200"} | own   # 화면 안내는 누구나 조회
     finally:
         with audit.acting_as("CLI", ME):
             sr.assign(conn, "P01", ["choi.cfo"], day, reason="시험: 되돌림")
+
+
+def test_the_system_status_screen_is_the_system_admins_own(sample, conn):
+    """시스템 관리자 고유 화면(ADMIN_ONLY, STP-0700 시스템 상태): 모든 계좌의 권한 관리자만 열고 권한 그룹에는 주지
+    않아요. 예전에 그룹에 준 행이 있어도 보지 않아요 (12/12 사용자 "시스템 관리자 고유권한으로")."""
+    assert "STP-0700" in sr.ADMIN_ONLY
+    day = sample.last_day
+    with audit.acting_as("CLI", ME):
+        with pytest.raises(sr.ScreenRightsError, match="시스템 관리자 고유 화면"):
+            sr.set_screens(conn, "P04", ["STP-0700"], "READ", day)
+    choi, park = sr.access_of(conn, "choi.cfo", day), sr.access_of(conn, "park.audit", day)
+    assert choi.admin and choi.level("STP-0700") == "WRITE" and choi.level("STP-0701") == "WRITE"
+    assert not park.admin and park.level("STP-0700") == "NONE" and park.level("STP-0100") == "READ"
+    granted = sr.Access("old", True, park.profile, False, {"STP-0700": "WRITE"})   # 예전에 그룹에 준 행
+    assert granted.level("STP-0700") == "NONE"
+    assert sr.Access("old", False, None, False).level("STP-0700") == "WRITE"      # 그룹 배정 전에는 모든 화면이 열려요
+    why = {sid: w for sid, _, w in sr.effective_screens(conn, "park.audit", ["STP-0700"])}
+    assert why["STP-0700"] == sr.ADMIN_ONLY_WHY
+    if "STP-0700" in load_screens():      # 시스템 상태 화면이 있으면 메뉴에도 관리자에게만
+        assert "STP-0700" in screens_in(page(sample_client(sample, "choi.cfo")))
+        assert "STP-0700" not in screens_in(page(sample_client(sample, "park.audit")))
 
 
 def test_without_login_the_user_is_whoever_started_the_server(sample):

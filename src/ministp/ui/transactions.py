@@ -2013,6 +2013,7 @@ def _user_screens(c: TxContext, p) -> TxResult:
     for s in listed:
         lv = acc.level(s["id"])
         reason = (acc.blocked if acc.blocked else "그룹 배정 전 (모든 화면 열림)" if not acc.enforced
+                  else sr.ADMIN_ONLY_WHY if s["id"] in sr.ADMIN_ONLY
                   else "권한 관리자 (늘 열림)" if lv == "WRITE" and not why.get(s["id"]) and s["id"] == sr.MANAGE_SCREEN
                   else why.get(s["id"]) or "")
         rows.append((s["area"], s["id"], s["title"], lv, reason))
@@ -2049,14 +2050,15 @@ def _screen_roles(c: TxContext, p) -> TxResult:
 
 
 def _role_screen_rows(c: TxContext, p) -> TxResult:
-    """STP-5200 그룹의 화면 권한: 메뉴 순서대로 모든 대표 화면, 행이 없는 화면은 권한 없음."""
+    """STP-5200 그룹의 화면 권한: 메뉴 순서대로 대표 화면(시스템 관리자 고유 화면 빼고), 행이 없는 화면은 권한 없음."""
+    from .. import screen_rights as sr
     if not p.get("role_id"):
         raise TxError("권한 그룹 ID가 필요해요")
     user, _ = _who(c)
     now = {sid: (acc, by, at) for sid, acc, by, at in c.conn.execute(
         "select screen_id, access, changed_by, created_at from role_screens_v where role_id = %s", (p["role_id"],))}
     rows = tuple((s["area"], s["group"], s["id"], s["title"], s["subs"], *now.get(s["id"], ("NONE", None, None)))
-                 for s in _screen_list())
+                 for s in _screen_list() if s["id"] not in sr.ADMIN_ONLY)   # 시스템 관리자 고유 화면은 그룹에 주지 않아요
     return TxResult({"main": Dataset(("area", "group", "screen_id", "title", "subs", "access", "changed_by", "created_at"),
                                      rows)},
                     {"admin_lock": _admin_lock(c, user)})
