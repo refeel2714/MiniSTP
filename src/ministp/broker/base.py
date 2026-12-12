@@ -42,6 +42,28 @@ class BrokerOrder:
     org_no: str = ""     # 주문조직번호, so an order found only in this list (R-103) can still be canceled
 
 
+@dataclass(frozen=True)
+class BrokerBondOrder:
+    """채권 주문 하나의 오늘 상태 (누계). 수량은 액면, 가격은 액면 10,000원당 원(소수라 글자 그대로)."""
+    order_no: str
+    symbol: str
+    side: str            # "BUY" | "SELL"
+    face: int
+    price: str
+    filled_face: int
+    canceled_face: int = 0
+
+
+@dataclass(frozen=True)
+class BrokerBondFill:
+    """채권 체결 한 건. 세금은 증권사가 뗀 금액(매도 때 보유기간 이자의 원천징수)이고, 모르면 None."""
+    order_no: str
+    seq: int             # 그 주문 안의 체결 순번 (1부터)
+    face: int
+    price: str
+    tax: int | None = None
+
+
 class BrokerError(RuntimeError):
     """The broker did not give a usable answer to a query (no connection, a timeout, an error answer).
     Nothing was changed at the broker, so asking again later is safe. `run` keeps going on these."""
@@ -83,6 +105,23 @@ class BrokerGateway(Protocol):
         ...
     def cancel_order(self, ack: OrderAck) -> None: ...
     def daily_orders(self, day: dt.date) -> list[BrokerOrder]: ...
+
+
+class BondGateway(Protocol):
+    """장내채권을 받는 증권사 연결 (R-140). 주식 연결(BrokerGateway)에 더해 이 다섯을 가지면 채권 주문·대사를 해요."""
+    def place_bond_order(self, symbol: str, side: str, face: int, price: str) -> OrderAck: ...
+    def cancel_bond_order(self, ack: OrderAck) -> None: ...
+    def bond_orders(self, day: dt.date) -> list[BrokerBondOrder]: ...
+    def bond_fills(self, day: dt.date) -> list[BrokerBondFill]: ...
+    def bond_faces(self) -> dict[str, int]:
+        """보유 액면 (종목번호 -> 액면)."""
+        ...
+    def get_bond_price(self, symbol: str) -> str: ...
+
+
+def trades_bonds(broker) -> bool:
+    return all(hasattr(broker, m) for m in ("place_bond_order", "bond_orders", "bond_fills", "bond_faces",
+                                            "get_bond_price"))
 
 
 def recon_items(ledger: Ledger, broker: BrokerBalance) -> list[ReconItem]:

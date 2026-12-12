@@ -1,16 +1,16 @@
 -- title: ETF 구성종목: KIS 구성종목시세(상위 30 + 기타)와 KRX PDF 엑셀(전체)을 기준일마다 적재
--- erd: 2.39
+-- erd: 2.45
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.38 -> v2.39 (스펙 R-133 v1.99, 12/12 사용자 결정 'KIS 주 출처 + KRX 엑셀 보조', '상위 30 + 기타 묶음, 필요할 때 KRX').
+-- ERD v2.44 -> v2.45 (스펙 R-152 v1.109, 12/12 사용자 결정 'KIS 주 출처 + KRX 엑셀 보조', '상위 30 + 기타 묶음, 필요할 때 KRX').
 -- KIS "ETF 구성종목시세"는 날짜를 고를 수 없고 비중 상위 30개만 준다(12/12 실측, 069500: 201개 중 30개, 비중 합 81.91%).
 -- 매일 받은 응답 파일(data/etf-pdf/날짜/종목.json)을 etf-pdf load가 적재 한 행과 구성종목 줄로 넣고, 남은 비중은 '기타' 한 줄로 둔다.
 -- 리밸런싱 기준일처럼 정확해야 하는 날은 사용자가 KRX 정보데이터시스템 [13108] PDF에서 내려받은 엑셀을 etf-pdf import로 넣고,
 -- 같은 ETF·기준일에 KRX가 있으면 그것을 쓴다(etf_pdf_current_v). 두 테이블 모두 수정·삭제 금지. 기존 행은 바뀌지 않고
 -- 공통코드 그룹 하나(출처)와 감사 행위 코드 하나가 는다. 적용 직후에는 표가 비어 있다.
--- 번호: 다른 초안(채권 #187 등)이 먼저 머지되면 이 파일 번호와 ERD 버전을 뒤로 민다.
+-- 번호: 다른 초안(분개모형 #191 등)이 먼저 머지되면 이 파일 번호와 ERD 버전을 뒤로 민다.
 
--- v2.39 ETF 구성종목 (R-133): 받은 응답 파일 하나(ETF × 기준일 × 출처)가 적재 한 행. KIS는 비중 상위 30개 + 남은 비중 '기타' 한 줄,
+-- v2.39 ETF 구성종목 (R-152): 받은 응답 파일 하나(ETF × 기준일 × 출처)가 적재 한 행. KIS는 비중 상위 30개 + 남은 비중 '기타' 한 줄,
 -- KRX [13108] PDF 엑셀은 전체 구성. 같은 날 KRX가 있으면 KRX를 쓴다(etf_pdf_current_v). 둘 다 수정·삭제 금지.
 create table etf_pdf_loads (
     load_id         bigserial primary key,
@@ -43,7 +43,7 @@ select distinct on (etf_symbol, base_date) load_id, etf_symbol, base_date, sourc
   from etf_pdf_loads
  order by etf_symbol, base_date, (source = 'KRX') desc, loaded_at desc, load_id desc;
 
-comment on table etf_pdf_loads is 'ETF 구성종목 적재 (받은 파일 하나 = ETF × 기준일 × 출처, 수정·삭제 불가, R-133)';
+comment on table etf_pdf_loads is 'ETF 구성종목 적재 (받은 파일 하나 = ETF × 기준일 × 출처, 수정·삭제 불가, R-152)';
 comment on column etf_pdf_loads.load_id is '적재 번호';
 comment on column etf_pdf_loads.etf_symbol is 'ETF 종목코드';
 comment on column etf_pdf_loads.base_date is '기준일 (KIS는 받은 날, KRX는 엑셀의 조회일)';
@@ -84,9 +84,9 @@ create trigger etf_pdf_items_no_truncate before truncate on etf_pdf_items
     for each statement execute function ministp_forbid_change();
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
-    ('ETF_PDF_SOURCE', 'ETF 구성종목 출처', 'ETF 구성종목을 어디서 받았는지 (R-133). 같은 날 KRX가 있으면 KRX를 써요.', 'etf_pdf_loads.source', true);
+    ('ETF_PDF_SOURCE', 'ETF 구성종목 출처', 'ETF 구성종목을 어디서 받았는지 (R-152). 같은 날 KRX가 있으면 KRX를 써요.', 'etf_pdf_loads.source', true);
 
 insert into common_codes (group_id, code, name, description, sort_order) values
     ('ETF_PDF_SOURCE', 'KIS', 'KIS 구성종목시세', '매일 받는 비중 상위 30개, 남은 비중은 ''기타'' 한 줄', 1),
     ('ETF_PDF_SOURCE', 'KRX', 'KRX PDF 엑셀', 'KRX 정보데이터시스템 [13108]에서 내려받은 전체 구성', 2),
-    ('AUDIT_ACTION', 'ETF_PDF_LOAD', 'ETF 구성종목 적재', '받은 KIS 응답이나 KRX PDF 엑셀을 기준일의 구성종목으로 넣음 (R-133)', 106);
+    ('AUDIT_ACTION', 'ETF_PDF_LOAD', 'ETF 구성종목 적재', '받은 KIS 응답이나 KRX PDF 엑셀을 기준일의 구성종목으로 넣음 (R-152)', 109);

@@ -411,12 +411,12 @@ class TradingSession:
         t.booked_amount += qty * price
         return exec_id
 
-    def reconcile(self, day: dt.date) -> list[ReconResult]:
-        """R-70~71: positions, book cost, cash and today's filled quantity."""
+    def reconcile(self, day: dt.date, extra: list[ReconItem] | tuple = ()) -> list[ReconResult]:
+        """R-70~71: positions, book cost, cash and today's filled quantity. `extra`: 다른 자산의 항목 (채권, R-142)."""
         bal = self.last_balance = self.broker.get_balance()
         items = recon_items(self.ledger, bal)
         broker_qty = sum(b.filled_qty for b in unique_orders(self.broker.daily_orders(day)))
         mine = sum(e.qty for e in self.ledger.events
                    if isinstance(e, ExecutionEvent) and e.trade_date == day)
         items.append(ReconItem("EXEC_QTY", day.isoformat(), mine, broker_qty))
-        return reconcile(day, items)
+        return reconcile(day, items + list(extra))

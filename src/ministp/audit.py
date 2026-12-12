@@ -136,6 +136,9 @@ ACTIONS = {
     "MANDATE_ORDER": "위임 결재",
     "MANDATE_CONFIRM": "위임 주문 사후 확인",
     "STRATEGY_BACKTEST": "전략 실험",
+    "BOND_ISSUE": "채권 종목 등록",
+    "PRICE_ADD": "평가가격 입력",
+    "PRICE_DECIDE": "평가가격 판정",
     "ETF_PDF_LOAD": "ETF 구성종목 적재",
 }
 MESSAGE_MAX = 500

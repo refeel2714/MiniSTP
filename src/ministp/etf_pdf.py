@@ -1,4 +1,4 @@
-"""ETF 구성종목(PDF) 받기 (R-133, 초안).
+"""ETF 구성종목(PDF) 받기 (R-152, 초안).
 
 주 출처는 KIS Open API "ETF 구성종목시세"(FHKST121600C0)다. 날짜를 고를 수 없어 부른 시점의 값만 오므로, 장 마감 뒤
 하루 한 번 받아 날짜별 폴더에 응답을 그대로 둔다(`data/etf-pdf/YYYY-MM-DD/종목코드.json`, git 제외). DB에는 쓰지 않는다.
@@ -93,7 +93,7 @@ def save(root: Path, day: dt.date, symbol: str, body: dict, fetched_at: dt.datet
     return Saved(path, True)
 
 
-# ----- DB 적재 (ERD v2.39) -----
+# ----- DB 적재 (ERD v2.45) -----
 
 FILE_NAME = re.compile(r"^[0-9A-Z]{6}\.json$")   # 같은 날 앞서 받은 파일(종목.시각.json)은 넣지 않는다
 
