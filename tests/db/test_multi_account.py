@@ -115,7 +115,7 @@ def test_rehearsal_on_v1_1_passes_and_leaves_no_trace(old):
     assert not report.applied and report.migration.erd_version == "2.0"
     assert sorted(t.table for t in report.kept) == V1_TABLES and all(t.unchanged for t in report.kept)
     assert sorted(t.table for t in report.tables if t.rows_before is None) == sorted(NEW_TABLES)
-    assert [r.migration.erd_version for r in later] == ["2.1", "2.2", "2.3", "2.4", "2.5", "2.6", "2.7", "2.9", "2.10", "2.11", "2.12", "2.13", "2.14", "2.15", "2.16", "2.17", "2.18", "2.19", "2.20", "2.21", "2.22", "2.23", "2.24", "2.25", "2.26", "2.27", "2.28", "2.29", "2.30", "2.31", "2.32", "2.33", "2.34", "2.35", "2.36", "2.37", "2.38", "2.39"] and not any(r.applied for r in later)
+    assert [r.migration.erd_version for r in later] == ["2.1", "2.2", "2.3", "2.4", "2.5", "2.6", "2.7", "2.9", "2.10", "2.11", "2.12", "2.13", "2.14", "2.15", "2.16", "2.17", "2.18", "2.19", "2.20", "2.21", "2.22", "2.23", "2.24", "2.25", "2.26", "2.27", "2.28", "2.29", "2.30", "2.31", "2.32", "2.33", "2.34", "2.35", "2.36", "2.37", "2.38", "2.39", "2.40", "2.41", "2.42", "2.43", "2.44", "2.45"] and not any(r.applied for r in later)
     assert mg.fingerprint(old) == before and _shape(old) == shape
     assert not mg._has_table(old, mg.TABLE)
 
@@ -135,7 +135,7 @@ def test_applying_keeps_every_row_and_puts_the_ledger_in_the_default_account(old
     assert old.execute("select code, name, normal_side from accounts_chart where code = any(%s) order by code",
                        ([c for c, _, _ in chart],)).fetchall() == [(c, v2.get(c, n), s) for c, n, s in chart]
     assert old.execute("select code from accounts_chart where code <> all(%s) order by code",
-                       ([c for c, _, _ in chart],)).fetchall() == [("1040",), ("1120",), ("1130",), ("3110",), ("3120",), ("4040",), ("4050",), ("4090",), ("5090",)]
+                       ([c for c, _, _ in chart],)).fetchall() == [("1040",), ("1050",), ("1120",), ("1130",), ("1300",), ("1310",), ("1320",), ("1330",), ("1340",), ("3110",), ("3120",), ("3130",), ("4040",), ("4050",), ("4060",), ("4090",), ("5060",), ("5090",)]
     assert old.execute("select code from accounts_chart where not in_use").fetchall() == [("5050",)]
     for t in WITH_ACCOUNT:
         assert old.execute(f"select distinct account_id from {t}").fetchall() == [(DEFAULT_ACCOUNT,)], t
@@ -143,7 +143,7 @@ def test_applying_keeps_every_row_and_puts_the_ledger_in_the_default_account(old
                        " from trading_accounts").fetchall() == [("C0001", "KIS", "PAPER", "GENERAL", "KIS", FIRST_DAY)]
     assert old.execute("select account_id, company_id, status, effective_from from account_status_v").fetchall() == [
         (DEFAULT_ACCOUNT, "C0001", "OPEN", FIRST_DAY)]
-    assert list(mg.applied(old)) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] and mg.migrate(old) == []
+    assert list(mg.applied(old)) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45] and mg.migrate(old) == []
     # 0029: 이미 기록된 입출금·대체·조정은 기본 장부로, 금액은 그 이벤트의 예수금 증감
     cash = old.execute("select e.event_type, c.book_id, c.amount, c.chosen from cash_allocations c"
                        " join ledger_events e on e.seq = c.event_seq order by c.event_seq").fetchall()
@@ -203,7 +203,7 @@ def test_db_migrate_and_verify_commands_on_v1_1(old, capsys, tmp_path):
     assert cli.run(["db-migrate", "--dry-run"], environ=env) == 0
     out = capsys.readouterr().out
     assert "대기: 0001 다계좌" in out and "ERD v2.0" in out and "리허설 통과" in out and "새 테이블 customers" in out
-    assert "적용한 상태에서 원장 무결성 점검 19개 통과 (계좌 1개)" in out
+    assert "적용한 상태에서 원장 무결성 점검 20개 통과 (계좌 1개)" in out
     assert not mg._has_table(old, mg.TABLE)
     # v1.83: --apply는 리허설이 통과하면 적용 직전의 DB를 덤프로 떠요. 덤프를 못 만들면 적용하지 않아요
     empty = tmp_path / "no-tools"
@@ -223,10 +223,10 @@ def test_db_migrate_and_verify_commands_on_v1_1(old, capsys, tmp_path):
     else:
         assert "백업은 건너뛰었어요" in out
     assert out.index("리허설(되돌림): 0001") < out.index("적용: 0001") < out.index("마이그레이션 완료")
-    assert "적용된 DB에서 원장 무결성 점검 19개 통과" in out and out.count("19개 통과") == 2   # rehearsed, then applied
+    assert "적용된 DB에서 원장 무결성 점검 20개 통과" in out and out.count("20개 통과") == 2   # rehearsed, then applied
     assert cli.run(["verify"], environ=env) == 0
     out = capsys.readouterr().out
-    assert "문제" not in out and "106개 테이블" in out and "[A0001]" not in out      # one account: no prefix
+    assert "문제" not in out and "118개 테이블" in out and "[A0001]" not in out      # one account: no prefix
 
 
 def test_apply_refuses_a_database_whose_ledger_would_not_verify_afterwards(old, capsys):
@@ -280,7 +280,7 @@ def test_the_integrity_report_checks_every_account(two):
     conn, _, _, (calendar, fees, instruments) = two
     checks = integrity_report(conn, calendar, fees, instruments)
     assert all(c.ok for c in checks), [c for c in checks if not c.ok]
-    assert [c.account for c in checks] == [""] * 8 + ["A0001"] * 11 + ["A0002"] * 11 + ["A0003"] * 11
+    assert [c.account for c in checks] == [""] * 8 + ["A0001"] * 12 + ["A0002"] * 12 + ["A0003"] * 12
     # a row moved to the wrong account is found in both accounts
     with conn.transaction(force_rollback=True):
         conn.execute("alter table cash_ledger disable trigger user")

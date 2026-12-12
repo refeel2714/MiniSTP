@@ -1,4 +1,4 @@
-"""분개 모형·계정과목 관리 (R-152, ERD v2.39, 12/12 사용자 '분개모형 CRUD, 계정코드 마스터 관리').
+"""분개 모형·계정과목 관리 (R-152, ERD v2.45, 12/12 사용자 '분개모형 CRUD, 계정코드 마스터 관리').
 
 원장 엔진은 지금처럼 기본 계정(`accounting.Account`)과 코드의 분개 모형(`journal_templates.TEMPLATES`, JT-)으로
 분개하고 저장해요. 사용자가 관리하는 것은 그 전표를 밖으로 보여 줄 때(분개 조회 STP-3200, ERP 전표)의 계정이에요
@@ -8,9 +8,11 @@
   정해져요(1100 아래 첫 세목은 1101). 정상잔액 방향은 상위 계정과 같아요. 계정명·사용 여부는 바꿀 때마다 이력 한 행
   (`accounts_chart_history`), 현재 값은 `accounts_chart_v`. 지우지 않고 '사용 안 함'으로 끄고, 모형 줄이 쓰는 세목은
   끄지 못해요. 기본 계정은 원장이 쓰므로 이름만 바꿔요.
-* 기본 모형(JT-): 처음 고칠 때 `journal_templates`에 한 행, 고칠 때마다 적용시작일로 새 버전(이름·참고·줄의 계정).
+* 모형 코드: `JT-` + 이벤트 성격·보유 목적·순번 네 자리(`journal_templates` 모듈 설명, 12/12 사용자).
+* 기본 모형(순번 01~49): 처음 고칠 때 `journal_templates`에 한 행, 고칠 때마다 적용시작일로 새 버전(이름·참고·줄의 계정).
   줄의 차대·금액 산식은 코드 그대로이고, 줄의 계정은 그 줄의 기본 계정이나 그 세목만 돼요. 지우지 못해요.
-* 사용자 모형(JU-001부터): 기본 모형 하나를 바탕으로 조건(자산 유형·시장)을 더해요. 줄은 바탕 모형의 줄을 그대로
+* 사용자 모형(순번 51~99): 기본 모형 하나를 바탕으로 조건(자산 유형·시장)을 더해요. 코드는 바탕 모형과 앞 두 자리가
+  같고 그 두 자리 안에서 51부터 차례로 매겨요(JT-2101 바탕 → JT-2151). 줄은 바탕 모형의 줄을 그대로
   가져오고 계정만 세목으로 바꿀 수 있어요. 지우면 그날부터 '사용 안 함' 버전이 쌓여요.
 * 고르기: 전표 하나가 맞는 기본 모형(`journal_templates.fitting`)을 찾고, 그 모형과 그 모형을 바탕으로 한 사용자 모형
   가운데 그날 쓰는 버전이 있고 조건이 전표의 종목(자산 유형·시장)에 맞는 것 중 조건이 가장 많은 것의 계정을 써요.
@@ -25,17 +27,18 @@ from dataclasses import dataclass, field
 import psycopg
 
 from . import audit
-from .journal_templates import CO_FIT, REVERSALS, TEMPLATES, TEMPLATES_BY_CODE, fitting
+from .journal_templates import CO_FIT, REVERSALS, TEMPLATES, TEMPLATES_BY_CODE, USER_SEQ, fitting, is_user_code
 from .ops import OpsError
 
-ASSETS = {"STOCK": "주식", "ETF": "ETF"}
+ASSETS = {"STOCK": "주식", "ETF": "ETF", "BOND": "채권"}
 MARKETS = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
-ASSET_WORDS = {"주식": "STOCK", "ETF": "ETF", "STOCK": "STOCK"}
+ASSET_WORDS = {"주식": "STOCK", "ETF": "ETF", "STOCK": "STOCK", "채권": "BOND", "BOND": "BOND"}
 MARKET_WORDS = {"코스피": "KOSPI", "코스닥": "KOSDAQ", "KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ"}
 ANY_WORDS = {"", "전체", "-"}
 # 종목이 있는 이벤트의 전표만 자산 유형·시장으로 갈라요. 입출금·대체·조정·평가(계좌 합계)는 종목이 없어요.
 SYMBOL_KINDS = frozenset({"OPENING", "EXECUTION", "SETTLEMENT", "LATE_EXECUTION", "DIVIDEND_ACCRUAL", "DIVIDEND",
-                          "DIVIDEND_CANCEL", "COST_CORRECTION", "BOOK_COST_MOVE"})
+                          "DIVIDEND_CANCEL", "COST_CORRECTION", "BOOK_COST_MOVE", "INTEREST_ACCRUAL", "COUPON",
+                          "REDEMPTION", "BOND_AMORTIZATION"})
 SINCE_ALWAYS = dt.date(2000, 1, 1)
 NAME_MAX = 40
 
@@ -78,7 +81,7 @@ class Template:
 
     @property
     def user(self) -> bool:
-        return self.code.startswith("JU-")
+        return is_user_code(self.code)
 
     @property
     def conditions(self) -> int:
@@ -167,27 +170,39 @@ class Book:
         v = self.version(code, day)
         if base is None or v is None:
             return None
+        return self._user(code, base, v)
+
+    def _user(self, code: str, base: str, v: _Version) -> Template:
         t = TEMPLATES_BY_CODE[base]
         return Template(code, base, v.name, t.event_type, t.kind, t.case, v.asset, v.market, t.purpose, v.note,
                         v.in_use, tuple(v.lines), v.effective_from, v.id, v.set_by, v.reason)
+
+    def template_version(self, code: str, version_id: int) -> Template | None:
+        """모형의 버전 하나 그대로 (화면: 모형 이력을 두 번 누르면 그 버전의 분개 모형). 그 모형의 버전이 아니면 None."""
+        v = next((x for x in self.versions.get(code, []) if x.id == version_id), None)
+        if v is None:
+            return None
+        if code in TEMPLATES_BY_CODE:
+            t = TEMPLATES_BY_CODE[code]
+            return Template(code, code, v.name, t.event_type, t.kind, t.case, t.asset or None, None, t.purpose, v.note,
+                            True, tuple(v.lines), v.effective_from, v.id, v.set_by, v.reason)
+        return self._user(code, self.base_of[code], v)
 
     def first_day(self, code: str) -> dt.date | None:
         vs = self.versions.get(code)
         return vs[0].effective_from if vs else None
 
     def templates(self, day: dt.date, *, all_user: bool = True) -> list[Template]:
-        """기본 모형 순서대로, 사용자 모형은 바탕 모형 바로 아래. `all_user`면 그날 아직 시작 전인 사용자 모형도
-        처음 버전으로 보여 줘요(화면: 예정)."""
-        out = []
-        for t in TEMPLATES:
-            out.append(self.template(t.code, day))
-            for code in self.user_codes(t.code):
-                u = self.template(code, day)
-                if u is None and all_user:
-                    u = self.template(code, self.first_day(code))
-                if u is not None:
-                    out.append(u)
-        return out
+        """모형 코드 순서대로(이벤트 성격 → 보유 목적 → 순번, 사용자 모형은 같은 앞 두 자리의 51번부터). `all_user`면
+        그날 아직 시작 전인 사용자 모형도 처음 버전으로 보여 줘요(화면: 예정)."""
+        out = [self.template(t.code, day) for t in TEMPLATES]
+        for code in self.user_codes():
+            u = self.template(code, day)
+            if u is None and all_user:
+                u = self.template(code, self.first_day(code))
+            if u is not None:
+                out.append(u)
+        return sorted(out, key=lambda t: t.code)
 
     def pick(self, base: str, day: dt.date, asset: str | None, market: str | None) -> Template:
         """그날 이 기본 모형의 전표에 쓸 모형: 쓰는 중이고 조건이 맞는 것 중 조건이 가장 많은 것(같으면 기본 모형)."""
@@ -450,17 +465,20 @@ def _template_code(conn, code: str) -> str:
     raise MasterError(f"없는 분개 모형이에요: {code}")
 
 
-def _next_user_code(conn) -> str:
-    n = conn.execute("select coalesce(max(substr(code, 4)::int), 0) + 1 from journal_templates where code like 'JU-%'"
-                     ).fetchone()[0]
-    if n > 999:
-        raise MasterError("사용자 모형은 JU-999까지예요.")
-    return f"JU-{n:03d}"
+def _next_user_code(conn, base: str) -> str:
+    """바탕 모형과 앞 두 자리(이벤트 성격·보유 목적)가 같은 사용자 모형 가운데 다음 순번 (51부터)."""
+    head = base[:5]
+    used = {int(c[5:]) for (c,) in conn.execute("select code from journal_templates where left(code, 5) = %s"
+                                                 " and base_code is not null", (head,))}
+    n = max(used, default=USER_SEQ.start - 1) + 1
+    if n not in USER_SEQ:
+        raise MasterError(f"{head}__ 사용자 모형은 {head}{USER_SEQ.stop - 1}까지예요.")
+    return f"{head}{n:02d}"
 
 
-def next_user_code(conn) -> str:
+def next_user_code(conn, base: str) -> str:
     """화면의 자동 채번 미리보기."""
-    return _next_user_code(conn)
+    return _next_user_code(conn, (base or "").strip().upper())
 
 
 def _check_name(book: Book, name: str, code: str | None, day: dt.date) -> None:
@@ -473,6 +491,8 @@ def _check_name(book: Book, name: str, code: str | None, day: dt.date) -> None:
 def _check_conditions(book: Book, base: str, code: str | None, asset: str | None, market: str | None,
                       day: dt.date) -> None:
     t = TEMPLATES_BY_CODE[base]
+    if t.asset == "BOND" and market is not None:
+        raise MasterError(f"{base}는 채권 모형이라 시장 조건을 쓰지 않아요. 계정을 바꾸려면 {base}를 직접 수정해 주세요.")
     if t.asset and asset and asset != t.asset:
         raise MasterError(f"{base}는 {ASSETS[t.asset]} 모형이라 자산 유형 조건도 {ASSETS[t.asset]}이어야 해요.")
     extra = (asset is not None and not t.asset) + (market is not None)
@@ -504,7 +524,7 @@ def add_template(conn: psycopg.Connection, base: str, name: str, today: dt.date,
     """기본 모형 하나에 조건(자산 유형·시장)을 더한 사용자 모형을 만들어요. 줄은 바탕 모형의 그날 줄 그대로예요."""
     base = (base or "").strip().upper()
     if base not in TEMPLATES_BY_CODE:
-        raise MasterError(f"바탕 모형은 기본 모형(JT-) 가운데 하나예요: {base}")
+        raise MasterError(f"바탕 모형은 기본 모형(순번 01~49) 가운데 하나예요: {base}")
     t = TEMPLATES_BY_CODE[base]
     if base in REVERSALS:
         raise MasterError(f"{base}는 원 전표의 계정을 따라가는 모형이라 조건을 더하지 않아요.")
@@ -522,7 +542,7 @@ def add_template(conn: psycopg.Connection, base: str, name: str, today: dt.date,
         _check_conditions(book, base, None, asset, market, since)
         _check_name(book, name, None, since)
         lines = book.template(base, since).lines
-        code = _next_user_code(conn)
+        code = _next_user_code(conn, base)
         if base not in book.base_of:
             conn.execute("insert into journal_templates (code, base_code, created_by) values (%s, null, %s)", (base, by))
         conn.execute("insert into journal_templates (code, base_code, created_by) values (%s, %s, %s)", (code, base, by))

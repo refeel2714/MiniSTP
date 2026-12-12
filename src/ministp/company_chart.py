@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import psycopg
 
 from . import audit
-from .journal_templates import CO_FIT, REVERSALS, TEMPLATES, TEMPLATES_BY_CODE, line_keys, shared_lines
+from .journal_templates import CO_FIT, OLD_CODES, REVERSALS, TEMPLATES, TEMPLATES_BY_CODE, line_keys, shared_lines
 from .ops import OpsError
 
 SIDES = {"D": "차변", "C": "대변"}
@@ -272,7 +272,9 @@ def set_account_map(conn: psycopg.Connection, cid: str, ministp: str, company_ac
 def template_line(template: str, side: str, ministp: str) -> None:
     t = TEMPLATES_BY_CODE.get(template)
     if t is None:
-        raise MappingError(f"없는 분개 모형이에요: {template}. JT-01~JT-{len(TEMPLATES):02d} (STP-4500)")
+        if template in OLD_CODES:
+            raise MappingError(f"{template}는 옛 모형 코드예요. 12/12부터 {OLD_CODES[template]}예요 (STP-4500).")
+        raise MappingError(f"없는 분개 모형이에요: {template}. STP-4500 목록의 코드(JT-1001처럼 네 자리)를 써요.")
     if template in REVERSALS:
         raise MappingError(f"{template} {t.case}은 원 전표의 법인 계정을 차대만 바꿔 써요. 매핑하지 않아요.")
     if (side, ministp) not in line_keys(t):

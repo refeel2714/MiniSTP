@@ -549,6 +549,21 @@ def price_is_past_close(calendar, day: dt.date, now: dt.datetime) -> bool:
     return False
 
 
+def _bond_prices_for(books: "Books", broker, day: dt.date, held, ask_broker: bool) -> tuple[dict, list[str]]:
+    """보유 채권의 그날 평가가격 (R-151): (종목 -> 가격, 가격이 없는 종목의 설명). 증권사 연결이 채권 시세를 주면 그 값을
+    먼저 평가가격 원장에 받아 두고(`ask_broker`), 평가에는 원장의 그날 채택 가격만 써요."""
+    from . import bond_orders, valuation_prices
+    if ask_broker:
+        for symbol, price in bond_orders.prices(books, broker).items():
+            valuation_prices.record(books.conn, symbol, day, price, source="BROKER", price_type="CLOSE",
+                                    by="daily", log=False)
+    picked = valuation_prices.chosen(books.conn, held, day)
+    holding = {p.symbol: p for p in valuation_prices.waiting(books.conn, held, day)}
+    lack = [f"{s} 승인 대기(가격 {holding[s].price_id}번 {holding[s].price.normalize():f})" if s in holding else f"{s} 가격 없음"
+            for s in held if s not in picked]
+    return {s: p.price.normalize() for s, p in picked.items()}, lack
+
+
 def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.datetime | None = None,
                 closes: dict[str, int] | None = None) -> DailyReport:
     """`now`: 실행 시각. 주면 지난 날짜(`daily --date`)를 그 뒤 장의 현재가로 평가하지 않아요(R-55, v1.78): `day` 뒤로
@@ -580,6 +595,16 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         if isinstance(e, LateExecutionEvent):   # R-78: the day was closed, so the fill is a correction
             notes.append(f"마감 후 체결 {e.exec_id}: {e.trade_date}은 마감한 날이라 {e.booked_on} 장부에 정정으로 기록했어요.")
 
+    # 2a. 장내채권 (R-141~142): 그날 체결을 반영하고, 지급일이 된 이표·만기 원금을 받고, 그날까지의 이자를 잡아요
+    from . import bond_orders   # bond_orders builds on this module's Books
+    from .broker.base import trades_bonds
+    bond_broker = trades_bonds(broker)
+    if not ledger.is_closed(day) and not (ledger.last_entry_date() is not None and ledger.last_entry_date() > day):
+        if bond_broker:
+            booked = booked + bond_orders.sync(books, broker, day)
+        notes += bond_orders.daily(books, day)
+    bond_held = [s for s, p in sorted(ledger.bond_positions().items()) if p.face]
+
     # 2b. dividends from the register: recognised, paid, taken back (R-57~59). A closed day takes none, and
     #     neither does a day the books have already moved past (v1.93): the next daily of the open day books them.
     last = ledger.last_entry_date()
@@ -608,6 +633,12 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
                      "기준가를 산출하지 않았고 장부도 마감하지 않아요. 그날 종가를 넣어 다시 실행해 주세요: "
                      f"daily --date {day} " + " ".join(f"--close {s}=종가" for s in missing))
         needs = tuple(missing)
+    elif bond_held and (bond_lack := _bond_prices_for(books, broker, day, bond_held, bond_broker and not stale)[1]):
+        # R-151: 채권은 평가가격 원장의 그날 채택 가격으로만 평가해요. 없거나 승인 대기면 평가하지 않아요
+        notes.append("채권 평가가격이 없어 기준가를 산출하지 않았고 장부도 마감하지 않아요: " + "; ".join(bond_lack)
+                     + ". 가격을 넣거나(price add 종목 가격 --date), 승인 대기 가격을 판정하거나(price accept 번호 사유), "
+                       "전일 가격을 이월한 뒤(price carry 종목 --date 사유) 다시 실행해 주세요.")
+        needs = tuple(s for s in bond_held if any(x.startswith(s) for x in bond_lack))
     else:
         if has_nav:
             notes.append("기준가를 산출한 뒤에 반영된 거래가 있어, 마감 전이라 기준가를 다시 산출했어요.")
@@ -622,14 +653,17 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
                            + ". 기준가·대사·마감은 하지 않았고, 결제와 체결 반영은 그대로예요. 잠시 뒤 daily를 다시 실행해 주세요.")
         if stale and held:
             notes.append("직접 넣은 종가로 평가했어요: " + ", ".join(f"{s} {prices[s]:,}" for s in held))
+        bond_prices = _bond_prices_for(books, broker, day, bond_held, False)[0] if bond_held else {}
+        if bond_prices:
+            notes.append("채권 평가가격: " + ", ".join(f"{s} {p:f}" for s, p in sorted(bond_prices.items())))
         # v1.95: 평가와 기준가는 한 트랜잭션이에요. 둘 사이에서 끊기면 다시 실행할 때 평가를 한 번 더 해서 환입·평가 전표
         # 한 쌍이 덤으로 남았어요(잔액은 같지만 전표가 끊긴 날과 끊기지 않은 날이 달라져요).
         with books.conn.transaction():
-            ledger.revalue(day, prices)
-            nav = ledger.nav(day, prices)
+            ledger.revalue(day, prices, bond_prices)
+            nav = ledger.nav(day, prices, bond_prices)
 
     # 4. reconciliation, broker answers stored first (R-70)
-    results = session.reconcile(day)
+    results = session.reconcile(day, bond_orders.recon_items(books, broker, day) if bond_broker else ())
     orders = broker.daily_orders(day)
     with books.conn.transaction():   # the run and its rows together: a run with no rows would not count as a recon
         run_id = _snapshot(books.conn, day, "DAILY_RECON", {
@@ -948,6 +982,8 @@ class IntradayRunner:
         next poll (its notice may be on the way); without the feed it is booked at once."""
         self.settle()
         booked = self.session.sync(self.day, gap=gap or ("grace" if self.feed_up else "now"))
+        from . import bond_orders
+        booked = booked + [getattr(e, 'exec_id', str(e)) for e in bond_orders.sync(self.books, self.broker, self.day)]   # R-141
         self._last_poll = self.monotonic()
         if booked:
             self.stats.polls_booked += len(booked)
@@ -1121,10 +1157,24 @@ class IntradayRunner:
             return
         self.send_requests()
 
+    def _send_bond_requests(self) -> None:
+        """승인된 오늘 채권 요청을 보내요 (R-148). 증권사 연결이 채권을 받을 때만 해요."""
+        from . import bond_approval
+        for s in bond_approval.send_approved(self.books, self.broker, self.day):
+            at, no = f"[{self.now():%H:%M:%S}]", f"채권 요청 {s.key.request_no}"
+            if s.unknown:
+                self.out(f"{at} {no} → 주문 {s.client_id} 증권사 답 없음. 다시 보내지 않아요. 증권사 주문내역에서 찾아 "
+                         "맺을 때까지 다른 채권 요청도 멈춰요.")
+            elif s.reason:
+                self.out(f"{at} {no} 전송 실패: {s.reason}")
+            else:
+                self.out(f"{at} {no} → 주문 {s.client_id} 접수.")
+
     def send_requests(self) -> None:
         """승인된 오늘 요청을 보내요 (R-101). 보내기 직전에 묶음 검증을 다시 해요."""
         from . import approval
         self._last_send = self.monotonic()
+        self._send_bond_requests()
         waiting = self.session.unacked
         if waiting and self.monotonic() - self._last_poll >= UNACKED_POLL:
             self.poll("답 없는 주문 찾기")    # 주기 조회(1분)를 기다리지 않고 증권사 주문내역에서 먼저 찾아봐요
@@ -1265,6 +1315,10 @@ class IntradayRunner:
         from . import approval
         closed = self.now().time() >= until     # quit으로 일찍 끝내면 승인된 요청은 그대로 둬요
         expired = approval.expire(self.books.conn, self.books.account_id, self.day, through_today=True) if closed else []
+        if closed:
+            from . import bond_approval
+            expired = expired + [f"채권 {k}" for k in bond_approval.expire(self.books.conn, self.books.account_id, self.day,
+                                                                         through_today=True)]
         if expired:
             self.out(f"오늘 나가지 않은 주문 요청 {len(expired)}건을 만료했어요: {', '.join(expired)}")
         # 통보를 더 기다리지 않아요: 남은 체결은 조회 값으로. 여기서 증권사가 답하지 않으면 daily가 조회로 반영해요

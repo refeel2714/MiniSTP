@@ -15,6 +15,7 @@ import psycopg
 
 from .journal_templates import KIND_NAMES as JOURNAL_KIND_NAMES  # 전표 유형 이름: 분개 모형과 같은 표
 from .ledger import Ledger, NavEvent
+from .money import round2
 from .risk import REASON_TEXT
 from .store import DEFAULT_ACCOUNT
 
@@ -283,7 +284,8 @@ def recon_history(conn: psycopg.Connection, date_from: dt.date | None = None, da
 
 # 대사 항목과 원인의 한글 이름 (화면에 영어 코드 대신)
 RECON_ITEM_NAMES = {"CASH_D0": "예수금 D+0", "CASH_PROJECTED": "예수금 D+2", "EXEC_QTY": "체결 수량",
-                    "EXEC_COUNT": "체결 건수", "POSITION_QTY": "보유 수량", "BOOK_COST": "장부금액"}
+                    "EXEC_COUNT": "체결 건수", "POSITION_QTY": "보유 수량", "BOOK_COST": "장부금액",
+                    "BOND_FACE": "채권 보유 액면", "BOND_EXEC_FACE": "채권 체결 액면"}
 RECON_CAUSE_NAMES = {"MISSING_EXEC": "체결 누락", "FEE_DIFF": "수수료 차이", "TAX_DIFF": "세금 차이",
                      "ROUNDING": "끝수 차이", "CORP_ACTION": "권리 처리", "TIMING": "시점 차이", "UNKNOWN": "원인 모름"}
 
@@ -1595,16 +1597,16 @@ def risk_rules() -> Dataset:
 
 # ---------- STP-4500 분개 모형 ----------
 
-ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "": "전체"}
+ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "BOND": "채권", "": "전체"}
 MARKET_NAMES = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
 
 
 def journal_templates(conn: psycopg.Connection | None = None, day: dt.date | None = None) -> Dataset:
     """분개 모형 목록: 원장이 이벤트 유형마다 만드는 전표의 모양. 기본 모형(JT-)은 코드의 규칙이고, 관리 표(R-152)가 있으면
-    그날의 이름·참고·줄의 계정(세목)으로 보여 주고 사용자 모형(JU-)을 바탕 모형 바로 아래에 더해요.
+    그날의 이름·참고·줄의 계정(세목)으로 보여 주고 사용자 모형(순번 51~)을 더해요. 코드 순서(이벤트 성격 → 보유 목적 → 순번).
     조건은 열로 나눠요: 자산 유형(계정이 갈릴 때만, 예 ETF 분배금), 시장, 보유 목적(FVPL·FVOCI 장부), 그 밖의 조건."""
     from .journal_master import Book, accounts
-    from .journal_templates import KIND_NAMES, SIDE_NAMES
+    from .journal_templates import KIND_NAMES, SIDE_NAMES, category_of
     day = day or dt.date.today()
     book = Book(conn) if conn is not None else None
     names = {c: v[0] for c, v in accounts(conn).items()} if conn is not None else {}
@@ -1624,10 +1626,10 @@ def journal_templates(conn: psycopg.Connection | None = None, day: dt.date | Non
         if t.effective_from is not None and t.effective_from > day:
             return "예정"
         return "사용" if t.in_use else "사용 안 함"
-    return Dataset(("code", "event_name", "event_type", "kind", "kind_name", "asset", "asset_name", "market",
+    return Dataset(("code", "category", "event_name", "event_type", "kind", "kind_name", "asset", "asset_name", "market",
                     "market_name", "purpose", "case", "shape", "line_count", "note", "origin", "base_code", "state",
                     "effective_from", "changed"),
-                   tuple((t.code, t.name, t.event_type, t.kind, KIND_NAMES.get(t.kind, t.kind), t.asset,
+                   tuple((t.code, category_of(t.code), t.name, t.event_type, t.kind, KIND_NAMES.get(t.kind, t.kind), t.asset,
                           ASSET_NAMES[t.asset or ""], t.market, MARKET_NAMES.get(t.market, "전체"), t.purpose or "-",
                           t.case if not t.user else f"{t.case} ({t.base_code} + 조건)", shape(t), len(t.lines), t.note,
                           "사용자" if t.user else "기본", t.base_code, state(t), t.effective_from,
@@ -1648,11 +1650,12 @@ def sell_tax_text(fees) -> str:
 
 
 def journal_template_lines(code: str, conn: psycopg.Connection | None = None, company_id: str | None = None,
-                           day: dt.date | None = None, fees=None) -> tuple[Dataset, dict]:
+                           day: dt.date | None = None, fees=None, version: int | None = None) -> tuple[Dataset, dict]:
     """모형 하나의 줄을 전표처럼 차변·대변 좌우 짝으로(순번마다 n번째 차변 줄과 n번째 대변 줄, 12/4 사용자): 계정,
     금액 산식, 업무 규칙 번호. 관리 표(R-152)로 줄을 세목에 보여 주면 계정은 세목이고 원장이 쓰는 기본 계정을 함께 적어요.
     법인을 주면 줄마다 그날의 법인 계정과 매핑 출처(모형 줄 / 계정 매핑)도 (R-109).
-    세율표를 주면 세금 줄이 있는 모형에 시장·자산 유형별 세율을 meta로. KeyError when there is no such template."""
+    세율표를 주면 세금 줄이 있는 모형에 시장·자산 유형별 세율을 meta로. 버전 번호를 주면 그날 버전 대신 그 버전
+    (12/12 사용자: 모형 이력을 두 번 누르면 그 버전의 분개 모형). KeyError when there is no such template."""
     from itertools import zip_longest
 
     from .accounting import Account
@@ -1668,9 +1671,15 @@ def journal_template_lines(code: str, conn: psycopg.Connection | None = None, co
         names = {a.code: a.value[1] for a in Account}
     else:
         book = Book(conn)
-        t = book.template(code, day)
-        if t is None and book.first_day(code):
-            t = book.template(code, book.first_day(code))
+        now = book.template(code, day)
+        if version:
+            t = book.template_version(code, version)
+            if t is None:
+                raise KeyError(f"{code}의 버전이 아니에요: {version}")
+        else:
+            t = now
+            if t is None and book.first_day(code):
+                t = book.template(code, book.first_day(code))
         names = {c: v[0] for c, v in accounts(conn).items()}
     if t is None:
         raise KeyError(f"없는 분개 모형: {code}")
@@ -1699,11 +1708,21 @@ def journal_template_lines(code: str, conn: psycopg.Connection | None = None, co
             "market": MARKET_NAMES.get(t.market, "전체"),
             "kind": "사용자 모형 (바탕 " + t.base_code + ")" if t.user else "기본 모형 (원장 코드)",
             "since": t.effective_from.isoformat() if t.effective_from else "처음부터 (코드)",
+            "version": _version_word(t, now if conn is not None else t, day),
             "company": (f"{company_id} 매핑 표 기준" if company else f"{company_id or '법인'}은 매핑 표가 없어 MiniSTP 계정 그대로")}
     taxed = any(ln.base == Account.TAXES.code for ln in t.lines)
     meta["tax"] = sell_tax_text(fees) if taxed and fees is not None else ("세율표 기준" if taxed else "세금 줄 없음")
     return (Dataset(("seq", "d_code", "d_name", "d_company", "d_amount", "d_rule", "d_base", "d_seq",
                      "c_code", "c_name", "c_company", "c_amount", "c_rule", "c_base", "c_seq"), rows), meta)
+
+
+def _version_word(t, now, day: dt.date) -> str:
+    """보는 버전: 그날 쓰는 버전이면 '적용 중', 아니면 지난 버전·예정과 그 적용시작일."""
+    if now is not None and t.version_id == now.version_id:
+        return "적용 중"
+    if t.effective_from is not None and t.effective_from > day:
+        return f"예정 · {t.effective_from.isoformat()}부터"
+    return f"지난 버전 · {t.effective_from.isoformat()}부터" if t.effective_from else "지난 버전"
 
 
 def journal_template_history(conn: psycopg.Connection, code: str, day: dt.date) -> Dataset:
@@ -2200,3 +2219,229 @@ def symbol_cost_moves(conn: psycopg.Connection, symbol: str, day: dt.date,
          where x.symbol = %(s)s and x.trade_date <= %(d)s and x.account_id = %(a)s
         window w as (order by x.event_seq, x.id)
          order by x.event_seq desc, x.id desc""", {"s": symbol, "d": day, "a": account_id})
+
+
+# ---------- 채권: STP-7100 채권 탭 · STP-7102 채권 현금흐름 · STP-1420 채권 보유 (R-134~R-139) ----------
+
+def _next_coupon(flows, day: dt.date) -> dt.date | None:
+    """`day`가 든 이자 기간의 약정 지급일 (만기일부터는 없음)."""
+    return next((f.period_end for f in flows if f.period_start <= day < f.period_end), None)
+
+
+def _years_left(issue, day: dt.date) -> str:
+    from . import bonds
+    if day >= issue.maturity:
+        return "만기 지남"
+    return f"{float(bonds.remaining_years(issue, day)):.2f}년"
+
+
+def bond_issue_list(conn: psycopg.Connection, day: dt.date, keyword: str | None = None) -> Dataset:
+    """STP-7100 채권 탭: 등록한 채권 종목(가장 나중 버전)과 그날의 잔존만기·호가단위·다음 이자지급일."""
+    from . import bond_issues, bonds
+    versions = dict(conn.execute("select isin, max(version) from bond_issues group by isin").fetchall())
+    key = (keyword or "").strip().lower()
+    rows = []
+    for isin, (issue, flows) in bond_issues.load_all(conn).items():
+        if key and key not in isin.lower() and key not in issue.name.lower():
+            continue
+        live = day < issue.maturity
+        rows.append((isin, issue.name, issue.bond_class, issue.coupon_rate, issue.interest_months, issue.issue_date,
+                     issue.maturity, _years_left(issue, day), bonds.tick_size(issue, day) if live else None,
+                     _next_coupon(flows, day), versions[isin], day))
+    return Dataset(("symbol", "name", "bond_class", "coupon_rate", "interest_months", "issue_date", "maturity_date",
+                    "remaining", "tick", "next_coupon", "version", "as_of"), tuple(rows))
+
+
+def bond_terms(conn: psycopg.Connection, isin: str, day: dt.date) -> Dataset:
+    """STP-7100 채권 탭·STP-7102: 종목의 발행 조건과 거래 규칙을 한 줄에 항목 하나씩 (구분 · 항목 · 값)."""
+    from . import asset_rules, bond_issues, bonds
+    from .codes import names
+    from .instruments import AssetType
+    issue, flows = bond_issues.load(conn, isin)       # 없는 종목이면 BondError
+    rule = asset_rules.rule_for(AssetType.BOND, day)
+    hist = bond_issues.history(conn, isin)
+    latest = max(hist, key=lambda h: h[0])
+    live = day < issue.maturity
+    per_10k = "없음"
+    if live and day >= flows[0].period_start:
+        f = bonds.period_on(flows, day)
+        per_10k = f"{float(f.interest * (day - f.period_start).days / f.days):.4f}원 (그날 결제 기준)"
+    rows = [
+        ("발행 조건", "종목번호", isin), ("발행 조건", "종목명", issue.name),
+        ("발행 조건", "채권 분류", names(conn, "BOND_CLASS").get(issue.bond_class, issue.bond_class)),
+        ("발행 조건", "발행일", issue.issue_date.isoformat()), ("발행 조건", "만기일", issue.maturity.isoformat()),
+        ("발행 조건", "표면이율", f"연 {issue.coupon_rate.normalize():f}%"),
+        ("발행 조건", "이자 지급 주기", f"{issue.interest_months}개월"),
+        ("발행 조건", "이자 유형", names(conn, "BOND_INTEREST_TYPE").get(issue.interest_type, issue.interest_type)),
+        ("발행 조건", "일수 계산", names(conn, "BOND_DAY_COUNT").get(issue.day_count, issue.day_count)),
+        ("기준일 값", "잔존만기", _years_left(issue, day)),
+        ("기준일 값", "호가단위", f"{bonds.tick_size(issue, day).normalize():f}원" if live else "만기 지남"),
+        ("기준일 값", "다음 이자지급일", (_next_coupon(flows, day) or issue.maturity).isoformat() if live else "없음"),
+        ("기준일 값", "액면 1만원당 경과이자", per_10k),
+        ("거래 규칙", "수량 단위", f"액면 {rule.qty_unit:,}원"),
+        ("거래 규칙", "가격 기준", f"액면 {rule.price_base:,}원당 원 (경과이자 포함)"),
+        ("거래 규칙", "결제", "당일 결제" if rule.settle_days == 0 else f"T+{rule.settle_days}"),
+        ("등록", "버전", f"{latest[0]} (이력 {len(hist)}건)"), ("등록", "출처", latest[4]),
+    ]
+    if latest[5]:
+        rows.append(("등록", "정정 사유", latest[5]))
+    return Dataset(("section", "item", "value"), tuple(rows))
+
+
+def bond_cashflow_rows(conn: psycopg.Connection, isin: str, calendar, day: dt.date, face: int = 10_000) -> Dataset:
+    """STP-7102: 회차별 이자 기간·지급일과 액면 `face`가 받는 이자·원금. 실제 지급일은 영업일 달력으로 정하고,
+    그 해 휴장일을 아직 모르면 비워 둬요. 상태는 기준일로 가려요(지급일 지남 · 이번 기간 · 예정)."""
+    from . import bond_issues, bonds
+    from .calendar import CalendarNotLoadedError
+    issue, flows = bond_issues.load(conn, isin)
+    bonds.check_face(face)
+    rows = []
+    for f in flows:
+        try:
+            pay = bonds.pay_date(f, calendar)
+        except CalendarNotLoadedError:
+            pay = None
+        state = "지급일 지남" if f.period_end <= day else "이번 기간" if f.period_start <= day else "예정"
+        rows.append((isin, day, f.seq, f.period_start, f.period_end, f.days, pay, bonds.coupon_amount(f, face),
+                     bonds.principal_amount(f, face), state))
+    return Dataset(("symbol", "as_of", "seq", "period_start", "period_end", "days", "pay_date", "interest", "principal", "state"),
+                   tuple(rows))
+
+
+def bond_holdings(books, day: dt.date) -> Dataset:
+    """STP-1420: 이 계좌의 채권 보유. 장부금액은 경과이자를 뺀 취득원가이고, 미수수익은 이번 이자 기간에 잡은 금액,
+    받을 이표는 이자 기간이 끝났는데 아직 들어오지 않은 이자예요. 평균단가는 액면 1만원당 장부금액."""
+    from . import bond_issues
+    issues = bond_issues.load_all(books.conn)
+    rows = []
+    for sym, p in sorted(books.ledger.bond_positions().items()):
+        issue, flows = issues[sym]
+        avg = round2(Decimal(p.book_cost) * 10_000 / p.face) if p.face else None
+        rows.append((sym, issue.name, p.face, p.book_cost, avg, p.accrued, p.coupon_due, issue.coupon_rate,
+                     _next_coupon(flows, day), issue.maturity, _years_left(issue, day)))
+    return Dataset(("symbol", "name", "face", "book_cost", "avg_price", "accrued", "coupon_due", "coupon_rate",
+                    "next_coupon", "maturity_date", "remaining"), tuple(rows))
+
+
+def bond_position_moves(conn: psycopg.Connection, account_id: str, symbol: str) -> Dataset:
+    """STP-1420: 한 종목의 채권 보유 원장 (채권 이벤트마다 한 줄, 최근 것이 위)과 그때까지의 누계."""
+    return _q(conn, """
+        select date, kind, ref_id, face_delta, cost_delta, accrued_delta, realized_pnl, interest, tax,
+               sum(face_delta) over w as face, sum(cost_delta) over w as book_cost, sum(accrued_delta) over w as accrued,
+               event_seq
+          from bond_position_ledger where account_id = %s and symbol = %s
+        window w as (order by id) order by id desc""", (account_id, symbol))
+
+
+def valuation_price_rows(conn: psycopg.Connection, date_from: dt.date, date_to: dt.date, symbol: str | None = None,
+                         status: str | None = None) -> Dataset:
+    """STP-2310: 기간에 받은 평가가격마다 한 줄. `used`는 그 종목·기준일에 평가가 쓰는 가격(채택된 것 가운데 출처가 가장
+    앞서고 가장 나중에 받은 것)이고, 전일 대비는 그 기준일 전의 채택 가격과의 차이예요."""
+    from . import valuation_prices as vp
+    found = vp.prices(conn, symbol=(symbol or "").strip().upper() or None, date_from=date_from, date_to=date_to)
+    names = dict(conn.execute("select symbol, name from instruments where asset_type = 'BOND'"))
+    picked, before = {}, {}
+    for p in found:
+        key = (p.symbol, p.base_date)
+        if key not in picked:
+            picked[key] = vp.chosen(conn, [p.symbol], p.base_date).get(p.symbol)
+            before[key] = vp.last_before(conn, p.symbol, p.base_date)
+    rows = []
+    for p in found:
+        if status and p.status != status:
+            continue
+        key = (p.symbol, p.base_date)
+        prev = before[key]
+        change = round2((p.price - prev.price) * 100 / prev.price) if prev else None
+        rows.append((p.price_id, p.base_date, p.symbol, names.get(p.symbol), p.price, p.price_type, p.source, p.fv_level,
+                     p.status, "Y" if picked[key] and picked[key].price_id == p.price_id else "N",
+                     prev.price if prev else None, change, p.note, p.received_by, p.received_at,
+                     "자동" if p.auto_accepted else p.decided_by, p.reason))
+    return Dataset(("price_id", "base_date", "symbol", "name", "price", "price_type", "source", "fv_level", "status", "used",
+                    "prev_price", "change_pct", "note", "received_by", "received_at", "decided_by", "reason"), tuple(rows))
+
+
+def bond_book_holdings(books) -> Dataset:
+    """STP-1420 장부별 탭 (R-144~R-146): 장부 × 종목마다 한 줄. 장부금액은 FVPL 장부는 취득원가, 상각후원가·FVOCI
+    장부는 상각후원가(매수 수수료와 지금까지의 상각 포함)예요. 유효이자율은 상각후원가·FVOCI 장부에만 있어요."""
+    from . import allocation, bond_issues
+    mine = allocation.books(books.conn, account_id=books.account_id)
+    cols = ("row_key", "book_id", "book_name", "purpose", "symbol", "name", "face", "book_cost", "avg_price", "accrued",
+            "coupon_due", "eir_rate", "amortized")
+    if not mine:
+        return Dataset(cols, ())
+    bonds_of = allocation.book_ledger(books.conn, books.ledger, books.account_id).bonds
+    issues = bond_issues.load_all(books.conn)
+    rows = []
+    for b in mine:
+        sub = bonds_of.subs.get(b.book_id)
+        for sym, p in sorted(sub.bond_positions().items()) if sub is not None else ():
+            if not (p.face or p.receivable):
+                continue
+            cost = bonds_of.cost(b.book_id, sym)
+            basis = bonds_of.basis.get((b.book_id, sym))
+            rows.append((f"{b.book_id}:{sym}", b.book_id, b.name, b.purpose, sym, issues[sym][0].name, p.face, cost,
+                         round2(Decimal(cost) * 10_000 / p.face) if p.face else None, p.accrued, p.coupon_due,
+                         basis.rate if basis else None, cost - p.book_cost if b.purpose != "FVPL" else None))
+    return Dataset(cols, tuple(rows))
+
+
+def bond_book_entries(books, book_id: str, symbol: str) -> Dataset:
+    """STP-1420 장부별 탭: 한 장부가 한 채권 종목으로 낸 장부 전표의 줄 (최근 것이 위). 평가 전표는 장부의 채권 전체를
+    한 번에 평가하니 종목이 비어 있고, 여기에는 나오지 않아요."""
+    from . import allocation
+    from .journal_templates import KIND_NAMES
+    names = dict(books.conn.execute("select code, name from accounts_chart_v"))
+    bl = allocation.book_ledger(books.conn, books.ledger, books.account_id)
+    rows = [(e.date, e.kind, KIND_NAMES.get(e.kind, e.kind), e.source_id, ln.code, names.get(ln.code), ln.debit, ln.credit)
+            for e in bl.entries if e.book_id == book_id and e.symbol == symbol
+            for ln in e.lines]
+    return Dataset(("date", "kind", "kind_name", "ref_id", "account_code", "account_name", "debit", "credit"),
+                   tuple(reversed(rows)))
+
+
+BOND_ORDER_STATUS_NAMES = {"ACCEPTED": "접수", "PARTIAL": "일부 체결", "FILLED": "체결", "CANCELED": "취소",
+                           "REJECTED": "거부", "UNKNOWN": "결과 미확인"}
+
+
+def bond_order_rows(books, date_from: dt.date, date_to: dt.date) -> Dataset:
+    """STP-1240: 기간의 채권 결재 요청과 그 요청으로 나간 주문, 요청 없이 나간 주문(샘플·시험)의 지금 상태.
+    주문금액은 액면 × 지정가 ÷ 10,000 (경과이자 포함). 진행은 나간 주문이 있으면 주문 상태, 없으면 요청 상태예요."""
+    from . import approval, bond_approval, bond_orders, bonds
+    names = dict(books.conn.execute("select symbol, name from instruments where asset_type = 'BOND'"))
+    book_names = dict(books.conn.execute("select book_id, name from ledger_books where account_id = %s", (books.account_id,)))
+    placed = {o.client_id: o for o in bond_orders.orders(books)}
+    rows, seen = [], set()
+
+    def row(key, no, day, symbol, side, face, price, book, status, state, by, approver, reason, o):
+        return (key, no, day, symbol, names.get(symbol), side.value, face, price, bonds.trade_amount(face, price), book,
+                book_names.get(book), o.filled_face if o else 0, o.remaining if o else 0, status, state, by, approver,
+                reason, o.client_id if o else None, o.order_no if o else None)
+
+    for r in bond_approval.requests(books.conn, account_id=books.account_id, date_from=date_from, date_to=date_to):
+        o = placed.get(r.client_id)
+        seen.add(r.client_id)
+        state = BOND_ORDER_STATUS_NAMES[o.status] if o and o.outcome == "ACCEPTED" else approval.STATUSES[r.status]
+        rows.append(row(str(r.key), r.request_no, r.trade_date, r.symbol, r.side, r.face, r.price, r.book_id, r.status,
+                        state, r.created_by, r.approved_by, r.last_reason, o))
+    for o in placed.values():
+        if o.client_id not in seen and date_from <= o.trade_date <= date_to:
+            rows.append(row(o.client_id, None, o.trade_date, o.symbol, o.side, o.face, o.price, o.book_id, None,
+                            BOND_ORDER_STATUS_NAMES[o.status], None, None, None, o))
+    rows.sort(key=lambda x: (x[2], x[1] is None, x[1] or 0, x[0]), reverse=True)
+    return Dataset(("request_key", "request_no", "trade_date", "symbol", "name", "side", "face", "limit_price", "amount",
+                    "book_id", "book_name", "filled_face", "remaining", "status", "state", "created_by", "approved_by",
+                    "last_reason", "client_id", "order_no"), tuple(rows))
+
+
+def bond_order_fills(conn: psycopg.Connection, account_id: str, client_id: str) -> Dataset:
+    """STP-1240: 한 채권 주문의 체결마다 한 줄. 결제금액은 그 체결로 예치금이 움직인 금액(매수는 −)."""
+    return _q(conn, """
+        select b.ref_id as exec_id, b.date, b.kind as side, abs(b.face_delta) as face, (e.payload ->> 'price')::numeric as price,
+               floor(abs(b.face_delta) * (e.payload ->> 'price')::numeric / 10000)::bigint as amount,
+               (e.payload ->> 'accrued')::bigint as accrued, (e.payload ->> 'commission')::bigint as commission,
+               b.tax, b.realized_pnl,
+               (select sum(c.amount) from cash_ledger c where c.account_id = b.account_id and c.ref_id = b.ref_id)::bigint as cash
+          from bond_position_ledger b join ledger_events e on e.seq = b.event_seq
+         where b.account_id = %s and b.kind in ('BUY', 'SELL') and b.ref_id like %s order by b.id""",
+              (account_id, client_id.replace("%", "") + "-%"))

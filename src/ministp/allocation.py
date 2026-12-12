@@ -23,10 +23,12 @@ from fractions import Fraction
 
 import psycopg
 
-from . import audit
+from . import audit, bond_books
+from .bond_books import BondBooks
 from .ops import OpsError
 
-PURPOSES = {"FVPL": "당기손익-공정가치", "FVOCI": "기타포괄손익-공정가치"}
+PURPOSES = {"FVPL": "당기손익-공정가치", "FVOCI": "기타포괄손익-공정가치", "AC": "상각후원가"}
+BOND_ONLY_PURPOSES = frozenset({"AC"})   # 채권만 담는 보유 목적: 상각후원가는 원리금만 받는 채무상품의 분류 (R-144)
 BOOK_ID_RE = re.compile(r"^B[0-9]{4}$")
 SOURCE_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,19}$")
 DEFAULT_SOURCE = "GENERAL"
@@ -293,6 +295,10 @@ def check_fvoci_eligible(conn: psycopg.Connection, account_id: str, lines, alloc
     for i, (ln, alloc, rid) in enumerate(zip(lines, allocations, ratios_used), 1):
         if ln.side is not Side.BUY or not alloc:
             continue
+        ac = sorted(b for b in alloc if b in mine and mine[b].purpose in BOND_ONLY_PURPOSES)
+        if ac:      # R-144: 상각후원가 장부는 채권만. 주식·ETF 주문 줄은 받지 않아요
+            raise AllocationError(f"{i}번 줄 {ln.symbol}: 상각후원가 장부({', '.join(ac)})에는 채권만 살 수 있어요. "
+                                  "FVPL 장부를 골라 주세요.")
         fvoci = sorted(b for b in alloc if b in mine and mine[b].purpose == "FVOCI")
         if not fvoci:
             continue
@@ -1169,6 +1175,7 @@ class BookLedger:
     record_dates: dict[int, dt.date] = field(default_factory=dict)       # 권리 ID -> 배당기준일
     div_shares: dict[int, dict[str, int]] = field(default_factory=dict)  # 권리 ID -> 장부 -> 기준일 결제 보유
     div_accrued: dict[int, dict[str, int]] = field(default_factory=dict) # 권리 ID -> 장부 -> 잡은 미수배당금
+    bonds: "BondBooks" = field(default_factory=lambda: BondBooks())   # 장부별 채권 원장 (R-144~R-146)
     cash_common: int = 0     # 장부를 정하지 않은 입출금·대체·조정(v1.84 전 기록)의 예수금 증감 합: 장부 미지정 예치금
 
     def settled(self, book_id: str, symbol: str, as_of: dt.date) -> int:
@@ -1234,6 +1241,9 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.d
         " using (trade_date, request_no) where q.account_id = %s", (account_id,))}
     bl = BookLedger(bks, {}, {}, [], [], {}, fixed=fixed,
                     record_dates=dict(conn.execute("select action_id, record_date from corporate_actions")))
+    bl.bonds.order_books = {cid: b for cid, b in conn.execute(
+        "select client_id, book_id from bond_orders where account_id = %s and book_id is not null", (account_id,))
+        if b in bks}
     pay: dict[str, list[tuple[str, int, bool]]] = {}  # exec_id -> [(book, net, 매수인지)]
     cash_books = dict(conn.execute("select event_seq, book_id from cash_allocations where account_id = %s",
                                    (account_id,)))
@@ -1252,6 +1262,8 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.d
         if je is not None:
             _book_cash(bl, je, cash_books.get(seqs[n]) if n < len(seqs) else None)
         _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos)
+        for book, day, kind, ref, sym, lines in bond_books.apply(bl.bonds, conn, ledger, ev, bks, default):
+            bl.entries.append(BookEntry(book, day, kind, ref, sym, tuple(BookLine(c, dr, cr) for c, dr, cr in lines)))
         bl.entries[e0:] = [dataclasses.replace(e, event=n) for e in bl.entries[e0:]]
         bl.moves[m0:] = [dataclasses.replace(m, event=n) for m in bl.moves[m0:]]
     return bl
@@ -1292,6 +1304,7 @@ def book_cash(ledger, bl: "BookLedger") -> BookCash:
 def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) -> None:
     """계좌 원장 이벤트 하나를 장부에 반영해요 (book_ledger의 한 걸음)."""
     from .ledger import (
+        BondExecutionEvent,
         BookCashMoveEvent,
         CostCorrectionEvent,
         DividendAccrualEvent,
@@ -1307,6 +1320,11 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
         book_date,
     )
     kind = type(ev).__name__
+    # 채권 (R-144~R-146): 체결은 주문이 정한 장부(없으면 기본 장부) 몫이고, 이자·이표·상환·평가는 장부마다 따로 계산해요.
+    if isinstance(ev, BondExecutionEvent):
+        book = bond_books.book_of(bl.bonds, ev.exec_id, default)
+        if book is not None:
+            pay.setdefault(ev.exec_id, []).append((book, ledger.execution_result(ev.exec_id).net, ev.side is Side.BUY))
     if isinstance(ev, OpeningPositionEvent) and default:
         p = pos(default, ev.symbol)
         p.exact = p.exact_cost + ev.book_cost
@@ -1479,7 +1497,7 @@ def _dividend_weights(bl: "BookLedger", action_id: int, symbol: str, default: st
 
 
 def _book_dividend(bl: "BookLedger", ledger, ev, default: str | None) -> None:
-    """현금배당(R-57, JT-16~18)을 장부에 나눠요 (12/2 '6번'): 기준일에 장부마다 결제된 보유 비율로 세전 배당금을 나누고
+    """현금배당(R-57, JT-6001~6003)을 장부에 나눠요 (12/2 '6번'): 기준일에 장부마다 결제된 보유 비율로 세전 배당금을 나누고
     (끝수는 split_by), 지급 때 세전 금액·원천징수도 기준일에 잡은 비율로 나눠요. 배당·분배금은 FVOCI 장부도 당기손익
     (배당금수익 4030·분배금수익 4050)이에요. 계좌 전표와 같은 모양이라 장부 전표의 합이 계좌 전표와 같아요."""
     from .ledger import DividendAccrualEvent, DividendCancelEvent, dividend_ref
@@ -1518,7 +1536,7 @@ def _book_dividend(bl: "BookLedger", ledger, ev, default: str | None) -> None:
 
 def valuation_lines(purpose: str, diff: int) -> tuple[BookLine, ...]:
     """장부 하나의 종가 평가 분개 (R-120). FVPL은 평가조정(1110)과 당기손익(4020·5020),
-    FVOCI는 평가조정(1130)과 기타포괄손익(3110). 합계 평가손익 한 줄씩(계좌 JT-09·10과 같은 모양)."""
+    FVOCI는 평가조정(1130)과 기타포괄손익(3110). 합계 평가손익 한 줄씩(계좌 JT-4101·4102과 같은 모양)."""
     if purpose == "FVOCI":
         return _lines(_dr("1130", max(diff, 0)), _cr("3110", max(diff, 0)),
                       _dr("3110", max(-diff, 0)), _cr("1130", max(-diff, 0)))

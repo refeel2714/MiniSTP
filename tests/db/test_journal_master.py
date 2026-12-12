@@ -1,4 +1,4 @@
-"""분개 모형·계정과목 관리 (R-152, ERD v2.39): 원장은 기본 계정, 분개 조회·ERP 전표는 관리하는 모형의 계정."""
+"""분개 모형·계정과목 관리 (R-152, ERD v2.45): 원장은 기본 계정, 분개 조회·ERP 전표는 관리하는 모형의 계정."""
 import datetime as dt
 
 import psycopg
@@ -25,7 +25,7 @@ def _span(conn):
 def _etf_buy_template(conn, today):
     """ETF 매수 체결만 FVPL 금융자산(ETF) 세목으로."""
     sub = jm.add_account(conn, "1100", "FVPL 금융자산(ETF)", today)
-    t = jm.add_template(conn, "JT-03", "ETF 매수 체결", today, asset="ETF", effective_from=START, reason="ETF 따로 관리")
+    t = jm.add_template(conn, "JT-2101", "ETF 매수 체결", today, asset="ETF", effective_from=START, reason="ETF 따로 관리")
     seq = next(ln.seq for ln in t.lines if ln.base == "1100")
     return sub, jm.set_line(conn, t.code, seq, sub.code, today, reason="ETF 세목", effective_from=START)
 
@@ -75,7 +75,7 @@ def test_a_user_template_shows_an_etf_buy_on_its_sub_account_and_the_ledger_stay
     stored = conn.execute("select count(*), sum(debit) from journal_lines").fetchone()
     with audit.acting_as(*ADMIN):
         sub, t = _etf_buy_template(conn, last)
-    assert t.code == "JU-001" and t.asset == "ETF" and t.changed_lines == 1
+    assert t.code == "JT-2151" and t.asset == "ETF" and t.changed_lines == 1
     after = erp.export(conn, None, first, last)
     etf = {s for (s,) in conn.execute("select symbol from instruments where asset_type = 'ETF'")}
     assert len(after.lines) == len(before.lines)
@@ -127,31 +127,31 @@ def test_template_writes_keep_history_and_refuse_what_does_not_fit(conn):
     with audit.acting_as(*ADMIN):
         sub, t = _etf_buy_template(conn, today)
         with pytest.raises(jm.MasterError, match="같은 조건"):
-            jm.add_template(conn, "JT-03", "ETF 매수 체결 둘", today, asset="ETF")
+            jm.add_template(conn, "JT-2101", "ETF 매수 체결 둘", today, asset="ETF")
         with pytest.raises(jm.MasterError, match="같은 이벤트명"):
-            jm.add_template(conn, "JT-03", "매수 체결", today, market="코스닥")
-        with pytest.raises(jm.MasterError, match="조건이 JT-03와 같아요"):
-            jm.add_template(conn, "JT-03", "또 매수", today)
+            jm.add_template(conn, "JT-2101", "매수 체결", today, market="코스닥")
+        with pytest.raises(jm.MasterError, match="조건이 JT-2101와 같아요"):
+            jm.add_template(conn, "JT-2101", "또 매수", today)
         with pytest.raises(jm.MasterError, match="종목이 없는 전표"):
-            jm.add_template(conn, "JT-01", "코스닥 입금", today, market="코스닥")
+            jm.add_template(conn, "JT-1001", "코스닥 입금", today, market="코스닥")
         with pytest.raises(jm.MasterError, match="원 전표의 계정"):
-            jm.add_template(conn, "JT-08", "코스닥 환입", today, market="코스닥")
+            jm.add_template(conn, "JT-4001", "코스닥 환입", today, market="코스닥")
         with pytest.raises(jm.MasterError, match=r"기본 계정\(1100\)이나 그 세목만"):
-            jm.set_line(conn, "JT-03", 1, "1010", today, reason="x")
+            jm.set_line(conn, "JT-2101", 1, "1010", today, reason="x")
         with pytest.raises(jm.MasterError, match="기본 모형이라 지우거나"):
-            jm.set_template(conn, "JT-03", today, reason="x", in_use=False)
-        with pytest.raises(jm.MasterError, match="모형 JU-001의 줄이 써요"):
+            jm.set_template(conn, "JT-2101", today, reason="x", in_use=False)
+        with pytest.raises(jm.MasterError, match="모형 JT-2151의 줄이 써요"):
             jm.set_account(conn, sub.code, today, reason="끄기", in_use=False)
-        renamed = jm.set_template(conn, "JT-03", today, reason="법인 용어", name="주식 매수 체결")
-        assert renamed.name == "주식 매수 체결" and renamed.lines == jm.code_lines("JT-03")
+        renamed = jm.set_template(conn, "JT-2101", today, reason="법인 용어", name="주식 매수 체결")
+        assert renamed.name == "주식 매수 체결" and renamed.lines == jm.code_lines("JT-2101")
         later = today + dt.timedelta(days=3)
         gone = jm.set_template(conn, t.code, today, reason="안 씀", in_use=False, effective_from=later)
         assert not gone.in_use
         jm.set_account(conn, sub.code, later, reason="이제 끄기", in_use=False)
     book = jm.Book(conn)
-    assert book.pick("JT-03", today, "ETF", "KOSPI").code == "JU-001"
-    assert book.pick("JT-03", later, "ETF", "KOSPI").code == "JT-03"
-    assert book.template("JT-03", START).name == "매수 체결"                # 지난 날은 그때 이름
+    assert book.pick("JT-2101", today, "ETF", "KOSPI").code == "JT-2151"
+    assert book.pick("JT-2101", later, "ETF", "KOSPI").code == "JT-2101"
+    assert book.template("JT-2101", START).name == "매수 체결"                # 지난 날은 그때 이름
     assert [v.in_use for v in jm.history(conn, t.code)] == [False, True, True]
     assert [a for a, in conn.execute("select action from audit_log where action like 'TEMPLATE%' order by id")] == [
         "TEMPLATE_ADD", "TEMPLATE_SET", "TEMPLATE_SET", "TEMPLATE_SET"]
@@ -167,11 +167,11 @@ def test_a_pair_that_both_fit_a_zero_gain_sale_is_reported_when_only_one_side_mo
     today = D("2026-11-30")
     with audit.acting_as(*ADMIN):
         sub = jm.add_account(conn, "1100", "FVPL 금융자산(ETF)", today)
-        t = jm.add_template(conn, "JT-04", "ETF 매도 체결 이익", today, asset="ETF")
+        t = jm.add_template(conn, "JT-2102", "ETF 매도 체결 이익", today, asset="ETF")
         seq = next(ln.seq for ln in t.lines if ln.base == "1100")
         jm.set_line(conn, t.code, seq, sub.code, today, reason="ETF")
-        assert any("JT-04" in p or "JU-001" in p for p in jm.Book(conn).conflicts(today))
-        u = jm.add_template(conn, "JT-05", "ETF 매도 체결 손실", today, asset="ETF")
+        assert t.code == "JT-2151" and any("JT-2151" in p for p in jm.Book(conn).conflicts(today))
+        u = jm.add_template(conn, "JT-2103", "ETF 매도 체결 손실", today, asset="ETF")
         jm.set_line(conn, u.code, next(ln.seq for ln in u.lines if ln.base == "1100"), sub.code, today, reason="ETF")
     assert jm.Book(conn).conflicts(today) == []
 
@@ -182,3 +182,28 @@ def test_without_the_admin_right_nothing_changes(conn):
         with pytest.raises(jm.MasterError, match="권한"):
             jm.add_account(conn, "1100", "x", D("2026-11-30"))
     assert conn.execute("select count(*) from accounts_chart_history").fetchone()[0] == 0
+
+
+def test_the_migration_renumbers_old_codes_in_company_template_maps():
+    # 12/12 다시 채번: 운영 DB에 이미 올린 모형매핑이 있으면 옛 두 자리 코드를 새 코드로 바꾸고, 그 뒤로는 고칠 수 없어요.
+    import os
+
+    from db.test_multi_account import _restore_v1_1
+    from ministp.store import migrate as mg
+    url = os.environ["MINISTP_TEST_DATABASE_URL"]
+    _restore_v1_1()
+    with psycopg.connect(url, autocommit=True) as c:
+        every = mg.discover()
+        mg.migrate(c, [m for m in every if m.version < 45])
+        cid = c.execute("select company_id from companies order by company_id limit 1").fetchone()[0]
+        c.execute("insert into company_template_maps (company_id, template_code, side, ministp_account, company_account,"
+                  " effective_from, created_by) values (%s, 'JT-04', 'C', '4010', '4110', '2026-09-01', 't'),"
+                  " (%s, 'JT-49', 'D', '1020', '1120', '2026-09-01', 't')", (cid, cid))
+        [report] = mg.migrate(c, every)
+        assert report.migration.version == 45
+        assert sorted(r[0] for r in c.execute("select template_code from company_template_maps")) == ["JT-2102", "JT-2122"]
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
+            c.execute("update company_template_maps set template_code = 'JT-2103'")
+        with pytest.raises(psycopg.errors.CheckViolation):
+            c.execute("insert into company_template_maps (company_id, template_code, side, ministp_account, company_account,"
+                      " effective_from, created_by) values (%s, 'JT-04', 'C', '4010', '4110', '2026-09-01', 't')", (cid,))
