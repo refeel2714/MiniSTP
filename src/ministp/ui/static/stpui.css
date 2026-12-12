@@ -1074,3 +1074,8 @@ body.docprint .dmsg.wait { display: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal.agenda .day .dl.more { color: var(--muted); }
 .cal.agenda .day.st-info { background: color-mix(in srgb, var(--accent) 8%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+/* 공지 달력 휴일 음영: 토·일·휴장일은 회색 바탕, 일요일·휴장일 날짜는 빨강 */
+.cal.agenda .day.rest:not([class*="st-"]) { background-color: color-mix(in srgb, var(--muted) 12%, transparent); }
+.cal.agenda .day.off.rest { border-radius: 6px; }
+.cal.agenda .day.rest .dn, .cal.agenda .day.off.rest { color: var(--muted); }
+.cal.agenda .day.rest.sun .dn, .cal.agenda .day.off.rest.sun { color: #c0392b; }

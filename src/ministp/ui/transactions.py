@@ -4578,7 +4578,9 @@ def _announce_month(c: TxContext, p) -> TxResult:
     counts = {an.KINDS[k]: sum(i.kind == k for i in got) for k in an.KINDS}
     return TxResult({"main": Dataset(ANN_DAY_COLUMNS, tuple(rows))},
                     {"month": f"{start.year}년 {start.month}월", "total": len(got),
-                     "split": " · ".join(f"{k} {v}" for k, v in counts.items())})
+                     "split": " · ".join(f"{k} {v}" for k, v in counts.items()),
+                     # 달력 음영: 그 달의 휴장일(공휴일·연말 휴장). 주말은 화면이 요일로 칠해요.
+                     "holidays": [d.isoformat() for d in sorted(c.calendar.holidays) if start <= d <= end]})
 
 
 def _announce_day(c: TxContext, p) -> TxResult:

@@ -3494,6 +3494,11 @@
           if (col >= span) continue;
           const i = at.get(d);
           const cell = i === undefined ? h("span", { class: "day off", "aria-hidden": "true", text: n }) : dayCell(d, n, i);
+          // 휴일 음영 (공지 달력): 토·일과 서버가 준 휴장일(meta.holidays)
+          if (g.calendar.lines && (col > 4 || (meta0.holidays || []).includes(d))) {
+            cell.classList.add("rest");
+            if (col === 6 || (col < 5 && (meta0.holidays || []).includes(d))) cell.classList.add("sun");
+          }
           cells.push([cell, col, Math.floor((n - 1 + lead) / 7)]);
         }
         const top = Math.min(...cells.map(c => c[2]));   // a month that starts on a weekend has no first row
