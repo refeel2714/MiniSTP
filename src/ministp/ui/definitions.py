@@ -100,8 +100,9 @@ BUSINESS_BUTTONS = {
     "AI 번역", "답 달기", "검토", "재개", "해제", "사후 확인", "보내기",   # AI 지원 (R-129~R-132)
     "전일 가격 이월",                                                # 평가가격 (R-151)
     "일 마감 실행", "장부 마감",                                       # 일 마감 (v1.110): 명령 창의 daily·close
-    "허용", "차단",                                                  # AI 소스 반출 (R-154)
-    "요청", "접수", "보완 요청", "AI 해석", "해석 생략", "설계 확정",     # 개발 요청 (R-154): 여섯 단계를 넘기는 동작
+    "잠금 해제",                                                     # 로그인 (R-156)
+    "허용", "차단",                                                  # AI 소스 반출 (R-158)
+    "요청", "접수", "보완 요청", "AI 해석", "해석 생략", "설계 확정",     # 개발 요청 (R-158): 여섯 단계를 넘기는 동작
     "개발 시작", "테스트 요청", "테스트 통과", "테스트 반려", "배포 승인", "종료",
 }
 
@@ -122,8 +123,9 @@ MAX_DETAILS = 3                # a split screen shows at most this many detail g
 CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
 # account: 화면이 보는 계좌(맨 위 계좌 선택과 같은 값)를 조회조건 맨 앞에 둬요. 트랜잭션 조건이 아니고 바꾸면 화면을 다시 열어요.
 # an input window takes the same kinds of value as a search condition, and one more: textarea, 여러 줄 글 (요청·답처럼 줄글)
-FIELD_TYPES = (CONDITION_TYPES - {"account"}) | {"textarea"}
-FIELD_KINDS = {"date": {"date"}, "text": {"text", "select", "textarea"}, "int": {"number", "text", "select"}, "bool": {"bool"}}
+FIELD_TYPES = (CONDITION_TYPES - {"account"}) | {"textarea", "password"}   # password: 비밀번호 칸 (R-156)
+FIELD_KINDS = {"date": {"date"}, "text": {"text", "select", "textarea"}, "int": {"number", "text", "select"}, "bool": {"bool"},
+               "secret": {"password"}}   # secret: 감사 로그와 오류에 값을 남기지 않는 입력 (비밀번호)
 SCREEN_ID = re.compile(r"^STP-\d{4}$")
 
 
@@ -838,8 +840,8 @@ def _calendar_problems(g: Grid, gw: str) -> list[str]:
     if g.view != "calendar":
         return [f"{gw}: calendar는 달력 보기(view: calendar)에만 써요"] if g.calendar else []
     cal = g.calendar or {}
-    if set(cal) != {"date", "state"}:
-        return [f"{gw}: 달력 보기는 calendar에 date(날짜 열)와 state(상태 열)를 적어요"]
+    if not {"date", "state"} <= set(cal) <= {"date", "state", "lines"}:
+        return [f"{gw}: 달력 보기는 calendar에 date(날짜 열)와 state(상태 열)를 적어요 (lines: 칸에 적을 제목 목록 열은 골라서)"]
     errs = []
     cols = {c.name: c for c in g.columns}
     day, state = cols.get(cal["date"]), cols.get(cal["state"])
@@ -847,6 +849,8 @@ def _calendar_problems(g: Grid, gw: str) -> list[str]:
         errs.append(f"{gw}: 달력의 날짜 열 {cal['date']}는 이 그리드의 날짜(date) 형식 열이어야 해요")
     if state is None or state.color != "status":
         errs.append(f"{gw}: 달력의 상태 열 {cal['state']}는 색 규칙이 status인 이 그리드의 열이어야 해요")
+    if "lines" in cal and (cal["lines"] not in cols or cols[cal["lines"]].format != "json"):
+        errs.append(f"{gw}: 달력 칸에 적을 제목 열 {cal['lines']}는 이 그리드의 json(글자 목록) 열이어야 해요")
     if (g.key or g.columns[0].name) != cal["date"]:
         errs.append(f"{gw}: 달력은 하루가 한 칸이라 행 식별 열(key)이 날짜 열이어야 해요")
     if g.totals or g.chart or g.drill:
@@ -1520,3 +1524,37 @@ def usages(screens: dict[str, Screen]) -> dict[str, list[str]]:
             if c.source:
                 out.setdefault(c.source, []).append(f"{s.id} 조회조건")
     return dict(sorted(out.items()))
+
+
+# ---------- 화면 권한 (R-155): 트랜잭션이 어느 화면 것인지 ----------
+# 화면 서버는 조회·처리 트랜잭션마다 그 트랜잭션을 쓰는 화면을 보고 화면 권한을 검사해요. 찾기 팝업과 자동 채번 미리 보기는
+# 여러 화면이 함께 쓰는 것이라(어느 화면의 입력 칸에서든 열려요) 화면을 하나라도 쓸 수 있는 사용자면 돼요.
+SHARED_TX = frozenset({"STP4610R03"})   # 자동 채번 미리 보기 (stpui.js AUTO_TX)
+
+
+@dataclass(frozen=True)
+class TxScreens:
+    reads: dict[str, frozenset[str]]    # 조회 트랜잭션 -> 그 그리드가 있는 화면들
+    writes: dict[str, frozenset[str]]   # 처리 트랜잭션 -> 그 버튼(화살표 포함)이 있는 화면들
+    shared: frozenset[str]              # 찾기 팝업·자동 채번: 화면을 하나라도 쓸 수 있으면
+
+
+def tx_screens(screens: dict[str, "Screen"], lookups: dict[str, "Lookup"]) -> TxScreens:
+    reads: dict[str, set[str]] = {}
+    writes: dict[str, set[str]] = {}
+    for s in screens.values():
+        for g in s.grids:
+            reads.setdefault(g.tx, set()).add(s.id)
+            for b in g.actions:
+                writes.setdefault(b.tx, set()).add(s.id)
+            if g.transfer:
+                for k in ("add", "remove"):
+                    writes.setdefault(g.transfer[k], set()).add(s.id)
+    return TxScreens({k: frozenset(v) for k, v in reads.items()}, {k: frozenset(v) for k, v in writes.items()},
+                     frozenset({lk.tx for lk in lookups.values()}) | SHARED_TX)
+
+
+def representative_screens(menu: list["MenuArea"], screens: dict[str, "Screen"]) -> list[dict]:
+    """권한 그룹에 화면 권한을 주는 단위: 대표 화면을 메뉴 순서대로 (대분류, 중분류, 화면, 딸린 화면 수)."""
+    return [{"area": a["name"], "group": g["name"], "id": s["id"], "title": s["title"], "subs": len(s["subs"])}
+            for a in menu_tree(menu, screens) for g in a["groups"] for s in g["screens"]]

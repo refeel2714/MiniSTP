@@ -2,6 +2,8 @@
 
 **체결이 곧 전표다.**
 
+> 공식 명칭은 **Tradger AI**(트래저, Trader + Ledger)입니다(12/12). 화면의 로그인과 위쪽 띠에 쓰고, 코드·명령 이름은 `ministp` 그대로 둡니다.
+
 법인이 HTS로 매매하고 회계팀이 거래내역을 다시 입력하던 일을, 체결 순간 분개까지 만들고 매일 증권사와 대사해서 틀리지 않게 합니다.
 
 An order-to-ledger system for corporate equity investment in Korea: pre-trade checks, execution, T+2 settlement, an append-only ledger whose every fill is a balanced journal entry, daily close, and automated daily reconciliation against the broker.

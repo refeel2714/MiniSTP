@@ -1,0 +1,90 @@
+# 업무 흐름 (STP-0300): 흐름 → 단계 → 그 단계를 맡는 화면.
+# 화면 이름·요약은 화면 정의에서 읽어요. 여기는 단계 이름, 맡는 사람, 한두 문장, 근거 규칙만 적어요.
+# who: 누가 하나 (운용역·결재자·재무·시스템). rule: 스펙 02의 R-번호.
+flows:
+  - id: equity
+    name: 주식 주문에서 결제까지
+    note: 한 계좌의 주식·ETF 주문 하나가 원장과 전표, 결제까지 가는 길이에요. 모든 주문은 결재를 거쳐요.
+    steps:
+      - {name: 주문가능 확인, who: 운용역, screens: [STP-1300, STP-1100], rule: R-37,
+         text: "예수금·보유 수량·투자 지침으로 살 수 있는 만큼과 팔 수 있는 만큼을 봐요."}
+      - {name: 주문지 작성, who: 운용역, screens: [STP-1210], rule: R-38,
+         text: "주문 줄을 쓰고 결재 요청을 눌러요. 수량·호가단위·영업일은 이때 검사해요."}
+      - {name: 결재, who: 결재자, screens: [STP-5100, STP-5101], rule: R-100,
+         text: "권한과 1건 한도 안에서 승인하거나 반려해요. 승인하면 증권사로 보낼 수 있어요."}
+      - {name: 전송·체결, who: 시스템, screens: [STP-1200], rule: R-101,
+         text: "승인된 주문을 증권사로 보내고 체결을 받아요. 결과를 모르면 미확인으로 두고 확인해요."}
+      - {name: 원장·분개, who: 시스템, screens: [STP-3100, STP-3200], rule: R-51,
+         text: "체결이 곧 전표예요. 체결일에 보유와 분개가 생기고 결제일에 현금이 움직여요."}
+      - {name: 결제, who: 시스템, screens: [STP-3400], rule: R-52,
+         text: "T+2에 예수금이 결제돼요. 결제 예정은 공지 캘린더에도 떠요."}
+  - id: books
+    name: 장부 배분 주문
+    note: 한 계좌의 주문을 여러 장부(보유 목적·사업부·그룹 법인)에 나눠 담는 길이에요. 배분 여부가 Y인 계좌만 써요.
+    steps:
+      - {name: 장부 배분 주문지, who: 운용역, screens: [STP-1230], rule: R-120,
+         text: "줄마다 장부별 몫을 정해 결재를 올려요. 비율표를 고르면 몫이 채워져요."}
+      - {name: 결재, who: 결재자, screens: [STP-5100], rule: R-100}
+      - {name: 체결 배분, who: 재무, screens: [STP-1220], rule: R-120,
+         text: "체결을 장부에 나눠요. 고칠 때는 다른 사람이 승인해요."}
+      - {name: 장부 대사, who: 재무, screens: [STP-2120], rule: R-120,
+         text: "계좌 합계와 장부 합계가 같은지 봐요. 다르면 마감이 막혀요."}
+  - id: close
+    name: 하루 마감
+    note: 장 마감 뒤 하루를 닫는 순서예요. 15:40 이후 STP-2400에서 일 마감을 돌리거나 명령 창에서 daily를 실행해요.
+    steps:
+      - {name: 마감 점검, who: 재무, screens: [STP-2400], rule: R-105,
+         text: "오늘 할 단계와 그 결과를 한 장에서 봐요."}
+      - {name: 일일 대사, who: 시스템, screens: [STP-2100], rule: R-71,
+         text: "증권사 잔고와 원장을 맞춰 보고 다르면 원인 코드를 붙여요."}
+      - {name: 원장 내부 대사, who: 시스템, screens: [STP-2110], rule: R-74}
+      - {name: 순자산·기준가, who: 시스템, screens: [STP-2200, STP-2210], rule: R-62,
+         text: "순자산과 기준가를 정하고 무오류 연속 일수를 셉니다."}
+      - {name: 장부 마감, who: 재무, screens: [STP-2400], rule: R-78,
+         text: "마감한 날은 잠기고, 고칠 때는 정정 이벤트로만 고쳐요."}
+  - id: dividend
+    name: 배당 받기
+    note: 보유 종목의 현금배당이 기준일·배당락일을 지나 입금되고 분개되는 길이에요.
+    steps:
+      - {name: 배당 일정 확인, who: 운용역, screens: [STP-7100, STP-0200], rule: R-57,
+         text: "보유 종목의 기준일·배당락일·지급일이 공지 캘린더에 자동으로 떠요."}
+      - {name: 배당 인식, who: 시스템, screens: [STP-3200], rule: R-59}
+      - {name: 배당 입금, who: 재무, screens: [STP-3400], rule: R-23,
+         text: "세전 금액과 원천징수를 넣으면 예수금이 늘고 분개가 생겨요."}
+  - id: bond
+    name: 장내 국고채
+    note: 채권 종목을 등록하고 주문·보유·평가하는 길이에요.
+    steps:
+      - {name: 종목과 현금흐름, who: 재무, screens: [STP-7102], rule: R-134}
+      - {name: 채권 주문, who: 운용역, screens: [STP-1240], rule: R-140}
+      - {name: 결재, who: 결재자, screens: [STP-5100], rule: R-147}
+      - {name: 보유와 이자, who: 시스템, screens: [STP-1420], rule: R-136}
+      - {name: 평가가격, who: 재무, screens: [STP-2310], rule: R-149,
+         text: "출처별 평가가격을 넣고 하나를 채택해요."}
+  - id: rebalance
+    name: 목표 비중과 리밸런싱
+    note: 자산군·종목 목표를 정하고 정해진 날마다 목표로 되돌리는 주문을 올리는 길이에요.
+    steps:
+      - {name: 자산군 분류, who: 재무, screens: [STP-4310], rule: R-122}
+      - {name: 목표와 일정, who: 운용역, screens: [STP-1120], rule: R-152,
+         text: "종목 목표와 리밸런싱 주기를 정해요. 기준일은 공지 캘린더에도 떠요."}
+      - {name: 결재, who: 결재자, screens: [STP-5100], rule: R-100}
+      - {name: 전송·체결, who: 시스템, screens: [STP-1200], rule: R-101}
+  - id: setup
+    name: 처음 준비
+    note: 새 법인이나 새 계좌를 쓰기 전에 기준정보를 채우는 순서예요.
+    steps:
+      - {name: 계좌, who: 관리자, screens: [STP-4400], rule: R-39}
+      - {name: 장부, who: 관리자, screens: [STP-4410, STP-4420], rule: R-125}
+      - {name: 결재 권한, who: 관리자, screens: [STP-5200], rule: R-99}
+      - {name: 투자 지침, who: 관리자, screens: [STP-5300], rule: R-107}
+      - {name: 거래 기준, who: 관리자, screens: [STP-4300, STP-4500], rule: R-10,
+         text: "휴장일·수수료·분개 모형을 확인해요."}
+  - id: ai
+    name: 전략과 AI 지원
+    note: 승인된 전략 버전이 신호를 내고, AI가 초안을 만들어도 주문은 결재를 거쳐요.
+    steps:
+      - {name: 전략 버전, who: 운용역, screens: [STP-8100], rule: R-128}
+      - {name: 오늘의 신호, who: 운용역, screens: [STP-8300], rule: R-128}
+      - {name: AI 작업, who: 운용역, screens: [STP-9100], rule: R-129}
+      - {name: 결재, who: 결재자, screens: [STP-5100], rule: R-100}

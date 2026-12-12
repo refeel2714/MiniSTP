@@ -1,0 +1,105 @@
+/* Tradger AI 로그인·비밀번호 변경 화면 (R-156, 12/12 사용자: 정체성이 느껴지는 UI).
+   12/12 19:54 사용자 댓글: 로그인 창과 색 차이가 너무 크고, 둘로 나눌 필요 없음 → 앱과 같은 밝은 바탕의 한 화면.
+   위는 정체성(로고, "체결이 곧 전표다", 체결 → 전표 → AI 흐름), 가운데 카드만 단계(로그인 → 새 비밀번호)에 따라 바뀌어요.
+   색은 AI 색(보라 → 파랑)을 로고·버튼·카드 윗선에만 쓰고, 나머지는 앱의 글자·선 색을 따라요. 스크립트 없이 폼만으로. */
+
+main.login { min-height: 100vh; margin: 0; padding: 0; max-width: none; display: grid; place-items: center;
+  position: relative; isolation: isolate; overflow: hidden; background: var(--bg); color: var(--ink);
+  word-break: keep-all; }   /* 한국어는 낱말 중간에서 줄을 바꾸지 않아요 */
+/* 바탕: 아주 옅은 장부 줄과 AI 색 빛 두 점 (앱 화면과 같은 밝기) */
+main.login::before { content: ""; position: absolute; inset: 0; z-index: -1;
+  background: radial-gradient(40% 45% at 22% 12%, color-mix(in srgb, var(--ai-a) 14%, transparent), transparent 70%),
+              radial-gradient(38% 42% at 82% 92%, color-mix(in srgb, var(--ai-b) 12%, transparent), transparent 70%); }
+main.login::after { content: ""; position: absolute; inset: 0; z-index: -1; opacity: .5;
+  background: repeating-linear-gradient(180deg, transparent 0 39px, var(--line) 39px 40px);
+  -webkit-mask-image: radial-gradient(60% 60% at 50% 45%, #000, transparent 85%);
+  mask-image: radial-gradient(60% 60% at 50% 45%, #000, transparent 85%); }
+
+.stage { width: min(560px, 100% - 40px); display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: 44px 0 32px; }
+
+/* ---------- 정체성 ---------- */
+.brandhead { display: flex; align-items: center; gap: 10px; }
+.wordmark { display: inline-flex; align-items: center; gap: 9px; }
+.wordmark .mark { width: 28px; height: 28px; display: block; }
+.wordmark .word { font-weight: 760; letter-spacing: -.025em; color: var(--ink); }
+.wordmark .ai { font-weight: 800; letter-spacing: .02em; background: var(--ai-grad, linear-gradient(120deg, #7048e8, #1c7ed6));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.wordmark.big { font-size: 24px; }
+.wordmark.big .mark { width: 40px; height: 40px; border-radius: 10px;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--ai-a) 30%, transparent); }
+.envtag { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); }
+.stage .tagline { margin: 22px 0 0; font-size: 34px; line-height: 1.15; font-weight: 800; letter-spacing: -.04em; color: var(--ink); }
+.pitch { margin: 10px 0 0; max-width: 34em; text-wrap: balance; font-size: 14px; line-height: 1.65; color: var(--muted); }
+
+/* 체결 → 전표 → AI: 한 줄, 차례로 떠요 */
+.flow { list-style: none; margin: 18px 0 0; padding: 0; display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.flow li { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 6px 10px 6px 6px; border-radius: 999px;
+  background: var(--panel); border: 1px solid var(--line); font-size: 12px; color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04); animation: rise .5s cubic-bezier(.2, .8, .2, 1) both; }
+.flow li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow li + li::before { content: "→"; margin: 0 4px 0 -2px; color: var(--muted); order: -1; }
+.flow li + li { position: relative; }
+.flow li:nth-child(2) { animation-delay: .25s; }
+.flow li:nth-child(3) { animation-delay: .5s; }
+.flow b { flex: none; white-space: nowrap; font-size: 10.5px; font-weight: 750; padding: 2px 7px; border-radius: 999px; background: var(--head, #eef1f5); color: var(--ink); }
+.flow .ask b { background: var(--ai-grad, linear-gradient(120deg, #7048e8, #1c7ed6)); color: #fff; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* ---------- 카드: 로그인 → 새 비밀번호가 같은 자리에서 바뀌어요 ---------- */
+.login .card { width: min(400px, 100%); margin-top: 24px; display: grid; gap: 13px; text-align: left; position: relative;
+  padding: 28px 28px 22px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 12px 32px rgba(17, 24, 39, .07); overflow: hidden; }
+.login .card::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px;
+  background: var(--ai-grad, linear-gradient(120deg, #7048e8, #1c7ed6)); }
+.login .card h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+.login .card .who { margin: -8px 0 0; color: var(--muted); font-size: 13px; }
+.login .card .who b { color: var(--ink); margin-right: 4px; }
+.login .card .sub { margin: -6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.login label { display: grid; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.login input:not([type="hidden"]) { font: inherit; font-size: 15px; height: 42px; padding: 0 13px; border-radius: 10px;
+  border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); outline: none; }
+.login input:focus { border-color: var(--ai-a); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ai-a) 16%, transparent); }
+.login .go { height: 44px; margin-top: 2px; border: 0; border-radius: 10px; cursor: pointer; font: inherit; font-size: 15px;
+  font-weight: 700; color: #fff; background: var(--ai-grad, linear-gradient(120deg, #7048e8, #1c7ed6));
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--ai-a) 24%, transparent); }
+.login .go:hover { filter: brightness(1.06); }
+.login .err { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--bad-bg); color: var(--bad); line-height: 1.5; font-size: 13px; }
+.login .note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.login .link { justify-self: start; padding: 0; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted);
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.login .link:hover { color: var(--ink); }
+
+/* 첫 로그인 단계 표시 */
+.steps { list-style: none; margin: 0 0 2px; padding: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.steps li { display: inline-flex; align-items: center; gap: 6px; }
+.steps li + li::before { content: ""; width: 22px; height: 1px; background: var(--line-strong); margin-right: 2px; }
+.steps i { font-style: normal; width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: 50%;
+  font-size: 10.5px; font-weight: 700; border: 1px solid var(--line-strong); }
+.steps .done i { border-color: transparent; background: var(--head, #eef1f5); color: var(--ink); }
+.steps .now { color: var(--ink); font-weight: 650; }
+.steps .now i { border-color: transparent; color: #fff; background: var(--ai-grad, linear-gradient(120deg, #7048e8, #1c7ed6)); }
+
+/* 샘플 DB: 샘플 사용자로 바로 들어가기 (카드 아래 칩) */
+.quick { width: min(400px, 100%); margin-top: 18px; text-align: left; }
+.quick h2 { margin: 0 0 8px; font-size: 12.5px; font-weight: 650; color: var(--ink); display: flex; justify-content: space-between; gap: 8px; }
+.quick h2 span { font-weight: 400; color: var(--muted); }
+.quick code { font-size: 11.5px; padding: 1px 5px; border-radius: 4px; background: var(--head, #eef1f5); color: var(--ink); }
+.quick ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.quick form { margin: 0; }
+.quick button { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; text-align: left;
+  padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  font: inherit; font-size: 13px; cursor: pointer; }
+.quick button:hover { border-color: var(--ai-line, var(--line-strong)); background: var(--ai-bg, var(--hover)); }
+.quick button em { font-style: normal; font-size: 11.5px; color: var(--ai-ink, var(--accent)); white-space: nowrap; }
+
+.pillars { list-style: none; margin: 26px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px;
+  color: var(--muted); font-size: 12px; }
+.pillars b { color: var(--ink); margin-right: 5px; font-weight: 650; }
+
+@media (max-width: 620px) {
+  .flow { flex-direction: column; align-items: stretch; }
+  .flow li + li::before { content: none; }
+  .quick ul { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { .flow li { animation: none; } }

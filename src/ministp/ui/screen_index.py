@@ -168,7 +168,8 @@ def steps(conn, node: str | None) -> Dataset:
     if kind != "S":
         return Dataset(STEP_COLUMNS, ())
     catalog = _catalog(conn)
-    return Dataset(STEP_COLUMNS, tuple((i, _where(x.target, s, catalog), x.title, x.text, x.rule)
+    from .info_pages import rule_codes
+    return Dataset(STEP_COLUMNS, tuple((i, _where(x.target, s, catalog), x.title, x.text, rule_codes(x.rule))
                                        for i, x in enumerate(s.guide, 1)))
 
 

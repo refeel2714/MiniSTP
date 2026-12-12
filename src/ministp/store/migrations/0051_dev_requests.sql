@@ -1,8 +1,8 @@
 -- title: 개발 요청: 현업 요청서, 단계 이력, AI 해석서, 증적, 개발 기록, 소스 반출 설정
--- erd: 2.47
+-- erd: 2.51
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.46 -> v2.47 (스펙 R-154 v1.112, 12/12 사용자 '현업 개발 요구를 회의·메일 대신 시스템에서, AI가 1차 해석').
+-- ERD v2.50 -> v2.51 (스펙 R-158 v1.116, 12/12 사용자 '현업 개발 요구를 회의·메일 대신 시스템에서, AI가 1차 해석').
 -- 현업이 개발 요청을 쓰면(STP-9500) IT가 확인해 접수하고, AI에게 해석을 맡기면 AI가 지금 소스·스펙·화면 정의를 읽고
 -- 해석서(요구 요약, 지금 근거 파일:줄, 대안과 추천, 영향 범위, 확인 질문)를 쓴다(STP-9510). AI는 해석까지만 하고
 -- 설계 확정·개발·테스트 요청·배포 승인은 사람이 단계마다 남긴다. 회의록·메일 원문·첨부는 증적으로 쌓는다.
@@ -15,7 +15,7 @@
 -- * 소스 반출(ai_source_settings): 외부 LLM에 소스를 보내는지 따로 켜고 끈다. 적용 직후엔 행이 없어 꺼져 있다.
 -- 기존 행은 바뀌지 않는다. 공통코드는 그룹 넷(구분·상태·증적·기록)과 권한 셋, 작업 종류 하나, 감사 행위 여섯이 는다.
 
--- 개발 요청 (ERD v2.47, R-154, 12/12 사용자 "현업 개발 요구 → IT 확인 → AI 해석 → 설계·개발 → 테스트 → 운영 배포"):
+-- 개발 요청 (ERD v2.51, R-158, 12/12 사용자 "현업 개발 요구 → IT 확인 → AI 해석 → 설계·개발 → 테스트 → 운영 배포"):
 -- 회의·메일·협업 툴에 흩어지던 개발안과 판단 근거를 요청 한 건에 쌓는다. AI는 해석서까지만 쓰고(코드를 고치지 않음),
 -- 단계는 사람이 넘긴다. 일곱 표 모두 수정·삭제 금지이고, 지금 상태는 단계 이력의 마지막 행이다.
 create table if not exists dev_requests (
@@ -133,7 +133,7 @@ create table if not exists dev_records (
 );
 create index if not exists dev_records_request_idx on dev_records (request_no, id);
 
--- 소스 반출 (R-154, 12/12 사용자 결정): AI 해석이 시스템 소스·스펙을 밖(외부 LLM)으로 보내도 되는지. 법인 AI 설정과 따로,
+-- 소스 반출 (R-158, 12/12 사용자 결정): AI 해석이 시스템 소스·스펙을 밖(외부 LLM)으로 보내도 되는지. 법인 AI 설정과 따로,
 -- 권한 관리자가 켜고 끈다. 마지막 행이 지금 값이고 행이 없으면 꺼져 있다.
 create table if not exists ai_source_settings (
     id       bigserial primary key,
@@ -278,9 +278,9 @@ end $$;
 
 alter table user_rights drop constraint if exists user_rights_right_code_check;
 alter table user_rights add constraint user_rights_right_code_check
-    check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN', 'AI_ADMIN', 'DEV_REQUEST', 'DEV_IT',
-                          'DEV_RELEASE'));
-comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / DEV_REQUEST 개발 요청 / DEV_IT 개발 담당 / DEV_RELEASE 배포 승인)';
+    check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN', 'AI_ADMIN', 'SYS_ADMIN', 'DEV_REQUEST',
+                          'DEV_IT', 'DEV_RELEASE'));
+comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / SYS_ADMIN 시스템 관리 / DEV_REQUEST 개발 요청 / DEV_IT 개발 담당 / DEV_RELEASE 배포 승인)';
 alter table ai_jobs drop constraint if exists ai_jobs_kind_check;
 alter table ai_jobs add constraint ai_jobs_kind_check check (kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION', 'DEV'));
 alter table ai_jobs drop constraint if exists ai_jobs_check;
@@ -371,11 +371,11 @@ comment on column ai_source_settings.set_by is '바꾼 사람';
 comment on column ai_source_settings.set_at is '바꾼 시각';
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
-    ('DEV_CATEGORY', '개발 요청 구분', '현업 개발 요청의 갈래 (R-154). 제도 도입·원장·회계 로직은 설계 확정 때 회의록이 있어야 해요.', 'dev_request_texts.category', true),
-    ('DEV_STATUS', '개발 요청 상태', '개발 요청의 지금 상태 (R-154). 단계 이력의 마지막 행이고 순서는 DB가 지켜요.', 'dev_request_events.status', true),
-    ('DEV_INTERPRETATION', 'AI 해석서 상태', 'AI 해석서 한 판의 모양 (R-154).', 'dev_interpretations.status', true),
-    ('DEV_EVIDENCE', '개발 증적 종류', '개발 요청에 쌓는 판단 근거 (R-154). 고치거나 지울 수 없어요.', 'dev_evidence.kind', true),
-    ('DEV_RECORD', '개발 기록 종류', '단계마다 남는 개발 기록 (R-154).', 'dev_records.kind', true);
+    ('DEV_CATEGORY', '개발 요청 구분', '현업 개발 요청의 갈래 (R-158). 제도 도입·원장·회계 로직은 설계 확정 때 회의록이 있어야 해요.', 'dev_request_texts.category', true),
+    ('DEV_STATUS', '개발 요청 상태', '개발 요청의 지금 상태 (R-158). 단계 이력의 마지막 행이고 순서는 DB가 지켜요.', 'dev_request_events.status', true),
+    ('DEV_INTERPRETATION', 'AI 해석서 상태', 'AI 해석서 한 판의 모양 (R-158).', 'dev_interpretations.status', true),
+    ('DEV_EVIDENCE', '개발 증적 종류', '개발 요청에 쌓는 판단 근거 (R-158). 고치거나 지울 수 없어요.', 'dev_evidence.kind', true),
+    ('DEV_RECORD', '개발 기록 종류', '단계마다 남는 개발 기록 (R-158).', 'dev_records.kind', true);
 
 insert into common_codes (group_id, code, name, description, sort_order) values
     ('DEV_CATEGORY', 'POLICY', '제도 도입', '법령·회계기준·세법 같은 제도가 바뀌어 처리 방식이 달라짐 (회의록 필수)', 1),
@@ -414,16 +414,16 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('DEV_RECORD', 'PR', '개발 PR', 'PR 번호·브랜치·커밋', 2),
     ('DEV_RECORD', 'TEST', '테스트 결과', '검수자의 통과·반려와 의견', 3),
     ('DEV_RECORD', 'DEPLOY', '운영 배포', '운영 커밋·적용 마이그레이션·스펙·ERD 판·verify 결과', 4),
-    ('USER_RIGHT', 'DEV_REQUEST', '개발 요청', '현업이 시스템 개발 요청을 쓰고 고침 (R-154, 계좌 없이)', 5),
-    ('USER_RIGHT', 'DEV_IT', '개발 담당', 'IT가 개발 요청을 접수·보완 요청·반려하고 AI 해석을 맡기고 설계·개발·테스트 요청을 남김 (R-154)', 6),
-    ('USER_RIGHT', 'DEV_RELEASE', '배포 승인', '운영 배포를 승인함. 개발한 사람은 못 해요 (R-154)', 7),
-    ('AI_JOB_KIND', 'DEV', '개발 해석', 'IT가 맡긴 개발 요청을 지금 소스·스펙·화면 정의로 읽고 해석서를 씀 (R-154). 코드는 고치지 않고 계좌가 없어요', 5),
-    ('AUDIT_ACTION', 'DEV_REQUEST', '개발 요청', '현업이 개발 요청서 1판을 올림 (요청번호 DR- + 네 자리)', 115),
-    ('AUDIT_ACTION', 'DEV_EDIT', '개발 요청 수정', '요청자가 요청서를 고쳐 새 판을 쌓음 (IT 접수 전이나 보완 요청 때)', 116),
-    ('AUDIT_ACTION', 'DEV_STEP', '개발 요청 단계', '접수·보완 요청·AI 해석·설계 확정·테스트·배포 승인 같은 단계 이력 한 행', 117),
-    ('AUDIT_ACTION', 'DEV_EVIDENCE', '개발 증적', '회의록·의견·메일 원문·링크·첨부 파일이나 PR을 요청에 남김', 118),
-    ('AUDIT_ACTION', 'DEV_DEPLOY', '운영 배포 기록', '운영 폴더의 dev deploy가 커밋·적용 마이그레이션·verify 결과를 남김', 119),
-    ('AUDIT_ACTION', 'AI_SOURCE', 'AI 소스 반출 설정', '개발 해석이 소스·스펙을 외부 LLM에 보내도 되는지 켜거나 끔 (권한 관리)', 120);
+    ('USER_RIGHT', 'DEV_REQUEST', '개발 요청', '현업이 시스템 개발 요청을 쓰고 고침 (R-158, 계좌 없이)', 6),
+    ('USER_RIGHT', 'DEV_IT', '개발 담당', 'IT가 개발 요청을 접수·보완 요청·반려하고 AI 해석을 맡기고 설계·개발·테스트 요청을 남김 (R-158)', 7),
+    ('USER_RIGHT', 'DEV_RELEASE', '배포 승인', '운영 배포를 승인함. 개발한 사람은 못 해요 (R-158)', 8),
+    ('AI_JOB_KIND', 'DEV', '개발 해석', 'IT가 맡긴 개발 요청을 지금 소스·스펙·화면 정의로 읽고 해석서를 씀 (R-158). 코드는 고치지 않고 계좌가 없어요', 5),
+    ('AUDIT_ACTION', 'DEV_REQUEST', '개발 요청', '현업이 개발 요청서 1판을 올림 (요청번호 DR- + 네 자리)', 125),
+    ('AUDIT_ACTION', 'DEV_EDIT', '개발 요청 수정', '요청자가 요청서를 고쳐 새 판을 쌓음 (IT 접수 전이나 보완 요청 때)', 126),
+    ('AUDIT_ACTION', 'DEV_STEP', '개발 요청 단계', '접수·보완 요청·AI 해석·설계 확정·테스트·배포 승인 같은 단계 이력 한 행', 127),
+    ('AUDIT_ACTION', 'DEV_EVIDENCE', '개발 증적', '회의록·의견·메일 원문·링크·첨부 파일이나 PR을 요청에 남김', 128),
+    ('AUDIT_ACTION', 'DEV_DEPLOY', '운영 배포 기록', '운영 폴더의 dev deploy가 커밋·적용 마이그레이션·verify 결과를 남김', 129),
+    ('AUDIT_ACTION', 'AI_SOURCE', 'AI 소스 반출 설정', '개발 해석이 소스·스펙을 외부 LLM에 보내도 되는지 켜거나 끔 (권한 관리)', 130);
 
 -- 조회 전용 DB 역할(README의 ministp_reader)이 있으면 새 표도 읽게
 do $$

@@ -29,6 +29,8 @@
     timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
   });
+  // 규칙 번호는 세 자리로 보여요 (12/12 사용자: R-37 → R-037, 스펙 문서의 번호와 같은 규칙)
+  const ruleCode = t => String(t).replace(/R-0*(\d+)/g, (_, n) => "R-" + n.padStart(3, "0")).replace(/~0*(\d+)/g, (_, n) => "~" + n.padStart(3, "0"));
   const STATUS = {
     MATCH: "ok", ACCEPTED: "ok", FILLED: "ok", true: "ok",
     BREAK: "bad", REJECTED: "bad", false: "bad",
@@ -41,7 +43,7 @@
     "받는 중": "ok", "갱신 멈춤": "warn", "직전 거래일": "info", "못 받음": "bad",   // 지수 (R-119)
     "정상": "ok", "주의": "warn", "확인 필요": "bad", "평가 전": "info",
     "보고 대기": "info", "기한 임박": "warn", "기한 지남": "bad", "보고함": "ok", "보고 불필요": "ok",   // 공시 (R-123)
-    "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info", "새 화면": "info",
+    "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info", "새 화면": "info", "중요": "bad", "안내": "info",
     RENAMED: "warn", DIFFERENT: "bad", DELISTED: "bad", MISSING: "miss",   // 종목 마스터 대조 (R-95)
     "등록": "info", "신규": "info", "변경": "warn", "빠짐": "miss", "상장폐지": "miss",
     "거래정지": "bad", "정리매매": "bad", "관리종목": "warn", "투자주의": "warn", "투자경고": "warn", "투자위험": "bad",
@@ -51,6 +53,7 @@
     "범위 안": "ok", "상한 초과": "bad", "하한 미달": "warn", "목표 없음": "info", "미분류": "miss",   // 목표 자산배분 (R-122)
     "지정": "ok", "자동(주권)": "info", "지난 목표": "miss",
     "결재 요청": "info", "낼 줄 없음": "warn", "못 함": "bad", "지난 일정": "miss",   // 정기 리밸런싱 (R-152)
+    LOCKED: "warn", RETIRED: "miss", "잠김": "bad", "변경 필요": "warn", "미설정": "miss",   // 사용자 상태·로그인 (R-155·R-156)
     "종목 목표": "ok", "대표 종목": "info", "목표 밖": "miss", "정기": "info", "수동": "info",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
     "운용 중": "ok", "승인 요청": "info", "반려": "bad", "중지": "warn", "끝남": "miss",   // 전략 버전 (R-128)
@@ -62,7 +65,7 @@
     "운영": "ok", "있음": "ok", "없음": "miss", "설치됨": "ok", "같음": "ok", "다름": "bad", "건너뜀": "miss",
     "접수": "info", "검토 중": "info", "데이터 필요": "warn", "범위 밖": "miss", "개발 중": "info",   // 블록 요청서 (R-131)
     "승인 대기": "info", "시작 전": "info", "위임 중": "ok", "정지": "warn", "버전 바뀜": "miss", "해제": "miss",   // 위임 (R-132)
-    "보완해 주세요": "warn", "테스트해 주세요": "warn", "확인해 주세요": "warn",   // 개발 요청 '지금' (R-154): 노란색은 내 차례
+    "보완해 주세요": "warn", "테스트해 주세요": "warn", "확인해 주세요": "warn",   // 개발 요청 '지금' (R-158): 노란색은 내 차례
     "IT 확인 대기": "info", "IT 검토 중": "info", "요청자 보완 중": "info", "테스트 중": "info", "배포 대기": "info", "배포됨": "ok",
   };
   // 검사 칸(check): 통과는 초록, 걸린 사유는 빨강, 아직 볼 것이 없는 칸은 색 없이
@@ -232,9 +235,14 @@
       body: JSON.stringify(payload),
     });
     const body = await r.json().catch(() => ({ error: "응답을 읽지 못했어요 (HTTP " + r.status + ")" }));
+    // 로그인 (R-156): 세션이 끝났으면 로그인 화면으로, 비밀번호를 바꿔야 하면 변경 화면으로
+    if (body.login && r.status === 401) location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
+    if (body.login && r.status === 403) location.href = "/password";
     if (!r.ok || body.error) throw new Error(body.error || "HTTP " + r.status);
     return body;
   }
+  // 처리 버튼이 잠긴 까닭: 서버가 조회 전용으로 열렸거나, 이 사용자에게 이 화면의 처리 권한이 없어요 (R-155)
+  const RO_WHY = DATA.ro_why || "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
   const call = (tx, params) => post("/api/tx/" + tx, { params, account: ACCOUNT });   // 조회
   // 처리: only a page this server sent knows the token, so no other site can press a button.
   const act = (tx, params) => post("/api/action/" + tx, { params, account: ACCOUNT }, { "X-STPUI-Token": DATA.token });
@@ -846,6 +854,8 @@
     if (f.type === "bool") return h("input", { ...attrs, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
     if (f.type === "date") return dateInput({ ...attrs, readonly: f.readonly }, start);
     if (f.type === "textarea") return h("textarea", { ...attrs, rows: attrs.rows || 5, readonly: f.readonly, spellcheck: "false", text: start ?? "" });
+    // 비밀번호 칸 (R-156): 가려서 쓰고 브라우저가 기억하지 않게 해요
+    if (f.type === "password") return h("input", { ...attrs, type: "password", value: "", autocomplete: "new-password", spellcheck: "false" });
     if (f.integer || (f.presets && f.presets.length)) return wholeInput(f, start, attrs);
     return h("input", { ...attrs, type: f.type === "number" ? "number" : "text",
       value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
@@ -1054,15 +1064,39 @@
         window.dispatchEvent(new Event("resize"));      // a split screen fits itself to the room it has
       } }, h("span", { class: "bars", "aria-hidden": "true" }), "메뉴");
     toggle.setAttribute("aria-expanded", String(!shut()));
+    // 화면 사용자 (R-99, R-155, R-156): 처리 버튼과 감사 로그는 이 사람으로 기록돼요. 로그인했으면 누르면 작은 창에
+    // 권한 그룹, 비밀번호 변경, 로그아웃이 있어요. 로그인 전 서버(비밀번호가 아직 없음)는 PC 로그인 이름이에요.
+    function whoChip() {
+      const u = DATA.user;
+      const groups = (u.roles || []).length ? "권한 그룹: " + u.roles.join(", ")
+        : u.enforced ? "권한 그룹 없음" : "화면 권한 검사 전 (그룹 배정 전이라 모든 화면이 열려 있어요)";
+      const tip = (u.name ? `${u.id} ${u.name}${u.dept ? " · " + u.dept : ""} · ${u.status}` : `${u.id} (미등록)`)
+        + "\n" + groups + (u.admin ? "\n권한 관리자" : "") + (u.blocked ? "\n" + u.blocked : "")
+        + "\n처리 버튼과 감사 로그는 이 사용자로 기록돼요";
+      const face = [h("span", { class: "avatar", "aria-hidden": "true", text: (u.name || u.id || "?").slice(0, 1) }),
+        h("b", { text: u.name || u.id }), u.name ? h("span", { class: "uid", text: u.id }) : " (미등록)"];
+      if (!u.login) return h("span", { class: "who", title: tip + "\n(로그인 전: 화면 서버를 띄운 PC 로그인 이름)" }, ...face);
+      const out = () => post("/logout", {}, { "X-STPUI-Token": DATA.token })
+        .then(b => { location.href = b.to || "/login"; }).catch(e => toast(String(e.message || e), "err"));
+      return h("details", { class: "who menu" },
+        h("summary", { title: tip }, ...face),
+        h("div", { class: "whobox" },
+          h("p", { class: "whohead" }, h("b", { text: u.name || u.id }), " ", h("span", { text: u.id }),
+            u.dept ? h("span", { class: "dept", text: " · " + u.dept }) : null),
+          h("p", { class: "whogroups", text: groups + (u.admin ? " · 권한 관리자" : "") }),
+          h("a", { href: "/password", text: "비밀번호 변경" }),
+          h("button", { type: "button", class: "ghost", onclick: out, text: "로그아웃" })));
+    }
     return h("header", { class: "top" },
       toggle,
-      h("a", { class: "brand", href: "/" }, "MiniSTP ", h("b", { text: "STP-UI" })),
+      // Tradger AI (12/12 사용자 결정): Trader + Ledger, AI는 뒤에 붙는 기능 이름
+      h("a", { class: "brand", href: "/", title: "Tradger AI · 체결이 곧 전표다" },
+        h("img", { class: "mark", src: "/static/brand/tradger-mark.svg", alt: "", width: 22, height: 22 }),
+        h("span", { class: "word", text: "Tradger" }), h("span", { class: "ai", text: "AI" })),
       h("span", { class: "grow" }),
       h("button", { type: "button", class: "jumpbtn", title: "화면이나 종목으로 바로 가기 (Ctrl+K)", onclick: openJump },
         calm() ? "화면·종목·할 일 찾기" : "바로 가기", h("kbd", { text: "Ctrl K" })),
-      DATA.user ? h("span", { class: "who", title: DATA.user.name ? "결재 사용자 (R-99): 처리 버튼은 이 이름으로 기록돼요"
-        : "결재 사용자로 등록되지 않았어요. STP-5200 결재 권한에서 등록해요 (사용자 ID는 PC 로그인 이름)" },
-        "사용자 ", h("b", { text: DATA.user.id }), DATA.user.name ? " " + DATA.user.name : " (미등록)") : null,
+      DATA.user ? whoChip() : null,
       accountPicker(),
       h("span", { class: "env", title: DATA.writable
         ? `DB ${DATA.db} · 조회는 읽기 전용 연결, 처리 버튼을 누를 때만 쓰기 연결`
@@ -1960,7 +1994,7 @@
       }
       function sync() {
         const open = grids[dst.id].params !== undefined && grids[src.id].params !== undefined;
-        const ro = !DATA.writable && "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
+        const ro = !DATA.writable && RO_WHY;
         const a = grids[src.id].moving(), r = grids[dst.id].moving();
         put(right, a.length, ro || (!open ? "목록에서 행을 먼저 고르세요" : !a.length ? `${src.title}에서 넣을 행을 체크하세요` : ""),
           `${t.add_title}: ${src.title}에서 ${a.length}건을 ${dst.title}에 넣어요 (${a.join(", ")})`);
@@ -2144,7 +2178,7 @@
       const next = h("button", { type: "button", class: "primary", onclick: () => go(i + 1) }, last ? "마치기" : "다음");
       tour.pop.replaceChildren(
         h("div", { class: "thd" }, h("span", { class: "tno", text: i + 1 }), h("b", { class: "ttl", text: st.title }),
-          st.rule ? h("span", { class: "trule", title: "근거 요건", text: st.rule }) : null),
+          st.rule ? h("span", { class: "trule", title: "근거 요건", text: ruleCode(st.rule) }) : null),
         h("p", { class: "tbody" }, richText(st.text)),
         h("div", { class: "tft" },
           h("span", { class: "tdots", "aria-label": `${steps.length}단계 중 ${i + 1}단계` },
@@ -2994,7 +3028,7 @@
         if (!b) continue;
         const unmet = Object.entries(b.when || {}).filter(([c, vals]) => !row || !vals.includes(row[c]));
         let why = "";
-        if (!DATA.writable) why = "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
+        if (!DATA.writable) why = RO_WHY;
         else if (g.load === "master" && !loaded) why = "목록에서 행을 먼저 고르세요";
         else if (b.needs_row && !row) why = "행을 먼저 고르세요";
         else if (unmet.length) why = unmet.map(([c, vals]) => `${g.columns.find(x => x.name === c).label}: ${vals.join("·")}인 행만 처리해요`).join(", ");
@@ -3005,13 +3039,13 @@
         btn.classList.toggle("locked", !!locked);
         btn.title = locked ? "잠김: " + locked : why || (inline(b) ? `그리드 맨 아래에 빈 행을 넣어요 · ${b.title} (${b.tx})` : `${b.title} (${b.tx})`);
       }
-      if (composer) composer.lock(!DATA.writable ? "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요."
+      if (composer) composer.lock(!DATA.writable ? RO_WHY
         : composer.b.lock && meta0[composer.b.lock] ? String(meta0[composer.b.lock]) : "");
       if (saveBtn) {
         const n = fresh.filter(nr => nr.kind === "action").length;
         saveBtn.disabled = !DATA.writable || !n || saving;
         saveBtn.classList.toggle("ready", n > 0);
-        saveBtn.title = !DATA.writable ? "조회 전용으로 열려 있어요" : n ? `새 행 ${n}개를 저장해요 (Enter)` : "추가로 넣은 새 행이 없어요";
+        saveBtn.title = !DATA.writable ? RO_WHY : n ? `새 행 ${n}개를 저장해요 (Enter)` : "추가로 넣은 새 행이 없어요";
       }
     }
     syncActions();
@@ -3482,15 +3516,21 @@
       const sc = g.columns.find(c => c.name === g.calendar.state);
       const rest = g.columns.filter(c => c !== sc && c.name !== g.calendar.date);
       const at = dayIndex();
-      const span = [...at.keys()].some(d => dow(d) > 4) ? 7 : 5;
+      const span = g.calendar.lines || [...at.keys()].some(d => dow(d) > 4) ? 7 : 5;   // 공지 달력은 늘 일주일 칸
       const dayCell = (d, n, i) => {
         const r = view[i];
         const lines = [`${d} (${WEEK[dow(d)]}) ${fmt(r[sc.name], sc.format)}`, ...rest
           .filter(c => r[c.name] !== null && r[c.name] !== undefined && r[c.name] !== "")
           .map(c => `${c.label} ${codeName(c, r[c.name]) ?? fmt(r[c.name], c.format)}`)];
+        // 칸에 적을 제목 (calendar.lines, 공지 캘린더): 세 줄까지, 넘으면 '외 n건'
+        const said = g.calendar.lines ? (Array.isArray(r[g.calendar.lines]) ? r[g.calendar.lines] : []) : null;
+        if (said) lines.push(...said);
         return h("button", { type: "button", "data-i": i, "data-k": rowKey(r), tabindex: "-1", "aria-pressed": "false",
           class: ["day", tone(r[sc.name], sc.color, r), d === DATA.today ? "today" : "", flashed(r, sc.name) ? "flash" : ""].filter(Boolean).join(" "),
-          title: lines.join("\n"), "aria-label": lines.join(", "), onclick: () => select(i) }, String(n));
+          title: lines.join("\n"), "aria-label": lines.join(", "), onclick: () => select(i) }, said
+          ? [h("b", { class: "dn", text: String(n) }), ...said.slice(0, 3).map(t => h("span", { class: "dl", text: t })),
+             said.length > 3 ? h("span", { class: "dl more", text: `외 ${said.length - 3}건` }) : null]
+          : String(n));
       };
       const months = [...new Set([...at.keys()].map(d => d.slice(0, 7)))].sort().map(m => {
         const [y, mo] = m.split("-").map(Number);
@@ -3500,6 +3540,11 @@
           if (col >= span) continue;
           const i = at.get(d);
           const cell = i === undefined ? h("span", { class: "day off", "aria-hidden": "true", text: n }) : dayCell(d, n, i);
+          // 휴일 음영 (공지 달력): 토·일과 서버가 준 휴장일(meta.holidays)
+          if (g.calendar.lines && (col > 4 || (meta0.holidays || []).includes(d))) {
+            cell.classList.add("rest");
+            if (col === 6 || (col < 5 && (meta0.holidays || []).includes(d))) cell.classList.add("sun");
+          }
           cells.push([cell, col, Math.floor((n - 1 + lead) / 7)]);
         }
         const top = Math.min(...cells.map(c => c[2]));   // a month that starts on a weekend has no first row
@@ -3517,7 +3562,7 @@
       const order = ["st-ok", "st-warn", "st-bad", "st-miss", ""];
       const legend = h("div", { class: "legend" }, [...seen].sort((a, b) => order.indexOf(a[1].cls) - order.indexOf(b[1].cls))
         .map(([v, e]) => h("span", {}, h("i", { class: ("day " + e.cls).trim(), "aria-hidden": "true" }), `${v} ${nf.format(e.n)}일`)));
-      body.replaceChildren(h("div", { class: "cal", role: "group", "aria-label": g.title, onkeydown: calKey }, legend, months));
+      body.replaceChildren(h("div", { class: "cal" + (g.calendar.lines ? " agenda" : ""), role: "group", "aria-label": g.title, onkeydown: calKey }, legend, months));
     }
     // ←/→ a day, ↑/↓ a week; days without a row (weekends, days out of range) are stepped over.
     function calKey(e) {

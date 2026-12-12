@@ -1,4 +1,4 @@
-"""개발 요청 (R-154, ERD v2.47): 현업 요청 → IT 확인 → AI 해석 → 설계·개발 → 테스트 → 운영 배포, 증적과 업무 분리."""
+"""개발 요청 (R-158, ERD v2.51): 현업 요청 → IT 확인 → AI 해석 → 설계·개발 → 테스트 → 운영 배포, 증적과 업무 분리."""
 import datetime as dt
 
 import pytest
@@ -136,9 +136,9 @@ def test_the_six_steps_from_a_request_to_production(team):
         r = dev.approve_release(conn, 1, DAY, message="12/19 운영 적용")
         assert r.status == "RELEASE_APPROVED"
         with pytest.raises(DevError, match="verify 문제 2건"):
-            dev.deploy(conn, 1, DAY, commit="a41c0e2", migrations=["0047"], verify={"ok": False, "bad": 2})
-        r = dev.deploy(conn, 1, DAY, commit="a41c0e2", migrations=["0047_dev_requests"], spec_version="1.112",
-                       erd_version="2.47", verify={"ok": True, "checks": 18})
+            dev.deploy(conn, 1, DAY, commit="a41c0e2", migrations=["0051"], verify={"ok": False, "bad": 2})
+        r = dev.deploy(conn, 1, DAY, commit="a41c0e2", migrations=["0051_dev_requests"], spec_version="1.116",
+                       erd_version="2.51", verify={"ok": True, "checks": 18})
     assert r.status == "DEPLOYED"
     with as_("lee"):
         r = dev.close(conn, 1, DAY, message="운영에서 확인")
@@ -148,7 +148,7 @@ def test_the_six_steps_from_a_request_to_production(team):
         "RELEASE_APPROVED", "DEPLOYED", "CLOSED"]
     assert [x[1] for x in dev.records(conn, 1)] == ["DESIGN", "PR", "PR", "TEST", "DEPLOY"]
     deployed = dev.records(conn, 1)[-1]
-    assert (deployed[7], deployed[8], deployed[11]) == ("a41c0e2", ["0047_dev_requests"], {"ok": True, "checks": 18})
+    assert (deployed[7], deployed[8], deployed[11]) == ("a41c0e2", ["0051_dev_requests"], {"ok": True, "checks": 18})
     actions = [a for (a,) in conn.execute("select action from audit_log where target = 'DR-0001' order by id")]
     assert actions[0] == "DEV_REQUEST" and "DEV_DEPLOY" in actions and actions.count("DEV_EVIDENCE") == 3
     with pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
@@ -389,8 +389,8 @@ def test_the_dev_command_walks_a_request_and_records_the_deploy(team, capsys, tm
     out = capsys.readouterr().out
     assert "운영 배포를 남겼어요 (커밋 abcdef1" in out
     deploy = dev.records(conn, 1)[-1]
-    assert deploy[1] == "DEPLOY" and deploy[7] == "abcdef1" and deploy[8][-1].startswith("0047_")
-    assert deploy[11]["ok"] is True and deploy[11]["checks"] > 0 and deploy[9] and deploy[10] == "2.47"
+    assert deploy[1] == "DEPLOY" and deploy[7] == "abcdef1" and deploy[8][-1].startswith("0051_")
+    assert deploy[11]["ok"] is True and deploy[11]["checks"] > 0 and deploy[9] and deploy[10] == "2.51"
     attach = tmp_path / "회의록.txt"
     attach.write_bytes("배포 확인".encode())
     assert cli.run(["dev", "evidence", "DR-0001", "FILE", "--file", str(attach), "--title", "확인서"], **kw) == 0

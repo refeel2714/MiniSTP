@@ -91,7 +91,7 @@ def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
         "J0001": ("전략 번역", "완료"), "J0002": ("전략 번역", "완료"), "J0003": ("질문", "완료"),
         "J0004": ("질문", "완료"), "J0005": ("질문", "완료"), "J0006": ("전략 번역", "질문 있음"),
         "J0007": ("회귀 시험", "완료"), "J0008": ("실행 요청", "완료"), "J0009": ("질문", "완료"),
-        "J0010": ("개발 해석", "완료")}                 # 개발 요청 DR-0004의 해석 (R-154, 개발 관리에서 봐요)
+        "J0010": ("개발 해석", "완료")}                 # 개발 요청 DR-0004의 해석 (R-158, 개발 관리에서 봐요)
     assert jobs["J0010"]["can_answer"] is False and not jobs["J0010"]["account_id"]
     assert jobs["J0006"]["can_answer"] is True and jobs["J0006"]["requested_by"] == ME   # 이 PC 사용자가 답해 볼 수 있어요
     assert jobs["J0001"]["can_answer"] is False and jobs["J0005"]["can_review"] is True

@@ -1,4 +1,4 @@
-"""개발 요청 화면 (STP-9500 현업 요청 · STP-9510 개발 관리, R-154)과 AI 통제의 소스 반출 탭(STP-9300).
+"""개발 요청 화면 (STP-9500 현업 요청 · STP-9510 개발 관리, R-158)과 AI 통제의 소스 반출 탭(STP-9300).
 
 샘플에는 다섯 단계의 요청이 있어요: DR-0001 종료, DR-0002 보완 요청, DR-0003 테스트 요청(검수자 김운용), DR-0004 제도 도입
 (녹화 답으로 받은 AI 해석서와 회의록, 설계 확정 전), DR-0005 접수 대기. 이 PC 사용자가 IT(개발 담당)이고 최재무가 배포
@@ -180,8 +180,8 @@ def test_it_designs_develops_and_the_requester_tests_then_it_ships(ctx, conn, sa
         dev.approve_release(conn, 4, ctx.today)
     assert listed(ctx)["DR-0004"]["status"] == "배포 승인"
     with audit.acting_as("SYSTEM", ME):
-        dev.deploy(conn, 4, ctx.today, commit="abcdef12", migrations=["0047_dev_requests"], spec_version="1.112",
-                   erd_version="2.47", verify={"ok": True, "checks": 18, "bad": 0})
+        dev.deploy(conn, 4, ctx.today, commit="abcdef12", migrations=["0051_dev_requests"], spec_version="1.116",
+                   erd_version="2.51", verify={"ok": True, "checks": 18, "bad": 0})
     with audit.acting_as("SYSTEM", "lee.fin"):
         assert {x["request_text"]: x["can_close"] for x in rows(run_tx("STP9500R01", ctx, {}))}["DR-0004"] is True
     assert listed(ctx)["DR-0004"]["progress"] == ["done"] * 6

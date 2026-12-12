@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.47  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.51  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -422,6 +422,39 @@ create table if not exists instrument_master_details (
 );
 create index if not exists instrument_master_details_load_idx on instrument_master_details (load_id);
 
+-- v2.47 ETF 구성종목 (R-154): 받은 응답 파일 하나(ETF × 기준일 × 출처)가 적재 한 행. KIS는 비중 상위 30개 + 남은 비중 '기타' 한 줄,
+-- KRX [13108] PDF 엑셀은 전체 구성. 같은 날 KRX가 있으면 KRX를 쓴다(etf_pdf_current_v). 둘 다 수정·삭제 금지.
+create table if not exists etf_pdf_loads (
+    load_id         bigserial primary key,
+    etf_symbol      text not null,
+    base_date       date not null,
+    source          text not null check (source in ('KIS', 'KRX')),
+    file_sha256     text not null check (file_sha256 ~ '^[0-9a-f]{64}$'),
+    fetched_at      timestamptz,
+    reported_count  integer check (reported_count >= 0),
+    nav             numeric,
+    cu_units        numeric check (cu_units > 0),
+    loaded_by       text not null,
+    loaded_at       timestamptz not null default now(),
+    constraint etf_pdf_loads_file_key unique (etf_symbol, base_date, source, file_sha256)
+);
+create table if not exists etf_pdf_items (
+    load_id    bigint not null references etf_pdf_loads (load_id),
+    line_no    integer not null check (line_no >= 1),
+    comp_code  text,
+    comp_name  text not null,
+    shares     numeric,
+    value      numeric,
+    weight     numeric,
+    is_other   boolean not null default false,
+    primary key (load_id, line_no),
+    constraint etf_pdf_items_other_check check (not is_other or comp_code is null)
+);
+create or replace view etf_pdf_current_v as
+select distinct on (etf_symbol, base_date) load_id, etf_symbol, base_date, source, reported_count, nav, cu_units, loaded_at
+  from etf_pdf_loads
+ order by etf_symbol, base_date, (source = 'KRX') desc, loaded_at desc, load_id desc;
+
 -- v2.23 기관 마스터 (R-113, R-114): 우리 법인·증권사·은행·발행사·운용사·평가사를 기관 하나의 표에 두고, 역할과 식별자는 이력으로.
 create table if not exists institutions (
     inst_id    text primary key check (inst_id ~ '^[FBPX][A-Z][0-9]{5}$'),
@@ -623,7 +656,7 @@ create table if not exists user_rights (
     right_row_id    bigserial primary key,
     user_id         text not null references app_users (user_id),
     account_id      text references trading_accounts (account_id),
-    right_code      text not null check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN', 'AI_ADMIN',
+    right_code      text not null check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN', 'AI_ADMIN', 'SYS_ADMIN',
                                                     'DEV_REQUEST', 'DEV_IT', 'DEV_RELEASE')),
     granted         boolean not null,
     max_order_value bigint check (max_order_value > 0),
@@ -636,6 +669,88 @@ create table if not exists user_rights (
     check (right_code = 'ORDER_APPROVE' or (max_order_value is null and not self_approve))
 );
 create index if not exists user_rights_user_idx on user_rights (user_id, right_code);
+
+-- v2.48: 사용자 마스터와 화면 권한 (R-155)·로그인 (R-156). 사용자 정보 이력, 권한 그룹과 그 이력, 그룹별 화면 권한, 사용자 그룹 배정.
+-- 모두 추가만 한다. 사용자 그룹 배정이 한 행이라도 생기면 그때부터 화면 권한을 검사한다.
+-- 사용자 정보 이력: 이름·부서·상태를 적용시작일과 함께 쌓는다. 행이 없으면 app_users의 이름, 상태 사용.
+create table if not exists app_user_profiles (
+    row_id         bigserial primary key,
+    user_id        text not null references app_users (user_id),
+    name           text not null check (length(btrim(name)) between 1 and 30),
+    dept           text check (dept is null or length(btrim(dept)) between 1 and 30),
+    status         text not null check (status in ('ACTIVE', 'LOCKED', 'RETIRED')),
+    effective_from date not null,
+    changed_by     text not null check (changed_by <> ''),
+    reason         text,
+    created_at     timestamptz not null default now()
+);
+create index if not exists app_user_profiles_user_idx on app_user_profiles (user_id, effective_from);
+
+-- 권한 그룹: ID는 P + 2자리 순번. 이름·설명·사용 여부는 버전 행으로 쌓는다.
+create table if not exists screen_roles (
+    role_id    text primary key check (role_id ~ '^P[0-9]{2}$'),
+    created_by text not null check (created_by <> ''),
+    created_at timestamptz not null default now()
+);
+
+create table if not exists screen_role_versions (
+    row_id      bigserial primary key,
+    role_id     text not null references screen_roles (role_id),
+    name        text not null check (length(btrim(name)) between 1 and 30),
+    description text check (description is null or length(btrim(description)) between 1 and 200),
+    in_use      boolean not null,
+    changed_by  text not null check (changed_by <> ''),
+    reason      text,
+    created_at  timestamptz not null default now()
+);
+create index if not exists screen_role_versions_role_idx on screen_role_versions (role_id, row_id);
+
+-- 그룹별 화면 권한 이력: 그룹 × 대표 화면마다 마지막 행이 지금 권한. 딸린 화면은 대표 화면을 따른다(프로그램).
+create table if not exists role_screens (
+    row_id     bigserial primary key,
+    role_id    text not null references screen_roles (role_id),
+    screen_id  text not null check (screen_id ~ '^STP-[0-9]{3}0$'),
+    access     text not null check (access in ('NONE', 'READ', 'WRITE')),
+    changed_by text not null check (changed_by <> ''),
+    reason     text,
+    created_at timestamptz not null default now()
+);
+create index if not exists role_screens_role_idx on role_screens (role_id, screen_id, row_id);
+
+-- 사용자 그룹 배정 이력: 사용자 × 그룹마다 마지막 행이 배정(granted)이면 지금 그 그룹.
+create table if not exists user_roles (
+    row_id     bigserial primary key,
+    user_id    text not null references app_users (user_id),
+    role_id    text not null references screen_roles (role_id),
+    granted    boolean not null,
+    changed_by text not null check (changed_by <> ''),
+    reason     text,
+    created_at timestamptz not null default now()
+);
+create index if not exists user_roles_user_idx on user_roles (user_id, role_id, row_id);
+
+-- 로그인 (R-156): 비밀번호 이력. 사용자마다 마지막 행이 지금 비밀번호(원문은 저장하지 않고 scrypt 해시만).
+-- 한 행이라도 있으면 화면 서버가 로그인을 요구한다.
+create table if not exists app_user_credentials (
+    row_id      bigserial primary key,
+    user_id     text not null references app_users (user_id),
+    pw_hash     text not null check (pw_hash like 'scrypt$%'),
+    must_change boolean not null,
+    changed_by  text not null check (changed_by <> ''),
+    reason      text,
+    created_at  timestamptz not null default now()
+);
+create index if not exists app_user_credentials_user_idx on app_user_credentials (user_id, row_id);
+
+-- 로그인 기록: 성공·실패·로그아웃·잠금 해제. 마지막 성공·잠금 해제·새 비밀번호 뒤의 실패가 5번이면 잠긴다.
+create table if not exists login_events (
+    row_id     bigserial primary key,
+    user_id    text not null check (length(user_id) between 1 and 64),
+    kind       text not null check (kind in ('LOGIN_OK', 'LOGIN_FAIL', 'LOGOUT', 'UNLOCK')),
+    detail     text,
+    created_at timestamptz not null default now()
+);
+create index if not exists login_events_user_idx on login_events (user_id, row_id);
 
 -- v2.16: 투자 지침 (R-107). 한도 종류(사용자가 만들고 고침, 계산 방식은 프로그램), 지침(한도 묶음)과 종류별 한도 이력,
 -- 계좌 매핑 이력(G00 = 지침 없음). 데이터(G00·G01과 기본 계좌 매핑)는 init_schema가 0016 마이그레이션과 같게 넣는다.
@@ -2161,6 +2276,39 @@ create unique index if not exists rebalance_runs_once on rebalance_runs (account
     where kind = 'SCHEDULED' and status <> 'FAILED';
 create index if not exists rebalance_runs_account_idx on rebalance_runs (account_id, base_date);
 
+-- 공지 규칙 (R-154, v2.47): 사람이 등록한 공지. 자동 공지는 저장하지 않고 그때그때 계산해요.
+create table if not exists announcement_rules (
+    rule_id     text not null check (rule_id ~ '^N[0-9]{4}$'),
+    version     integer not null check (version > 0),
+    title       text not null check (length(btrim(title)) between 1 and 60),
+    body        text not null default '' check (length(body) <= 1000),
+    scope       text not null check (scope in ('COMMON', 'ACCOUNT')),
+    account_id  text references trading_accounts (account_id),
+    method      text not null check (method in ('DATE', 'RULE')),
+    on_date     date,
+    until_date  date,
+    repeat      text not null default 'NONE' check (repeat in ('NONE', 'MONTHLY', 'YEARLY')),
+    source      text check (source in ('SETTLEMENT', 'DIVIDEND_RECORD', 'DIVIDEND_EX', 'DIVIDEND_PAY', 'BOND_PAYMENT',
+                                       'REBALANCE', 'DISCLOSURE', 'DERIV_EXPIRY', 'HOLIDAY', 'MONTH_END')),
+    filters     jsonb not null default '{}' check (jsonb_typeof(filters) ~ '^object$'),
+    shift_days  integer not null default 0 check (abs(shift_days) <= 20),
+    level       text not null check (level in ('INFO', 'WARN', 'IMPORTANT')),
+    in_use      boolean not null default true,
+    set_by      text not null check (set_by <> ''),
+    created_at  timestamptz not null default now(),
+    primary key (rule_id, version),
+    check ((scope = 'ACCOUNT') = (account_id is not null)),
+    check (method <> 'DATE' or (on_date is not null and source is null and shift_days = 0 and filters = '{}')),
+    check (method <> 'RULE' or (source is not null and on_date is null and until_date is null and repeat = 'NONE')),
+    check (until_date is null or (until_date >= on_date and until_date < on_date + 31))
+);
+
+-- 규칙마다 마지막 판 (삭제한 규칙은 in_use = false인 판이 마지막이에요).
+create or replace view announcement_rules_v as
+select distinct on (rule_id) rule_id, version, title, body, scope, account_id, method, on_date, until_date, repeat,
+       source, filters, shift_days, level, in_use, set_by, created_at
+  from announcement_rules order by rule_id, version desc;
+
 do $$
 begin
     if not exists (select 1 from pg_trigger where tgname = 'allocation_symbol_targets_total') then
@@ -2208,7 +2356,10 @@ begin
                              'bond_orders', 'bond_order_acks', 'bond_order_cancels',
                              'bond_order_requests', 'bond_order_approvals', 'bond_order_send_fails',
                              'valuation_prices', 'valuation_price_decisions',
-                             'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs'] loop
+                             'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs', 'etf_pdf_loads', 'etf_pdf_items',
+                             'app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens',
+                             'user_roles', 'app_user_credentials', 'login_events',
+                             'announcement_rules'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2943,6 +3094,49 @@ select r.user_id, u.name as user_name, r.account_id, r.right_code, r.max_order_v
   join app_users u using (user_id)
  where r.granted;
 
+-- 지금 사용자: 오늘 적용되는 최근 정보 행(없으면 등록 때 이름, 상태 사용).
+create or replace view app_users_v as
+select u.user_id, coalesce(p.name, u.name) as name, p.dept, coalesce(p.status, 'ACTIVE') as status,
+       p.effective_from as status_from, u.created_by, u.created_at
+  from app_users u
+  left join lateral (select x.name, x.dept, x.status, x.effective_from from app_user_profiles x
+                      where x.user_id = u.user_id and x.effective_from <= current_date
+                      order by x.effective_from desc, x.row_id desc limit 1) p on true;
+
+-- 지금 권한 그룹: 최근 버전 행.
+create or replace view screen_roles_v as
+select r.role_id, v.name, v.description, v.in_use, r.created_by, r.created_at
+  from screen_roles r
+  join lateral (select x.name, x.description, x.in_use from screen_role_versions x
+                 where x.role_id = r.role_id order by x.row_id desc limit 1) v on true;
+
+-- 지금 그룹별 화면 권한: 그룹 × 화면마다 최근 행 (권한 없음 행 포함).
+create or replace view role_screens_v as
+select distinct on (role_id, screen_id) role_id, screen_id, access, changed_by, reason, created_at, row_id
+  from role_screens order by role_id, screen_id, row_id desc;
+
+-- 지금 사용자 그룹 배정: 최근 행이 배정이고 그룹이 사용 중인 것.
+create or replace view user_roles_v as
+select a.user_id, a.role_id, a.changed_by, a.reason, a.created_at, a.row_id
+  from (select distinct on (user_id, role_id) * from user_roles order by user_id, role_id, row_id desc) a
+  join screen_roles_v r using (role_id)
+ where a.granted and r.in_use;
+
+-- 로그인 상태: 비밀번호가 있는지, 첫 변경이 필요한지, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤로 틀린 횟수.
+create or replace view login_status_v as
+select u.user_id, c.row_id is not null as has_password, coalesce(c.must_change, false) as must_change,
+       c.created_at as password_set_at, ok.last_login,
+       (select count(*) from login_events f
+         where f.user_id = u.user_id and f.kind = 'LOGIN_FAIL'
+           and f.created_at > greatest(c.created_at, r.reset_at, '-infinity'::timestamptz))::int as failures
+  from app_users u
+  left join lateral (select x.row_id, x.must_change, x.created_at from app_user_credentials x
+                      where x.user_id = u.user_id order by x.row_id desc limit 1) c on true
+  left join lateral (select max(e.created_at) as last_login from login_events e
+                      where e.user_id = u.user_id and e.kind = 'LOGIN_OK') ok on true
+  left join lateral (select max(e.created_at) as reset_at from login_events e
+                      where e.user_id = u.user_id and e.kind in ('LOGIN_OK', 'UNLOCK')) r on true;
+
 create or replace view order_requests_v as
 select q.trade_date, q.request_no, q.account_id, q.order_type, q.created_by, q.created_at,
        n.lines as line_count, n.amount,
@@ -3404,6 +3598,36 @@ comment on column master_volumes.load_id is '적재 번호';
 comment on column master_volumes.symbol is '종목코드';
 comment on column master_volumes.prev_volume is '전일 거래량 (주)';
 comment on table master_volumes is '적재별 종목 일별 값 (마스터 파일의 전일 거래량·기준가·시가총액·락구분·증거금률, 수정·삭제 불가)';
+comment on table etf_pdf_loads is 'ETF 구성종목 적재 (받은 파일 하나 = ETF × 기준일 × 출처, 수정·삭제 불가, R-154)';
+comment on column etf_pdf_loads.load_id is '적재 번호';
+comment on column etf_pdf_loads.etf_symbol is 'ETF 종목코드';
+comment on column etf_pdf_loads.base_date is '기준일 (KIS는 받은 날, KRX는 엑셀의 조회일)';
+comment on column etf_pdf_loads.source is '출처 (KIS 구성종목시세 상위 30 / KRX 정보데이터시스템 PDF 전체)';
+comment on column etf_pdf_loads.file_sha256 is '받은 파일의 SHA-256';
+comment on column etf_pdf_loads.fetched_at is '받은 시각 (KIS 응답, KRX 엑셀은 비움)';
+comment on column etf_pdf_loads.reported_count is 'ETF 기본의 구성종목 수 (KIS가 알려 준 값, KRX는 엑셀 줄 수)';
+comment on column etf_pdf_loads.nav is 'NAV (KIS 응답, KRX 엑셀은 비움)';
+comment on column etf_pdf_loads.cu_units is 'CU 단위 증권 수 (KIS 응답, KRX 엑셀은 비움)';
+comment on column etf_pdf_loads.loaded_by is '적재한 사람 (PC 로그인)';
+comment on column etf_pdf_loads.loaded_at is '적재 시각';
+comment on table etf_pdf_items is 'ETF 구성종목 줄 (적재마다, 수정·삭제 불가)';
+comment on column etf_pdf_items.load_id is '적재 번호';
+comment on column etf_pdf_items.line_no is '줄 번호 (비중 큰 순)';
+comment on column etf_pdf_items.comp_code is '구성종목 코드 (현금·기타는 비움)';
+comment on column etf_pdf_items.comp_name is '구성종목명';
+comment on column etf_pdf_items.shares is 'CU당 수량 (KRX 엑셀, KIS는 비움)';
+comment on column etf_pdf_items.value is 'CU당 평가금액 (원)';
+comment on column etf_pdf_items.weight is '비중 (%)';
+comment on column etf_pdf_items.is_other is '기타 묶음 여부 (KIS 상위 30 밖의 남은 비중 한 줄)';
+comment on view etf_pdf_current_v is 'ETF·기준일마다 쓰는 적재 (KRX가 있으면 KRX, 없으면 마지막 KIS)';
+comment on column etf_pdf_current_v.load_id is '적재 번호';
+comment on column etf_pdf_current_v.etf_symbol is 'ETF 종목코드';
+comment on column etf_pdf_current_v.base_date is '기준일';
+comment on column etf_pdf_current_v.source is '출처';
+comment on column etf_pdf_current_v.reported_count is 'ETF 기본의 구성종목 수';
+comment on column etf_pdf_current_v.nav is 'NAV';
+comment on column etf_pdf_current_v.cu_units is 'CU 단위 증권 수';
+comment on column etf_pdf_current_v.loaded_at is '적재 시각';
 comment on column master_volumes.base_price is '기준가 (원, v2.34 전 적재는 비어 있음)';
 comment on column master_volumes.market_cap_e8 is '전일 기준 시가총액 (억 원, v2.34 전 적재는 비어 있음)';
 comment on column master_volumes.lock_code is '락구분 (00 없음, 01 권리락, 02 배당락, 03 분배락, 04 권배락, 05 중간배당락, 06 권리중간배당락, 99 기타)';
@@ -3536,7 +3760,7 @@ comment on table user_rights is '결재 권한 이력 (부여·회수마다 한 
 comment on column user_rights.right_row_id is '권한 행 번호';
 comment on column user_rights.user_id is '사용자 ID';
 comment on column user_rights.account_id is '계좌 ID (비어 있으면 모든 계좌)';
-comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / DEV_REQUEST 개발 요청 / DEV_IT 개발 담당 / DEV_RELEASE 배포 승인)';
+comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / SYS_ADMIN 시스템 관리 / DEV_REQUEST 개발 요청 / DEV_IT 개발 담당 / DEV_RELEASE 배포 승인)';
 comment on column user_rights.granted is '부여 여부 (거짓이면 회수 행)';
 comment on column user_rights.max_order_value is '1건 승인 한도 (원, 비어 있으면 한도 없음)';
 comment on column user_rights.self_approve is '셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)';
@@ -3595,6 +3819,96 @@ comment on column user_rights_v.effective_from is '적용 시작일';
 comment on column user_rights_v.granted_by is '부여한 사람';
 comment on column user_rights_v.reason is '사유';
 comment on column user_rights_v.right_row_id is '권한 행 번호';
+comment on table app_user_profiles is '사용자 정보 이력 (이름·부서·상태, 적용시작일, 수정·삭제 불가)';
+comment on column app_user_profiles.row_id is '행 번호';
+comment on column app_user_profiles.user_id is '사용자 ID';
+comment on column app_user_profiles.name is '이름';
+comment on column app_user_profiles.dept is '부서';
+comment on column app_user_profiles.status is '상태 (ACTIVE 사용 / LOCKED 정지 / RETIRED 퇴사)';
+comment on column app_user_profiles.effective_from is '적용 시작일';
+comment on column app_user_profiles.changed_by is '바꾼 사람';
+comment on column app_user_profiles.reason is '사유';
+comment on column app_user_profiles.created_at is '기록 시각';
+comment on table screen_roles is '권한 그룹 (화면 권한을 묶어 사용자에게 주는 단위, ID P + 2자리, 수정·삭제 불가)';
+comment on column screen_roles.role_id is '권한 그룹 ID';
+comment on column screen_roles.created_by is '만든 사람';
+comment on column screen_roles.created_at is '만든 시각';
+comment on table screen_role_versions is '권한 그룹 이력 (이름·설명·사용 여부, 바꿀 때마다 한 행, 수정·삭제 불가)';
+comment on column screen_role_versions.row_id is '행 번호';
+comment on column screen_role_versions.role_id is '권한 그룹 ID';
+comment on column screen_role_versions.name is '권한 그룹명';
+comment on column screen_role_versions.description is '설명';
+comment on column screen_role_versions.in_use is '사용 여부';
+comment on column screen_role_versions.changed_by is '바꾼 사람';
+comment on column screen_role_versions.reason is '사유';
+comment on column screen_role_versions.created_at is '기록 시각';
+comment on table role_screens is '그룹별 화면 권한 이력 (그룹 × 대표 화면마다 마지막 행이 지금 권한, 딸린 화면은 대표 화면을 따름, 수정·삭제 불가)';
+comment on column role_screens.row_id is '행 번호';
+comment on column role_screens.role_id is '권한 그룹 ID';
+comment on column role_screens.screen_id is '화면번호';
+comment on column role_screens.access is '화면 권한 (NONE 권한 없음 / READ 조회 / WRITE 조회·처리)';
+comment on column role_screens.changed_by is '바꾼 사람';
+comment on column role_screens.reason is '사유';
+comment on column role_screens.created_at is '기록 시각';
+comment on table user_roles is '사용자 그룹 배정 이력 (배정·해제마다 한 행, 한 행이라도 있으면 화면 권한을 검사, 수정·삭제 불가)';
+comment on column user_roles.row_id is '행 번호';
+comment on column user_roles.user_id is '사용자 ID';
+comment on column user_roles.role_id is '권한 그룹 ID';
+comment on column user_roles.granted is '배정 여부 (거짓이면 해제 행)';
+comment on column user_roles.changed_by is '바꾼 사람';
+comment on column user_roles.reason is '사유';
+comment on column user_roles.created_at is '기록 시각';
+comment on view app_users_v is '지금 사용자 (오늘 적용되는 최근 정보 행, 없으면 등록 때 이름·사용)';
+comment on column app_users_v.user_id is '사용자 ID';
+comment on column app_users_v.name is '이름';
+comment on column app_users_v.dept is '부서';
+comment on column app_users_v.status is '상태';
+comment on column app_users_v.status_from is '상태 적용 시작일';
+comment on column app_users_v.created_by is '등록한 사람';
+comment on column app_users_v.created_at is '등록 시각';
+comment on view screen_roles_v is '지금 권한 그룹 (최근 버전 행)';
+comment on column screen_roles_v.role_id is '권한 그룹 ID';
+comment on column screen_roles_v.name is '권한 그룹명';
+comment on column screen_roles_v.description is '설명';
+comment on column screen_roles_v.in_use is '사용 여부';
+comment on column screen_roles_v.created_by is '만든 사람';
+comment on column screen_roles_v.created_at is '만든 시각';
+comment on view role_screens_v is '지금 그룹별 화면 권한 (그룹 × 화면마다 최근 행)';
+comment on column role_screens_v.role_id is '권한 그룹 ID';
+comment on column role_screens_v.screen_id is '화면번호';
+comment on column role_screens_v.access is '화면 권한';
+comment on column role_screens_v.changed_by is '바꾼 사람';
+comment on column role_screens_v.reason is '사유';
+comment on column role_screens_v.created_at is '기록 시각';
+comment on column role_screens_v.row_id is '행 번호';
+comment on view user_roles_v is '지금 사용자 그룹 배정 (최근 행이 배정이고 그룹이 사용 중)';
+comment on column user_roles_v.user_id is '사용자 ID';
+comment on column user_roles_v.role_id is '권한 그룹 ID';
+comment on column user_roles_v.changed_by is '배정한 사람';
+comment on column user_roles_v.reason is '사유';
+comment on column user_roles_v.created_at is '배정 시각';
+comment on column user_roles_v.row_id is '행 번호';
+comment on table app_user_credentials is '비밀번호 이력 (사용자마다 마지막 행이 지금 비밀번호, 원문 없이 해시만, 한 행이라도 있으면 화면이 로그인을 요구, 수정·삭제 불가)';
+comment on column app_user_credentials.row_id is '행 번호';
+comment on column app_user_credentials.user_id is '사용자 ID';
+comment on column app_user_credentials.pw_hash is '비밀번호 해시 (scrypt, 원문은 저장하지 않음)';
+comment on column app_user_credentials.must_change is '변경 필요 여부 (관리자가 정한 비밀번호는 첫 로그인 때 바꿈)';
+comment on column app_user_credentials.changed_by is '정한 사람';
+comment on column app_user_credentials.reason is '사유';
+comment on column app_user_credentials.created_at is '기록 시각';
+comment on table login_events is '로그인 기록 (성공·실패·로그아웃·잠금 해제, 수정·삭제 불가)';
+comment on column login_events.row_id is '행 번호';
+comment on column login_events.user_id is '사용자 ID (실패는 입력한 그대로)';
+comment on column login_events.kind is '기록 종류 (LOGIN_OK 로그인 / LOGIN_FAIL 실패 / LOGOUT 로그아웃 / UNLOCK 잠금 해제)';
+comment on column login_events.detail is '내용';
+comment on column login_events.created_at is '기록 시각';
+comment on view login_status_v is '로그인 상태 (비밀번호 유무, 변경 필요, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤로 틀린 횟수)';
+comment on column login_status_v.user_id is '사용자 ID';
+comment on column login_status_v.has_password is '비밀번호 여부';
+comment on column login_status_v.must_change is '변경 필요 여부';
+comment on column login_status_v.password_set_at is '비밀번호 정한 시각';
+comment on column login_status_v.last_login is '마지막 로그인';
+comment on column login_status_v.failures is '틀린 횟수';
 
 comment on view order_requests_v is '주문 요청 현황 (요청마다 한 행, 상태는 결재 이력의 마지막 행과 줄별 전송 결과)';
 comment on column order_requests_v.trade_date is '주문일';
@@ -4815,6 +5129,42 @@ comment on column rebalance_runs.note is '비고';
 comment on column rebalance_runs.inputs is '근거 (비중·주문안, JSON)';
 comment on column rebalance_runs.run_by is '실행자';
 comment on column rebalance_runs.created_at is '기록 시각';
+comment on table announcement_rules is '공지 규칙 (사람이 등록한 공지: 특정일이나 조건, 고치면 다음 판, 수정·삭제 불가)';
+comment on column announcement_rules.rule_id is '공지 ID';
+comment on column announcement_rules.version is '판';
+comment on column announcement_rules.title is '제목';
+comment on column announcement_rules.body is '내용';
+comment on column announcement_rules.scope is '대상 (COMMON 공통 / ACCOUNT 계좌)';
+comment on column announcement_rules.account_id is '계좌 ID (계좌 공지만)';
+comment on column announcement_rules.method is '방식 (DATE 특정일 / RULE 조건)';
+comment on column announcement_rules.on_date is '날짜 (특정일)';
+comment on column announcement_rules.until_date is '끝 날짜 (기간 공지, 31일 안)';
+comment on column announcement_rules.repeat is '반복 (NONE 없음 / MONTHLY 매월 / YEARLY 매년)';
+comment on column announcement_rules.source is '원천 (조건 공지: 날을 내는 기록, 공통코드 ANNOUNCE_SOURCE)';
+comment on column announcement_rules.filters is '거르기 조건 (종목·매매구분·금액 이상·보유 종목만·분기말 달만, 모두 맞아야)';
+comment on column announcement_rules.shift_days is '앞당김·미룸 (영업일, 음수면 앞)';
+comment on column announcement_rules.level is '중요도 (INFO 안내 / WARN 주의 / IMPORTANT 중요)';
+comment on column announcement_rules.in_use is '사용 (삭제하면 사용 안 함 판)';
+comment on column announcement_rules.set_by is '등록한 사람';
+comment on column announcement_rules.created_at is '기록 시각';
+comment on view announcement_rules_v is '공지 규칙 현재 (규칙마다 마지막 판)';
+comment on column announcement_rules_v.rule_id is '공지 ID';
+comment on column announcement_rules_v.version is '판';
+comment on column announcement_rules_v.title is '제목';
+comment on column announcement_rules_v.body is '내용';
+comment on column announcement_rules_v.scope is '대상';
+comment on column announcement_rules_v.account_id is '계좌 ID';
+comment on column announcement_rules_v.method is '방식';
+comment on column announcement_rules_v.on_date is '날짜';
+comment on column announcement_rules_v.until_date is '끝 날짜';
+comment on column announcement_rules_v.repeat is '반복';
+comment on column announcement_rules_v.source is '원천';
+comment on column announcement_rules_v.filters is '거르기 조건';
+comment on column announcement_rules_v.shift_days is '앞당김·미룸 (영업일)';
+comment on column announcement_rules_v.level is '중요도';
+comment on column announcement_rules_v.in_use is '사용';
+comment on column announcement_rules_v.set_by is '등록한 사람';
+comment on column announcement_rules_v.created_at is '기록 시각';
 
 -- 분개 모형·계정과목 관리 (ERD v2.46, R-153): 세목 계정, 계정 변경 이력, 모형 변경 이력과 사용자 모형.
 -- 원장은 기본 계정·코드의 모형으로 분개하고, 분개 조회·ERP 전표가 이 표로 보여 줄 계정을 정한다.
@@ -4960,7 +5310,7 @@ comment on column journal_template_lines.account_code is '보여 줄 계정 (기
 comment on column journal_template_lines.amount is '금액 산식';
 comment on column journal_template_lines.rule is '업무 규칙';
 
--- 개발 요청 (ERD v2.47, R-154, 12/12 사용자 "현업 개발 요구 → IT 확인 → AI 해석 → 설계·개발 → 테스트 → 운영 배포"):
+-- 개발 요청 (ERD v2.51, R-158, 12/12 사용자 "현업 개발 요구 → IT 확인 → AI 해석 → 설계·개발 → 테스트 → 운영 배포"):
 -- 회의·메일·협업 툴에 흩어지던 개발안과 판단 근거를 요청 한 건에 쌓는다. AI는 해석서까지만 쓰고(코드를 고치지 않음),
 -- 단계는 사람이 넘긴다. 일곱 표 모두 수정·삭제 금지이고, 지금 상태는 단계 이력의 마지막 행이다.
 create table if not exists dev_requests (
@@ -5078,7 +5428,7 @@ create table if not exists dev_records (
 );
 create index if not exists dev_records_request_idx on dev_records (request_no, id);
 
--- 소스 반출 (R-154, 12/12 사용자 결정): AI 해석이 시스템 소스·스펙을 밖(외부 LLM)으로 보내도 되는지. 법인 AI 설정과 따로,
+-- 소스 반출 (R-158, 12/12 사용자 결정): AI 해석이 시스템 소스·스펙을 밖(외부 LLM)으로 보내도 되는지. 법인 AI 설정과 따로,
 -- 권한 관리자가 켜고 끈다. 마지막 행이 지금 값이고 행이 없으면 꺼져 있다.
 create table if not exists ai_source_settings (
     id       bigserial primary key,

@@ -8,7 +8,13 @@
 
 | 대분류 | 중분류 | 화면 |
 |---|---|---|
-| **0 시작하기**<br>처음 쓰는 사람과 새 화면을 위한 안내. 모든 화면을 메뉴 순서로 코드·이름·한 줄 요약과 설명 단계로 보여 주고, 화면코드를 누르면 그 화면으로 가요 | 01 화면 안내 | [STP-0100](STP-0100.md) 화면 안내 |
+| **0 시작하기**<br>처음 쓰는 사람과 새 화면을 위한 안내(모든 화면을 메뉴 순서로, 화면코드를 누르면 그 화면으로), 날마다 챙길 일을 모은 공지 캘린더, 업무 흐름·변경 소식·업무 규칙·용어집, 그리고 지금 붙어 있는 시스템 상태 | 01 화면 안내 | [STP-0100](STP-0100.md) 화면 안내 |
+|  | 02 공지 | [STP-0200](STP-0200.md) 공지 캘린더 |
+|  | 03 업무 흐름 | [STP-0300](STP-0300.md) 업무 흐름 |
+|  | 04 변경 소식 | [STP-0400](STP-0400.md) 변경 소식 |
+|  | 05 업무 규칙 | [STP-0500](STP-0500.md) 업무 규칙 색인 |
+|  | 06 용어집 | [STP-0600](STP-0600.md) 업무 용어집 |
+|  | 07 시스템 상태 | [STP-0700](STP-0700.md) 시스템 상태 |
 | **1 주문·잔고**<br>주문에서 체결까지, 그리고 지금 들고 있는 것 (IBOR) | 11 잔고 | [STP-1100](STP-1100.md) 실시간 잔고, [STP-1120](STP-1120.md) 포트폴리오 관리 |
 |  | 13 주문 준비 | [STP-1300](STP-1300.md) 주문가능 조회, [STP-1310](STP-1310.md) 바스켓 주문 시뮬레이션, [STP-1320](STP-1320.md) 그룹 공동 매수 |
 |  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1230](STP-1230.md) 장부 배분 주문, [STP-1200](STP-1200.md) 주문·체결 블로터, [STP-1220](STP-1220.md) 체결 배분, [STP-1240](STP-1240.md) 채권 주문 |
@@ -29,11 +35,11 @@
 |  | 45 회계 기준 | [STP-4500](STP-4500.md) 분개 모형 |
 |  | 46 공통코드 | [STP-4600](STP-4600.md) 코드 관리, [STP-4610](STP-4610.md) 용어 사전 |
 |  | 47 기관 | [STP-4700](STP-4700.md) 기관 정보 (딸린 화면 [STP-4701](STP-4701.md) 기관 외부 적재) |
-| **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력, [STP-7102](STP-7102.md) 채권 현금흐름) |
+| **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력, [STP-7102](STP-7102.md) 채권 현금흐름), [STP-7110](STP-7110.md) ETF 구성종목 |
 |  | 72 공시·기업 | [STP-7200](STP-7200.md) 공시·기업 |
 |  | 73 시세·지수 | [STP-7300](STP-7300.md) 시세·지수 |
-| **5 운용 통제**<br>주문이 나가기 전의 결재와 그 권한, 주문 전 검증이 읽는 투자 지침 한도, 지분 공시 보고 일정. 승인 없는 주문은 나가지 않아요 (D9, R-99~101, R-107, R-123) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 주문지의 줄) |
-|  | 52 결재 권한 | [STP-5200](STP-5200.md) 결재 권한 |
+| **5 운용 통제**<br>주문이 나가기 전의 결재, 사용자와 그 권한(화면 권한·결재 권한), 주문 전 검증이 읽는 투자 지침 한도, 지분 공시 보고 일정. 승인 없는 주문은 나가지 않아요 (D9, R-99~101, R-107, R-123, R-155) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 주문지의 줄) |
+|  | 52 사용자·권한 | [STP-5200](STP-5200.md) 사용자·권한 |
 |  | 53 투자 지침 | [STP-5300](STP-5300.md) 투자 지침 |
 |  | 54 제도 보고 | [STP-5400](STP-5400.md) 공시 보고 일정 |
 | **6 성과**<br>원장과 순자산에서 나온 결과. 입출금은 수익률에 섞이지 않아요 | 61 수익률 | [STP-6100](STP-6100.md) 수익률 |
@@ -48,6 +54,12 @@
 | 화면번호 | 화면명 | 그리드 | 트랜잭션 |
 |---|---|---|---|
 | [STP-0100](STP-0100.md) | 화면 안내 | 4 | `STP0100R01`, `STP0100R02`, `STP0100R03`, `STP0100R04` |
+| [STP-0200](STP-0200.md) | 공지 캘린더 | 5 | `STP0200R01`, `STP0200R02`, `STP0200R03`, `STP0200R04`, `STP0200R05`, `STP0200U01`, `STP0200U02`, `STP0200U03` |
+| [STP-0300](STP-0300.md) | 업무 흐름 | 2 | `STP0300R01`, `STP0300R02` |
+| [STP-0400](STP-0400.md) | 변경 소식 | 3 | `STP0400R01`, `STP0400R02`, `STP0400R03` |
+| [STP-0500](STP-0500.md) | 업무 규칙 색인 | 3 | `STP0500R01`, `STP0500R02`, `STP0500R03` |
+| [STP-0600](STP-0600.md) | 업무 용어집 | 3 | `STP0600R01`, `STP0600R03`, `STP0600R02` |
+| [STP-0700](STP-0700.md) | 시스템 상태 | 1 | `STP0700R01` |
 | [STP-1100](STP-1100.md) | 실시간 잔고 | 3 | `STP1100R02`, `STP1100R01` |
 | [STP-1120](STP-1120.md) | 포트폴리오 관리 | 7 | `STP1120R01`, `STP1120R02`, `STP1120R04`, `STP1120R05`, `STP1120R03`, `STP1120R06`, `STP1120R07`, `STP1120U02`, `STP1120U01`, `STP1120U03`, `STP1120U04` |
 | [STP-1200](STP-1200.md) | 주문·체결 블로터 | 4 | `STP1200R01`, `STP1200R02` |
@@ -86,13 +98,14 @@
 | [STP-4701](STP-4701.md) | 기관 외부 적재 | 2 | `STP4701R01`, `STP4701R02`, `STP4701U01`, `STP4701U02` |
 | [STP-5100](STP-5100.md) | 주문 결재 | 4 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100R05`, `STP5100U01`, `STP5100U02`, `STP5100U03` |
 | [STP-5101](STP-5101.md) | 주문지의 줄 | 3 | `STP5101R01`, `STP5101R02` |
-| [STP-5200](STP-5200.md) | 결재 권한 | 2 | `STP5200R01`, `STP5200R02`, `STP5200U01`, `STP5200U02`, `STP5200U03` |
+| [STP-5200](STP-5200.md) | 사용자·권한 | 9 | `STP5200R01`, `STP5200R03`, `STP5200R04`, `STP5200R02`, `STP5200R05`, `STP5200R06`, `STP5200R07`, `STP5200R08`, `STP5200U01`, `STP5200U04`, `STP5200U12`, `STP5200U05`, `STP5200U13`, `STP5200U02`, `STP5200U03`, `STP5200U06`, `STP5200U07`, `STP5200U08`, `STP5200U09`, `STP5200U10`, `STP5200U11` |
 | [STP-5300](STP-5300.md) | 투자 지침 | 13 | `STP5300R01`, `STP5300R02`, `STP5300R03`, `STP5300R04`, `STP5300R07`, `STP5300R05`, `STP5300R06`, `STP5300R08`, `STP5300R09`, `STP5300R10`, `STP5300R11`, `STP5300R12`, `STP5300U01`, `STP5300U02`, `STP5300U04`, `STP5300U05`, `STP5300U03`, `STP5300U06`, `STP5300U07` |
 | [STP-5400](STP-5400.md) | 공시 보고 일정 | 8 | `STP5400R01`, `STP5400R02`, `STP5400R03`, `STP5400R04`, `STP5400R06`, `STP5400R05`, `STP5400R07`, `STP5400R08`, `STP5400U01`, `STP5400U02`, `STP5400U03`, `STP5400U04`, `STP5400U05`, `STP5400U06`, `STP5400U07`, `STP5400U08` |
 | [STP-6100](STP-6100.md) | 수익률 | 2 | `STP6100R01`, `STP6100R02` |
 | [STP-7100](STP-7100.md) | 종목정보 | 12 | `STP7100R03`, `STP7100R06`, `STP7100R07`, `STP7100R08` |
 | [STP-7101](STP-7101.md) | 마스터 적재 이력 | 2 | `STP7101R01`, `STP7101R02` |
 | [STP-7102](STP-7102.md) | 채권 현금흐름 | 2 | `STP7102R01`, `STP7102R02` |
+| [STP-7110](STP-7110.md) | ETF 구성종목 | 2 | `STP7110R01`, `STP7110R02` |
 | [STP-7200](STP-7200.md) | 공시·기업 | 4 | `STP7200R01`, `STP7200R03`, `STP7200R02`, `STP7200R04` |
 | [STP-7300](STP-7300.md) | 시세·지수 | 2 | `STP7300R01`, `STP7300R02` |
 | [STP-8100](STP-8100.md) | 전략 | 4 | `STP8100R01`, `STP8100R02`, `STP8100R03`, `STP8100R04`, `STP8100U01`, `STP8100U02`, `STP8100U07`, `STP8100U03`, `STP8100U04`, `STP8100U05`, `STP8100U06` |
@@ -112,7 +125,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 58개 모두 |
+| 화면 | - | 화면 65개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -236,10 +249,27 @@
 | `allocation_targets.rep_symbol` | 대표 종목 | STP-1120 classes, STP-5300 targets |
 | `allocation_targets.target_pct` | 목표 | STP-1120 classes, STP-5300 targets |
 | `allocation_targets.upper_pct` | 상한 | STP-1120 classes, STP-5300 targets |
+| `announcement_rules.body` | 내용 | STP-0200 rules, STP-0200 rules 버튼 add, STP-0200 rules 버튼 edit |
+| `announcement_rules.created_at` | 기록 시각 | STP-0200 versions |
+| `announcement_rules.on_date` | 날짜 | STP-0200 rules, STP-0200 rules 버튼 add, STP-0200 rules 버튼 edit |
+| `announcement_rules.rule_id` | 공지 ID | STP-0200 items, STP-0200 rules, STP-0200 rules 버튼 add, STP-0200 rules 버튼 edit, STP-0200 rules 버튼 delete, STP-0200 versions |
+| `announcement_rules.set_by` | 등록한 사람 | STP-0200 versions |
+| `announcement_rules.title` | 제목 | STP-0200 rules, STP-0200 rules 버튼 add, STP-0200 rules 버튼 edit, STP-0200 versions |
+| `announcement_rules.until_date` | 끝 날짜 | STP-0200 rules, STP-0200 rules 버튼 add, STP-0200 rules 버튼 edit |
+| `announcement_rules.version` | 판 | STP-0200 rules, STP-0200 versions |
+| `app_user_credentials.pw_hash` | 비밀번호 해시 | STP-5200 users 버튼 password |
+| `app_user_credentials.reason` | 사유 | STP-5200 users 버튼 password |
+| `app_user_profiles.dept` | 부서 | STP-5200 users 버튼 add, STP-5200 users 버튼 profile |
+| `app_user_profiles.effective_from` | 적용 시작일 | STP-5200 users 버튼 profile, STP-5200 users 버튼 retire |
+| `app_user_profiles.name` | 이름 | STP-5200 users 버튼 profile |
+| `app_user_profiles.reason` | 사유 | STP-5200 users 버튼 profile, STP-5200 users 버튼 retire |
+| `app_user_profiles.status` | 상태 | STP-5200 users 버튼 profile |
 | `app_users.created_at` | 등록 시각 | STP-5200 users |
-| `app_users.created_by` | 등록한 사람 | STP-5200 users |
-| `app_users.name` | 이름 | STP-5200 users, STP-5200 users 버튼 add |
-| `app_users.user_id` | 사용자 ID | STP-5200 users, STP-5200 users 버튼 add |
+| `app_users.name` | 이름 | STP-5200 users 버튼 add |
+| `app_users.user_id` | 사용자 ID | STP-5200 users, STP-5200 users 버튼 add, STP-5200 users 버튼 profile, STP-5200 users 버튼 password, STP-5200 users 버튼 retire, STP-5200 users 버튼 unlock, STP-5200 all_users |
+| `app_users_v.dept` | 부서 | STP-5200 users, STP-5200 all_users, STP-5200 members |
+| `app_users_v.name` | 이름 | STP-5200 users, STP-5200 all_users, STP-5200 members |
+| `app_users_v.status` | 상태 | STP-5200 users, STP-5200 all_users |
 | `block_request_events.acted_at` | 처리 시각 | STP-9200 request_history |
 | `block_request_events.acted_by` | 처리자 | STP-9200 request_history |
 | `block_request_events.note` | 메모 | STP-9200 requests 버튼 status, STP-9200 request_history |
@@ -384,6 +414,19 @@
 | `disclosure_rule_versions.threshold_pct` | 기준선 | STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit |
 | `disclosure_rules.method` | 계산 방식 | STP-5400 rules, STP-5400 rules 버튼 add |
 | `disclosure_rules.rule_code` | 기준선 코드 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rules 버튼 delete |
+| `etf_pdf_items.comp_code` | 구성종목 코드 | STP-7110 items |
+| `etf_pdf_items.comp_name` | 구성종목명 | STP-7110 items |
+| `etf_pdf_items.is_other` | 기타 묶음 여부 | STP-7110 items |
+| `etf_pdf_items.line_no` | 줄 번호 | STP-7110 items |
+| `etf_pdf_items.shares` | CU당 수량 | STP-7110 items |
+| `etf_pdf_items.value` | CU당 평가금액 | STP-7110 items |
+| `etf_pdf_items.weight` | 비중 | STP-7110 items |
+| `etf_pdf_loads.base_date` | 기준일 | STP-7110 etfs |
+| `etf_pdf_loads.etf_symbol` | ETF 종목코드 | STP-7110 etfs |
+| `etf_pdf_loads.load_id` | 적재 번호 | STP-7110 etfs |
+| `etf_pdf_loads.nav` | NAV | STP-7110 etfs |
+| `etf_pdf_loads.reported_count` | ETF 기본의 구성종목 수 | STP-7110 etfs |
+| `etf_pdf_loads.source` | 출처 | STP-7110 etfs |
 | `execution_allocations.assigned_by` | 장부를 지정한 사람 | STP-1220 req_fills |
 | `execution_allocations.commission` | 배분 수수료 | STP-1220 fills |
 | `execution_allocations.exec_id` | 체결 ID | STP-1220 fills |
@@ -470,7 +513,7 @@
 | `instruments.asset_type` | 자산 유형 | STP-1100 holdings, STP-1120 members, STP-1120 symbols, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4300 fees, STP-4300 ticks, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
 | `instruments.market` | 시장 | STP-4300 fees, STP-7100 조회조건, STP-7200 issuers |
 | `instruments.name` | 종목명 | STP-1100 holdings, STP-1120 members, STP-1200 orders, STP-1200 lines, STP-1210 lines, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 unallocated, STP-1220 fixes, STP-1230 lines, STP-1300 symbols, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3301 symbols, STP-3400 settlements, STP-4310 symbols, STP-5100 requests, STP-5100 lines, STP-5100 books, STP-5101 lines, STP-5400 events, STP-5400 related, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
-| `instruments.symbol` | 종목코드 | STP-1100 holdings, STP-1120 members, STP-1120 symbols, STP-1120 plan, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 fixes, STP-1220 조회조건, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
+| `instruments.symbol` | 종목코드 | STP-0200 items, STP-0200 rules, STP-0200 preview, STP-1100 holdings, STP-1120 members, STP-1120 symbols, STP-1120 plan, STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1220 fixes, STP-1220 조회조건, STP-1300 symbols, STP-1300 조회조건, STP-1310 basket, STP-1310 plan, STP-1320 basket, STP-1320 plan, STP-1400 positions, STP-2120 recon, STP-2300 symbols, STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 symbols, STP-3400 settlements, STP-7200 issuers, STP-7300 quotes, STP-8200 fills, STP-8300 lines, STP-9100 plan |
 | `investment_guides.created_at` | 등록 시각 | STP-5300 guides |
 | `investment_guides.created_by` | 만든 사람 | STP-5300 guides |
 | `investment_guides.description` | 설명 | STP-5300 guides, STP-5300 guides 버튼 add |
@@ -516,6 +559,9 @@
 | `limit_kinds.measure` | 계산 방식 | STP-5300 kinds, STP-5300 kinds 버튼 add |
 | `limit_kinds.name` | 한도 종류 이름 | STP-5300 limits, STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit, STP-5300 usage |
 | `limit_kinds.sort_order` | 순서 | STP-5300 kinds, STP-5300 kinds 버튼 add, STP-5300 kinds 버튼 edit |
+| `login_events.detail` | 내용 | STP-5200 users 버튼 unlock |
+| `login_status_v.failures` | 틀린 횟수 | STP-5200 users |
+| `login_status_v.last_login` | 마지막 로그인 | STP-5200 users |
 | `mandate_confirmations.confirmed_at` | 확인 시각 | STP-9300 mandate_orders |
 | `mandate_confirmations.confirmed_by` | 확인자 | STP-9300 mandate_orders |
 | `mandate_confirmations.note` | 메모 | STP-9300 mandate_orders, STP-9300 mandate_orders 버튼 confirm |
@@ -615,6 +661,17 @@
 | `related_holdings.reason` | 사유 | STP-5400 related, STP-5400 related 버튼 related |
 | `related_holdings.set_by` | 입력한 사람 | STP-5400 related |
 | `related_holdings.symbol` | 종목코드 | STP-5400 related, STP-5400 related 버튼 related |
+| `role_screens.access` | 화면 권한 | STP-5200 screens_of, STP-5200 role_screens, STP-5200 role_screens 버튼 set |
+| `role_screens.changed_by` | 바꾼 사람 | STP-5200 role_screens |
+| `role_screens.created_at` | 기록 시각 | STP-5200 role_screens |
+| `role_screens.reason` | 사유 | STP-5200 role_screens 버튼 set |
+| `role_screens.role_id` | 권한 그룹 ID | STP-5200 role_screens 버튼 set |
+| `role_screens.screen_id` | 화면번호 | STP-5200 screens_of, STP-5200 role_screens |
+| `screen_role_versions.description` | 설명 | STP-5200 roles, STP-5200 roles 버튼 add, STP-5200 roles 버튼 edit |
+| `screen_role_versions.in_use` | 사용 여부 | STP-5200 roles, STP-5200 roles 버튼 edit, STP-5200 member_roles |
+| `screen_role_versions.name` | 권한 그룹명 | STP-5200 user_roles, STP-5200 roles, STP-5200 roles 버튼 add, STP-5200 roles 버튼 edit, STP-5200 member_roles |
+| `screen_role_versions.reason` | 사유 | STP-5200 roles 버튼 edit, STP-5200 roles 버튼 stop |
+| `screen_roles.role_id` | 권한 그룹 ID | STP-5200 roles, STP-5200 roles 버튼 add, STP-5200 roles 버튼 edit, STP-5200 roles 버튼 stop, STP-5200 member_roles |
 | `strategies.account_id` | 계좌 ID | STP-9200 block_users |
 | `strategies.created_at` | 만든 시각 | STP-8100 strategies |
 | `strategies.created_by` | 만든 사람 | STP-8100 strategies |
@@ -655,7 +712,7 @@
 | `strategy_versions.version` | 버전 | STP-8100 versions, STP-8100 versions 버튼 request, STP-8100 versions 버튼 approve, STP-8100 versions 버튼 reject, STP-8100 versions 버튼 stop |
 | `strategy_versions.written_at` | 작성 시각 | STP-8100 versions |
 | `strategy_versions.written_by` | 작성자 | STP-8100 versions |
-| `trading_accounts.account_id` | 계좌 ID | STP-1320 plan, STP-1400 units, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 allocation, STP-4400 accounts 버튼 close, STP-4410 books, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books |
+| `trading_accounts.account_id` | 계좌 ID | STP-0200 items, STP-0200 rules, STP-1320 plan, STP-1400 units, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 allocation, STP-4400 accounts 버튼 close, STP-4410 books, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books |
 | `trading_accounts.account_type` | 계좌 유형 | STP-4400 accounts |
 | `trading_accounts.alias` | 계좌 별칭 | STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4410 books, STP-5300 accounts, STP-5300 mapping |
 | `trading_accounts.broker` | 증권사 | STP-4400 accounts |
@@ -677,6 +734,12 @@
 | `user_rights.right_row_id` | 권한 행 번호 | STP-5200 rights |
 | `user_rights.self_approve` | 셀프 승인 허용 | STP-5200 rights, STP-5200 rights 버튼 grant |
 | `user_rights.user_id` | 사용자 ID | STP-5200 rights 버튼 grant, STP-5200 rights 버튼 revoke |
+| `user_roles.changed_by` | 바꾼 사람 | STP-5200 user_roles, STP-5200 members |
+| `user_roles.created_at` | 기록 시각 | STP-5200 user_roles, STP-5200 members |
+| `user_roles.reason` | 사유 | STP-5200 user_roles |
+| `user_roles.role_id` | 권한 그룹 ID | STP-5200 user_roles |
+| `user_roles.row_id` | 행 번호 | STP-5200 user_roles |
+| `user_roles.user_id` | 사용자 ID | STP-5200 members |
 | `valuation_price_decisions.decided_by` | 판정한 사람 | STP-2310 prices |
 | `valuation_price_decisions.reason` | 사유 | STP-2310 prices, STP-2310 prices 버튼 accept, STP-2310 prices 버튼 reject |
 | `valuation_prices.base_date` | 기준일 | STP-2310 prices, STP-2310 prices 버튼 add, STP-2310 prices 버튼 carry |

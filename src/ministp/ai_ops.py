@@ -16,7 +16,7 @@ from . import approval, audit
 from .ops import OpsError
 
 # 12/10 사용자: 사람이 바라는 것은 둘(시킨 일을 해 주길 = 실행 요청 / 판단을 돕길 = 질문). 사실을 묻든 의견을 묻든 질문 하나예요
-# 12/12 사용자: 개발 요청(R-154)의 1차 해석은 IT가 맡기는 일이라 따로(개발 해석, 계좌 없음, STP-9510에서만)
+# 12/12 사용자: 개발 요청(R-158)의 1차 해석은 IT가 맡기는 일이라 따로(개발 해석, 계좌 없음, STP-9510에서만)
 KINDS = {"TRANSLATE": "전략 번역", "ASK": "질문", "CHECK": "회귀 시험", "ACTION": "실행 요청", "DEV": "개발 해석"}
 EVENTS = {"RUNNING": "처리 중", "DONE": "완료", "QUESTION": "질문 있음", "FAILED": "실패", "CANCELED": "취소"}
 STATUSES = {"QUEUED": "대기", **EVENTS}
@@ -346,7 +346,7 @@ def gate(conn, job: "Job", *, external: bool) -> str | None:
     return over_limit(conn, job)
 
 
-# ---------- 소스 반출 (R-154) ----------
+# ---------- 소스 반출 (R-158) ----------
 
 @dataclass(frozen=True)
 class SourceExport:

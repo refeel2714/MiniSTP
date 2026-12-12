@@ -1,4 +1,4 @@
-"""개발 해석의 읽기 도구 (R-154): AI가 개발 요청을 해석할 때 지금 시스템 소스·스펙·화면 정의·기준정보를 읽어요.
+"""개발 해석의 읽기 도구 (R-158): AI가 개발 요청을 해석할 때 지금 시스템 소스·스펙·화면 정의·기준정보를 읽어요.
 
 읽기만 해요. 쓰는 도구는 해석서를 내는 `submit_interpretation` 하나뿐이고 그건 작업자(`ai_worker`)에 있어요.
 - 소스는 git이 관리하는 파일(src·docs·tests·scripts와 README·pyproject)만 읽어요. .env·키·인증서·바이너리는 읽지 않아요.
@@ -261,7 +261,7 @@ def find_rule(root: Path, number: int) -> tuple[str, int, str] | None:
 
 
 def spec_version(root: Path) -> str:
-    """docs/spec/README.md 판 표의 가장 높은 판 (예 1.112)."""
+    """docs/spec/README.md 판 표의 가장 높은 판 (예 1.116)."""
     p = root / "docs" / "spec" / "README.md"
     try:
         found = re.findall(r"^\|\s*v(\d+\.\d+)\s*\|", p.read_text(encoding="utf-8"), re.M)
