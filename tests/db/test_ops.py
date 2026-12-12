@@ -524,6 +524,36 @@ def test_the_screen_books_are_kept_while_the_events_stand_and_reread_when_they_m
     assert clean.ledger is not kept.ledger and clean.ledger.events == books(conn).ledger.events
 
 
+def test_a_past_days_close_comes_from_the_brokers_daily_bars(conn, broker, capsys):
+    """v1.110 (12/12 사용자 '종목마다 종가를 수기로 입력하라는 거야?'): 그 뒤로 장이 다시 열린 지난 날은 증권사 일자별 시세
+    (`get_close`)에서 그날 종가를 받아 평가해요. 받지 못한 종목만 전처럼 넣으라고 하고, 넣은 값이 먼저예요."""
+    env = {"MINISTP_DATABASE_URL": URL, "MINISTP_KIS_APP_KEY": "k", "MINISTP_KIS_APP_SECRET": "s",
+           "MINISTP_KIS_ACCOUNT": "12345678-01"}
+    kw = dict(environ=env, client_factory=lambda cfg: broker, sleep=lambda s: None)
+    at = lambda d, h, m: (lambda: dt.datetime(2026, 11, d, h, m))  # noqa: E731
+    bars = {}
+    broker.get_close = lambda sym, day: bars.get((sym, day))
+    broker.set_day(D("2026-11-20"))
+    assert cli.run(["open"], now=at(20, 8, 0), **kw) == 0
+    broker.set_day(D("2026-11-24"))
+    broker.orders[D("2026-11-20")] = {}
+    broker.prices["069500"] = 85_000                         # 화요일 장중 가격: 금요일 평가에 쓰면 안 돼요
+    capsys.readouterr()
+    assert cli.run(["daily", "--date", "2026-11-20"], now=at(24, 10, 0), **kw) == 3     # 일봉이 없으면 전처럼
+    out = capsys.readouterr().out
+    assert "일자별 시세에서 2026-11-20 종가를 받지 못한 종목: 069500 (그날 시세 없음)" in out
+    assert "--close 069500=종가" in out and "장부 마감:" not in out
+    bars[("069500", D("2026-11-20"))] = 80_900
+    assert cli.run(["daily", "--date", "2026-11-20"], now=at(24, 10, 5), **kw) == 0
+    out = capsys.readouterr().out
+    assert "2026-11-20 종가를 증권사 일자별 시세에서 받아 평가했어요: 069500 80,900" in out
+    assert "장부 마감: 2026-11-20까지" in out
+    led = books(conn).ledger
+    assert led.nav_history()[-1].net_assets == led.cash_balance() + 80_900
+    detail = conn.execute("select detail from audit_log where action = 'DAILY' order by id desc limit 1").fetchone()[0]
+    assert detail["broker_closes"] == {"069500": 80_900} and "manual_closes" not in detail
+
+
 def test_daily_takes_no_day_still_to_come(conn, broker, capsys):
     """v1.98 (12/12 재점검 결함 A): `daily --date`에 아직 오지 않은 영업일을 넣으면 전에는 지금 현재가로 그날을 평가하고
     기준가를 내고 마감까지 했어요(추가 전용 원장이라 되돌릴 수 없고, 그 사이의 실제 체결은 모두 마감 후 체결이 돼요).
