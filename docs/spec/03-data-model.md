@@ -355,6 +355,7 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | allocation_symbol_targets | set_id, class_code, symbol, weight_pct | R-152. 종목 목표(목표 한 벌 안에서 자산군 안 종목 비중 %). (set_id, class_code)는 allocation_targets 행, 자산군마다 합계 100(트랜잭션 끝 트리거), 현금성 금지. 수정·삭제 금지 |
 | rebalance_schedules | schedule_id, account_id, frequency, month_day, scope, effective_from, reason, set_by, created_at | R-152. 계좌의 정기 리밸런싱 일정 이력: OFF·MONTH_END·QUARTER_END·HALF_END·YEAR_END·MONTH_DAY(이때만 month_day 1~31), 대상 OUT_OF_RANGE·ALL. 수정·삭제 금지 |
 | rebalance_runs | run_id, account_id, base_date, kind, schedule_id, scope, status, guide_id, target_set_id, total_assets, drift_pct, trade_date, request_no, lines, note, inputs, run_by, created_at | R-152. 리밸런싱 실행(SCHEDULED·MANUAL) 한 번의 결과 REQUESTED·IN_RANGE·NO_LINES·FAILED. 결재 요청이면 (trade_date, request_no)가 order_requests 행. 정기는 계좌·기준일마다 한 번(FAILED 빼고, 부분 유일 인덱스). 수정·삭제 금지 |
+| announcement_rules | rule_id, version, title, body, scope, account_id, method, on_date, until_date, repeat, source, filters, shift_days, level, in_use, set_by, created_at | R-157. 공지 규칙(판). scope COMMON·ACCOUNT(계좌면 account_id), method DATE(on_date, until_date 31일 안, repeat NONE·MONTHLY·YEARLY)·RULE(source 열 가지, filters JSON, shift_days ±20). 삭제는 in_use=false 판. 마지막 판은 announcement_rules_v. 수정·삭제 금지 |
 
 ## 전략 운용 (v1.91, ERD v2.35, 초안)
 

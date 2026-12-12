@@ -193,6 +193,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
     _sample_strategies(conn, summary.last_day)
     _sample_ai(conn, calendar, fees, summary.first_day, summary.last_day)
     _sample_etf_pdf(conn, summary.last_day)
+    _sample_announcements(conn, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
     for x in others:
         x.summary.streak = clean_streak(conn, calendar, summary.last_day, x.spec.account_id)
@@ -495,6 +496,19 @@ def _sample_mcp(conn, tools, day: dt.date) -> None:
         viewer.run("holdings", {}, DEFAULT_ACCOUNT)
     except ToolFailure:
         pass
+
+
+def _sample_announcements(conn, day: dt.date) -> None:
+    """공지 캘린더(R-153): 특정일 공통 공지(수능일 개장 지연 같은 일)와 조건 공지 하나씩."""
+    from . import announcements as an
+    base = dict(body="", account_id=None, on_date=None, until_date=None, repeat="NONE", source=None, filters={},
+                shift_days=0)
+    an.add(conn, "sample", **{**base, "title": "수능일 개장 1시간 지연", "scope": "COMMON", "method": "DATE",
+                              "on_date": day + dt.timedelta(days=7), "level": "IMPORTANT",
+                              "body": "대학수학능력시험일이라 정규장이 10:00~16:30이에요."})
+    an.add(conn, "sample", **{**base, "title": "분기 동시만기 2영업일 전", "scope": "COMMON", "method": "RULE",
+                              "source": "DERIV_EXPIRY", "filters": {"quarter": "Y"}, "shift_days": -2,
+                              "level": "WARN"})
 
 
 def _sample_allocation(conn, calendar, fees, day: dt.date) -> None:

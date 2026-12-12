@@ -154,6 +154,7 @@ ACTIONS = {
     "ROLE_UNASSIGN": "권한 그룹 배정 해제",
     "USER_PASSWORD": "비밀번호 설정",
     "USER_UNLOCK": "로그인 잠금 해제",
+    "ANNOUNCE_RULE": "공지 규칙 저장",
 }
 MESSAGE_MAX = 500
 
