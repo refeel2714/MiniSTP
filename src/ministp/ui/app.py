@@ -448,8 +448,14 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
 
     @app.post("/logout")
     async def logout(request: Request):
-        sent = request.headers.get("x-stpui-token", "")
-        if not same_origin(request) or not secrets.compare_digest(sent.encode(), token.encode()):
+        """위쪽 띠 메뉴(JSON, 토큰 헤더)나 첫 비밀번호 변경 카드의 '다른 아이디로 들어가기'(폼, 토큰 칸)."""
+        as_form = request.headers.get("content-type", "").startswith("application/x-www-form-urlencoded")
+        if as_form:
+            ok = form_ok(request, await form_of(request))
+        else:
+            sent = request.headers.get("x-stpui-token", "")
+            ok = same_origin(request) and secrets.compare_digest(sent.encode(), token.encode())
+        if not ok:
             return JSONResponse({"error": "이 화면에서 보낸 요청이 아니에요"}, status_code=403)
         sid = request.cookies.get(SESSION_COOKIE, "")
         s = sessions.pop(sid, None) if sid else None
@@ -459,12 +465,12 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                     lg.sign_out(conn, s["uid"])
             except psycopg.Error:
                 pass                        # 로그아웃은 기록을 못 남겨도 돼요: 세션은 이미 지웠어요
-        resp = JSONResponse({"ok": True, "to": "/login"})
+        resp = RedirectResponse("/login", status_code=303) if as_form else JSONResponse({"ok": True, "to": "/login"})
         resp.delete_cookie(SESSION_COOKIE, path="/")
         return resp
 
     def env_label() -> str:
-        """로그인·비밀번호 화면 왼쪽 판의 작은 꼬리표: 어느 환경의 어느 DB인지."""
+        """로그인·비밀번호 화면 로고 옆 꼬리표: 어느 환경의 어느 DB인지."""
         return "샘플 DB" if env == "sample" else f"{ENVS[env]} · {db_name}"
 
     def password_view(s: dict, error: str | None = None, status: int = 200) -> HTMLResponse:

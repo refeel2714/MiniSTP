@@ -216,6 +216,11 @@ def test_logging_out_ends_the_session(sample, conn):
     assert client.get("/", follow_redirects=False).headers["location"].startswith("/login")
     last = conn.execute("select kind from login_events where user_id = 'kim.trader' order by row_id desc limit 1")
     assert last.fetchone()[0] == "LOGOUT"
+    client = sample_client(sample, "kim.trader")                     # 첫 비밀번호 카드의 '다른 아이디로 들어가기'(폼)
+    assert client.post("/logout", data={"token": "x"}).status_code == 403      # 다른 사이트의 폼은 거부
+    r = client.post("/logout", data={"token": page(client)["token"]}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert client.get("/", follow_redirects=False).headers["location"].startswith("/login")
 
 
 def test_a_retired_user_cannot_get_a_password(sample, conn):
