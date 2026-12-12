@@ -1,0 +1,50 @@
+id: STP-7110
+title: ETF 구성종목
+added: 2026-12-12
+layout: split
+left: 46
+purpose: ETF 안에 무엇이 얼마나 들어 있는지 봐요(R-154). 매일 장 마감 뒤 `etf-pdf fetch`가 KIS 구성종목시세를 받고 `etf-pdf load`가 넣어요. KIS는 비중 큰 순으로 30개까지만 주므로 남은 비중은 '기타' 한 줄이에요. 리밸런싱 기준일처럼 정확해야 하는 날은 KRX 정보데이터시스템 [13108] PDF에서 내려받은 엑셀을 `etf-pdf import`로 넣고, 그날은 KRX의 전체 구성을 써요. 왼쪽은 조회일 또는 그 전 가장 가까운 기준일의 ETF마다 한 줄이고, 고르면 오른쪽에 구성종목이 나와요. 원장·평가·주문 검증에는 쓰지 않는 참고 값이에요.
+summary: ETF마다 기준일의 구성종목과 비중을 봐요 (KIS 상위 30 + 기타, 그날 KRX 엑셀이 있으면 전체).
+guide:
+  - target: grid.etfs
+    title: ETF와 기준일
+    text: 조회일 또는 그 전 가장 가까운 기준일에 쓰는 적재예요. 같은 날 KRX 엑셀을 넣었으면 출처가 KRX이고 전체 구성이에요.
+    rule: R-154
+  - target: grid.items
+    title: 구성종목
+    text: 비중 큰 순이에요. KIS에서 받은 날은 30개 밖의 남은 비중이 '기타' 한 줄로 나와요. CU당 수량은 KRX 엑셀에만 있어요.
+conditions:
+  - {name: date, type: date, label: 조회일, default: today}
+  - {name: etf, type: text, label: ETF 종목코드}
+grids:
+  - id: etfs
+    title: ETF
+    live: true
+    tx: STP7110R01
+    load: open
+    key: load_id
+    columns:
+      - {name: load_id, source: etf_pdf_loads.load_id, format: number, hidden: true}
+      - {name: etf_symbol, source: etf_pdf_loads.etf_symbol, format: code}
+      - {name: etf_name, label: ETF명}
+      - {name: base_date, source: etf_pdf_loads.base_date, format: date}
+      - {name: source, source: etf_pdf_loads.source, format: code}
+      - {name: reported_count, source: etf_pdf_loads.reported_count, format: number}
+      - {name: rows, label: 받은 줄, format: number, help: "KIS는 30개 + 기타 한 줄까지"}
+      - {name: top_weight, label: 상위 줄 비중 합(%), format: rate, help: "기타를 뺀 줄의 비중 합"}
+      - {name: nav, source: etf_pdf_loads.nav, format: number}
+  - id: items
+    title: 구성종목
+    tx: STP7110R02
+    load: master
+    master: etfs
+    link: {load_id: load_id}
+    drill: {screen: STP-7100, params: {keyword: comp_code}}
+    columns:
+      - {name: line_no, source: etf_pdf_items.line_no, format: number}
+      - {name: comp_code, source: etf_pdf_items.comp_code, format: code}
+      - {name: comp_name, source: etf_pdf_items.comp_name}
+      - {name: weight, source: etf_pdf_items.weight, format: rate}
+      - {name: value, source: etf_pdf_items.value, format: money}
+      - {name: shares, source: etf_pdf_items.shares, format: number}
+      - {name: is_other, source: etf_pdf_items.is_other}

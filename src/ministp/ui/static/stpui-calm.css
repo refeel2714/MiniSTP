@@ -29,8 +29,7 @@
 
 /* 위쪽 줄: 흰 바탕, 아래 가는 선 하나 */
 [data-look="calm"] .top { height: 46px; border-bottom: 1px solid var(--line); gap: 14px; }
-[data-look="calm"] .brand { font-weight: 700; letter-spacing: -.01em; }
-[data-look="calm"] .brand b { color: var(--faint); font-weight: 500; }
+[data-look="calm"] .brand { font-weight: 700; letter-spacing: -.01em; font-size: 14.5px; }
 [data-look="calm"] .navbtn, [data-look="calm"] .jumpbtn { height: 30px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--muted); }
 [data-look="calm"] .navbtn:hover, [data-look="calm"] .jumpbtn:hover { background: var(--hover); color: var(--ink); }
 [data-look="calm"] .jumpbtn { min-width: 220px; justify-content: space-between; padding: 0 8px 0 12px; }

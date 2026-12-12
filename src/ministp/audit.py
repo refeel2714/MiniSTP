@@ -145,6 +145,15 @@ ACTIONS = {
     "CHART_ACCOUNT_SET": "계정과목 변경",
     "TEMPLATE_ADD": "사용자 분개 모형 추가",
     "TEMPLATE_SET": "분개 모형 변경",
+    "ETF_PDF_LOAD": "ETF 구성종목 적재",
+    "USER_SET": "사용자 정보 변경",
+    "ROLE_ADD": "권한 그룹 추가",
+    "ROLE_SET": "권한 그룹 변경",
+    "ROLE_SCREEN": "화면 권한 변경",
+    "ROLE_ASSIGN": "권한 그룹 배정",
+    "ROLE_UNASSIGN": "권한 그룹 배정 해제",
+    "USER_PASSWORD": "비밀번호 설정",
+    "USER_UNLOCK": "로그인 잠금 해제",
     "ANNOUNCE_RULE": "공지 규칙 저장",
 }
 MESSAGE_MAX = 500

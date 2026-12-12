@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "bonds", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "122개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "131개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -273,6 +273,18 @@ def _a_fee_rate(conn, tmp):
                                          ["A0001", "2027-01-04", "0.0035", "1", "점검용"]])
 
 
+def _an_etf_pdf(conn, tmp):
+    """ETF 구성종목 (v2.47): 받은 KIS 응답 하나를 etf-pdf load가 넣는 길로."""
+    import datetime as dt
+
+    from ministp import etf_pdf
+    body = {"output1": {"nav": "1", "etf_cu_unit_scrt_cnt": "1", "etf_cnfg_issu_cnt": "2", "etf_ntas_ttam": "1"},
+            "output2": [{"stck_shrn_iscd": "005930", "hts_kor_isnm": "삼성전자", "stck_prpr": "1",
+                         "etf_vltn_amt": "1", "etf_cnfg_issu_rlim": "60"}]}
+    etf_pdf.save(tmp / "etf", dt.date(2026, 12, 12), "069500", body, dt.datetime(2026, 12, 12, 16))  # noqa: DTZ001
+    etf_pdf.load_saved(conn, tmp / "etf", dt.date(2026, 12, 12))
+
+
 def _an_allocation_flow(conn, tmp):
     """The sample keeps every account without books, so the allocation tables are filled on a fresh schema by
     the flow of test_allocation: books on, a ratio table, a book guide, a request with books, a fill without a
@@ -366,6 +378,16 @@ def _an_asset_allocation(conn, tmp):
         symbol = conn.execute("select min(symbol) from instruments").fetchone()[0]
         aa.set_class(conn, symbol, "KR_EQ", None, day, "점검용", day)
         aa.set_targets(conn, "G07", aa.parse_targets("KR_EQ=60:50:70:WARN,CASH=40:30:50"), day, "점검용", day)
+
+
+def _a_login(conn, tmp):
+    """로그인 (R-156): 샘플 관리자가 한 번 틀리고 들어와요(샘플은 비밀번호만 정하고 로그인 기록은 없어요)."""
+    from ministp import login
+    from ministp.sample import SAMPLE_PASSWORD
+    day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+    with pytest.raises(login.LoginError):
+        login.sign_in(conn, "choi.cfo", "wrong-pass1", day)
+    login.sign_in(conn, "choi.cfo", SAMPLE_PASSWORD, day)
 
 
 def _a_rebalance(conn, tmp):
@@ -572,13 +594,15 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                                        _an_asset_allocation),
                        **dict.fromkeys(("allocation_symbol_targets", "rebalance_schedules", "rebalance_runs"),
                                        _a_rebalance),
+                       "login_events": _a_login,
                        **dict.fromkeys(("strategies", "strategy_versions", "strategy_events", "strategy_orders"),
                                        _a_strategy_order),
                        **dict.fromkeys(("ai_jobs", "ai_job_events", "ai_calls", "ai_job_reviews", "ai_company_settings",
                                         "ai_kill_switch", "ai_model_settings", "ai_limits", "ai_worker_events",
                                         "block_requests", "block_request_links", "block_request_events",
                                         "strategy_mandates", "strategy_mandate_events", "mandate_orders",
-                                        "mandate_confirmations", "strategy_backtests"), _an_ai_flow)}
+                                        "mandate_confirmations", "strategy_backtests"), _an_ai_flow),
+                       **dict.fromkeys(("etf_pdf_loads", "etf_pdf_items"), _an_etf_pdf)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)

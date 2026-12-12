@@ -20,6 +20,8 @@
     python -m ministp master fetch                # 시장 전체 종목정보(KIS 마스터 파일) 받아 두기, 키 필요 없음
     python -m ministp master check                # 받은 종목정보 점검: 전일 대비, 등록 종목, 기준가 대조 (읽기 전용)
     python -m ministp master load                 # 받은 종목정보를 DB 이력에 넣기: 바뀐 종목만 (ERD v2.7)
+    python -m ministp etf-pdf fetch 069500        # ETF 구성종목(KIS 구성종목시세, 상위 30)을 날짜별 폴더에 그대로 받아 두기 (DB 안 씀)
+    python -m ministp etf-pdf load                # 받은 구성종목을 원장에 넣기 (상위 30 + 기타), import는 KRX PDF 엑셀 (전체)
     python -m ministp erp export --from 2026-11-18  # 분개를 ERP 일반전표 업로드 CSV와 통제 파일로 (전송 이력)
     python -m ministp close-check                 # 마감 점검: 오늘 단계별 결과를 보고 이력에 남기기 (단계 기준은 close-step list)
     python -m ministp basket simulate --amount 10000000  # 바스켓 주문 시뮬레이션 (계산만, 주문 안 함)
@@ -250,10 +252,16 @@ def audited(args, today: dt.date):
     if cmd == "adjust" and what == "cancel":
         return "ADJUSTMENT_CANCEL", args.account, f"ADJ-{args.adjustment_id}", {"date": args.date or today,
                                                                                 "why": args.reason}
+    if cmd == "etf-pdf" and what in ("load", "import"):
+        return "ETF_PDF_LOAD", None, getattr(args, "etf", None), None
     if cmd == "master" and args.action == "load":
         return "MASTER_LOAD", None, args.date.isoformat() if args.date else None, None
     if cmd == "user" and what == "add":
         return "USER_ADD", None, args.user_id, {"name": args.name}
+    if cmd == "user" and what == "password":
+        return "USER_PASSWORD", None, args.user_id, {"reason": args.reason}     # 비밀번호는 감사 로그에 남기지 않아요
+    if cmd == "user" and what == "unlock":
+        return "USER_UNLOCK", None, args.user_id, {"reason": args.reason}
     if cmd == "right" and what in ("grant", "revoke"):
         return ("RIGHT_GRANT" if what == "grant" else "RIGHT_REVOKE"), args.account_id, args.user_id, {
             "right": args.right, "max_order_value": getattr(args, "max_value", None),
@@ -409,6 +417,90 @@ def _inst_fetch(args, environ, started: dt.datetime, download=None, connect=None
     print(f"{inst.SOURCE_NAMES[source]}: {r.rows:,}건, {r.folder}"
           + ("" if r.changed else " (오늘 받아 둔 것과 같아요)"))
     print(f"다음: inst stage {args.source} 로 DB와의 차이를 만들어요.")
+    return 0
+
+
+def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime) -> int:
+    """`etf-pdf fetch`: 이 PC에서만 (KIS 키가 필요해요). 종목을 적지 않으면 등록 종목 중 ETF 전부. DB에는 쓰지 않아요 (R-154)."""
+    from . import etf_pdf
+    symbols = list(dict.fromkeys(args.symbols))
+    if not symbols:
+        with connect(database_url(environ)) as conn:
+            symbols = [s for (s,) in conn.execute("select symbol from instruments where asset_type = 'ETF' order by symbol")]
+        if not symbols:
+            print("등록 종목에 ETF가 없어요. 종목코드를 적어 주세요 (예: etf-pdf fetch 069500).")
+            return 2
+    env = ask_missing(environ)
+    cfg = KisConfig.from_env(env)
+    if cfg.env != "paper":
+        print("Phase 4 전까지는 모의투자 서버에서만 실행해요.")
+        return 2
+    client = client_factory(cfg)
+    root = etf_pdf.default_dir(environ)
+    failed = 0
+    for sym in symbols:
+        try:
+            body = client.get_etf_components(sym)
+        except KisError as exc:
+            print(f"  {sym}: 받지 못했어요 ({exc})")
+            failed += 1
+            continue
+        saved = etf_pdf.save(root, started.date(), sym, body, started)
+        c = etf_pdf.parse(sym, body)
+        nav = f"{c.nav:,.2f}" if c.nav is not None else "-"
+        print(f"  {sym}: 구성종목 {len(c.components)}개 (ETF 기본의 구성종목 수 {c.count if c.count is not None else '-'}),"
+              f" 비중 합 {c.weight_sum:.2f}%, NAV {nav}, 응답 {len(body.get('ministp_tr_cont') or [1])}쪽"
+              f" (연속 표시 {'/'.join(x or '-' for x in body.get('ministp_tr_cont') or [])}), 파일 {saved.path}" + ("" if saved.changed else " (오늘 받아 둔 것과 같아요)"))
+        for comp in sorted(c.components, key=lambda x: -(x.weight or 0))[:args.top]:
+            print(f"      {comp.code:8} {comp.name[:20]:20} 비중 {comp.weight if comp.weight is not None else '-':>7}%"
+                  f"  평가금액 {comp.value if comp.value is not None else '-'}")
+        if c.missing:
+            print(f"      응답에 없던 필드: {', '.join(c.missing)}")
+        if c.count is not None and len(c.components) < c.count:
+            print(f"      구성종목이 {c.count - len(c.components)}개 덜 왔어요: KIS는 비중 큰 순으로 일부만 줄 수 있어요."
+                  " 전체 구성은 KRX 정보데이터시스템 [13108] PDF 엑셀로 보완해요 (R-154).")
+        if args.keys:
+            head = body.get("output1") or {}
+            rows = body.get("output2") or []
+            print(f"      output1 키: {', '.join(sorted(head if isinstance(head, dict) else (head[0] if head else {})))}")
+            print(f"      output2 키: {', '.join(sorted(rows[0])) if rows else '(빈 목록)'}")
+    return 1 if failed == len(symbols) else 0
+
+
+def _etf_pdf(conn, args, today: dt.date, environ) -> int:
+    """`etf-pdf load | import | list` (R-154, ERD v2.47)."""
+    from pathlib import Path
+
+    from . import etf_pdf
+    try:
+        if args.what == "load":
+            for r in etf_pdf.load_saved(conn, etf_pdf.default_dir(environ), args.date or today, set(args.symbols)):
+                print(f"  {r.etf} {r.base_date} {r.source}: 적재 {r.load_id}, {r.items}줄"
+                      + ("" if r.new else " (같은 파일을 이미 넣어 뒀어요)"))
+            return 0
+        if args.what == "import":
+            r = etf_pdf.import_krx(conn, Path(args.file), args.etf, args.date)
+            print(f"  {r.etf} {r.base_date} KRX: 적재 {r.load_id}, {r.items}줄"
+                  + ("" if r.new else " (같은 파일을 이미 넣어 뒀어요)") + ". 이 날은 KIS 대신 이 구성을 써요.")
+            return 0
+    except (etf_pdf.EtfPdfError, OSError) as exc:
+        print(f"넣지 않았어요: {exc}")
+        return 2
+    day = args.date or today
+    symbols = args.symbols or [s for (s,) in conn.execute(
+        "select distinct etf_symbol from etf_pdf_loads where base_date <= %s order by 1", (day,))]
+    if not symbols:
+        print("넣어 둔 구성종목이 없어요. etf-pdf fetch 뒤 etf-pdf load를 실행해 주세요.")
+        return 0
+    for sym in symbols:
+        head, rows = etf_pdf.current(conn, sym, day)
+        if head is None:
+            print(f"  {sym}: {day} 또는 그 전 구성종목이 없어요.")
+            continue
+        load_id, base, source, count, _ = head
+        print(f"  {sym} 기준일 {base} 출처 {source} (적재 {load_id}, 구성종목 수 {count if count is not None else '-'})")
+        for code, name, _sh, _val, weight, other in rows[:args.top] + [r for r in rows[args.top:] if r[5]]:
+            print(f"      {code or '':8} {name[:24]:24} {float(weight) if weight is not None else 0:7.2f}%" + (" 기타" if other else ""))
     return 0
 
 
@@ -834,6 +926,24 @@ def _approval(conn, args, today: dt.date, day: dt.date) -> int:
     if cmd == "user" and what == "add":
         approval.add_user(conn, args.user_id, args.name, today)
         print(f"사용자 등록: {args.user_id} {args.name}")
+        return 0
+    if cmd == "user" and what in ("password", "unlock"):
+        from . import login
+        if what == "unlock":
+            login.unlock(conn, args.user_id, today, reason=args.reason)
+            print(f"잠금 해제: {args.user_id} (틀린 횟수를 처음부터 다시 세요)")
+            return 0
+        import getpass
+        first = getpass.getpass(f"{args.user_id}의 새 비밀번호: ")
+        if getpass.getpass("한 번 더: ") != first:
+            print("오류: 두 번 넣은 비밀번호가 서로 달라요")
+            return 1
+        turned_on = login.set_password(conn, args.user_id, first, today, reason=args.reason,
+                                       must_change=False if args.keep else None)
+        print(f"비밀번호를 정했어요: {args.user_id}" + (" (첫 로그인 때 바꿔야 해요)" if
+              login.status(conn, args.user_id).must_change else ""))
+        if turned_on:
+            print("이제 화면(ui)이 로그인을 요구해요. 다른 사람의 비밀번호는 사용자·권한(STP-5200)이나 이 명령으로 정해요.")
         return 0
     if cmd == "user":
         for uid, name, by, at in conn.execute("select user_id, name, created_by, created_at from app_users order by user_id"):
@@ -1271,11 +1381,18 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q = what.add_parser("company", help="계좌를 법인에 매핑하거나(none이면) 빼요. 거래 전까지만 돼요 (R-125)")
     q.add_argument("account_id", metavar="계좌ID"), q.add_argument("company_id", metavar="법인ID|none")
     q.add_argument("--reason", metavar="사유")
-    p = sub.add_parser("user", help="사용자 목록·등록 (주문을 쓰고 승인하는 사람, 지금은 PC 로그인 이름이 ID)")
+    p = sub.add_parser("user", help="사용자 목록·등록·비밀번호 (주문을 쓰고 승인하는 사람, 화면 로그인 아이디)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
     q = what.add_parser("add")
     q.add_argument("user_id", metavar="사용자ID"), q.add_argument("name", metavar="이름")
+    q = what.add_parser("password", help="화면 로그인 비밀번호를 정해요 (R-156). 첫 비밀번호는 본인 것부터. 묻는 칸에 두 번 넣어요")
+    q.add_argument("user_id", metavar="사용자ID")
+    q.add_argument("--reason", metavar="사유")
+    q.add_argument("--keep", action="store_true", help="남의 비밀번호여도 첫 로그인 때 바꾸지 않게 (기본은 바꾸게)")
+    q = what.add_parser("unlock", help="5번 틀려 잠긴 사용자를 풀어요 (권한 관리자)")
+    q.add_argument("user_id", metavar="사용자ID")
+    q.add_argument("--reason", metavar="사유")
     p = sub.add_parser("right", help="결재 권한: 주문 작성, 주문 승인(1건 한도, 셀프 승인 허용), 권한 관리 (R-99)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -1930,6 +2047,23 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--symbol", help="이 종목만 (보유하지 않은 종목도 됨)")
     p.add_argument("--all", action="store_true", help="임원·주요주주·대량보유자의 지분 보고도 보이기 (기본은 건수만)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)의 보유 종목으로")
+    p = sub.add_parser("etf-pdf", help="ETF 구성종목(PDF): KIS 구성종목시세를 날짜별 폴더에 그대로 받아 두기 (DB 안 씀, R-154)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("fetch", help="지금 시점의 구성종목을 받아 data/etf-pdf/날짜/종목코드.json으로")
+    q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만 (기본: 등록 종목 중 ETF 전부)")
+    q.add_argument("--top", type=int, default=5, metavar="N", help="비중 큰 구성종목 N개를 보여요 (기본 5)")
+    q.add_argument("--keys", action="store_true", help="응답의 필드 이름도 보여요 (첫 실응답 확인용)")
+    q = what.add_parser("load", help="받아 둔 KIS 응답을 구성종목 원장에 넣어요: 상위 30 + 남은 비중 '기타' 한 줄 (ERD v2.47)")
+    q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만 (기본: 그날 받은 파일 전부)")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="받은 날 (기본 오늘)")
+    q = what.add_parser("import", help="KRX 정보데이터시스템 [13108] PDF에서 내려받은 엑셀·CSV를 그날의 전체 구성으로 넣어요")
+    q.add_argument("file", metavar="파일", help="내려받은 .xlsx 또는 .csv")
+    q.add_argument("--etf", required=True, metavar="종목코드", help="그 파일의 ETF (예: 069500)")
+    q.add_argument("--date", required=True, type=dt.date.fromisoformat, help="KRX 화면에서 고른 조회일 (YYYY-MM-DD)")
+    q = what.add_parser("list", help="ETF·기준일마다 쓰는 구성종목 (같은 날 KRX가 있으면 KRX)")
+    q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="이 날 또는 그 전 가장 가까운 기준일 (기본 오늘)")
+    q.add_argument("--top", type=int, default=10, metavar="N", help="구성종목 N줄 (기본 10)")
     p = sub.add_parser("mcp", help="AI 에이전트(Claude 등)용 읽기 전용 MCP 서버 (stdio). 주문·결재·마감 도구 없음")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
     p.add_argument("--mapping", help="ERP 계정 매핑 파일 (erp_preview에 씀, 없으면 MiniSTP 계정 그대로)")
@@ -1952,6 +2086,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         return _upload(None, args, today)
     if args.cmd == "inst" and args.what == "fetch":
         return _inst_fetch(args, environ, started, inst_download, connect)
+    if args.cmd == "etf-pdf" and args.what == "fetch":
+        return _etf_pdf_fetch(args, environ, client_factory, connect, started)
     url = database_url(environ, args.cmd)
 
     try:
@@ -2041,6 +2177,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "price":
                 require_current_schema(conn)    # 평가가격은 원장에 쓰지 않아요: 마감이 읽어 가요
                 return _price(conn, args, today)
+            if args.cmd == "etf-pdf":
+                require_current_schema(conn)    # 구성종목은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _etf_pdf(conn, args, today, environ)
             if args.cmd == "inst":
                 require_current_schema(conn)    # 기관은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _institutions(conn, args, today, environ)
@@ -2398,6 +2537,8 @@ def _sample_db(url: str, environ, connect, calendar, days: int, accounts: int = 
                   f"거부 {a.refused}건, 불일치 판단 {a.breaks_resolved}건, 무오류 연속 {a.streak}일, 상태 {a.status}")
         if s.others:
             print("화면(ui --sample)의 위쪽 막대에서 계좌를 골라 볼 수 있어요.")
+        from .sample import SAMPLE_PASSWORD
+        print(f"로그인(R-156): 샘플 사용자는 모두 비밀번호 {SAMPLE_PASSWORD}예요. 로그인 화면의 목록에서 골라 권한별로 들어가 보세요.")
         print(said)
     print("운영 DB(ministp)는 건드리지 않았어요. pgAdmin에서 ministp_sample을 열어 보세요.")
     return 0
@@ -3650,7 +3791,9 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
                          logo_dir=logo_dir(environ),
                          master_dir=None if sample else _master_dir(environ),
                          dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ),
-                         broker=broker)
+                         broker=broker,
+                         # 로그인 (R-156): 비밀번호가 한 사람이라도 있으면 로그인 화면부터. 기록은 명령과 같은 DB URL로 남겨요
+                         login=None, auth_dsn=dsn if sample else url)
     except KisError:
         print("오류: MINISTP_KIS_ENV는 paper(모의)나 live(실전)여야 해요.")
         return 1

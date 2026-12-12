@@ -70,7 +70,7 @@ def _date(v):
     return dt.date.fromisoformat(v) if isinstance(v, str) else v
 
 
-COERCE = {"date": _date, "text": str, "int": int, "bool": lambda v: v in (True, "true", "1", "on", 1)}
+COERCE = {"date": _date, "text": str, "int": int, "bool": lambda v: v in (True, "true", "1", "on", 1), "secret": str}
 
 
 def _holdings(c: TxContext, p) -> TxResult:
@@ -548,6 +548,33 @@ def _instrument_rules(c: TxContext, p) -> TxResult:
             return TxResult({"main": q.Dataset(("kind", "item", "value", "note"), ())})   # not a 주권 or an ETF
         raise TxError(f"등록되지 않은 종목이에요: {sym}")
     return TxResult({"main": q.instrument_rules(c.books, sym, c.today, inst)})
+# ---------- STP-7110 ETF 구성종목 (R-154): etf-pdf load·import가 넣은 것을 읽기만 해요 ----------
+
+def _etf_pdf_loads(c: TxContext, p) -> TxResult:
+    cols = ("load_id", "etf_symbol", "etf_name", "base_date", "source", "reported_count", "rows", "top_weight", "nav")
+    day = p.get("date") or c.today
+    etf = (p.get("etf") or "").strip() or None
+    rows = c.conn.execute(
+        "select distinct on (v.etf_symbol) v.load_id, v.etf_symbol, coalesce(i.name, m.name), v.base_date, v.source,"
+        " v.reported_count, (select count(*) from etf_pdf_items x where x.load_id = v.load_id),"
+        " (select round(sum(x.weight), 2) from etf_pdf_items x where x.load_id = v.load_id and not x.is_other), v.nav"
+        "  from etf_pdf_current_v v left join instruments i on i.symbol = v.etf_symbol"
+        "  left join instrument_master_current_v m on m.symbol = v.etf_symbol"
+        " where v.base_date <= %s and (%s::text is null or v.etf_symbol = %s)"
+        " order by v.etf_symbol, v.base_date desc", (day, etf, etf)).fetchall()
+    return TxResult({"main": Dataset(cols, tuple(tuple(r) for r in rows))})
+
+
+def _etf_pdf_items(c: TxContext, p) -> TxResult:
+    if p.get("load_id") is None:
+        raise TxError("적재 번호가 필요해요")
+    cols = ("line_no", "comp_code", "comp_name", "weight", "value", "shares", "is_other")
+    rows = c.conn.execute("select line_no, comp_code, comp_name, weight, value, shares,"
+                          " case when is_other then '기타' end from etf_pdf_items where load_id = %s order by line_no",
+                          (p["load_id"],)).fetchall()
+    return TxResult({"main": Dataset(cols, tuple(tuple(r) for r in rows))})
+
+
 # ---------- STP-7300 시세·지수 (R-119): `run`이 남긴 증권사 기록만 읽어요. 화면 서버는 증권사 키가 없어요 ----------
 
 INDEX_STALE = dt.timedelta(minutes=15)
@@ -1953,24 +1980,138 @@ def _approval_set(c: TxContext, p) -> TxResult:
 
 
 def _app_users(c: TxContext, p) -> TxResult:
-    """STP-5200 사용자: 등록한 사용자와 오늘 적용되는 권한 요약 (모든 계좌 기준, 계좌별 권한은 오른쪽 이력에)."""
-    from .. import approval
+    """STP-5200 사용자: 사용자 마스터(오늘의 이름·부서·상태)와 권한 그룹·결재 권한 수. 목록은 작은 창으로 (R-155)."""
+    from .. import approval, login
+    from .. import screen_rights as sr
     user, _ = _who(c)
+    logins = login.statuses(c.conn)
+    roles = {}
+    for uid, rid, name in c.conn.execute("select r.user_id, r.role_id, v.name from user_roles_v r"
+                                         " join screen_roles_v v using (role_id) order by r.role_id"):
+        roles.setdefault(uid, []).append([rid, name])
     rows = []
-    for uid, name, by, at in c.conn.execute(
-            "select user_id, name, created_by, created_at from app_users order by user_id").fetchall():
+    for u in sr.users(c.conn, c.today):
         rights = c.conn.execute(
             "select right_code, account_id, max_order_value, self_approve from user_rights_v"
-            " where user_id = %s order by right_code, account_id nulls first", (uid,)).fetchall()
-        said = []
-        for code, acct, limit, self_ok in rights:
-            extra = ""
-            if code == "ORDER_APPROVE":
-                extra = f" {'한도 없음' if limit is None else f'{limit:,}원'}{', 셀프' if self_ok else ''}"
-            said.append(f"{approval.RIGHTS[code]}{extra}{f' ({acct})' if acct else ''}")
-        rows.append((uid, name, " · ".join(said) or "권한 없음", by, at, uid == user))
-    return TxResult({"main": Dataset(("user_id", "name", "rights", "created_by", "created_at", "me"), tuple(rows))},
-                    {"user": user, "admin_lock": _admin_lock(c, user), "selected": user})
+            " where user_id = %s order by right_code, account_id nulls first", (u.user_id,)).fetchall()
+        mine = roles.get(u.user_id, [])
+        role_pop = {"title": f"{u.user_id} 권한 그룹", "head": ["그룹 ID", "권한 그룹명"], "num": [False, False],
+                    "rows": mine} if mine else None
+        right_pop = {"title": f"{u.user_id} 결재 권한 (오늘)", "head": ["권한", "계좌", "1건 한도", "셀프 승인"],
+                     "num": [False, False, True, False],
+                     "rows": [[approval.RIGHTS[code], acct or "모든 계좌",
+                               "" if code != "ORDER_APPROVE" else "한도 없음" if limit is None else f"{limit:,}",
+                               "Y" if self_ok else ""] for code, acct, limit, self_ok in rights]} if rights else None
+        created = c.conn.execute("select created_at from app_users where user_id = %s", (u.user_id,)).fetchone()[0]
+        st = logins.get(u.user_id)
+        rows.append((u.user_id, u.name, u.dept, u.status, f"{len(mine)}개" if mine else "없음", role_pop,
+                     f"{len(rights)}개" if rights else "없음", right_pop, st.label if st else "미설정",
+                     st.last_login if st else None, st.failures if st else 0, created, u.user_id == user))
+    on = sr.enforced(c.conn)
+    return TxResult({"main": Dataset(("user_id", "name", "dept", "status", "roles", "role_parts", "rights", "right_parts",
+                                      "login", "last_login", "failures", "created_at", "me"), tuple(rows))},
+                    {"user": user, "admin_lock": _admin_lock(c, user), "selected": user,
+                     "enforced": "켜짐 (그룹에 배정된 화면만)" if on else "꺼짐 (그룹 배정 전이라 모든 화면이 열려 있어요)",
+                     "login": "켜짐 (아이디·비밀번호로 들어와요)" if login.enabled(c.conn)
+                     else "꺼짐 (비밀번호가 아직 없어 PC 로그인 이름이 사용자예요)"})
+
+
+def _screen_list() -> list[dict]:
+    """권한 그룹에 권한을 주는 대표 화면 (메뉴 순서). 화면 정의는 서버가 떠 있는 동안 바뀌지 않아요."""
+    global _SCREENS
+    if _SCREENS is None:
+        from .definitions import load_menu, load_screens, representative_screens
+        _SCREENS = representative_screens(load_menu(), load_screens())
+    return _SCREENS
+
+
+_SCREENS = None
+
+
+def _user_screens(c: TxContext, p) -> TxResult:
+    """STP-5200 사용자의 화면 권한: 대표 화면마다 지금 권한과 근거 그룹 (R-155)."""
+    from .. import screen_rights as sr
+    if not p.get("user_id"):
+        raise TxError("사용자 ID가 필요해요")
+    acc = sr.access_of(c.conn, p["user_id"], c.today)
+    listed = _screen_list()
+    why = {sid: w for sid, _, w in sr.effective_screens(c.conn, p["user_id"], [s["id"] for s in listed])}
+    rows = []
+    for s in listed:
+        lv = acc.level(s["id"])
+        reason = (acc.blocked if acc.blocked else "그룹 배정 전 (모든 화면 열림)" if not acc.enforced
+                  else sr.ADMIN_ONLY_WHY if s["id"] in sr.ADMIN_ONLY
+                  else "권한 관리자 (늘 열림)" if lv == "WRITE" and not why.get(s["id"]) and s["id"] == sr.MANAGE_SCREEN
+                  else why.get(s["id"]) or "")
+        rows.append((s["area"], s["id"], s["title"], lv, reason))
+    return TxResult({"main": Dataset(("area", "screen_id", "title", "access", "why"), tuple(rows))})
+
+
+def _user_role_history(c: TxContext, p) -> TxResult:
+    """STP-5200 사용자의 권한 그룹 이력: 배정·해제 행과 지금 적용되는지."""
+    if not p.get("user_id"):
+        raise TxError("사용자 ID가 필요해요")
+    rows = c.conn.execute("""
+        select r.row_id, r.role_id, v.name, r.granted, (a.row_id is not null), r.changed_by, r.reason, r.created_at
+          from user_roles r join screen_roles_v v using (role_id)
+          left join user_roles_v a on a.row_id = r.row_id
+         where r.user_id = %s order by r.row_id desc""", (p["user_id"],)).fetchall()
+    return TxResult({"main": Dataset(("row_id", "role_id", "role_name", "granted", "state", "changed_by", "reason",
+                                      "created_at"),
+                                     tuple((rid, role, name, "배정" if g else "해제", "적용 중" if now else "지난 행", by,
+                                            reason, at) for rid, role, name, g, now, by, reason, at in rows))})
+
+
+def _screen_roles(c: TxContext, p) -> TxResult:
+    """STP-5200 권한 그룹: 그룹마다 사용자 수와 처리·조회 화면 수."""
+    user, _ = _who(c)
+    rows = c.conn.execute("""
+        select v.role_id, v.name, v.description, v.in_use,
+               (select count(*) from user_roles_v u where u.role_id = v.role_id),
+               (select count(*) from role_screens_v s where s.role_id = v.role_id and s.access = 'WRITE'),
+               (select count(*) from role_screens_v s where s.role_id = v.role_id and s.access = 'READ')
+          from screen_roles_v v order by v.role_id""").fetchall()
+    return TxResult({"main": Dataset(("role_id", "name", "description", "in_use", "users", "writes", "reads"),
+                                     tuple(rows))},
+                    {"admin_lock": _admin_lock(c, user)})
+
+
+def _role_screen_rows(c: TxContext, p) -> TxResult:
+    """STP-5200 그룹의 화면 권한: 메뉴 순서대로 대표 화면(시스템 관리자 고유 화면 빼고), 행이 없는 화면은 권한 없음."""
+    from .. import screen_rights as sr
+    if not p.get("role_id"):
+        raise TxError("권한 그룹 ID가 필요해요")
+    user, _ = _who(c)
+    now = {sid: (acc, by, at) for sid, acc, by, at in c.conn.execute(
+        "select screen_id, access, changed_by, created_at from role_screens_v where role_id = %s", (p["role_id"],))}
+    rows = tuple((s["area"], s["group"], s["id"], s["title"], s["subs"], *now.get(s["id"], ("NONE", None, None)))
+                 for s in _screen_list() if s["id"] not in sr.ADMIN_ONLY)   # 시스템 관리자 고유 화면은 그룹에 주지 않아요
+    return TxResult({"main": Dataset(("area", "group", "screen_id", "title", "subs", "access", "changed_by", "created_at"),
+                                     rows)},
+                    {"admin_lock": _admin_lock(c, user)})
+
+
+def _role_all_users(c: TxContext, p) -> TxResult:
+    """STP-5200 그룹 사용자 탭 가운데: 모든 사용자와 고른 그룹에 있는지. 사용 중이고 아직 없는 사용자만 체크해요."""
+    from .. import screen_rights as sr
+    if not p.get("role_id"):
+        raise TxError("권한 그룹 ID가 필요해요")
+    here = set(sr.members(c.conn, p["role_id"]))
+    rows = tuple((u.user_id, u.name, u.dept, u.status, "Y" if u.user_id in here else "N",
+                  u.active and u.user_id not in here) for u in sr.users(c.conn, c.today))
+    return TxResult({"main": Dataset(("user_id", "name", "dept", "status", "here", "can_pick"), rows)})
+
+
+def _role_members(c: TxContext, p) -> TxResult:
+    """STP-5200 그룹 사용자: 지금 그 그룹에 배정된 사용자."""
+    from .. import screen_rights as sr
+    if not p.get("role_id"):
+        raise TxError("권한 그룹 ID가 필요해요")
+    names = {u.user_id: u for u in sr.users(c.conn, c.today)}
+    rows = c.conn.execute("select user_id, changed_by, created_at from user_roles_v where role_id = %s order by user_id",
+                          (p["role_id"],)).fetchall()
+    return TxResult({"main": Dataset(("user_id", "name", "dept", "changed_by", "created_at"),
+                                     tuple((uid, names[uid].name, names[uid].dept, by, at) for uid, by, at in rows))})
 
 
 def _admin_lock(c: TxContext, user: str) -> str:
@@ -4574,7 +4715,7 @@ def _screen_parts(c: TxContext, p) -> TxResult:
     return TxResult({"main": si.parts(c.conn, p.get("node"))})
 
 
-# ---------- 공지 캘린더 (STP-0200, R-154) ----------
+# ---------- 공지 캘린더 (STP-0200, R-157) ----------
 # 자동 공지(내 계좌·공통)는 원장과 기록에서 그때그때 계산하고, 등록 공지는 공지 규칙에서 읽어요 (announcements.py).
 
 def _ann_ctx(c: TxContext):
@@ -4761,6 +4902,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP7101R01", "마스터 적재 기록", {"date_from": "date", "date_to": "date", "load_id": "int"}, _master_loads),
     Tx("STP7101R02", "적재에서 바뀐 종목", {"load_id": "int", "change": "text"}, _master_changes),
     Tx("STP7200R01", "공시를 내는 등록 종목", {}, _issuers),
+    Tx("STP7110R01", "ETF와 기준일 (구성종목 적재)", {"date": "date", "etf": "text"}, _etf_pdf_loads),
+    Tx("STP7110R02", "ETF 구성종목", {"load_id": "int"}, _etf_pdf_items),
     Tx("STP7300R01", "업종지수 (run이 받은 값)", {}, _indices),
     Tx("STP7300R02", "종목 현재가 대 최근 종가", {}, _symbol_quotes),
     Tx("STP7200R02", "기업개황 (DART)", {"symbol": "text"}, _company),
@@ -4871,7 +5014,13 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5101R01", "요청의 줄 (넓게)", {"request_key": "text"}, _request_wide),
     Tx("STP5101R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5200R01", "사용자", {}, _app_users),
-    Tx("STP5200R02", "권한 이력", {"user_id": "text"}, _user_rights),
+    Tx("STP5200R02", "결재 권한 이력", {"user_id": "text"}, _user_rights),
+    Tx("STP5200R03", "사용자의 화면 권한", {"user_id": "text"}, _user_screens),
+    Tx("STP5200R04", "사용자의 권한 그룹 이력", {"user_id": "text"}, _user_role_history),
+    Tx("STP5200R05", "권한 그룹", {}, _screen_roles),
+    Tx("STP5200R06", "그룹의 화면 권한", {"role_id": "text"}, _role_screen_rows),
+    Tx("STP5200R07", "전체 사용자 (그룹 배정 여부)", {"role_id": "text"}, _role_all_users),
+    Tx("STP5200R08", "그룹 사용자", {"role_id": "text"}, _role_members),
     Tx("STP8200R01", "전략 실험", {}, _lab_runs),
     Tx("STP8200R02", "실험 순자산", {"run_id": "text"}, _lab_navs),
     Tx("STP8200R03", "실험 체결", {"run_id": "text"}, _lab_fills),

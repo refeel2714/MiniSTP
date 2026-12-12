@@ -192,6 +192,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
     _sample_disclosures(conn, calendar, summary.first_day, summary.last_day)
     _sample_strategies(conn, summary.last_day)
     _sample_ai(conn, calendar, fees, summary.first_day, summary.last_day)
+    _sample_etf_pdf(conn, summary.last_day)
     _sample_announcements(conn, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
     for x in others:
@@ -238,7 +239,55 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
         approval.approve(books, day, approved)
     with audit.acting_as("SYSTEM", "choi.cfo"):
         approval.reject(conn, DEFAULT_ACCOUNT, day, rejected, "샘플: 한 번에 사지 말고 나눠서")
+    _sample_screen_rights(conn, day)
     _sample_limits(conn, calendar, fees, day)
+
+
+# 사용자·화면 권한 (R-155): 부서와 권한 그룹 넷. 관리자(전부 처리)·운용역(주문·전략 처리)·재무·회계(대사·원장·기준정보·결재
+# 처리)·조회 전용(관리 화면 빼고 조회). 화면 안내(STP-0100)는 모두 조회. 샘플을 만든 PC 사용자는 관리자라 모든 화면을 쓰고,
+# 로그인 화면에서 다른 사용자로 들어가 권한별 화면을 시험해 봐요(R-156). 조회 전용 사용자 박감사는 결재 권한이 없어요.
+SAMPLE_PASSWORD = "sample1234"   # 샘플 DB 사용자의 로그인 비밀번호 (R-156, 샘플에서만 화면에 보여요)
+SAMPLE_DEPTS = {"choi.cfo": "재무팀", "kim.trader": "자금운용팀", "lee.fin": "재무팀"}
+SAMPLE_ROLES = [   # (이름, 설명, 대분류 -> 권한, 화면 -> 권한(대분류보다 앞섬), 사용자)
+    ("관리자", "모든 화면을 조회·처리 (사용자·권한 관리 포함)", {a: "WRITE" for a in "0123456789"}, {}, ["choi.cfo"]),
+    ("운용역", "주문·전략·AI 작업은 처리, 대사·원장·기준정보는 조회", {"0": "READ", "1": "WRITE", "8": "WRITE", "2": "READ", "3": "READ",
+     "4": "READ", "5": "READ", "6": "READ", "7": "READ", "9": "READ"}, {"STP-9100": "WRITE", "STP-5200": "NONE",
+     "STP-9300": "NONE", "STP-9400": "NONE"}, ["kim.trader"]),
+    ("재무·회계", "대사·원장·기준정보·결재는 처리, 주문은 조회", {"0": "READ", "1": "READ", "2": "WRITE", "3": "WRITE", "4": "WRITE",
+     "5": "WRITE", "6": "READ", "7": "READ", "8": "READ"}, {"STP-5200": "NONE"}, ["lee.fin"]),
+    ("조회 전용", "감사·내부통제용. 관리 화면 빼고 모두 조회", {a: "READ" for a in "0123456789"},
+     {"STP-5200": "NONE", "STP-9300": "NONE", "STP-9400": "NONE"}, ["park.audit"]),
+]
+
+
+def _sample_screen_rights(conn, day: dt.date) -> None:
+    from . import login
+    from . import screen_rights as sr
+    from .ui.definitions import load_menu, load_screens, representative_screens
+    screens = [s["id"] for s in representative_screens(load_menu(), load_screens()) if s["id"] not in sr.ADMIN_ONLY]
+    me = audit.os_user()
+    with audit.acting_as("SYSTEM", SAMPLE_USERS[0][0]):
+        sr.add_user(conn, "park.audit", "박감사", day, dept="감사팀")
+        for uid, dept in SAMPLE_DEPTS.items():
+            sr.set_profile(conn, uid, day, dept=dept, reason="샘플")
+        for name, desc, areas, exact, people in SAMPLE_ROLES:
+            r = sr.add_role(conn, name, day, description=desc)
+            by: dict[str, list[str]] = {}
+            for sid in screens:
+                access = exact.get(sid) or areas.get(sid[4], "NONE")
+                by.setdefault(access, []).append(sid)
+            for access, ids in by.items():
+                if access != "NONE":
+                    sr.set_screens(conn, r.role_id, ids, access, day, reason="샘플")
+            sr.assign(conn, r.role_id, people + ([me] if r.role_id == "P01" and me not in people else []), day,
+                      reason="샘플")
+        # 로그인 (R-156): 샘플 사용자는 모두 같은 비밀번호라 로그인 화면에서 바로 골라 들어가요. 첫 비밀번호는 본인 것부터.
+        login.set_password(conn, SAMPLE_USERS[0][0], SAMPLE_PASSWORD, day, reason="샘플", must_change=False)
+        for uid in [u[0] for u in SAMPLE_USERS[1:]] + ["park.audit", me]:
+            try:
+                login.set_password(conn, uid, SAMPLE_PASSWORD, day, reason="샘플", must_change=False)
+            except login.LoginError:
+                pass                    # 아이디가 샘플 비밀번호에 들어가는 PC 사용자: 최재무(관리자)로 들어가요
 
 
 def _sample_strategies(conn, day: dt.date) -> None:
@@ -575,6 +624,28 @@ def _bond_trade(books: Books, broker: SimBroker, day: dt.date, isin: str, side: 
     cid = bond_orders.place(books, broker, day, isin, side, face, broker.bond_prices[isin])
     order_no = next(o.order_no for o in bond_orders.orders(books, day) if o.client_id == cid)
     broker.fill_bond(order_no)      # 그날 마감(daily)이 체결을 원장에 반영해요
+
+
+# ETF 구성종목 (ERD v2.47, R-154): 마지막 날 KIS에서 받은 모양(상위 줄 + 기타)과, 069500은 같은 날 KRX 엑셀(전체)도.
+# 비중과 금액은 지어낸 값이에요.
+def _sample_etf_pdf(conn, day: dt.date) -> None:
+    import hashlib
+
+    from . import etf_pdf
+    from .etf_pdf import Item
+    tops = {"069500": ([("005930", "삼성전자", 31.45, 1_306_991_700), ("000660", "SK하이닉스", 24.65, 1_044_832_000),
+                        ("402340", "SK스퀘어", 2.41, 102_672_000)], 201),
+            "360750": ([("US0378331005", "APPLE INC", 7.1, 0), ("US5949181045", "MICROSOFT CORP", 6.5, 0)], 503)}
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        for sym, (rows, count) in tops.items():
+            items = [Item(c[:6] if len(c) == 6 else None, n, None, v or None, w) for c, n, w, v in rows]
+            items.append(Item(None, f"기타 ({count - len(rows)}종목)", None, None,
+                              round(100 - sum(w for *_, w, _v in rows), 4), True))
+            etf_pdf._insert(conn, sym, day, "KIS", hashlib.sha256(f"sample-kis-{sym}".encode()).hexdigest(), items,
+                            reported=count)
+        full = [Item("005930", "삼성전자", 18_407, 1_306_897_000, 31.40), Item("000660", "SK하이닉스", 5_804, 1_044_720_000, 24.60),
+                Item(None, "원화예금", None, 1_000_000, 0.02)]
+        etf_pdf._insert(conn, "069500", day, "KRX", hashlib.sha256(b"sample-krx-069500").hexdigest(), full, reported=3)
 
 
 # 기관 정보 (ERD v2.23, R-113·109): 증권사·운용사·평가사·신평사를 손으로 등록하고 ETF를 운용사에 연결해요. 첫날
