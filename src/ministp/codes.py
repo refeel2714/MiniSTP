@@ -50,6 +50,7 @@ class CodeGroup:
 # 0023 the institution groups and actions (v2.23).
 # 0026 the disclosure groups and actions (v2.26).
 # 0033 two mapping actions (v2.33), 0035·0036 the strategy and AI groups and actions (v2.35, v2.36).
+# 0039 the bond market, asset type and three bond groups (v2.39).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -65,10 +66,12 @@ SEED: tuple[CodeGroup, ...] = (
         ("KIS", "한국투자증권", "KIS Developers Open API"),)),
     CodeGroup("MARKET", "시장", "종목이 상장된 시장.", "instruments.market", (
         ("KOSPI", "유가증권시장", ""),
-        ("KOSDAQ", "코스닥시장", ""))),
+        ("KOSDAQ", "코스닥시장", ""),
+        ("KRX_BOND", "일반채권시장", "KRX 장내 채권시장. 당일 결제예요 (R-133)"))),
     CodeGroup("ASSET_TYPE", "자산 유형", "종목의 종류. 매도 세율이 여기서 갈려요.", "instruments.asset_type", (
         ("STOCK", "주식", "매도할 때 증권거래세와 농어촌특별세가 붙어요"),
-        ("ETF", "상장지수펀드", "매도할 때 거래세가 없어요"))),
+        ("ETF", "상장지수펀드", "매도할 때 거래세가 없어요"),
+        ("BOND", "채권", "수량은 액면 금액, 가격은 액면 10,000원당 원이에요. 거래세가 없어요 (R-133)"))),
     CodeGroup("ORDER_SIDE", "매매 구분", "주문과 체결의 방향.", "oms_orders.side", (
         ("BUY", "매수", ""),
         ("SELL", "매도", ""))),
@@ -104,7 +107,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("CASH_PROJECTED", "결제 후 예수금", "미결제 체결이 모두 결제된 뒤의 예수금"),
         ("POSITION_QTY", "보유수량", "종목별"),
         ("BOOK_COST", "장부금액", "종목별 매입금액"),
-        ("EXEC_QTY", "체결수량", "장중 대사: 그날 체결된 수량"))),
+        ("EXEC_QTY", "체결수량", "장중 대사: 그날 체결된 수량"),
+        ("BOND_FACE", "채권 보유 액면", "종목별 (R-142)"),
+        ("BOND_EXEC_FACE", "채권 체결 액면", "그날 체결된 액면 (R-142)"))),
     CodeGroup("RECON_CAUSE", "대사 불일치 원인", "불일치의 원인 분류 (R-73). 최종 판단은 사람이 해요.",
               "recon_results.cause_code", (
                   ("MISSING_EXEC", "체결 누락", "원장에 없는 체결이 증권사에 있어요"),
@@ -143,7 +148,11 @@ SEED: tuple[CodeGroup, ...] = (
                   ("AdjustmentEvent", "수동 조정", "원장이 계산할 수 없는 예수금 변동을 사유와 함께 기록"),
                   ("AdjustmentCancelEvent", "수동 조정 취소", "조정을 반대 전표로 되돌림"),
                   ("ShareChangeEvent", "수량 변경 권리", "분할·병합, 무상증자·주식배당으로 보유 수량만 바뀜 (R-126)"),
-                  ("BookCashMoveEvent", "장부 간 자금 대체", "같은 계좌의 장부 사이에 예치금을 옮김, 계좌 전표 없음 (R-120)"))),
+                  ("BookCashMoveEvent", "장부 간 자금 대체", "같은 계좌의 장부 사이에 예치금을 옮김, 계좌 전표 없음 (R-120)"),
+                  ("BondExecutionEvent", "채권 체결", "채권 매수·매도 체결. 수량은 액면, 체결금액에 경과이자 포함 (R-135)"),
+                  ("BondAccrualEvent", "채권 이자 발생", "그날까지의 이자를 미수수익으로 인식 (R-136)"),
+                  ("BondCouponEvent", "채권 이자 지급", "이표 이자가 세금을 떼고 예치금으로 들어옴 (R-137)"),
+                  ("BondRedemptionEvent", "채권 만기 상환", "만기에 원금을 받고 보유가 끝남 (R-138)"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
         ("DEPOSIT", "입금", ""),
         ("OPENING", "시작 보유", ""),
@@ -162,7 +171,13 @@ SEED: tuple[CodeGroup, ...] = (
         ("ADJUSTMENT", "수동 조정", "사유 코드가 정한 계정으로 기록"),
         ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정 전표의 반대 전표"),
         ("BOOK_CASH_MOVE", "장부 간 자금 대체", "장부별 원장에만, 보내는 장부와 받는 장부의 전표 한 쌍"),
-        ("BOOK_COST_MOVE", "병합 장부금액 대체", "병합으로 0주가 된 장부의 장부금액을 주식이 남은 장부로, 장부별 원장에만 (R-126)"))),
+        ("BOOK_COST_MOVE", "병합 장부금액 대체", "병합으로 0주가 된 장부의 장부금액을 주식이 남은 장부로, 장부별 원장에만 (R-126)"),
+        ("INTEREST_ACCRUAL", "이자 발생", "채권 이자를 미수수익과 이자수익으로 인식 (R-136)"),
+        ("COUPON", "이자 지급", "이표 이자를 증권예치금과 선납세금(원천징수)으로 정리 (R-137)"),
+        ("REDEMPTION", "만기 상환", "원금을 받고 채무증권 장부금액을 없앰 (R-138)"),
+        ("BOND_VALUATION", "채권 평가", "채권 평가손익. 가격에서 미수수익을 뺀 금액과 장부금액의 차이 (R-139)"),
+        ("BOND_VALUATION_REVERSAL", "채권 평가 환입", "전일 채권 평가분을 되돌림"),
+        ("BOND_AMORTIZATION", "채권 상각", "상각후원가·FVOCI 장부: 유효이자와 표면이자의 차이를 장부금액에 반영 (R-145)"))),
     CodeGroup("CASH_REASON", "예수금 변동 사유", "예수금이 움직인 이유. 예수금은 결제일에만 변해요 (R-13).",
               "cash_ledger.reason", (
                   ("DEPOSIT", "입금", ""),
@@ -172,7 +187,9 @@ SEED: tuple[CodeGroup, ...] = (
                   ("TRANSFER_OUT", "대체 출금", "다른 계좌로 보낸 돈"),
                   ("TRANSFER_IN", "대체 입금", "다른 계좌에서 받은 돈"),
                   ("ADJUSTMENT", "수동 조정", "예탁금 이용료, 수수료·세금·배당 차이"),
-                  ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정을 되돌림"))),
+                  ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정을 되돌림"),
+                  ("COUPON", "이자 지급", "세금을 뗀 채권 이표 이자 수령 (R-137)"),
+                  ("REDEMPTION", "만기 상환", "채권 만기 원금 수령 (R-138)"))),
     CodeGroup("NORMAL_SIDE", "정상잔액 방향", "계정과목의 잔액이 늘어나는 쪽.", "accounts_chart.normal_side", (
         ("D", "차변", "자산, 비용"),
         ("C", "대변", "부채, 자본, 수익"))),
@@ -207,12 +224,12 @@ SEED: tuple[CodeGroup, ...] = (
         ("ORDER_APPROVE", "주문 승인", "요청을 승인·반려함. 1건 한도와 셀프 승인 허용을 함께 둠"),
         ("RIGHTS_ADMIN", "권한 관리", "사용자를 등록하고 권한을 주거나 거둠"),
         ("AI_ADMIN", "AI 운영", "AI 모델·노력 수준·호출·비용 한도를 정함 (R-130). 업무 통제(위임·반출·킬 스위치)는 권한 관리가 해요"))),
-    CodeGroup("USER_STATUS", "사용자 상태", "사용자 마스터의 상태 (R-133). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.",
+    CodeGroup("USER_STATUS", "사용자 상태", "사용자 마스터의 상태 (R-153). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.",
               "app_user_profiles.status", (
         ("ACTIVE", "사용", "화면과 결재 권한을 써요"),
         ("LOCKED", "정지", "잠시 막아 둠. 다시 사용으로 바꿀 수 있어요"),
         ("RETIRED", "퇴사", "더는 쓰지 않음(삭제). 지난 기록의 이름으로는 남아요"))),
-    CodeGroup("SCREEN_ACCESS", "화면 권한", "권한 그룹이 화면마다 갖는 권한 (R-133). 처리는 조회를 포함해요.",
+    CodeGroup("SCREEN_ACCESS", "화면 권한", "권한 그룹이 화면마다 갖는 권한 (R-153). 처리는 조회를 포함해요.",
               "role_screens.access", (
         ("NONE", "권한 없음", "메뉴에 보이지 않고 열지 못해요"),
         ("READ", "조회", "보기만 하고 처리 버튼은 잠겨요"),
@@ -373,7 +390,8 @@ SEED: tuple[CodeGroup, ...] = (
     CodeGroup("BOOK_PURPOSE", "장부 보유 목적", "배분 장부의 금융자산 분류 (R-120). 장부를 만들 때 정하고 바꾸지 않아요.",
               "ledger_books.purpose", (
         ("FVPL", "당기손익-공정가치", "평가손익과 처분손익을 당기손익으로 (기본 장부)"),
-        ("FVOCI", "기타포괄손익-공정가치", "평가손익은 기타포괄손익, 처분 때 이익잉여금으로 옮김 (최초 지정, 취소 불가)"))),
+        ("FVOCI", "기타포괄손익-공정가치", "평가손익은 기타포괄손익, 처분 때 이익잉여금으로 옮김 (최초 지정, 취소 불가)"),
+        ("AC", "상각후원가", "채권만. 유효이자율로 이자수익을 잡고 평가하지 않음 (R-144)"))),
     CodeGroup("RATIO_EVENT", "배분 비율표 이벤트", "배분 비율표 이력의 종류 (R-120). 비율표는 고치지 않고 새로 만들어요.",
               "allocation_ratio_events.event", (
         ("DEFAULT", "기본으로", "계좌의 기본 비율표로 정함 (장부를 정하지 않은 매수 줄에 자동 적용)"),
@@ -546,6 +564,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("MANDATE_ORDER", "위임 결재", "위임된 전략 신호를 위임 승인자 이름으로 결재까지 올림"),
         ("MANDATE_CONFIRM", "위임 주문 사후 확인", "위임으로 나간 주문을 다음 영업일에 사람이 확인함"),
         ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"),
+        ("BOND_ISSUE", "채권 종목 등록", "채권 종목의 발행 조건과 현금흐름표를 넣음 (조건을 바로잡으면 다음 버전)"),
+        ("PRICE_ADD", "평가가격 입력", "평가가격을 넣거나 파일로 올리거나 전일 가격을 이월함"),
+        ("PRICE_DECIDE", "평가가격 판정", "승인 대기인 평가가격을 채택하거나 버림"),
         ("USER_SET", "사용자 정보 변경", "사용자의 이름·부서·상태(사용·정지·퇴사)를 바꿈"),
         ("ROLE_ADD", "권한 그룹 추가", "화면 권한을 묶는 권한 그룹을 만듦"),
         ("ROLE_SET", "권한 그룹 변경", "권한 그룹의 이름·설명·사용 여부를 바꿈"),
@@ -685,6 +706,37 @@ SEED: tuple[CodeGroup, ...] = (
         ("EXPIRED", "만료", "끝일이 지남"),
         ("REVOKED", "해제", "승인권자가 거둠"),
         ("REJECTED", "반려", "승인하지 않음"))),
+    CodeGroup("BOND_CLASS", "채권 분류", "채권 종목의 종류 (R-134). 지금은 국고채만 받아요.", "bond_issues.bond_class", (
+        ("KTB", "국고채권", "정부가 발행한 국채. 신용손실을 0으로 봐요"),)),
+    CodeGroup("BOND_INTEREST_TYPE", "채권 이자 유형", "이자를 주는 방식 (R-134).", "bond_issues.interest_type", (
+        ("COUPON", "이표채", "이자 주기마다 표면이자를 지급하고 만기에 원금을 한 번에 상환해요"),)),
+    CodeGroup("BOND_DAY_COUNT", "채권 일수 계산", "경과이자와 이자 발생의 일수 기준 (R-134).", "bond_issues.day_count", (
+        ("ACT_ACT", "실제일수/실제일수", "실제 경과 일수 ÷ 그 이자 기간의 실제 일수 (국고채 관행)"),)),
+    CodeGroup("BOND_MOVE_KIND", "채권 보유 변동 유형", "채권 보유 원장의 한 줄이 생긴 이유 (R-135~R-138).",
+              "bond_position_ledger.kind", (
+                  ("BUY", "매수", "액면과 장부금액이 늘고, 치른 경과이자가 미수수익에 더해져요"),
+                  ("SELL", "매도", "액면과 장부금액(이동평균)이 줄고 처분손익이 생겨요"),
+                  ("ACCRUAL", "이자 발생", "그날까지의 이자를 미수수익으로 잡아요"),
+                  ("COUPON", "이자 지급", "이표를 받아 미수수익이 줄어요"),
+                  ("REDEMPTION", "만기 상환", "원금을 받고 보유가 끝나요"))),
+    CodeGroup("PRICE_TYPE", "평가가격 유형", "평가가격이 어떤 값인지 (R-149).", "valuation_prices.price_type", (
+        ("CLOSE", "종가", "시장의 그날 종가"),
+        ("QUOTE", "현재가", "받은 시각의 시장 가격"),
+        ("MODEL", "평가사·이론가", "시장에서 직접 관측하지 않은 값 (민평 수익률로 계산한 가격 등)"),
+        ("CARRIED", "전일 가격 이월", "그날 가격이 없어 직전 채택 가격을 사람이 그대로 쓰기로 함"))),
+    CodeGroup("PRICE_SOURCE", "평가가격 출처",
+              "평가가격을 어디서 받았는지 (R-149). 같은 날 여러 출처가 있으면 위에서부터 채택해요.", "valuation_prices.source", (
+                  ("MANUAL", "손 입력", "사람이 넣거나 바로잡은 값. 다른 출처보다 앞서요"),
+                  ("FSC_KRX", "금융위 채권시세", "공공데이터포털 금융위원회 채권시세정보 (한국거래소 종가, 다음 영업일 제공)"),
+                  ("FILE", "파일", "CSV 파일로 올린 값"),
+                  ("BROKER", "증권사", "증권사 연결이 준 값"))),
+    CodeGroup("PRICE_DECISION", "평가가격 판정", "평가가격을 쓸지에 대한 판정 (R-150).", "valuation_price_decisions.decision", (
+        ("ACCEPT", "채택", "평가에 쓸 수 있음"),
+        ("REJECT", "버림", "평가에 쓰지 않음"))),
+    CodeGroup("PRICE_STATUS", "평가가격 상태", "판정으로 정해지는 평가가격의 상태 (R-150).", "valuation_prices_v.status", (
+        ("ACCEPTED", "채택", ""),
+        ("REJECTED", "버림", ""),
+        ("HOLD", "승인 대기", "검증에 걸려 사람의 판정을 기다림"))),
 )
 
 
@@ -729,20 +781,24 @@ def program_codes() -> dict[str, set[str]]:
     from . import approval
     from .accounts import STATUSES
     from .instruments import AssetType, Market
-    from .ledger import ADJUSTMENT_ACCOUNTS, DIVIDEND_STATUSES, Side
+    from .ledger import ADJUSTMENT_ACCOUNTS, BOND_MOVE_KINDS, DIVIDEND_STATUSES, Side
     from . import cash, closeboard, erp, group_orders
     from .master_db import MATCH_STATUSES
+    from . import valuation_prices
     from .rights import ACTION_TYPES
     from .oms import OrderStatus
     from .recon import Cause, Status
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import ai_ops, allocation, asset_allocation, blocks, disclosures, mandates, screen_rights, strategy_ops, upload
+    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, mandates, screen_rights, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
         "ASSET_TYPE": {a.value for a in AssetType},
+        "BOND_CLASS": set(bonds.BOND_CLASSES), "BOND_INTEREST_TYPE": set(bonds.INTEREST_TYPES),
+        "BOND_DAY_COUNT": set(bonds.DAY_COUNTS),
+        "BOND_MOVE_KIND": set(BOND_MOVE_KINDS),
         "EVENT_TYPE": set(EVENT_TYPES),
         "ORDER_SIDE": {s.value for s in Side},
         "ORDER_STATUS": {s.value for s in OrderStatus},
@@ -773,6 +829,10 @@ def program_codes() -> dict[str, set[str]]:
         "UPLOAD_ACTION": set(upload.ACTIONS),
         "UPLOAD_OUTCOME": set(upload.OUTCOMES),
         "BOOK_PURPOSE": set(allocation.PURPOSES),
+        "PRICE_TYPE": set(valuation_prices.PRICE_TYPES),
+        "PRICE_SOURCE": set(valuation_prices.SOURCES),
+        "PRICE_DECISION": set(valuation_prices.DECISIONS),
+        "PRICE_STATUS": set(valuation_prices.STATUSES),
         "RATIO_EVENT": set(allocation.RATIO_EVENTS),
         "ALLOC_FIX_STATUS": set(allocation.FIX_STATUSES),
         "BOOK_MOVE_STATUS": set(cash.MOVE_STATUSES),
@@ -955,9 +1015,9 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 
 
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
-SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
+SAME_CODES = {"order_request_lines.side": "ORDER_SIDE",
               "unallocated_executions.side": "ORDER_SIDE", "group_orders.side": "ORDER_SIDE",
-              "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
+              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "bond_orders.side": "ORDER_SIDE", "bond_order_acks.outcome": "ORDER_ACK", "bond_order_requests.side": "ORDER_SIDE", "bond_order_approvals.action": "APPROVAL_ACTION", "bond_order_requests_v.status": "REQUEST_STATUS", "bond_order_requests_v.side": "ORDER_SIDE", "valuation_prices.price_type": "PRICE_TYPE", "valuation_prices.source": "PRICE_SOURCE", "valuation_price_decisions.decision": "PRICE_DECISION", "valuation_prices_v.status": "PRICE_STATUS", "valuation_prices_v.price_type": "PRICE_TYPE", "valuation_prices_v.source": "PRICE_SOURCE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",
@@ -965,7 +1025,8 @@ SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": 
               "ai_model_settings.job_kind": "AI_JOB_KIND", "ai_model_settings.effort": "AI_EFFORT"}
 # Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
 # 상태 그룹의 '대기'·'접수'는 이력 행이 없을 때라 이력 컬럼에는 없어요.
-SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",
+SUBSET_CODES = {"instrument_master.market": "MARKET",          # 주식 마스터 파일은 채권시장이 없어요 (v2.39)
+                "company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",
                 "ai_job_events.status": "AI_JOB_STATUS", "block_request_events.status": "BLOCK_REQUEST_STATUS",
                 "mcp_calls.outcome": "AI_CALL_OUTCOME"}
 

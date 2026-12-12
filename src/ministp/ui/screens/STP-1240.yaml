@@ -1,0 +1,123 @@
+id: STP-1240
+title: 채권 주문
+layout: split
+left: 62
+purpose: 채권 주문을 쓰고 결재하고, 나간 주문과 그 체결을 보는 화면이에요. 채권은 지정가로만 주문하고, 수량이 액면 금액(1,000원 단위), 가격이 액면 1만원당 값(경과이자 포함)이에요. 당일 결제라 체결한 날 예치금이 움직여요. 결재 요청 한 건이 채권 주문 한 건이고, 주식과 같은 권한(주문 작성, 주문 승인의 1건 한도와 셀프 승인)으로 요청 → 승인 → 전송 순서를 지켜요. 요청할 때와 승인할 때, 보내기 직전에 액면 단위, 그날 잔존만기의 호가단위, 주문가능 예치금(결제된 돈만), 팔 수 있는 액면을 확인하고, 아직 나가지 않은 요청도 그 돈과 액면을 잡아 둬요. 걸린 요청은 여기 남지 않고 감사 로그에 남아요. 왼쪽에서 줄을 고르면 오른쪽에 체결마다 체결금액과 그 안의 경과이자, 수수료, 매도의 원천징수, 처분손익, 결제금액이 나와요. 지금은 모의 증권사로만 나가요. KIS 장내채권 연결은 다음 단계예요.
+summary: 채권 주문을 결재 요청하고 승인하며, 나간 주문의 상태와 체결별 결제금액을 봐요.
+guide:
+  - target: grid.orders
+    title: 채권 주문
+    text: 기간의 채권 결재 요청과 그 요청으로 나간 주문이에요. 주문금액은 액면 × 지정가 ÷ 10,000이고 경과이자가 들어 있어요.
+    rule: R-147
+  - target: grid.orders.col.state
+    title: 진행
+    text: 결재 대기, 승인(전송 대기), 반려, 취소, 만료, 전송 실패는 요청의 상태예요. 주문이 나간 뒤에는 접수, 일부 체결, 체결, 취소로 바뀌어요. 결과 미확인 주문은 다시 보내지 않고, 증권사 주문내역에서 찾아 맺을 때까지 다음 채권 요청도 보내지 않아요.
+    rule: R-148
+  - target: grid.orders.tools
+    title: 결재 요청
+    text: 종목, 매매구분, 액면, 지정가를 넣고 받을 장부를 골라요(비우면 기본 장부). 장부의 보유 목적(FVPL·FVOCI·상각후원가)이 회계처리를 정해요.
+    rule: R-147
+  - target: grid.fills
+    title: 체결
+    text: 고른 주문의 체결마다 한 줄이에요. 결제금액은 그 체결로 예치금이 움직인 금액이에요(매수는 −).
+    rule: R-141
+conditions:
+  - {name: date_from, type: date, label: 주문일(부터), default: today}
+  - {name: date_to, type: date, label: 주문일(까지), default: today}
+grids:
+  - id: orders
+    title: 채권 주문
+    tx: STP1240R01
+    load: open
+    key: request_key
+    meta: {orders: 요청·주문, waiting: 결재 대기, filled: 체결 액면, open: 미체결 액면, user: 사용자}
+    columns:
+      - {name: request_key, label: 요청 키, format: code, hidden: true}
+      - {name: request_no, source: bond_order_requests.request_no, format: number, help: "주문일마다 1부터 세요. 요청 없이 나간 주문(샘플)은 비어 있어요."}
+      - {name: status, source: bond_order_requests_v.status, format: code, hidden: true}
+      - {name: state, label: 진행, color: status, display: pill}
+      - {name: trade_date, source: bond_order_requests.trade_date, format: date}
+      - {name: symbol, source: bond_order_requests.symbol, format: code, hidden: true}
+      - {name: name, source: bond_issues.name, display: badge, code: symbol}
+      - {name: side, source: bond_order_requests.side, format: code}
+      - {name: face, source: bond_order_requests.face, format: money}
+      - {name: limit_price, source: bond_order_requests.limit_price, format: rate}
+      - {name: amount, label: 주문금액, format: money, help: "액면 × 지정가 ÷ 10,000, 경과이자 포함"}
+      - {name: book_id, source: bond_order_requests.book_id, format: code, hidden: true}
+      - {name: filled_face, label: 체결 액면, format: money}
+      - {name: remaining, label: 미체결 액면, format: money}
+      - {name: book_name, label: 장부, help: "받을(팔) 장부예요. 비어 있으면 기본 장부예요."}
+      - {name: created_by, source: bond_order_requests.created_by, sub: approved_by}
+      - {name: approved_by, source: bond_order_requests_v.approved_by}
+      - {name: last_reason, source: bond_order_requests_v.last_reason}
+      - {name: client_id, source: bond_orders.client_id, format: code}
+      - {name: order_no, source: bond_order_acks.order_no, format: code}
+    actions:
+      - id: request
+        label: 결재 요청
+        tx: STP1240U01
+        lock: request_lock
+        note: 채권 주문 한 건을 결재 대기로 올려요. 서버가 주문 전 확인(액면 단위, 호가단위, 주문가능 예치금, 팔 수 있는 액면)과 권한을 봐요. 승인되면 장중 run이 다시 확인하고 보내요.
+        fields: &order_fields
+          - {name: symbol, source: bond_order_requests.symbol, lookup: bond}
+          - {name: side, source: bond_order_requests.side, type: select, options: [BUY, SELL], default: BUY}
+          - {name: face, source: bond_order_requests.face, type: number, integer: true}
+          - {name: limit_price, source: bond_order_requests.limit_price}
+          - {name: book_id, source: bond_order_requests.book_id, lookup: ledger_book}
+      - id: send
+        label: 승인하고 전송
+        tx: STP1240U02
+        lock: send_lock
+        note: 결재 요청과 셀프 승인을 한 번에 해요. 셀프 승인 허용이 있는 승인 권한과 1건 한도 안에서만 돼요.
+        fields: *order_fields
+      - id: approve
+        label: 승인
+        tx: STP1240U03
+        lock: approve_lock
+        needs_row: true
+        when: {status: [PENDING]}
+        shows: [name, side, face, limit_price, amount, book_name, created_by]
+        note: 고른 요청을 승인해요. 서버가 권한(1건 한도, 셀프 승인)과 주문 전 확인을 한 번 더 봐요.
+        fields:
+          - {name: request_key, label: 요청 키, column: request_key, readonly: true}
+      - id: reject
+        label: 반려
+        tx: STP1240U04
+        lock: approve_lock
+        needs_row: true
+        when: {status: [PENDING]}
+        shows: [name, side, face, limit_price, amount, created_by]
+        note: 고른 요청을 사유와 함께 돌려보내요. 작성자는 고쳐서 새로 요청해요.
+        fields:
+          - {name: request_key, label: 요청 키, column: request_key, readonly: true}
+          - {name: reason, source: bond_order_approvals.reason}
+      - id: cancel
+        label: 요청 취소
+        tx: STP1240U05
+        needs_row: true
+        when: {status: [PENDING, APPROVED]}
+        shows: [name, side, face, limit_price, amount]
+        note: 작성자가 전송 전에 요청을 거둬요. 이미 나간 주문의 미체결 잔량 취소는 아직 명령으로만 해요.
+        fields:
+          - {name: request_key, label: 요청 키, column: request_key, readonly: true}
+          - {name: reason, source: bond_order_approvals.reason}
+    drill: {screen: STP-1420, params: {}}
+  - id: fills
+    title: 체결
+    tx: STP1240R02
+    load: master
+    master: orders
+    link: {client_id: client_id}
+    key: exec_id
+    columns:
+      - {name: exec_id, label: 체결 ID, format: code}
+      - {name: date, source: bond_position_ledger.date, format: date}
+      - {name: side, source: bond_orders.side, format: code}
+      - {name: face, label: 체결 액면, format: money}
+      - {name: price, label: 체결가, format: rate}
+      - {name: amount, label: 체결금액, format: money, help: "액면 × 체결가 ÷ 10,000, 경과이자 포함"}
+      - {name: accrued, label: 경과이자, format: money, help: "체결금액 안에 든 이자. 매수면 미수수익으로 잡아요"}
+      - {name: commission, label: 수수료, format: money}
+      - {name: tax, source: bond_position_ledger.tax, format: money}
+      - {name: realized_pnl, source: bond_position_ledger.realized_pnl, format: money}
+      - {name: cash, label: 결제금액, format: money, help: "그 체결로 예치금이 움직인 금액 (매수는 −)"}

@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.39  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.45  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -178,9 +178,93 @@ create index if not exists audit_log_account_idx on audit_log (account_id, id);
 create table if not exists instruments (
     symbol     text primary key,
     name       text not null,
-    market     text not null check (market in ('KOSPI', 'KOSDAQ')),
-    asset_type text not null check (asset_type in ('STOCK', 'ETF'))
+    market     text not null check (market in ('KOSPI', 'KOSDAQ', 'KRX_BOND')),      -- v2.39: KRX 일반채권시장
+    asset_type text not null check (asset_type in ('STOCK', 'ETF', 'BOND')),          -- v2.39: 장내 채권
+    constraint instruments_bond_market_check check ((asset_type = 'BOND') = (market = 'KRX_BOND'))
 );
+
+-- ERD v2.39 (R-133): 자산별 거래 규칙. 수량 단위·가격 기준 수량·결제 주기를 자산 유형마다 적용시작일과 함께 둔다.
+-- 원본은 코드(asset_rules.RULES)이고 이 표는 같은 값을 화면·조회용으로 싣는다(시험이 둘이 같은지 확인).
+-- 행은 고치지 않는다. 규칙이 바뀌면 새 적용시작일로 행을 더하고, 매매일에 적용 중인 행으로 계산한다.
+create table if not exists asset_rules (
+    asset_type     text not null check (asset_type in ('STOCK', 'ETF', 'BOND')),
+    effective_from date not null,
+    qty_unit       integer not null check (qty_unit > 0),
+    price_base     integer not null check (price_base > 0),
+    settle_days    integer not null check (settle_days between 0 and 5),
+    qty_name       text not null check (qty_name <> ''),
+    note           text not null default '',
+    created_at     timestamptz not null default now(),
+    primary key (asset_type, effective_from)
+);
+
+-- ERD v2.39 (R-134): 채권 종목. 발행 조건 한 벌이 한 행이고 고치지 않는다. 잘못 넣은 조건은 사유와 함께 다음 버전을
+-- 더하고 가장 나중 버전을 쓴다. 지금은 국고채 고정금리 이표채(만기 일시 상환, 물가연동 아님)만 받는다.
+create table if not exists bond_issues (
+    isin             text not null references instruments (symbol) check (isin ~ '^[A-Z0-9]{12}$'),
+    version          integer not null check (version > 0),
+    name             text not null check (name <> ''),
+    bond_class       text not null check (bond_class in ('KTB')),
+    issue_date       date not null,
+    maturity_date    date not null,
+    coupon_rate      numeric(7, 4) not null check (coupon_rate > 0 and coupon_rate < 30),
+    interest_months  integer not null check (interest_months in (1, 3, 6, 12)),
+    interest_type    text not null check (interest_type in ('COUPON')),
+    day_count        text not null check (day_count in ('ACT_ACT')),
+    inflation_linked boolean not null default false check (not inflation_linked),
+    source           text not null check (source <> ''),
+    reason           text not null default '',
+    created_by       text not null check (created_by <> ''),
+    created_at       timestamptz not null default now(),
+    primary key (isin, version),
+    check (maturity_date > issue_date),
+    check (version = 1 or reason <> '')
+);
+
+-- ERD v2.39 (R-134): 채권 현금흐름표. 종목 버전마다 회차별 이자 기간과 액면 10,000원당 이자·원금.
+-- 발행 조건에서 만든 값이고(bonds.build_cashflows), 읽을 때 조건에서 다시 만든 값과 같은지 확인한다.
+create table if not exists bond_cashflows (
+    isin          text not null,
+    version       integer not null,
+    seq           integer not null check (seq > 0),
+    period_start  date not null,
+    period_end    date not null,
+    interest      numeric(18, 10) not null check (interest > 0),
+    principal     numeric(18, 10) not null check (principal >= 0),
+    primary key (isin, version, seq),
+    foreign key (isin, version) references bond_issues (isin, version),
+    check (period_end > period_start)
+);
+
+insert into asset_rules (asset_type, effective_from, qty_unit, price_base, settle_days, qty_name, note) values
+    ('STOCK', '1900-01-01', 1, 1, 2, '주식 수', '국내 주식 현물: 1주 단위, T+2 결제 (R-11)'),
+    ('ETF', '1900-01-01', 1, 1, 2, '주식 수', 'ETF: 1주 단위, T+2 결제 (R-11)'),
+    ('BOND', '1900-01-01', 1000, 10000, 0, '액면', 'KRX 일반채권시장: 액면 1,000원 단위, 가격은 액면 10,000원당 원, 당일 결제 (R-133)')
+on conflict (asset_type, effective_from) do nothing;
+
+-- ERD v2.40 (R-135~R-138): 채권 보유 원장. 채권 이벤트(체결·이자 발생·이자 지급·만기 상환)마다 한 줄이고 고치지 않는다.
+-- 주식의 position_ledger와 따로 둔다: 수량이 주식 수가 아니라 액면 금액이고, 장부금액(경과이자 제외) 말고도 미수수익이
+-- 함께 움직이기 때문이다. 합계가 보유다(bond_positions_v). 원장을 재생한 값과 같은지 무결성 점검이 확인한다.
+create table if not exists bond_position_ledger (
+    id            bigserial primary key,
+    event_seq     bigint not null unique,
+    account_id    text not null,
+    date          date not null,
+    symbol        text not null references instruments (symbol),
+    kind          text not null check (kind in ('BUY', 'SELL', 'ACCRUAL', 'COUPON', 'REDEMPTION')),
+    ref_id        text not null,
+    face_delta    bigint not null,
+    cost_delta    bigint not null,
+    accrued_delta bigint not null,
+    realized_pnl  bigint,
+    interest      bigint not null default 0,
+    tax           bigint not null default 0 check (tax >= 0),
+    constraint bond_position_ledger_event_account_fkey
+        foreign key (event_seq, account_id) references ledger_events (seq, account_id),
+    check ((kind in ('SELL', 'REDEMPTION')) = (realized_pnl is not null)),
+    check (kind in ('BUY', 'SELL', 'REDEMPTION') or (face_delta = 0 and cost_delta = 0))
+);
+create index if not exists bond_position_ledger_account_idx on bond_position_ledger (account_id, symbol, id);
 
 -- 권리 원장 (ERD v2.4, R-57~59). 종목에 생긴 현금배당을 한 번 등록하면 모든 계좌의 daily가 읽는다.
 -- 행은 고치지 않는다. 잘못 넣었거나 취소된 권리는 취소 행(action_type = 'CANCEL')을 더해 무효로 한다.
@@ -549,7 +633,7 @@ create table if not exists user_rights (
 );
 create index if not exists user_rights_user_idx on user_rights (user_id, right_code);
 
--- v2.39: 사용자 마스터와 화면 권한 (R-133). 사용자 정보 이력, 권한 그룹과 그 이력, 그룹별 화면 권한, 사용자 그룹 배정.
+-- v2.45: 사용자 마스터와 화면 권한 (R-153). 사용자 정보 이력, 권한 그룹과 그 이력, 그룹별 화면 권한, 사용자 그룹 배정.
 -- 모두 추가만 한다. 사용자 그룹 배정이 한 행이라도 생기면 그때부터 화면 권한을 검사한다.
 -- 사용자 정보 이력: 이름·부서·상태를 적용시작일과 함께 쌓는다. 행이 없으면 app_users의 이름, 상태 사용.
 create table if not exists app_user_profiles (
@@ -735,7 +819,7 @@ create table if not exists ledger_books (
     book_id     text primary key check (book_id ~ '^B[0-9]{4}$'),
     company_id  text not null references companies (company_id),
     account_id  text references trading_accounts (account_id),
-    purpose     text not null check (purpose in ('FVPL', 'FVOCI')),
+    purpose     text not null check (purpose in ('FVPL', 'FVOCI', 'AC')),
     fund_source text not null default 'GENERAL' check (fund_source ~ '^[A-Z][A-Z0-9_]{0,19}$'),
     name        text not null check (length(btrim(name)) > 0),
     is_default  boolean not null default false,
@@ -743,6 +827,116 @@ create table if not exists ledger_books (
     created_by  text not null check (created_by <> ''),
     created_at  timestamptz not null default now(),
     check (not is_default or purpose = 'FVPL')
+);
+
+-- ERD v2.44 (R-149): 평가가격 원장. 평가와 기준가에 쓰는 가격을 출처·기준일·가격 유형·공정가치 서열과 함께 받은 대로
+-- 남긴다(수정·삭제 금지). 같은 종목·기준일에 여러 출처의 가격이 있을 수 있고, 채택은 판정(valuation_price_decisions)과
+-- 출처 우선순위로 정한다. 지금은 채권 가격(액면 10,000원당 원)만 받는다.
+create table if not exists valuation_prices (
+    price_id    bigserial primary key,
+    base_date   date not null,
+    symbol      text not null references instruments (symbol),
+    price       numeric(12, 4) not null check (price > 0),
+    price_type  text not null check (price_type in ('CLOSE', 'QUOTE', 'MODEL', 'CARRIED')),
+    source      text not null check (source in ('MANUAL', 'FSC_KRX', 'FILE', 'BROKER')),
+    fv_level    smallint not null check (fv_level in (1, 2, 3)),
+    note        text,
+    received_by text not null check (received_by <> ''),
+    received_at timestamptz not null default now()
+);
+create index if not exists valuation_prices_day_idx on valuation_prices (symbol, base_date);
+
+-- R-150: 가격마다 판정은 한 번. 검증을 통과한 가격은 받을 때 자동 채택(auto)되고, 걸린 가격은 사람이 사유와 함께
+-- 채택하거나 버릴 때까지 승인 대기다(판정 행이 없음).
+create table if not exists valuation_price_decisions (
+    price_id   bigint primary key references valuation_prices (price_id),
+    decision   text not null check (decision in ('ACCEPT', 'REJECT')),
+    auto       boolean not null default false,
+    decided_by text not null check (decided_by <> ''),
+    reason     text,
+    decided_at timestamptz not null default now(),
+    check (auto or coalesce(reason, '') <> '')
+);
+
+-- ERD v2.43 (R-147): 채권 주문 결재. 요청 한 건 = 채권 주문 한 건(종목·매매구분·액면·지정가·장부)이다. 주식 요청
+-- (order_requests)과 따로 둔다: 수량이 액면이고 가격이 소수이며 검증이 다르다. 권한과 결재 순서는 주식과 같다.
+create table if not exists bond_order_requests (
+    trade_date  date not null,
+    request_no  integer not null check (request_no > 0),
+    account_id  text not null references trading_accounts (account_id),
+    symbol      text not null references instruments (symbol),
+    side        text not null check (side in ('BUY', 'SELL')),
+    face        bigint not null check (face > 0 and face % 1000 = 0),
+    limit_price numeric(9, 2) not null check (limit_price > 0),
+    book_id     text references ledger_books (book_id),
+    created_by  text not null references app_users (user_id),
+    created_at  timestamptz not null default now(),
+    primary key (trade_date, request_no)
+);
+create index if not exists bond_order_requests_account_idx on bond_order_requests (account_id, trade_date);
+
+create table if not exists bond_order_approvals (
+    id            bigserial primary key,
+    trade_date    date not null,
+    request_no    integer not null,
+    action        text not null check (action in ('REQUEST', 'APPROVE', 'REJECT', 'CANCEL', 'EXPIRE')),
+    actor         text references app_users (user_id),
+    self_approved boolean not null default false,
+    reason        text,
+    at            timestamptz not null default now(),
+    foreign key (trade_date, request_no) references bond_order_requests (trade_date, request_no),
+    check (actor is not null or action = 'EXPIRE'),
+    check (action <> 'REJECT' or coalesce(reason, '') <> ''),
+    check (self_approved = false or action = 'APPROVE')
+);
+create index if not exists bond_order_approvals_request_idx on bond_order_approvals (trade_date, request_no, id);
+
+-- R-148: 승인된 요청을 보내기 직전의 확인에서 걸리면 주문 없이 여기에 사유만 남는다(다시 보내지 않는다).
+create table if not exists bond_order_send_fails (
+    trade_date date not null,
+    request_no integer not null,
+    reason     text not null check (reason <> ''),
+    at         timestamptz not null default now(),
+    primary key (trade_date, request_no),
+    foreign key (trade_date, request_no) references bond_order_requests (trade_date, request_no)
+);
+
+-- ERD v2.41 (R-140): 채권 주문. 주식 주문(oms_orders)과 따로 둔다: 수량이 액면이고 가격이 소수(액면 10,000원당)이며
+-- 당일 결제라 주문가능 금액의 계산이 다르다. 의도를 먼저 저장하고(bond_orders) 증권사 접수 결과(bond_order_acks)와
+-- 미체결 잔량 취소(bond_order_cancels)를 따로 남긴다. 체결은 원장의 채권 체결 이벤트이고 체결 ID가 '주문번호-순번'이다.
+create table if not exists bond_orders (
+    client_id   text primary key,
+    trade_date  date not null,
+    symbol      text not null references instruments (symbol),
+    side        text not null check (side in ('BUY', 'SELL')),
+    face        bigint not null check (face > 0 and face % 1000 = 0),
+    limit_price numeric(9, 2) not null check (limit_price > 0),
+    created_at  timestamptz not null default now(),
+    account_id  text not null references trading_accounts (account_id),
+    book_id     text references ledger_books (book_id),
+    request_date date,
+    request_no  integer,
+    constraint bond_orders_request_fkey foreign key (request_date, request_no)
+        references bond_order_requests (trade_date, request_no),
+    constraint bond_orders_request_key unique (request_date, request_no),
+    constraint bond_orders_request_check check ((request_date is null) = (request_no is null))
+);
+create index if not exists bond_orders_day_idx on bond_orders (account_id, trade_date);
+
+create table if not exists bond_order_acks (
+    client_id  text primary key references bond_orders (client_id),
+    outcome    text not null check (outcome in ('ACCEPTED', 'REJECTED')),
+    order_no   text,
+    org_no     text,
+    detail     text,
+    created_at timestamptz not null default now(),
+    check ((outcome = 'ACCEPTED') = (order_no is not null))
+);
+
+create table if not exists bond_order_cancels (
+    client_id     text primary key references bond_orders (client_id),
+    canceled_face bigint not null check (canceled_face > 0),
+    created_at    timestamptz not null default now()
 );
 create unique index if not exists ledger_books_default_key on ledger_books (account_id, company_id) where is_default;
 create index if not exists ledger_books_company_idx on ledger_books (company_id);
@@ -1459,7 +1653,7 @@ create table if not exists company_template_maps (
     template_code   text not null check (template_code ~ '^JT-[0-9]{2}$'),
     side            char(1) not null check (side in ('D', 'C')),
     ministp_account text not null references accounts_chart (code),
-    asset_type      text check (asset_type in ('STOCK', 'ETF')),
+    asset_type      text check (asset_type in ('STOCK', 'ETF', 'BOND')),
     company_account text check (company_account ~ '^[A-Za-z0-9.-]{1,20}$'),
     memo            text check (length(memo) between 1 and 100),
     effective_from  date not null,
@@ -1988,6 +2182,10 @@ begin
                              'ai_worker_events', 'block_requests', 'block_request_links', 'block_request_events',
                              'strategy_mandates', 'strategy_mandate_events', 'mandate_orders',
                              'mandate_confirmations', 'strategy_backtests',
+                             'asset_rules', 'bond_issues', 'bond_cashflows', 'bond_position_ledger',
+                             'bond_orders', 'bond_order_acks', 'bond_order_cancels',
+                             'bond_order_requests', 'bond_order_approvals', 'bond_order_send_fails',
+                             'valuation_prices', 'valuation_price_decisions',
                              'app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens',
                              'user_roles'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
@@ -2134,6 +2332,95 @@ begin
     if not exists (select 1 from pg_trigger where tgname = 'order_sends_flow') then
         create trigger order_sends_flow before insert on order_sends
             for each row execute function ministp_order_send_flow();
+    end if;
+end $$;
+
+-- 채권 결재 흐름 (ERD v2.43, R-147): 주식 결재(ministp_order_approval_flow)와 같은 순서를 DB가 지킨다.
+-- 요청 → 승인·반려·취소, 만료. 요청과 취소는 작성자만, 셀프 승인 표시는 DB가 채운다. 주문이 나갔거나 전송 실패로
+-- 끝난 요청은 취소·만료하지 못한다.
+create or replace function ministp_bond_approval_flow() returns trigger language plpgsql as $$
+declare
+    last_action text;
+    writer text;
+    key text := new.trade_date || '-' || new.request_no;
+begin
+    perform pg_advisory_xact_lock(hashtext('ministp.bond_request:' || key));
+    select created_by into writer from bond_order_requests where trade_date = new.trade_date and request_no = new.request_no;
+    select action into last_action from bond_order_approvals
+     where trade_date = new.trade_date and request_no = new.request_no order by id desc limit 1;
+    if not ((new.action = 'REQUEST' and last_action is null)
+         or (new.action in ('APPROVE', 'REJECT') and last_action = 'REQUEST')
+         or (new.action in ('CANCEL', 'EXPIRE') and last_action in ('REQUEST', 'APPROVE'))) then
+        raise exception 'bond order request %: % after % is not allowed', key, new.action,
+            coalesce(last_action, 'nothing') using errcode = 'check_violation';
+    end if;
+    if new.action in ('CANCEL', 'EXPIRE') and (
+            exists (select 1 from bond_orders o where o.request_date = new.trade_date and o.request_no = new.request_no)
+         or exists (select 1 from bond_order_send_fails f where f.trade_date = new.trade_date and f.request_no = new.request_no)) then
+        raise exception 'bond order request %: % after it was sent is not allowed', key, new.action
+            using errcode = 'check_violation';
+    end if;
+    if new.action in ('REQUEST', 'CANCEL') and new.actor is distinct from writer then
+        raise exception 'bond order request %: only its writer % may %', key, writer, new.action
+            using errcode = 'check_violation';
+    end if;
+    new.self_approved := new.action = 'APPROVE' and new.actor = writer;
+    return new;
+end $$;
+
+-- 전송은 승인된 요청마다 한 번 (R-148): 주문 한 건이 나가거나 전송 실패 한 줄이 남는다. 요청의 종목·매매구분·액면·
+-- 지정가·장부·계좌와 다른 주문은 그 요청으로 나가지 못한다.
+create or replace function ministp_bond_send_flow() returns trigger language plpgsql as $$
+declare
+    last_action text;
+    day date;
+    q bond_order_requests%rowtype;
+    key text;
+begin
+    if tg_table_name = 'bond_orders' then
+        if new.request_no is null then
+            return new;
+        end if;
+        day := new.request_date;
+    else
+        day := new.trade_date;
+    end if;
+    key := day || '-' || new.request_no;
+    perform pg_advisory_xact_lock(hashtext('ministp.bond_request:' || key));
+    select action into last_action from bond_order_approvals
+     where trade_date = day and request_no = new.request_no order by id desc limit 1;
+    if last_action is distinct from 'APPROVE' then
+        raise exception 'bond order request %: sending after % is not allowed', key,
+            coalesce(last_action, 'nothing') using errcode = 'check_violation';
+    end if;
+    if exists (select 1 from bond_orders o where o.request_date = day and o.request_no = new.request_no)
+       or exists (select 1 from bond_order_send_fails f where f.trade_date = day and f.request_no = new.request_no) then
+        raise exception 'bond order request %: already sent', key using errcode = 'check_violation';
+    end if;
+    if tg_table_name = 'bond_orders' then
+        select * into q from bond_order_requests where trade_date = day and request_no = new.request_no;
+        if (q.account_id, q.symbol, q.side, q.face, q.limit_price, q.trade_date) is distinct from
+           (new.account_id, new.symbol, new.side, new.face, new.limit_price, new.trade_date)
+           or q.book_id is distinct from new.book_id then
+            raise exception 'bond order %: differs from its request %', new.client_id, key using errcode = 'check_violation';
+        end if;
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'bond_order_approvals_flow') then
+        create trigger bond_order_approvals_flow before insert on bond_order_approvals
+            for each row execute function ministp_bond_approval_flow();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'bond_orders_send_flow') then
+        create trigger bond_orders_send_flow before insert on bond_orders
+            for each row execute function ministp_bond_send_flow();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'bond_order_send_fails_flow') then
+        create trigger bond_order_send_fails_flow before insert on bond_order_send_fails
+            for each row execute function ministp_bond_send_flow();
     end if;
 end $$;
 
@@ -2502,6 +2789,13 @@ create or replace view positions_v as
 select account_id, symbol, sum(qty_delta) as qty, sum(cost_delta) as book_cost
   from position_ledger group by account_id, symbol having sum(qty_delta) <> 0;
 
+-- ERD v2.40 (R-135): 채권 보유 = 채권 보유 원장의 합. 다 팔았어도 받을 이표(미수수익)가 남아 있으면 보인다.
+create or replace view bond_positions_v as
+select account_id, symbol, sum(face_delta) as face, sum(cost_delta) as book_cost, sum(accrued_delta) as accrued,
+       coalesce(sum(realized_pnl), 0) as realized_pnl, sum(interest) as interest, sum(tax) as tax
+  from bond_position_ledger group by account_id, symbol
+having sum(face_delta) <> 0 or sum(accrued_delta) <> 0;
+
 create or replace view cash_balance_v as
 select t.account_id, coalesce(sum(c.amount), 0) as balance
   from trading_accounts t left join cash_ledger c on c.account_id = t.account_id
@@ -2688,6 +2982,35 @@ select q.trade_date, q.request_no, q.account_id, q.order_type, q.created_by, q.c
                        from order_sends x left join oms_order_acks k on k.client_id = x.client_id
                       where x.trade_date = q.trade_date and x.request_no = q.request_no) s on true;
 
+-- ERD v2.44 (R-149·R-150): 평가가격과 지금 상태. 판정 행이 없으면 승인 대기(HOLD).
+create or replace view valuation_prices_v as
+select p.price_id, p.base_date, p.symbol, p.price, p.price_type, p.source, p.fv_level, p.note, p.received_by, p.received_at,
+       case d.decision when 'ACCEPT' then 'ACCEPTED' when 'REJECT' then 'REJECTED' else 'HOLD' end as status,
+       coalesce(d.auto, false) as auto_accepted, d.decided_by, d.reason, d.decided_at
+  from valuation_prices p left join valuation_price_decisions d using (price_id);
+
+-- ERD v2.43 (R-147·R-148): 채권 주문 요청 현황. 상태는 결재 이력의 마지막 행과 그 요청으로 나간 주문의 접수 결과다.
+create or replace view bond_order_requests_v as
+select q.trade_date, q.request_no, q.account_id, q.symbol, q.side, q.face, q.limit_price, q.book_id,
+       q.created_by, q.created_at,
+       case when l.action = 'APPROVE' and o.client_id is not null then
+                 case when k.client_id is null then 'SEND_UNKNOWN' when k.outcome = 'ACCEPTED' then 'SENT' else 'SEND_FAILED' end
+            when l.action = 'APPROVE' and f.request_no is not null then 'SEND_FAILED'
+            else case l.action when 'REQUEST' then 'PENDING' when 'APPROVE' then 'APPROVED' when 'REJECT' then 'REJECTED'
+                               when 'CANCEL' then 'CANCELED' when 'EXPIRE' then 'EXPIRED' end end as status,
+       a.actor as approved_by, a.self_approved, a.at as approved_at,
+       case when f.request_no is not null then f.reason when k.outcome = 'REJECTED' then k.detail else l.reason end as last_reason,
+       o.client_id
+  from bond_order_requests q
+  join lateral (select action, reason, at from bond_order_approvals x
+                 where x.trade_date = q.trade_date and x.request_no = q.request_no order by id desc limit 1) l on true
+  left join lateral (select actor, self_approved, at from bond_order_approvals x
+                      where x.trade_date = q.trade_date and x.request_no = q.request_no and x.action = 'APPROVE'
+                      order by id desc limit 1) a on true
+  left join bond_orders o on o.request_date = q.trade_date and o.request_no = q.request_no
+  left join bond_order_acks k on k.client_id = o.client_id
+  left join bond_order_send_fails f on f.trade_date = q.trade_date and f.request_no = q.request_no;
+
 create or replace view order_request_lines_v as
 select r.trade_date, r.request_no, r.line_no, q.account_id, q.order_type, r.symbol, r.side, r.qty, r.limit_price,
        r.qty * r.limit_price as amount, s.outcome as send_outcome, s.client_id, s.reason as send_reason, s.at as sent_at,
@@ -2770,8 +3093,8 @@ comment on column cash_ledger.ref_id is '참조 ID';
 comment on table instruments is '종목 마스터';
 comment on column instruments.symbol is '종목코드';
 comment on column instruments.name is '종목명';
-comment on column instruments.market is '시장 (KOSPI / KOSDAQ)';
-comment on column instruments.asset_type is '자산 유형 (STOCK / ETF)';
+comment on column instruments.market is '시장 (KOSPI / KOSDAQ / KRX_BOND 일반채권시장)';
+comment on column instruments.asset_type is '자산 유형 (STOCK / ETF / BOND)';
 
 comment on table oms_orders is '주문 의도 (증권사 전송 전 기록)';
 comment on column oms_orders.client_id is '내부 주문번호';
@@ -3439,7 +3762,7 @@ comment on column company_template_maps.company_id is '법인 ID';
 comment on column company_template_maps.template_code is '분개 모형 코드 (JT-01~)';
 comment on column company_template_maps.side is '차대 (D 차변 / C 대변)';
 comment on column company_template_maps.ministp_account is 'MiniSTP 계정코드';
-comment on column company_template_maps.asset_type is '자산 유형 조건 (STOCK / ETF, 비어 있으면 모두)';
+comment on column company_template_maps.asset_type is '자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두)';
 comment on column company_template_maps.company_account is '법인 계정코드 (비어 있으면 이 예외를 끔)';
 comment on column company_template_maps.memo is '적요 (비어 있으면 MiniSTP 적요)';
 comment on column company_template_maps.effective_from is '적용 시작일';
@@ -4543,3 +4866,159 @@ begin
         execute 'grant usage on sequence mcp_calls_id_seq to ministp_reader';
     end if;
 end $$;
+
+comment on table asset_rules is '자산별 거래 규칙 (자산 유형마다 수량 단위·가격 기준 수량·결제 주기, 매매일에 적용 중인 행으로 계산)';
+comment on column asset_rules.asset_type is '자산 유형 (STOCK / ETF / BOND)';
+comment on column asset_rules.effective_from is '적용시작일 (매매일 기준, 1900-01-01은 처음부터)';
+comment on column asset_rules.qty_unit is '수량 단위 (주식 1주, 채권 액면 1,000원)';
+comment on column asset_rules.price_base is '가격 기준 수량 (주식 1주당, 채권 액면 10,000원당)';
+comment on column asset_rules.settle_days is '결제 주기 (매매일 + n영업일)';
+comment on column asset_rules.qty_name is '수량 이름';
+comment on column asset_rules.note is '설명';
+comment on column asset_rules.created_at is '기록 시각';
+comment on table bond_issues is '채권 종목 (발행 조건 한 벌이 한 행, 고치지 않고 다음 버전을 더함)';
+comment on column bond_issues.isin is '종목번호 (ISIN 12자리, 종목 테이블의 종목코드)';
+comment on column bond_issues.version is '버전 (1부터, 가장 나중 버전을 씀)';
+comment on column bond_issues.name is '종목명';
+comment on column bond_issues.bond_class is '채권 분류 (KTB 국고채권)';
+comment on column bond_issues.issue_date is '발행일';
+comment on column bond_issues.maturity_date is '만기일';
+comment on column bond_issues.coupon_rate is '표면이율 (연 %)';
+comment on column bond_issues.interest_months is '이자 지급 주기 (개월)';
+comment on column bond_issues.interest_type is '이자 유형 (COUPON 이표채)';
+comment on column bond_issues.day_count is '일수 계산 기준 (ACT_ACT 실제일수 ÷ 이자 기간 실제일수)';
+comment on column bond_issues.inflation_linked is '물가연동 여부';
+comment on column bond_issues.source is '출처';
+comment on column bond_issues.reason is '버전을 더한 사유 (첫 버전은 비움)';
+comment on column bond_issues.created_by is '등록한 사람';
+comment on column bond_issues.created_at is '기록 시각';
+comment on table bond_cashflows is '채권 현금흐름표 (종목 버전의 회차별 이자 기간과 액면 10,000원당 이자·원금)';
+comment on column bond_cashflows.isin is '종목번호';
+comment on column bond_cashflows.version is '종목 버전';
+comment on column bond_cashflows.seq is '회차';
+comment on column bond_cashflows.period_start is '이자 기간 시작일 (포함)';
+comment on column bond_cashflows.period_end is '이자 기간 끝일 (약정 지급일, 불포함)';
+comment on column bond_cashflows.interest is '이자 (액면 10,000원당 원)';
+comment on column bond_cashflows.principal is '원금 (액면 10,000원당 원, 마지막 회차만)';
+comment on table bond_position_ledger is '채권 보유 원장 (채권 이벤트마다 한 줄, 합계가 보유)';
+comment on column bond_position_ledger.id is '행 번호';
+comment on column bond_position_ledger.event_seq is '원장 이벤트 순번';
+comment on column bond_position_ledger.account_id is '계좌 ID';
+comment on column bond_position_ledger.date is '일자 (체결은 매매일)';
+comment on column bond_position_ledger.symbol is '종목번호';
+comment on column bond_position_ledger.kind is '변동 유형 (공통코드 BOND_MOVE_KIND)';
+comment on column bond_position_ledger.ref_id is '참조 번호 (체결 ID, 이표는 종목-지급일)';
+comment on column bond_position_ledger.face_delta is '액면 증감';
+comment on column bond_position_ledger.cost_delta is '장부금액 증감 (경과이자 제외)';
+comment on column bond_position_ledger.accrued_delta is '미수수익 증감';
+comment on column bond_position_ledger.realized_pnl is '처분손익 (매도·상환)';
+comment on column bond_position_ledger.interest is '이자수익';
+comment on column bond_position_ledger.tax is '원천징수세액';
+comment on table bond_orders is '채권 주문 의도 (증권사 전송 전 기록)';
+comment on column bond_orders.client_id is '내부 주문번호 (B + 매매일 + 순번)';
+comment on column bond_orders.trade_date is '매매일';
+comment on column bond_orders.symbol is '종목번호';
+comment on column bond_orders.side is '매매구분 (공통코드 ORDER_SIDE)';
+comment on column bond_orders.face is '주문 액면 (1,000원 단위)';
+comment on column bond_orders.limit_price is '지정가 (액면 10,000원당 원, 경과이자 포함)';
+comment on column bond_orders.created_at is '기록 시각';
+comment on column bond_orders.account_id is '계좌 ID';
+comment on column bond_orders.book_id is '받을 장부 (비우면 기본 장부, 보유 목적이 회계처리를 정함)';
+comment on table bond_order_acks is '채권 주문 접수 결과 (증권사 응답)';
+comment on column bond_order_acks.client_id is '내부 주문번호';
+comment on column bond_order_acks.outcome is '결과 (공통코드 ORDER_ACK)';
+comment on column bond_order_acks.order_no is '증권사 주문번호';
+comment on column bond_order_acks.org_no is '주문조직번호 (취소 시 필요)';
+comment on column bond_order_acks.detail is '거부 사유';
+comment on column bond_order_acks.created_at is '기록 시각';
+comment on table bond_order_cancels is '채권 주문 취소 (미체결 잔량)';
+comment on column bond_order_cancels.client_id is '내부 주문번호';
+comment on column bond_order_cancels.canceled_face is '취소한 액면';
+comment on column bond_order_cancels.created_at is '기록 시각';
+comment on column bond_orders.request_date is '이 주문을 낸 결재 요청의 주문일 (요청 없이 나간 주문은 비어 있음)';
+comment on column bond_orders.request_no is '이 주문을 낸 결재 요청의 번호';
+comment on table bond_order_requests is '채권 주문 결재 요청 (요청 한 건 = 채권 주문 한 건)';
+comment on column bond_order_requests.trade_date is '주문일';
+comment on column bond_order_requests.request_no is '요청 번호 (주문일마다 1부터, 주식 요청 번호와 따로 셈)';
+comment on column bond_order_requests.account_id is '계좌 ID';
+comment on column bond_order_requests.symbol is '종목번호';
+comment on column bond_order_requests.side is '매매구분 (공통코드 ORDER_SIDE)';
+comment on column bond_order_requests.face is '주문 액면 (1,000원 단위)';
+comment on column bond_order_requests.limit_price is '지정가 (액면 10,000원당 원, 경과이자 포함)';
+comment on column bond_order_requests.book_id is '받을 장부 (비우면 기본 장부)';
+comment on column bond_order_requests.created_by is '작성자';
+comment on column bond_order_requests.created_at is '작성 시각';
+comment on table bond_order_approvals is '채권 주문 결재 이력 (요청·승인·반려·취소·만료마다 한 행, 수정·삭제 불가)';
+comment on column bond_order_approvals.id is '이력 번호';
+comment on column bond_order_approvals.trade_date is '주문일';
+comment on column bond_order_approvals.request_no is '요청 번호';
+comment on column bond_order_approvals.action is '결재 행위 (공통코드 APPROVAL_ACTION)';
+comment on column bond_order_approvals.actor is '처리한 사람 (만료는 비어 있음)';
+comment on column bond_order_approvals.self_approved is '셀프 승인 (작성자가 승인, DB가 채움)';
+comment on column bond_order_approvals.reason is '사유 (반려는 필수)';
+comment on column bond_order_approvals.at is '처리 시각';
+comment on table bond_order_send_fails is '채권 주문 전송 실패 (승인된 요청이 보내기 직전 확인에서 걸림)';
+comment on column bond_order_send_fails.trade_date is '주문일';
+comment on column bond_order_send_fails.request_no is '요청 번호';
+comment on column bond_order_send_fails.reason is '사유';
+comment on column bond_order_send_fails.at is '기록 시각';
+comment on view bond_order_requests_v is '채권 주문 요청 현황 (요청마다 한 행, 상태는 결재 이력의 마지막 행과 주문 접수 결과)';
+comment on column bond_order_requests_v.trade_date is '주문일';
+comment on column bond_order_requests_v.request_no is '요청 번호';
+comment on column bond_order_requests_v.account_id is '계좌 ID';
+comment on column bond_order_requests_v.symbol is '종목번호';
+comment on column bond_order_requests_v.side is '매매구분';
+comment on column bond_order_requests_v.face is '주문 액면';
+comment on column bond_order_requests_v.limit_price is '지정가';
+comment on column bond_order_requests_v.book_id is '받을 장부';
+comment on column bond_order_requests_v.created_by is '작성자';
+comment on column bond_order_requests_v.created_at is '작성 시각';
+comment on column bond_order_requests_v.status is '상태 (공통코드 REQUEST_STATUS)';
+comment on column bond_order_requests_v.approved_by is '승인자';
+comment on column bond_order_requests_v.self_approved is '셀프 승인';
+comment on column bond_order_requests_v.approved_at is '승인 시각';
+comment on column bond_order_requests_v.last_reason is '마지막 사유 (반려·취소·만료·전송 실패·증권사 거부)';
+comment on column bond_order_requests_v.client_id is '이 요청으로 나간 채권 주문';
+comment on table valuation_prices is '평가가격 원장 (받은 가격마다 한 행, 수정·삭제 불가)';
+comment on column valuation_prices.price_id is '가격 번호';
+comment on column valuation_prices.base_date is '기준일';
+comment on column valuation_prices.symbol is '종목번호';
+comment on column valuation_prices.price is '가격 (채권: 액면 10,000원당 원, 경과이자 포함)';
+comment on column valuation_prices.price_type is '가격 유형 (공통코드 PRICE_TYPE)';
+comment on column valuation_prices.source is '출처 (공통코드 PRICE_SOURCE)';
+comment on column valuation_prices.fv_level is '공정가치 서열 (1 시장 가격 / 2 관측 가능한 투입변수 / 3 관측 불가)';
+comment on column valuation_prices.note is '비고 (이월·정정 사유 등)';
+comment on column valuation_prices.received_by is '받은 사람 (자동 수신은 프로그램 이름)';
+comment on column valuation_prices.received_at is '받은 시각';
+comment on table valuation_price_decisions is '평가가격 판정 (가격마다 한 번, 수정·삭제 불가)';
+comment on column valuation_price_decisions.price_id is '가격 번호';
+comment on column valuation_price_decisions.decision is '판정 (공통코드 PRICE_DECISION)';
+comment on column valuation_price_decisions.auto is '자동 채택 (검증을 통과해 받을 때 채택)';
+comment on column valuation_price_decisions.decided_by is '판정한 사람';
+comment on column valuation_price_decisions.reason is '사유 (사람의 판정은 필수)';
+comment on column valuation_price_decisions.decided_at is '판정 시각';
+comment on view valuation_prices_v is '평가가격 현황 (가격마다 한 행과 지금 상태)';
+comment on column valuation_prices_v.price_id is '가격 번호';
+comment on column valuation_prices_v.base_date is '기준일';
+comment on column valuation_prices_v.symbol is '종목번호';
+comment on column valuation_prices_v.price is '가격';
+comment on column valuation_prices_v.price_type is '가격 유형';
+comment on column valuation_prices_v.source is '출처';
+comment on column valuation_prices_v.fv_level is '공정가치 서열';
+comment on column valuation_prices_v.note is '비고';
+comment on column valuation_prices_v.received_by is '받은 사람';
+comment on column valuation_prices_v.received_at is '받은 시각';
+comment on column valuation_prices_v.status is '상태 (공통코드 PRICE_STATUS)';
+comment on column valuation_prices_v.auto_accepted is '자동 채택';
+comment on column valuation_prices_v.decided_by is '판정한 사람';
+comment on column valuation_prices_v.reason is '판정 사유';
+comment on column valuation_prices_v.decided_at is '판정 시각';
+comment on view bond_positions_v is '채권 보유 (채권 보유 원장의 합)';
+comment on column bond_positions_v.account_id is '계좌 ID';
+comment on column bond_positions_v.symbol is '종목번호';
+comment on column bond_positions_v.face is '보유 액면';
+comment on column bond_positions_v.book_cost is '장부금액 (경과이자 제외)';
+comment on column bond_positions_v.accrued is '미수수익';
+comment on column bond_positions_v.realized_pnl is '처분손익 누계';
+comment on column bond_positions_v.interest is '이자수익 누계';
+comment on column bond_positions_v.tax is '원천징수세액 누계';

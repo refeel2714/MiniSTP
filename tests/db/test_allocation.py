@@ -43,7 +43,7 @@ def test_a_book_belongs_to_the_company_of_its_account_and_keeps_its_purpose(conn
     b = allocation.add_book(conn, "A0001", "fvoci", "전략적 지분", opened_on=DAY, fund_source="strategic")
     assert (b.book_id, b.company_id, b.purpose, b.fund_source, b.is_default) == ("B0002", "C0001", "FVOCI", "STRATEGIC", False)
     with pytest.raises(AllocationError, match="보유 목적"):
-        allocation.add_book(conn, "A0001", "AC", "채권", opened_on=DAY)
+        allocation.add_book(conn, "A0001", "HTM", "채권", opened_on=DAY)   # AC(상각후원가)는 v2.42부터 있어요
     with pytest.raises(AllocationError, match="이미 있는 장부"):
         allocation.add_book(conn, "A0001", "FVPL", "x", opened_on=DAY, book_id="B0002")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):    # 보유 목적은 바꾸지 못해요

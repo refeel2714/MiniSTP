@@ -1,8 +1,8 @@
 -- title: 사용자 마스터와 화면 권한: 사용자 정보·상태 이력, 권한 그룹, 그룹별 화면 권한, 사용자 그룹 배정
--- erd: 2.39
+-- erd: 2.45
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.38 -> v2.39 (스펙 R-133 v1.99, 12/12 사용자 "사용자 마스터 및 화면별 권한 관리 화면, 결재 권한 화면을 디벨롭").
+-- ERD v2.44 -> v2.45 (스펙 R-153 v1.109, 12/12 사용자 "사용자 마스터 및 화면별 권한 관리 화면, 결재 권한 화면을 디벨롭").
 -- 지금까지 사용자는 결재 권한(user_rights)을 받는 ID와 이름뿐이고, 모든 화면은 누구나 보고 처리 버튼을 눌렀다.
 -- 이제 사용자에게 부서와 상태(사용·정지·퇴사)를 이력으로 두고, 화면 권한은 권한 그룹(P01 …)에 화면마다
 -- 권한 없음·조회·조회·처리로 주고 사용자를 그룹에 배정한다. 결재 권한(계좌·1건 한도·셀프 승인)은 그대로 따로 둔다.
@@ -106,8 +106,8 @@ select a.user_id, a.role_id, a.changed_by, a.reason, a.created_at, a.row_id
  where a.granted and r.in_use;
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
-    ('USER_STATUS', '사용자 상태', '사용자 마스터의 상태 (R-133). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.', 'app_user_profiles.status', true),
-    ('SCREEN_ACCESS', '화면 권한', '권한 그룹이 화면마다 갖는 권한 (R-133). 처리는 조회를 포함해요.', 'role_screens.access', true);
+    ('USER_STATUS', '사용자 상태', '사용자 마스터의 상태 (R-153). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.', 'app_user_profiles.status', true),
+    ('SCREEN_ACCESS', '화면 권한', '권한 그룹이 화면마다 갖는 권한 (R-153). 처리는 조회를 포함해요.', 'role_screens.access', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
     ('USER_STATUS', 'ACTIVE', '사용', '화면과 결재 권한을 써요', 1),
     ('USER_STATUS', 'LOCKED', '정지', '잠시 막아 둠. 다시 사용으로 바꿀 수 있어요', 2),
@@ -115,12 +115,12 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('SCREEN_ACCESS', 'NONE', '권한 없음', '메뉴에 보이지 않고 열지 못해요', 1),
     ('SCREEN_ACCESS', 'READ', '조회', '보기만 하고 처리 버튼은 잠겨요', 2),
     ('SCREEN_ACCESS', 'WRITE', '조회·처리', '보고 처리 버튼도 눌러요 (결재 권한이 필요한 버튼은 결재 권한도 봐요)', 3),
-    ('AUDIT_ACTION', 'USER_SET', '사용자 정보 변경', '사용자의 이름·부서·상태(사용·정지·퇴사)를 바꿈', 106),
-    ('AUDIT_ACTION', 'ROLE_ADD', '권한 그룹 추가', '화면 권한을 묶는 권한 그룹을 만듦', 107),
-    ('AUDIT_ACTION', 'ROLE_SET', '권한 그룹 변경', '권한 그룹의 이름·설명·사용 여부를 바꿈', 108),
-    ('AUDIT_ACTION', 'ROLE_SCREEN', '화면 권한 변경', '권한 그룹이 화면마다 갖는 권한(권한 없음·조회·조회·처리)을 바꿈', 109),
-    ('AUDIT_ACTION', 'ROLE_ASSIGN', '권한 그룹 배정', '사용자를 권한 그룹에 넣음', 110),
-    ('AUDIT_ACTION', 'ROLE_UNASSIGN', '권한 그룹 배정 해제', '사용자를 권한 그룹에서 뺌', 111);
+    ('AUDIT_ACTION', 'USER_SET', '사용자 정보 변경', '사용자의 이름·부서·상태(사용·정지·퇴사)를 바꿈', 109),
+    ('AUDIT_ACTION', 'ROLE_ADD', '권한 그룹 추가', '화면 권한을 묶는 권한 그룹을 만듦', 110),
+    ('AUDIT_ACTION', 'ROLE_SET', '권한 그룹 변경', '권한 그룹의 이름·설명·사용 여부를 바꿈', 111),
+    ('AUDIT_ACTION', 'ROLE_SCREEN', '화면 권한 변경', '권한 그룹이 화면마다 갖는 권한(권한 없음·조회·조회·처리)을 바꿈', 112),
+    ('AUDIT_ACTION', 'ROLE_ASSIGN', '권한 그룹 배정', '사용자를 권한 그룹에 넣음', 113),
+    ('AUDIT_ACTION', 'ROLE_UNASSIGN', '권한 그룹 배정 해제', '사용자를 권한 그룹에서 뺌', 114);
 
 comment on table app_user_profiles is '사용자 정보 이력 (이름·부서·상태, 적용시작일, 수정·삭제 불가)';
 comment on column app_user_profiles.row_id is '행 번호';

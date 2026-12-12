@@ -48,7 +48,7 @@ READ_ONLY = "-c default_transaction_read_only=on"
 # A live page says so before any script runs: the frame is drawn from an attribute the server writes.
 ENVS = {"sample": "샘플", "paper": "모의", "live": "실전"}
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
-USER_COOKIE = "stpui_user"   # 연습용 사용자 바꾸기 (샘플 DB에서만, R-133): 이 화면 서버가 읽는 사용자 ID
+USER_COOKIE = "stpui_user"   # 연습용 사용자 바꾸기 (샘플 DB에서만, R-153): 이 화면 서버가 읽는 사용자 ID
 
 
 def connect_read_only(dsn: str, connect=psycopg.connect) -> psycopg.Connection:
@@ -144,7 +144,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     `logo_dir`: the PC's folder of institution logos (`inst logo`); without it every name keeps its letter badge.
     `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet).
     `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works.
-    `user`: 화면의 사용자 (R-133). 없으면 이 화면 서버를 띄운 PC 로그인 이름. 샘플 DB에서는 화면 위에서 등록된 다른 사용자로
+    `user`: 화면의 사용자 (R-153). 없으면 이 화면 서버를 띄운 PC 로그인 이름. 샘플 DB에서는 화면 위에서 등록된 다른 사용자로
     바꿔 볼 수 있어요(연습용, 쿠키). 처리 버튼과 감사 로그는 그 사람으로 기록되고, 화면 권한도 그 사람 것으로 봐요."""
     if env not in ENVS:
         raise ValueError(f"env는 {sorted(ENVS)} 중 하나")
@@ -163,7 +163,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     menu = [{"id": s.id, "title": s.title} for s in screens.values()]
     tree = menu_tree(classes, screens)  # 왼쪽 메뉴트리와 첫 화면이 그리는 것
     jump = jump_targets(screens, catalog, lookups)   # 바로 가기 창: 화면 말고 찾을 수 있는 코드와 그 코드로 열 화면
-    owners = tx_screens(screens, lookups)            # 화면 권한 (R-133): 트랜잭션마다 그것을 쓰는 화면
+    owners = tx_screens(screens, lookups)            # 화면 권한 (R-153): 트랜잭션마다 그것을 쓰는 화면
     switchable = env == "sample"                     # 연습용 사용자 바꾸기는 샘플 DB에서만
     business_day = today if callable(today) else (lambda: today or dt.date.today())
     from ..ops import BooksCache
@@ -230,7 +230,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             return sr.access_of(conn, uid, business_day())
 
     def who(uid: str, acc: sr.Access) -> dict:
-        """화면 사용자 (R-99, R-133): 결재와 처리 버튼은 이 사람으로 기록돼요. 샘플 DB면 바꿔 볼 수 있는 사용자 목록도."""
+        """화면 사용자 (R-99, R-153): 결재와 처리 버튼은 이 사람으로 기록돼요. 샘플 DB면 바꿔 볼 수 있는 사용자 목록도."""
         p = acc.profile
         out = {"id": uid, "name": p.name if p else None, "dept": p.dept if p else None,
                "status": sr.USER_STATUSES[p.status] if p else None, "roles": [f"{r} {n}" for r, n in acc.roles],
@@ -275,7 +275,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         from .. import approval
         day = business_day()   # 주문일 기본값(12/6): 장 마감 전이면 오늘, 뒤면 다음 영업일
         can_write = write_dsn is not None and (screen_id is None or acc.can_write(screen_id))
-        # 화면 권한 (R-133): 볼 수 없는 화면은 메뉴·바로 가기에 없어요. 조회 권한만 있으면 처리 버튼이 까닭과 함께 잠겨요
+        # 화면 권한 (R-153): 볼 수 없는 화면은 메뉴·바로 가기에 없어요. 조회 권한만 있으면 처리 버튼이 까닭과 함께 잠겨요
         seen = [m for m in menu if acc.can_read(m["id"])]
         jumps = [{**j, "into": [t for t in j["into"] if acc.can_read(t["id"])]} for j in jump]
         data = {"menu": seen, "jump": [j for j in jumps if j["into"]], "today": day.isoformat(), "db": db_name,
@@ -331,7 +331,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
 
     @app.post("/api/user")
     async def switch_user(request: Request):
-        """연습용 사용자 바꾸기 (R-133): 샘플 DB에서만, 등록된 사용 중 사용자로. 로그인이 아니라 권한을 시험해 보는 장치예요."""
+        """연습용 사용자 바꾸기 (R-153): 샘플 DB에서만, 등록된 사용 중 사용자로. 로그인이 아니라 권한을 시험해 보는 장치예요."""
         if not switchable:
             return JSONResponse({"error": "사용자 바꾸기는 샘플 DB(ui --sample)에서만 돼요"}, status_code=403)
         sent = request.headers.get("x-stpui-token", "")
@@ -423,7 +423,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             with connect(write_dsn, autocommit=True) as conn, audit.acting_as("UI", uid, tx=tx_id), audit.refusals(
                     conn, lambda: known.named(body.get("params", {})) if known else None,
                     refused=(ActionError, TxError, OpsError), failed=(CalendarNotLoadedError, psycopg.Error)):
-                # 화면 권한 (R-133): 그 버튼이 있는 화면에 조회·처리 권한이 있어야 해요. 거부도 감사 로그에 남아요
+                # 화면 권한 (R-153): 그 버튼이 있는 화면에 조회·처리 권한이 있어야 해요. 거부도 감사 로그에 남아요
                 denied = tx_allowed(sr.access_of(conn, uid, business_day()), tx_id, write=True)
                 if denied:
                     raise ActionError(denied)

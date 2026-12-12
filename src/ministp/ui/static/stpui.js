@@ -231,7 +231,7 @@
     if (!r.ok || body.error) throw new Error(body.error || "HTTP " + r.status);
     return body;
   }
-  // 처리 버튼이 잠긴 까닭: 서버가 조회 전용으로 열렸거나, 이 사용자에게 이 화면의 처리 권한이 없어요 (R-133)
+  // 처리 버튼이 잠긴 까닭: 서버가 조회 전용으로 열렸거나, 이 사용자에게 이 화면의 처리 권한이 없어요 (R-153)
   const RO_WHY = DATA.ro_why || "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
   const call = (tx, params) => post("/api/tx/" + tx, { params, account: ACCOUNT });   // 조회
   // 처리: only a page this server sent knows the token, so no other site can press a button.
@@ -1040,7 +1040,7 @@
         window.dispatchEvent(new Event("resize"));      // a split screen fits itself to the room it has
       } }, h("span", { class: "bars", "aria-hidden": "true" }), "메뉴");
     toggle.setAttribute("aria-expanded", String(!shut()));
-    // 화면 사용자 (R-99, R-133): 처리 버튼과 감사 로그는 이 사람으로 기록돼요. 샘플 DB에서는 등록된 다른 사용자로 바꿔
+    // 화면 사용자 (R-99, R-153): 처리 버튼과 감사 로그는 이 사람으로 기록돼요. 샘플 DB에서는 등록된 다른 사용자로 바꿔
     // 권한별로 화면을 시험해요(연습용, 로그인이 아니에요). 권한 그룹은 머무르면 보여요.
     function whoChip() {
       const u = DATA.user;

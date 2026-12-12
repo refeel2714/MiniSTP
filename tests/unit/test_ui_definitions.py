@@ -200,7 +200,8 @@ def test_split_layout_is_one_list_on_the_left_and_a_few_details_on_the_right():
     tabs = {g.tab: (g.id, g.fixed) for g in shipped["STP-7100"].grids if g.load == "open"}   # 12/4 자산별 탭
     assert tabs == {"all": ("instruments", {}), "stock": ("stock", {"asset_class": "STOCK"}),
                     "etf": ("etf", {"asset_class": "ETF"}), "etn": ("etn", {"asset_class": "ETN"}),
-                    "other": ("other", {"asset_class": "OTHER"})}
+                    "other": ("other", {"asset_class": "OTHER"}),
+                    "bond": ("bond", {})}                                  # 채권 탭: 등록한 채권 종목 (R-134)
     events = {sid: next(g for g in shipped[sid].grids if g.id == "events") for sid in ("STP-3100", "STP-3200")}
     assert events["STP-3100"].drill == {"screen": "STP-3200", "params": {"seq": "seq"}}
     assert events["STP-3200"].drill == {"screen": "STP-3100", "params": {"seq": "seq"}}
@@ -549,7 +550,7 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     placed = [s["id"] for a in tree for g in a["groups"] for s in g["screens"]]
     subs = [x["id"] for a in tree for g in a["groups"] for s in g["screens"] for x in s["subs"]]
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each
-    assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-3301", "STP-4421", "STP-4701", "STP-5101", "STP-7101"]   # 딸린 화면 under their parent
+    assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-3301", "STP-4421", "STP-4701", "STP-5101", "STP-7101", "STP-7102"]   # 딸린 화면 under their parent
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
     assert placed[:8] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1320", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
     for a in tree:
@@ -883,4 +884,4 @@ def test_right_tabs_show_one_detail_at_a_time_instead_of_stacking():
     assert "좌우 구성(layout: split)에만" in _layout_problems(replace(s, layout="stack"), "s")[0]
     one = replace(s, grids=[g for g in s.grids if g.id in ("jobs", "result")])
     assert any("둘 이상일 때" in e for e in _layout_problems(one, "s"))
-    assert all(x.right == "stack" for k, x in screens.items() if k not in ("STP-9100", "STP-5200"))   # 5200: 사용자의 화면 권한·그룹·결재 권한 (R-133)
+    assert all(x.right == "stack" for k, x in screens.items() if k not in ("STP-9100", "STP-5200"))   # 5200: 사용자의 화면 권한·그룹·결재 권한 (R-153)
