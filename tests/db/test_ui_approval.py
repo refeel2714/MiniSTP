@@ -241,7 +241,7 @@ def test_the_rights_screen_shows_today_and_the_history(ctx):
     assert users[ME]["me"] is True
     hist = rows(run_tx("STP5200R02", ctx, {"user_id": "choi.cfo"}))
     assert [(r["right_code"], r["granted"], r["state"]) for r in hist] == \
-        [("ORDER_APPROVE", "부여", "적용 중"), ("RIGHTS_ADMIN", "부여", "적용 중"), ("SYS_ADMIN", "부여", "적용 중")]
+        [("ORDER_APPROVE", "부여", "적용 중"), ("SYS_ADMIN", "부여", "적용 중"), ("RIGHTS_ADMIN", "부여", "적용 중")]   # 나중에 준 것부터
     with audit.acting_as("UI", "kim.trader"):
         assert "권한 관리 권한이 없어요" in run_tx("STP5200R01", ctx, {}).meta["admin_lock"]
 
