@@ -178,7 +178,7 @@ def test_an_admin_always_keeps_the_rights_screen(sample, conn):
         choi = sr.access_of(conn, "choi.cfo", day)
         assert choi.roles == () and choi.level("STP-5200") == "WRITE" and choi.level("STP-1210") == "NONE"
         client = sample_client(sample, "choi.cfo")
-        assert screens_in(page(client)) == {"STP-5200"}
+        assert screens_in(page(client)) == {"STP-0100", "STP-5200"}   # 화면 안내는 누구나 조회
     finally:
         with audit.acting_as("CLI", ME):
             sr.assign(conn, "P01", ["choi.cfo"], day, reason="시험: 되돌림")

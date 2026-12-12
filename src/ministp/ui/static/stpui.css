@@ -800,6 +800,7 @@ dialog.dlg.jump { width: min(560px, calc(100vw - 32px)); margin-top: 12vh; }
   align-items: center; z-index: 20; pointer-events: none; }
 .toast { background: var(--top); color: var(--top-ink); padding: 9px 14px; border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
   max-width: min(620px, calc(100vw - 32px)); animation: stpui-in var(--t-slow) var(--ease); }
+.toast.bad { background: #8f1d1d; color: #fff; }
 @media (prefers-reduced-motion: reduce) {
   dialog.dlg[open], .toast { animation: none; }
   button.act, button.ghost, button.find { transition: none; }
@@ -1085,3 +1086,9 @@ body.docprint .dmsg.wait { display: none; }
   .dmsg.think .dthinking, .dmsg.think .dwho .aimark, .ddots i, .dghost i { animation: none !important; }
   .dmsg.think .dthinking { color: var(--ai-ink); background: none; }
 }
+/* 화면코드 링크 (display: screen · tour, 화면 안내 STP-0100) */
+.slink { color: var(--accent); text-decoration: none; font-weight: 600; font-family: var(--mono, ui-monospace, monospace); }
+.slink:hover { text-decoration: underline; }
+.slink.tour { font-family: inherit; border: 1px solid var(--accent); border-radius: 999px; padding: 1px 9px; font-size: 12px; }
+.slink.tour:hover { background: var(--accent); color: var(--accent-ink); text-decoration: none; }
+.slink.off { color: var(--muted, #8a94a3); font-weight: 400; cursor: not-allowed; }

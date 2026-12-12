@@ -50,7 +50,8 @@ from .oms import OrderStatus
 from .accounts import (STATUSES, add_account, add_company, erp_code_on, list_accounts, profile_on, set_erp_code,
                        set_profile, set_status)
 from .ops import (IntradayRunner, OpsError, acquire_writer, cancel_order,
-                  close_books, confirm_order, daily_close, gate_status, load_books, open_books,
+                  close_books, confirm_order, daily_close, daily_refusal, gate_status, load_books, open_books,
+                  parse_closes,
                   refuse_sample_database, require_current_schema, resolve_break)
 from .recon import Cause, Status
 from . import rights
@@ -59,7 +60,7 @@ from .store import DEFAULT_ACCOUNT, PostgresLedgerStore, SchemaError
 from .store import migrate as mg
 
 DB_NAME = "ministp"
-MARKET_OPEN, MARKET_CLOSE, DAILY_FROM = dt.time(9, 0), dt.time(15, 20), dt.time(15, 40)
+MARKET_OPEN, MARKET_CLOSE = dt.time(9, 0), dt.time(15, 20)
 
 
 def _cost_fix(books, today: dt.date, args) -> int:
@@ -1948,6 +1949,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p = sub.add_parser("ui", help="업무화면(STP-UI)을 이 PC에서만 열기 (기본은 조회 전용)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로 열기. 연습용이라 처리 버튼도 켜져요")
     p.add_argument("--write", action="store_true", help="운영 DB에서 화면의 처리 버튼을 켜기 (없으면 조회 전용)")
+    p.add_argument("--broker", nargs="*", metavar="계좌", default=None,
+                   help="--write와 함께: 마감 점검(STP-2400)의 '일 마감 실행'이 쓸 증권사 키를 이 계좌들 것으로 받아 두기 "
+                        "(계좌를 안 적으면 A0001). 키는 이 창의 메모리에만 있고 저장하지 않아요")
     p.add_argument("--port", type=int, default=8765)
     p = sub.add_parser("dart", help="보유 종목 발행회사 공시(DART)를 권리 사건으로 나눠 보기 (읽기 전용, DB에 안 씀)")
     p.add_argument("action", choices=["watch"])
@@ -1997,7 +2001,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             return _sample_db(url, environ, connect, calendar, args.days, args.accounts)
 
         if args.cmd == "ui":
-            return _ui(url, environ, calendar, fees, args.sample, args.port, write=args.write)
+            return _ui(url, environ, calendar, fees, args.sample, args.port, write=args.write,
+                       broker_accounts=args.broker, client_factory=client_factory, connect=connect)
 
         if args.cmd == "db-migrate":
             target = url
@@ -2298,19 +2303,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "daily":
                 day = args.date or today
-                if not calendar.is_business_day(day):
-                    return _not_now(conn, args, today, f"{day}는 영업일이 아니에요.")
-                if day > today:       # v1.98: --date는 지난 영업일을 다시 돌릴 때만이에요
-                    return _not_now(conn, args, today, f"{day}은 아직 오지 않은 날짜예요. 일 마감은 오늘이나 지난 영업일만 "
-                                    "해요. 아무것도 기록하지 않았어요. 날짜를 확인해 주세요 (--date).")
-                if day == today and started.time() < DAILY_FROM:   # --date로 오늘을 적어도 같아요 (v1.98)
-                    return _not_now(conn, args, today, "장 마감 후(15:40 이후)에 실행해 주세요.")
-                given = {}
-                for part in args.closes:
-                    sym, _, price = part.partition("=")
-                    if not sym.strip() or not price.strip().replace(",", "").isdigit():
-                        raise OpsError(f"--close는 종목=종가 형식이에요 (예: 069500=80540): {part}")
-                    given[sym.strip()] = int(price.strip().replace(",", ""))
+                refusal = daily_refusal(calendar, day, started)   # 화면의 '일 마감 실행'과 같은 규칙 (v1.98, v1.110)
+                if refusal:
+                    return _not_now(conn, args, today, refusal)
+                given = parse_closes(args.closes)
                 report = daily_close(books, broker, day, now=started, closes=given)
                 print(f"[{day}] 결제 {len(report.settled)}건, 신규 체결 {len(report.booked)}건")
                 if report.nav:
@@ -3630,7 +3626,32 @@ def ui_database_url(url: str, environ, sample: bool) -> str:
     return environ.get("MINISTP_UI_DATABASE_URL") or url
 
 
-def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, write: bool = False) -> int:
+def _ui_brokers(url: str, environ, connect, client_factory, wanted: list[str]):
+    """v1.110 `ui --write --broker [계좌...]`: the broker clients STP-2400 '일 마감 실행' calls, made once here the way
+    every command makes them (`_broker`: the account's own environment variables, asked for when missing, never saved).
+    A screen request for another account is refused in plain words."""
+    with connect(url, autocommit=True) as conn:
+        require_current_schema(conn)
+        refuse_sample_database(conn, "ui --broker")
+        accounts = list_accounts(conn)
+    known = {a.account_id: a for a in accounts}
+    clients = {}
+    for account_id in wanted or [DEFAULT_ACCOUNT]:
+        if account_id not in known:
+            raise OpsError(f"없는 계좌예요: {account_id}")
+        clients[account_id] = _broker(environ, client_factory, known[account_id], accounts)
+
+    def broker(books, day):
+        if books.account_id not in clients:
+            raise OpsError(f"계좌 {books.account_id}의 증권사 키는 화면을 열 때 받지 않았어요. 화면을 "
+                           f"`ui --write --broker {' '.join([*clients, books.account_id])}`로 다시 열거나 명령 창에서 "
+                           f"`daily --account {books.account_id}`를 실행해 주세요. 아무것도 기록하지 않았어요.")
+        return clients[books.account_id]
+    return broker, sorted(clients)
+
+
+def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, write: bool = False,
+        broker_accounts: list[str] | None = None, client_factory=KisClient, connect=psycopg.connect) -> int:
     """Screens read on `dsn` (read-only session). 처리 buttons write only on the sample DB or with --write,
     and then through the normal DB URL, the one the CLI writes with."""
     from .institutions import logo_dir
@@ -3638,6 +3659,19 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
     from .ui.definitions import DefinitionError
     dsn = ui_database_url(url, environ, sample)
     write_dsn = dsn if sample else url if write else None
+    broker, linked = None, []
+    if sample:      # 연습용 증권사: 장부를 그대로 비춰요 (v1.110). 진짜 증권사는 샘플 DB에서 부르지 않아요
+        from .sample import practice_broker
+        broker = lambda books, day: practice_broker(books, fees, day)  # noqa: E731
+    elif broker_accounts is not None:
+        if not write:
+            print("오류: --broker는 처리 버튼을 켜는 --write와 함께 써요 (ui --write --broker).")
+            return 1
+        try:
+            broker, linked = _ui_brokers(url, environ, connect, client_factory, broker_accounts)
+        except (OpsError, KisError, SchemaError) as e:
+            print(f"오류: {e}")
+            return 1
     try:
         # 실전 테두리: the sample DB is never a broker's; otherwise the screens follow the same
         # environment variable the commands read, so a shell set up for 실전 opens 실전 screens.
@@ -3647,6 +3681,7 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
                          logo_dir=logo_dir(environ),
                          master_dir=None if sample else _master_dir(environ),
                          dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ),
+                         broker=broker,
                          # 로그인 (R-154): 비밀번호가 한 사람이라도 있으면 로그인 화면부터. 기록은 명령과 같은 DB URL로 남겨요
                          login=None, auth_dsn=dsn if sample else url)
     except KisError:
@@ -3656,6 +3691,10 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
         print(f"오류: {e}")
         return 1
     mode = "처리 버튼 켜짐" if write_dsn else "조회 전용, 처리 버튼은 ui --write"
+    if linked:
+        mode += f", 일 마감 실행 증권사 연결: {', '.join(linked)}"
+    elif sample:
+        mode += ", 일 마감 실행은 연습용 증권사"
     if env == "live":
         print("주의: 실전 환경(MINISTP_KIS_ENV=live)으로 열어요. 모든 화면에 실전 테두리가 보여요.")
     print(f"STP-UI: http://127.0.0.1:{port}  ({mode}. 이 PC에서만 열려요. 끝낼 때 Ctrl+C)")

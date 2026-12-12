@@ -19,21 +19,25 @@ RIGHT = {"number", "money", "rate"}
 COLORS = {None, "sign", "side", "status", "verdict", "check"}  # verdict: the row's ok field · check: 통과 초록, 걸린 사유 빨강
 # 셀 표시 유형: how a cell is drawn on top of its value. The value stays; the picture sits next to it.
 #   badge  종목 배지: 이름 첫 글자, 아래에 코드. 색은 코드에서 정해지고 모양은 자산 유형
+#   screen 화면코드 링크: 값(STP-xxxx)을 누르면 그 화면이 열려요. 볼 권한이 없는 화면은 흐리게 (화면 안내 STP-0100)
+#   tour   설명 보기 링크: 그 화면을 열면서 설명 단계를 바로 시작해요 (?guide=1)
 #   bar    셀 안 막대: 이 열에서 가장 큰 값 대비 크기
 #   meter  비율 막대: 0~1 값을 %와 막대로 (of가 없으면 막대 끝은 그 목록에서 가장 큰 값)
 #   spark  추세선: 숫자열(오래된 값부터)
 #   pill   상태 표시: 색 규칙이 고른 색의 둥근 표시
 #   steps  진행 단계: 단계마다 점 하나 (끝 · 진행 중 · 멈춤 · 전), 값은 단계별 상태의 목록
 #   link   바깥 원문 링크: http(s) 주소만 새 창으로 열어요 (공시 원문, 회사 홈페이지). 다른 값은 글자 그대로
-DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps", "link", "pop", "target"}
+DISPLAYS = {None, "badge", "bar", "meter", "spark", "pill", "steps", "link", "pop", "target", "screen", "tour"}
 DISPLAY_FORMATS = {"badge": {"text"}, "bar": {"number", "money"}, "meter": {"rate", "number"}, "spark": {"series"},
-                   "pill": {"text", "code"}, "steps": {"steps"}, "link": {"text"}, "pop": {"text"}, "target": {"rate"}}
+                   "pill": {"text", "code"}, "steps": {"steps"}, "link": {"text"}, "pop": {"text"}, "target": {"rate"},
+                   "screen": {"code"}, "tour": {"code"}}
 # pop: 칸에는 요약('장부 3개')만 적고, 누르면 `pop` 열(json: title, head, num, rows, foot)의 작은 표가 떠요.
 # 여러 값을 한 칸에 늘어놓지 않으려고 써요.
 #   target 목표 막대: 0~1 비중을 막대로, 같은 행의 목표·하한·상한 열(goal)을 검은 선과 옅은 띠로 (목표 자산배분 R-122)
 DRAWN_ONLY = {"series": "spark", "steps": "steps"}   # formats that have no text form: they are always drawn
 STEP_STATES = {"done", "now", "stop", "wait"}
 MAX_STEPS = 6
+LINKISH = {"link", "screen", "tour"}   # 카드 보기에서도 그대로 링크인 표시 유형
 PILL_COLORS = {"status", "side", "verdict", "check"}
 # 그리드 보기: grid 표 · cards 한 행 요약 카드 · calendar 달력(하루가 한 칸, 칸 색은 상태 열의 색 규칙)
 #            · taccount 분개(처음엔 전표 보기: ERP 전표처럼 차변 계정·과목·금액과 대변 계정·과목·금액을 나란히. T계정과 표로 바꿔 볼 수 있음)
@@ -95,6 +99,7 @@ BUSINESS_BUTTONS = {
     "승인 요청", "중지",                                              # 전략 운용 (R-128)
     "AI 번역", "답 달기", "검토", "재개", "해제", "사후 확인", "보내기",   # AI 지원 (R-129~R-132)
     "전일 가격 이월",                                                # 평가가격 (R-151)
+    "일 마감 실행", "장부 마감",                                       # 일 마감 (v1.110): 명령 창의 daily·close
     "잠금 해제",                                                     # 로그인 (R-154)
 }
 
@@ -282,6 +287,9 @@ class Button:
     # (권한이 없거나 묶음 검증에 걸렸을 때). 서버는 누를 때 같은 검사를 다시 해요.
     lock: str | None = None
     clears: bool = False        # 끝나면 화면에서 쓰는 줄 가운데 체크한 줄을 지워요 (요청으로 넘어갔으니까)
+    # 바로 실행 (12/12 사용자): 누르면 입력 창 없이 고른 행의 값(readonly·column 칸)으로 처리해요. 서버가 더 물을 때(ask)만
+    # 그 까닭과 함께 창을 띄우고, 거부되면 알림으로 보여요. 그래서 행의 값이 아닌 칸은 비워도 되는 칸이어야 해요.
+    direct: bool = False
 
 
 @dataclass
@@ -412,6 +420,8 @@ class Screen:
     # split의 오른쪽 (RIGHT_LAYOUTS): stack 상세를 위아래로 나눠 쌓아요(weight만큼) · tabs 상세를 탭으로 하나씩 보여요.
     # 성격이 다른 표(문서·주문안·호출)를 쌓지 않을 때 (12/3·12/10 사용자: 세로로 쌓지 말고 탭으로)
     right: str = "stack"
+    # 처음 연 날 (YYYY-MM-DD): 화면 안내(STP-0100)의 '새 화면' 표시와 추가일 열. 저장소 기록이 11/26에 시작해 그 전 화면은 11/26이에요
+    added: str = ""
 
 
 def _build(raw: dict, file: str) -> Screen:
@@ -425,7 +435,8 @@ def _build(raw: dict, file: str) -> Screen:
         guide = [GuideStep(**x) for x in raw.get("guide", [])]
         return Screen(raw["id"], raw["title"], raw.get("purpose", ""), conds, grids, file,
                       raw.get("layout", "stack"), raw.get("left", 45), raw.get("tabs", []),
-                      raw.get("summary", ""), guide, raw.get("right", "stack"))
+                      raw.get("summary", ""), guide, raw.get("right", "stack"),
+                      str(raw.get("added", "")))
     except (KeyError, TypeError) as e:
         raise DefinitionError(f"{file}: 형식 오류 {e}") from e
 
@@ -499,10 +510,10 @@ def menu_problems(menu: list[MenuArea], screens: dict[str, Screen]) -> list[str]
     areas = [a.id for a in menu]
     groups = [g.id for a in menu for g in a.groups]
     for a in menu:
-        if not re.fullmatch(r"[1-9]", a.id):
-            errs.append(f"menu.yaml: 대분류 번호는 1~9 한 자리 ({a.id} {a.name})")
+        if not re.fullmatch(r"[0-9]", a.id):   # 0은 시작하기(화면 안내), 업무 메뉴 앞
+            errs.append(f"menu.yaml: 대분류 번호는 0~9 한 자리 ({a.id} {a.name})")
         for g in a.groups:
-            if not re.fullmatch(r"[1-9][0-9]", g.id) or g.id[0] != a.id:
+            if not re.fullmatch(r"[0-9][0-9]", g.id) or g.id[0] != a.id:
                 errs.append(f"menu.yaml: 중분류 {g.id} {g.name}은 대분류 {a.id}로 시작하는 두 자리여야 해요")
     errs += [f"menu.yaml: 대분류 번호 중복 {x}" for x in sorted({x for x in areas if areas.count(x) > 1})]
     errs += [f"menu.yaml: 중분류 번호 중복 {x}" for x in sorted({x for x in groups if groups.count(x) > 1})]
@@ -996,6 +1007,13 @@ def _button_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[s
                 errs.append(f"{bw}: 고른 행의 열 {col}이 그리드에 없어요")
         if (b.shows or b.when) and not b.needs_row:
             errs.append(f"{bw}: shows·when은 행을 고르는 버튼(needs_row)에만 써요")
+        if b.direct:   # 바로 실행: 창 없이 보내니 행의 값이 아닌 칸은 서버가 비워도 받아야 해요
+            typed = [f.name for f in b.fields if not (f.readonly and f.column)]
+            if not b.needs_row:
+                errs.append(f"{bw}: 바로 실행(direct)은 행을 고르는 버튼(needs_row)에만 써요")
+            for name in typed:
+                if action.required(name):
+                    errs.append(f"{bw}: 바로 실행(direct) 버튼의 칸 {name}은 비워도 되는 칸이어야 해요")
         for f in b.fields:
             if f.at and f.at not in cols:
                 errs.append(f"{bw}: 입력 항목 {f.name}의 칸 at={f.at}이 그리드에 없어요")
@@ -1238,6 +1256,8 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
         errs += _layout_problems(s, where)
         errs += _guide_problems(s, where)
         errs += _feature_problems(s, where)
+        if s.added and not re.fullmatch(r"20\d\d-[01]\d-[0-3]\d", s.added):
+            errs.append(f"{where}: added(처음 연 날)는 YYYY-MM-DD ({s.added})")
         for g in s.grids:
             gw = f"{where} 그리드 {g.id}"
             tx = TRANSACTIONS.get(g.tx)
@@ -1266,7 +1286,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             ids.add(g.id)
             for c in g.columns:
                 errs += _column_problems(c, gw, catalog)
-                if c.display and g.view in VIEW_NAMES and not (c.display == "link" and g.view == "cards"):   # 카드의 링크는 링크
+                if c.display and g.view in VIEW_NAMES and not (c.display in LINKISH and g.view == "cards"):   # 카드의 링크는 링크
                     errs.append(f"{gw}.{c.name}: {VIEW_NAMES[g.view]} 보기에는 표시 유형을 쓰지 않아요")
                 for inside in (c.code, c.shape):
                     if inside and (inside == c.name or inside not in {x.name for x in g.columns}):

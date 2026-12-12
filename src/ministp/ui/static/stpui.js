@@ -41,7 +41,7 @@
     "받는 중": "ok", "갱신 멈춤": "warn", "직전 거래일": "info", "못 받음": "bad",   // 지수 (R-119)
     "정상": "ok", "주의": "warn", "확인 필요": "bad", "평가 전": "info",
     "보고 대기": "info", "기한 임박": "warn", "기한 지남": "bad", "보고함": "ok", "보고 불필요": "ok",   // 공시 (R-123)
-    "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info",
+    "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info", "새 화면": "info",
     RENAMED: "warn", DIFFERENT: "bad", DELISTED: "bad", MISSING: "miss",   // 종목 마스터 대조 (R-95)
     "등록": "info", "신규": "info", "변경": "warn", "빠짐": "miss", "상장폐지": "miss",
     "거래정지": "bad", "정리매매": "bad", "관리종목": "warn", "투자주의": "warn", "투자경고": "warn", "투자위험": "bad",
@@ -244,12 +244,12 @@
   const act = (tx, params) => post("/api/action/" + tx, { params, account: ACCOUNT }, { "X-STPUI-Token": DATA.token });
 
   const TOAST_KEY = "stpui.toast";   // what a 처리 said, carried over a page reload
-  function toast(text) {
+  function toast(text, bad = false) {
     let box = document.getElementById("toast");
     if (!box) { box = h("div", { id: "toast", role: "status", "aria-live": "polite" }); document.body.append(box); }
-    const t = h("div", { class: "toast", text });
+    const t = h("div", { class: "toast" + (bad ? " bad" : ""), text });
     box.append(t);
-    setTimeout(() => t.remove(), 5000);
+    setTimeout(() => t.remove(), bad ? 9000 : 5000);
   }
 
   // ---------- formatting ----------
@@ -272,6 +272,17 @@
     if (!/^https?:\/\//i.test(s)) return document.createTextNode(s || "-");
     return h("a", { class: "olink", href: s, target: "_blank", rel: "noopener noreferrer", text: (text || s.replace(/^https?:\/\//i, "")) + " ↗",
       onclick: e => e.stopPropagation() });
+  }
+  // 화면코드 링크 (display: screen · tour, 화면 안내 STP-0100): 누르면 그 화면이 열려요. tour는 설명 단계를 바로 시작해요.
+  // 이 사람이 볼 수 있는 화면은 DATA.menu에 있는 것뿐이라(화면 권한), 없으면 흐리게 두고 열지 않아요.
+  function screenLink(v, tour) {
+    const id = v == null ? "" : String(v);
+    if (!/^STP-\d{4}$/.test(id)) return document.createTextNode(id || "");
+    const m = DATA.menu.find(x => x.id === id);
+    if (!m) return h("span", { class: "slink off", title: "이 화면을 볼 권한이 없어요", text: tour ? "권한 없음" : id });
+    return h("a", { class: "slink" + (tour ? " tour" : ""), href: "/screen/" + id + (tour ? "?guide=1" : ""),
+      title: tour ? `${id} ${m.title}을 열고 설명을 시작해요` : `${id} ${m.title} 열기`,
+      text: tour ? "▶ 설명 보기" : id, onclick: e => e.stopPropagation(), ondblclick: e => e.stopPropagation() });
   }
   // 작은 창 칸 (display: pop): 칸에는 요약만, 누르면 그 행의 딸린 표({title, head, num, rows, foot})가 떠요.
   // 셀 하나는 글자이거나 [글자, 작은 글자]예요. 여러 값을 한 칸에 늘어놓지 않으려고 써요.
@@ -989,6 +1000,7 @@
       return out;
     }
     const ok = h("button", { type: "submit", class: "primary" }, b.label);
+    if (opts.lead) err.textContent = opts.lead;   // 바로 실행이 더 물어서 열린 창: 왜 묻는지
     async function submit(e) {
       e.preventDefault();
       const missing = b.fields.filter(f => f.required && f.type !== "bool" && inputs[f.name].value.trim() === "");
@@ -1678,7 +1690,7 @@
       const cv = Object.assign(condValues(), editValues());
       const extra = Object.fromEntries((b.params || []).filter(p => p in given || p in cv).map(p => [p, p in given ? given[p] : cv[p]]));
       const n = g.pick && b.params.includes(g.pick.param) ? grids[g.id].pickedKeys().length : 0;
-      openForm(def, g, b, ctx, async res => {
+      const done = async res => {
         if (b.reload) {   // the top bar shows it too (계좌 선택): open the page again and say it there
           try { sessionStorage.setItem(TOAST_KEY, res.message); } catch (e) { /* private mode */ }
           return location.reload();
@@ -1687,7 +1699,22 @@
         toast(res.message);
         await refresh();
         status.textContent = `${b.tx} ${res.elapsed_ms}ms · ${res.message}`;
-      }, { extra, about: n ? `체크한 ${n}건: ${grids[g.id].pickedKeys().join(", ")}` : null });
+      };
+      const form = lead => openForm(def, g, b, ctx, done,
+        { extra, lead, about: n ? `체크한 ${n}건: ${grids[g.id].pickedKeys().join(", ")}` : null });
+      if (!b.direct) return form();
+      // 바로 실행(12/12 사용자): 창 없이 고른 행의 값으로 처리해요. 서버가 더 물을 때(ask)만 그 까닭과 함께 창을 띄우고,
+      // 거부되면 까닭을 알림으로 보여요.
+      const fromRow = Object.fromEntries(b.fields.filter(f => f.readonly && f.column && ctx[f.column] != null)
+        .map(f => [f.name, ctx[f.column]]));
+      status.textContent = `${b.tx} ${b.label} 처리 중…`;
+      act(b.tx, Object.assign(fromRow, extra)).then(async res => {
+        if (res.ask && res.ask.length) {
+          await refresh();
+          return form(res.message);
+        }
+        return done(res);
+      }, ex => { toast(ex.message, true); status.textContent = `${b.tx} · ${ex.message}`; });
     }
     // 요청 상자: 보내고 나면 목록을 조회조건대로 다시 읽어 맨 위(방금 맡긴 일)를 골라요
     async function composed(g, b, values) {
@@ -2200,6 +2227,10 @@
       if (first.length) load(first, searchParams);
     }
     if (drilled) search(); else opening();
+    // 화면 안내(STP-0100)의 '설명 보기'로 열면(?guide=1) 목록이 그려질 틈을 두고 설명 단계를 바로 시작해요
+    if (urlParams.get("guide") === "1" && def.guide && def.guide.length) {
+      setTimeout(() => { document.querySelector(".guidebtn")?.classList.remove("fresh"); startTour(0); }, 700);
+    }
 
     // 실시간: the server says when the DB head moves; live grids reload with their last conditions.
     const liveGrids = def.grids.filter(g => g.live);
@@ -3446,6 +3477,7 @@
       if (!r) return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" }));
       const old = previous.get("card");
       const values = g.columns.map(c => { if (c.display === "link") return h("div", { class: "cv" }, outLink(r[c.name]));
+        if (c.display === "screen" || c.display === "tour") return h("div", { class: "cv" }, r[c.name] == null ? "-" : screenLink(r[c.name], c.display === "tour"));
         const named = codeName(c, r[c.name]);
         return h("div", { class: ["cv", c.format === "datetime" ? "dt" : "", tone(r[c.name], c.color, r)].filter(Boolean).join(" "),
           // a card has room for the minute, not the second: the full time is in the tooltip
@@ -3599,6 +3631,7 @@
           td.append(h("span", { class: "pill aiwork", title: "AI가 일하는 중이에요" }, h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }), text));
         else if (c.display === "pill" && text) td.append(h("span", { class: ("pill " + tone(v, c.color, r)).trim(), text }));
         else if (c.display === "link") td.append(outLink(v, "원문"));
+        else if (c.display === "screen" || c.display === "tour") td.append(screenLink(v, c.display === "tour"));
         else if (c.display === "pop") td.append(popCell(text, r[c.pop]));
         else if (c.display === "bar" && peak[c.name]) td.style.setProperty("--p", (Math.abs(Number(v) || 0) / peak[c.name] * 100).toFixed(1) + "%");
         if (NUMERIC.has(c.format) && !drawn && !c.sub && flashed(r, c.name)) {

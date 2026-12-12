@@ -31,6 +31,7 @@ ACCESS = {"NONE": "권한 없음", "READ": "조회", "WRITE": "조회·처리"}
 RANK = {"NONE": 0, "READ": 1, "WRITE": 2}
 USER_STATUSES = {"ACTIVE": "사용", "LOCKED": "정지", "RETIRED": "퇴사"}
 MANAGE_SCREEN = "STP-5200"          # 사용자·권한 화면: 권한 관리자는 늘 열어요
+OPEN_TO_ALL = {"STP-0100": "READ"}  # 화면 안내: 처음 쓰는 사람의 길잡이라 사용 중인 사용자는 그룹과 상관없이 조회
 SCREEN_RE = re.compile(r"^STP-\d{3}0$")
 ROLE_RE = re.compile(r"^P\d{2}$")
 
@@ -317,6 +318,8 @@ class Access:
             return "WRITE"
         base = base_screen(screen_id)
         lv = self.levels.get(base, "NONE")
+        if RANK[OPEN_TO_ALL.get(base, "NONE")] > RANK[lv]:
+            lv = OPEN_TO_ALL[base]
         if self.admin and base == MANAGE_SCREEN:
             lv = "WRITE"
         return lv
@@ -360,4 +363,7 @@ def effective_screens(conn: psycopg.Connection, user_id: str, screen_ids: list[s
             best[sid] = (acc, [f"{rid} {name}"])
         elif acc == lv:
             why.append(f"{rid} {name}")
+    for sid, floor in OPEN_TO_ALL.items():
+        if RANK[floor] > RANK[best.get(sid, ("NONE", []))[0]]:
+            best[sid] = (floor, ["누구나 (화면 안내)"])
     return [(sid, best.get(sid, ("NONE", []))[0], ", ".join(best.get(sid, ("NONE", []))[1])) for sid in screen_ids]

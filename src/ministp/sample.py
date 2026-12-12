@@ -242,18 +242,18 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
 
 
 # 사용자·화면 권한 (R-153): 부서와 권한 그룹 넷. 관리자(전부 처리)·운용역(주문·전략 처리)·재무·회계(대사·원장·기준정보·결재
-# 처리)·조회 전용(관리 화면 빼고 조회). 샘플을 만든 PC 사용자는 관리자라 모든 화면을 쓰고, 화면 위 사용자 칸에서 다른
-# 사용자로 바꿔 권한별 화면을 시험해 봐요. 조회 전용 사용자 박감사는 결재 권한이 없어요.
+# 처리)·조회 전용(관리 화면 빼고 조회). 화면 안내(STP-0100)는 모두 조회. 샘플을 만든 PC 사용자는 관리자라 모든 화면을 쓰고,
+# 로그인 화면에서 다른 사용자로 들어가 권한별 화면을 시험해 봐요(R-154). 조회 전용 사용자 박감사는 결재 권한이 없어요.
 SAMPLE_PASSWORD = "sample1234"   # 샘플 DB 사용자의 로그인 비밀번호 (R-154, 샘플에서만 화면에 보여요)
 SAMPLE_DEPTS = {"choi.cfo": "재무팀", "kim.trader": "자금운용팀", "lee.fin": "재무팀"}
 SAMPLE_ROLES = [   # (이름, 설명, 대분류 -> 권한, 화면 -> 권한(대분류보다 앞섬), 사용자)
-    ("관리자", "모든 화면을 조회·처리 (사용자·권한 관리 포함)", {a: "WRITE" for a in "123456789"}, {}, ["choi.cfo"]),
-    ("운용역", "주문·전략·AI 작업은 처리, 대사·원장·기준정보는 조회", {"1": "WRITE", "8": "WRITE", "2": "READ", "3": "READ",
+    ("관리자", "모든 화면을 조회·처리 (사용자·권한 관리 포함)", {a: "WRITE" for a in "0123456789"}, {}, ["choi.cfo"]),
+    ("운용역", "주문·전략·AI 작업은 처리, 대사·원장·기준정보는 조회", {"0": "READ", "1": "WRITE", "8": "WRITE", "2": "READ", "3": "READ",
      "4": "READ", "5": "READ", "6": "READ", "7": "READ", "9": "READ"}, {"STP-9100": "WRITE", "STP-5200": "NONE",
      "STP-9300": "NONE", "STP-9400": "NONE"}, ["kim.trader"]),
-    ("재무·회계", "대사·원장·기준정보·결재는 처리, 주문은 조회", {"1": "READ", "2": "WRITE", "3": "WRITE", "4": "WRITE",
+    ("재무·회계", "대사·원장·기준정보·결재는 처리, 주문은 조회", {"0": "READ", "1": "READ", "2": "WRITE", "3": "WRITE", "4": "WRITE",
      "5": "WRITE", "6": "READ", "7": "READ", "8": "READ"}, {"STP-5200": "NONE"}, ["lee.fin"]),
-    ("조회 전용", "감사·내부통제용. 관리 화면 빼고 모두 조회", {a: "READ" for a in "123456789"},
+    ("조회 전용", "감사·내부통제용. 관리 화면 빼고 모두 조회", {a: "READ" for a in "0123456789"},
      {"STP-5200": "NONE", "STP-9300": "NONE", "STP-9400": "NONE"}, ["park.audit"]),
 ]
 
@@ -863,3 +863,58 @@ def _unfilled_then_canceled(books: Books, broker: SimBroker, day: dt.date, summa
         session.cancel(cid)  # nobody sold that low; canceled before the close
         summary.orders += 1
         summary.canceled += 1
+
+
+
+def practice_broker(books: Books, fees: FeeSchedule, day: dt.date) -> SimBroker:
+    """샘플 화면(ui --sample)의 '일 마감 실행'이 쓰는 연습용 증권사 (v1.110). 진짜 증권사가 아니고 키도 없어요.
+
+    지금 장부를 그대로 비춰요: 예수금·결제 예정·보유 수량과 매입금액은 원장 값, 종가는 마지막 기준가에 쓴 종가, 그날
+    주문은 원장에 남은 그날 주문과 그 체결의 합이에요. 그래서 대사는 일치로 나오고 새 체결은 없어요. 샘플 DB의 마지막
+    날은 이미 마감돼 있어 그날은 대사만 다시 돌고, 마감하지 않은 날이 있으면 결제·평가·대사·마감이 명령 창과 같은
+    함수로 돌아요."""
+    from .broker.base import BrokerOrder
+    from .ledger import NavEvent
+    from .ops import _stored_orders
+    from .session import day_executions, exec_prefix
+    led = books.ledger
+    closes: dict[str, int] = {}
+    past: dict[tuple[str, dt.date], int] = {}
+    for e in led.events:
+        if isinstance(e, NavEvent):
+            closes.update(dict(e.closes))
+            past.update({(s, e.date): p for s, p in e.closes})
+    held = led.positions()
+    broker = SimBroker(led.calendar, fees, books.instruments, led.cash_balance(),
+                       {s: closes.get(s, 0) for s in held}, day)
+    broker.pending = [(st.settle_date, st.signed) for st in led.pending_settlements()]
+    broker.set_day(day)        # 그날까지 결제일이 온 것은 증권사 예수금에 들어가 있어요 (원장은 daily가 결제해요)
+    broker.positions = {s: [p.qty, p.book_cost] for s, p in held.items() if p.qty}
+    broker.closes = past       # 일자별 시세: 기준가에 쓴 그날 종가
+    _practice_bonds(books, broker, day)
+    fills = day_executions(led, day)
+    orders = {}
+    for _cid, sym, side, qty, _limit, outcome, order_no, org_no in _stored_orders(books.conn, day, books.account_id):
+        if outcome != "ACCEPTED":
+            continue
+        mine = [e for e in fills if e.exec_id.startswith(exec_prefix(day, order_no))]
+        filled = sum(e.qty for e in mine)
+        orders[order_no] = BrokerOrder(order_no, sym, side, qty, filled, sum(e.qty * e.price for e in mine),
+                                       0, 0, org_no or "")
+    broker.orders[day] = orders
+    return broker
+
+
+def _practice_bonds(books: Books, broker: SimBroker, day: dt.date) -> None:
+    """연습용 증권사의 채권 (R-151): 원장의 보유 액면을 그대로 비추고, 채권 시세는 평가가격 원장에서 그날(없으면 그 앞
+    가장 가까운 날) 채택된 가격이에요. 그래서 채권 대사는 일치로 나오고 일 마감이 채권 가격 때문에 멈추지 않아요."""
+    from . import valuation_prices
+    for symbol, p in books.ledger.bond_positions().items():
+        if not p.face:
+            continue
+        broker.bonds[symbol] = bond_issues.load(books.conn, symbol)
+        broker.bond_book[symbol] = [p.face, p.bought, p.period_end]
+        price = (valuation_prices.chosen(books.conn, [symbol], day).get(symbol)
+                 or valuation_prices.last_before(books.conn, symbol, day))
+        if price is not None:
+            broker.bond_prices[symbol] = str(price.price.normalize())
