@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.46 · 스키마 해시: `10f1d8b15451`
+ERD 버전: v2.47 · 스키마 해시: `4d44571bad74`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -296,6 +296,29 @@ erDiagram
         bigint ord_profit "경상이익 (KIS 재무 요약)"
         bigint net_income "당기순이익 (KIS 재무 요약, 폭 5자리)"
         numeric roe "ROE (KIS 재무 요약, %)"
+    }
+    etf_pdf_loads {
+        bigint load_id PK "적재 번호"
+        text etf_symbol "ETF 종목코드"
+        date base_date "기준일 (KIS는 받은 날, KRX는 엑셀의 조회일)"
+        text source "출처 (KIS 구성종목시세 상위 30 / KRX 정보데이터시스템 PDF 전체)"
+        text file_sha256 "받은 파일의 SHA-256"
+        timestamptz fetched_at "받은 시각 (KIS 응답, KRX 엑셀은 비움)"
+        integer reported_count "ETF 기본의 구성종목 수 (KIS가 알려 준 값, KRX는 엑셀 줄 수)"
+        numeric nav "NAV (KIS 응답, KRX 엑셀은 비움)"
+        numeric cu_units "CU 단위 증권 수 (KIS 응답, KRX 엑셀은 비움)"
+        text loaded_by "적재한 사람 (PC 로그인)"
+        timestamptz loaded_at "적재 시각"
+    }
+    etf_pdf_items {
+        bigint load_id PK,FK "적재 번호"
+        integer line_no PK "줄 번호 (비중 큰 순)"
+        text comp_code "구성종목 코드 (현금·기타는 비움)"
+        text comp_name "구성종목명"
+        numeric shares "CU당 수량 (KRX 엑셀, KIS는 비움)"
+        numeric value "CU당 평가금액 (원)"
+        numeric weight "비중 (%)"
+        boolean is_other "기타 묶음 여부 (KIS 상위 30 밖의 남은 비중 한 줄)"
     }
     institutions {
         text inst_id PK "기관 ID"
@@ -1411,6 +1434,7 @@ erDiagram
     master_loads ||--o{ instrument_master : "load_id"
     master_loads ||--o{ master_volumes : "load_id"
     master_loads ||--o{ instrument_master_details : "load_id"
+    etf_pdf_loads ||--o{ etf_pdf_items : "load_id"
     institutions ||--o{ institution_profiles : "inst_id"
     institutions ||--o{ institution_roles : "inst_id"
     institution_loads ||--o{ institution_load_items : "load_id"
@@ -1934,6 +1958,35 @@ erDiagram
 | `ord_profit` | 경상이익 (KIS 재무 요약) | bigint |  |  |
 | `net_income` | 당기순이익 (KIS 재무 요약, 폭 5자리) | bigint |  |  |
 | `roe` | ROE (KIS 재무 요약, %) | numeric |  |  |
+
+### etf_pdf_loads — ETF 구성종목 적재 (받은 파일 하나 = ETF × 기준일 × 출처, 수정·삭제 불가, R-154) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint | Y | PK |
+| `etf_symbol` | ETF 종목코드 | text | Y |  |
+| `base_date` | 기준일 (KIS는 받은 날, KRX는 엑셀의 조회일) | date | Y |  |
+| `source` | 출처 (KIS 구성종목시세 상위 30 / KRX 정보데이터시스템 PDF 전체) | text | Y |  |
+| `file_sha256` | 받은 파일의 SHA-256 | text | Y |  |
+| `fetched_at` | 받은 시각 (KIS 응답, KRX 엑셀은 비움) | timestamp with time zone |  |  |
+| `reported_count` | ETF 기본의 구성종목 수 (KIS가 알려 준 값, KRX는 엑셀 줄 수) | integer |  |  |
+| `nav` | NAV (KIS 응답, KRX 엑셀은 비움) | numeric |  |  |
+| `cu_units` | CU 단위 증권 수 (KIS 응답, KRX 엑셀은 비움) | numeric |  |  |
+| `loaded_by` | 적재한 사람 (PC 로그인) | text | Y |  |
+| `loaded_at` | 적재 시각 | timestamp with time zone | Y |  |
+
+### etf_pdf_items — ETF 구성종목 줄 (적재마다, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint | Y | PK, FK → etf_pdf_loads.load_id |
+| `line_no` | 줄 번호 (비중 큰 순) | integer | Y | PK |
+| `comp_code` | 구성종목 코드 (현금·기타는 비움) | text |  |  |
+| `comp_name` | 구성종목명 | text | Y |  |
+| `shares` | CU당 수량 (KRX 엑셀, KIS는 비움) | numeric |  |  |
+| `value` | CU당 평가금액 (원) | numeric |  |  |
+| `weight` | 비중 (%) | numeric |  |  |
+| `is_other` | 기타 묶음 여부 (KIS 상위 30 밖의 남은 비중 한 줄) | boolean | Y |  |
 
 ### institutions — 기관 (ID는 기관 구분 앞 글자 + 상세 분류 글자 + 순번 5자리, 수정·삭제 불가) (테이블)
 
@@ -3353,6 +3406,19 @@ erDiagram
 | `amount` | 금액 산식 | text | Y |  |
 | `rule` | 업무 규칙 | text | Y |  |
 
+### etf_pdf_current_v — ETF·기준일마다 쓰는 적재 (KRX가 있으면 KRX, 없으면 마지막 KIS) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint |  |  |
+| `etf_symbol` | ETF 종목코드 | text |  |  |
+| `base_date` | 기준일 | date |  |  |
+| `source` | 출처 | text |  |  |
+| `reported_count` | ETF 기본의 구성종목 수 | integer |  |  |
+| `nav` | NAV | numeric |  |  |
+| `cu_units` | CU 단위 증권 수 | numeric |  |  |
+| `loaded_at` | 적재 시각 | timestamp with time zone |  |  |
+
 ### book_cash_move_requests_v — 장부 간 자금 대체 요청의 지금 상태 (결정이 없으면 요청) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3902,3 +3968,4 @@ erDiagram
 | v2.42 | 2026-12-11 | 채권 장부(스펙 R-144~R-146 v1.104, 마이그레이션 `0042_bond_books`, 채권 원장의 넷째 단계, 초안). 배분 장부의 보유 목적에 상각후원가 `AC` 추가(`ledger_books.purpose`), 채권 주문에 받을 장부 `bond_orders.book_id`(비우면 기본 장부). 계정과목 1320 FVOCI 채무증권, 1330 FVOCI 채무증권 평가조정, 1340 상각후원가 채무증권, 3130 FVOCI 채무증권 평가손익. 공통코드 보유 목적 `AC`, 전표 유형 `BOND_AMORTIZATION`(채권 상각). 기존 행은 바뀌지 않아요. |
 | v2.45 | 2026-12-12 | 포트폴리오 관리와 정기 리밸런싱(스펙 R-152 v1.109, 마이그레이션 `0045_portfolio_rebalance`, 12/12 사용자 '자산별/종목별 포트폴리오 관리화면, 지정한 날마다 목표값 리밸런싱', 초안). 종목 목표 `allocation_symbol_targets`(목표 한 벌 안에서 자산군마다 종목별 비중, 자산군 안 합계 100은 트랜잭션 끝 트리거, 현금성 제외), 리밸런싱 일정 `rebalance_schedules`(계좌마다 주기 월말·분기말·반기말·연말·매월 N일·끔과 대상 범위 밖만·전부, 적용 시작일 이력), 리밸런싱 실행 `rebalance_runs`(정기·수동 한 번의 결과 결재 요청·범위 안·낼 줄 없음·못 함, 주문지와 근거 JSON, 정기는 계좌·기준일마다 한 번)를 만들고(셋 다 수정·삭제 금지), 공통코드 그룹 넷(주기·대상·구분·결과)과 감사 행위 둘을 더한다. 기존 행은 그대로이고 적용 직후 동작은 전과 같다. 처음엔 0039·v2.39였는데 채권 원장(#187)이 먼저 머지돼 옮겼다. 테이블 128개, 추가 전용 121개. |
 | v2.46 | 2026-12-12 | 분개 모형·계정과목 관리(스펙 R-153 v1.111, 마이그레이션 `0046_journal_masters`, 12/12 사용자 '5400 분개모형 CRUD, 계정코드 마스터 관리', 결정 '출력에 반영, 원장 계산은 기본 계정', 초안). 원장 엔진은 그대로 기본 계정·코드의 모형으로 분개·저장하고, 분개 조회·ERP 전표에 보여 줄 계정만 관리한다. `accounts_chart`에 상위 계정 `parent_code`(세목만, 같은 중분류·넷째 자리 1~9, 상위는 기본 계정, 정상잔액 방향 같음: 트리거 `ministp_account_parent`), 계정 변경 이력 `accounts_chart_history`(계정명·사용 여부, 마지막 행이 현재 값)와 뷰 `accounts_chart_v`, 관리하는 분개 모형 `journal_templates`(기본 모형 JT-는 처음 고칠 때, 사용자 모형 JU-는 바탕 기본 모형과 함께), 모형 이력 `journal_template_versions`(적용시작일, 이벤트명, 자산 유형·시장 조건, 참고, 사용), 버전의 줄 `journal_template_lines`(차대·금액 산식은 기본 모형 그대로, 보여 줄 계정은 기본 계정이나 그 세목: 트리거 `ministp_template_line_account`) 신설, 넷 다 수정·삭제·비우기 금지. 감사 행위 넷. 기존 행은 그대로이고 적용 직후에는 행이 없어 화면·ERP 전표는 전과 같다. 분개 모형 코드 다시 채번(12/12 사용자): 이벤트 성격·보유 목적·순번 네 자리(JT-04 → JT-2102), `company_template_maps.template_code` CHECK `^JT-[1-9][0-3][0-9]{2}$`와 옛 코드 행 변환, `journal_templates`는 사용자 모형 = 순번 51~99·바탕과 앞 두 자리 같음(CHECK), `journal_template_versions.asset_type`에 BOND. |
+| v2.47 | 2026-12-12 | ETF 구성종목(스펙 R-154 v1.112, 마이그레이션 `0047_etf_pdf`, 12/12 사용자 결정 "KIS 주 출처 + KRX 엑셀 보조", "상위 30 + 기타 묶음, 필요할 때 KRX", 초안). 적재 `etf_pdf_loads`(받은 파일 하나 = ETF × 기준일 × 출처 KIS·KRX, 파일 SHA-256, ETF 기본의 구성종목 수·NAV·CU)와 구성종목 줄 `etf_pdf_items`(비중 큰 순, KIS는 상위 30 + 남은 비중 '기타' 한 줄, KRX는 CU당 수량까지 전체) 신설, 둘 다 수정·삭제 금지. 뷰 `etf_pdf_current_v`는 ETF·기준일마다 KRX가 있으면 KRX, 없으면 마지막 KIS. 공통코드 그룹 `ETF_PDF_SOURCE`와 감사 행위 `ETF_PDF_LOAD`. 기존 행은 바뀌지 않는다. |

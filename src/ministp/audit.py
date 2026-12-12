@@ -145,6 +145,7 @@ ACTIONS = {
     "CHART_ACCOUNT_SET": "계정과목 변경",
     "TEMPLATE_ADD": "사용자 분개 모형 추가",
     "TEMPLATE_SET": "분개 모형 변경",
+    "ETF_PDF_LOAD": "ETF 구성종목 적재",
 }
 MESSAGE_MAX = 500
 

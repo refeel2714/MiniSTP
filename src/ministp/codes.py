@@ -52,6 +52,7 @@ class CodeGroup:
 # 0033 two mapping actions (v2.33), 0035·0036 the strategy and AI groups and actions (v2.35, v2.36).
 # 0039 the bond market, asset type and three bond groups (v2.39).
 # 0045 the rebalance groups and actions (v2.45), 0046 the journal master actions (v2.46).
+# 0047 the ETF composition source group and its load action (v2.47).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -582,7 +583,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("CHART_ACCOUNT_ADD", "세목 계정 추가", "기본 계정 아래 세목 계정을 만듦 (코드는 상위 계정의 다음 세목)"),
         ("CHART_ACCOUNT_SET", "계정과목 변경", "계정명이나 사용 여부를 바꿈 (이력 한 행)"),
         ("TEMPLATE_ADD", "사용자 분개 모형 추가", "기본 모형 하나에 조건(자산 유형·시장)을 더한 모형을 만듦"),
-        ("TEMPLATE_SET", "분개 모형 변경", "모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음"))),
+        ("TEMPLATE_SET", "분개 모형 변경", "모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음"),
+        ("ETF_PDF_LOAD", "ETF 구성종목 적재", "받은 KIS 응답이나 KRX PDF 엑셀을 기준일의 구성종목으로 넣음 (R-154)"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -747,6 +749,10 @@ SEED: tuple[CodeGroup, ...] = (
         ("ACCEPTED", "채택", ""),
         ("REJECTED", "버림", ""),
         ("HOLD", "승인 대기", "검증에 걸려 사람의 판정을 기다림"))),
+    CodeGroup("ETF_PDF_SOURCE", "ETF 구성종목 출처", "ETF 구성종목을 어디서 받았는지 (R-154). 같은 날 KRX가 있으면 KRX를 써요.",
+              "etf_pdf_loads.source", (
+        ("KIS", "KIS 구성종목시세", "매일 받는 비중 상위 30개, 남은 비중은 '기타' 한 줄"),
+        ("KRX", "KRX PDF 엑셀", "KRX 정보데이터시스템 [13108]에서 내려받은 전체 구성"))),
 )
 
 
