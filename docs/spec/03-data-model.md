@@ -346,6 +346,9 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | instrument_asset_classes | id, symbol, class_code, subclass_code, effective_from, reason, set_by, created_at | R-122. 종목별 자산군 이력. 상세분류는 자산군 코드로 시작(CHECK), 정하지 않은 주권은 국내주식. 수정·삭제 금지 |
 | allocation_target_sets | set_id, guide_id, effective_from, reason, set_by, created_at | R-122. 지침의 목표 한 벌(적용 시작일). G00 금지. 수정·삭제 금지 |
 | allocation_targets | set_id, class_code, target_pct, lower_pct, upper_pct, over_buy, rep_symbol | R-122. 자산군별 목표·하한·상한, 상한 초과 매수, 대표 종목. 한 벌 합계 100(트랜잭션 끝 트리거). 수정·삭제 금지 |
+| allocation_symbol_targets | set_id, class_code, symbol, weight_pct | R-152. 종목 목표(목표 한 벌 안에서 자산군 안 종목 비중 %). (set_id, class_code)는 allocation_targets 행, 자산군마다 합계 100(트랜잭션 끝 트리거), 현금성 금지. 수정·삭제 금지 |
+| rebalance_schedules | schedule_id, account_id, frequency, month_day, scope, effective_from, reason, set_by, created_at | R-152. 계좌의 정기 리밸런싱 일정 이력: OFF·MONTH_END·QUARTER_END·HALF_END·YEAR_END·MONTH_DAY(이때만 month_day 1~31), 대상 OUT_OF_RANGE·ALL. 수정·삭제 금지 |
+| rebalance_runs | run_id, account_id, base_date, kind, schedule_id, scope, status, guide_id, target_set_id, total_assets, drift_pct, trade_date, request_no, lines, note, inputs, run_by, created_at | R-152. 리밸런싱 실행(SCHEDULED·MANUAL) 한 번의 결과 REQUESTED·IN_RANGE·NO_LINES·FAILED. 결재 요청이면 (trade_date, request_no)가 order_requests 행. 정기는 계좌·기준일마다 한 번(FAILED 빼고, 부분 유일 인덱스). 수정·삭제 금지 |
 
 ## 전략 운용 (v1.91, ERD v2.35, 초안)
 
