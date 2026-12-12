@@ -1029,6 +1029,73 @@ def _chart_delete(c: ActionContext, p) -> str:
     from .. import journal_master as jm
     a = _jm_call(jm.set_account, c.conn, p["code"], c.today, reason=p.get("reason"), in_use=False)
     return f"세목 계정 {a.code} {a.name}을 사용 안 함으로 바꿨어요. 이력은 남아요."
+# ---------- 공지 캘린더 (STP-0200, R-157) ----------
+_SCOPE = {"공통": "COMMON", "계좌": "ACCOUNT"}
+_METHOD = {"특정일": "DATE", "조건": "RULE"}
+_REPEAT = {"반복 없음": "NONE", "매월": "MONTHLY", "매년": "YEARLY"}
+_LEVEL = {"안내": "INFO", "주의": "WARN", "중요": "IMPORTANT"}
+_SIDE = {"매수": "BUY", "매도": "SELL"}
+
+
+def _pick(table: dict, value, what: str):
+    if value in (None, ""):
+        return None
+    if value in table.values():
+        return value
+    if value not in table:
+        raise ActionError(f"{what}은 {', '.join(table)} 가운데 하나예요")
+    return table[value]
+
+
+def _announce_values(c: ActionContext, p) -> dict:
+    from .. import announcements as an
+    sources = {v[0]: k for k, v in an.SOURCES.items()}
+    method = _pick(_METHOD, p.get("method") or "특정일", "방식")
+    scope = _pick(_SCOPE, p.get("scope") or "공통", "대상")
+    filters = {"symbol": p.get("symbol"), "side": _pick(_SIDE, p.get("side"), "매매구분"),
+               "min_amount": p.get("min_amount"), "held": p.get("held"), "quarter": p.get("quarter")}
+    try:
+        shift = int(p.get("shift_days") or 0)
+    except ValueError:
+        raise ActionError("앞당김·미룸은 영업일 수(정수)예요") from None
+    return dict(title=p.get("title"), body=p.get("body"), scope=scope,
+                account_id=c.account_id if scope == "ACCOUNT" else None, method=method,
+                on_date=p.get("on_date") if method == "DATE" else None,
+                until_date=p.get("until_date") if method == "DATE" else None,
+                repeat=_pick(_REPEAT, p.get("repeat") or "반복 없음", "반복") if method == "DATE" else "NONE",
+                source=_pick(sources, p.get("source"), "원천") if method == "RULE" else None,
+                filters=filters if method == "RULE" else {}, shift_days=shift if method == "RULE" else 0,
+                level=_pick(_LEVEL, p.get("level") or "안내", "중요도"))
+
+
+def _by() -> str:
+    from .. import audit
+    return audit.origin()[1] or audit.os_user()
+
+
+def _announce_add(c: ActionContext, p) -> str:
+    from .. import announcements as an
+    rid = an.add(c.conn, _by(), **_announce_values(c, p))
+    return f"공지 {rid} '{p.get('title')}'을 등록했어요. 달력에 바로 보여요."
+
+
+def _announce_edit(c: ActionContext, p) -> str:
+    from .. import announcements as an
+    v = an.edit(c.conn, _by(), p["rule_id"], **_announce_values(c, p))
+    return f"공지 {p['rule_id']}를 고쳤어요 (판 {v}). 지난 판은 이력에 남아요."
+
+
+def _announce_remove(c: ActionContext, p) -> str:
+    from .. import announcements as an
+    v = an.remove(c.conn, _by(), p["rule_id"])
+    return f"공지 {p['rule_id']}를 삭제했어요 (사용 안 함 판 {v}). 달력에서 빠져요."
+
+
+ANNOUNCE_PARAMS = {"title": "text", "body": "text", "scope": "text", "method": "text", "on_date": "date",
+                   "until_date": "date", "repeat": "text", "source": "text", "symbol": "text", "side": "text",
+                   "min_amount": "text", "held": "bool", "quarter": "bool", "shift_days": "text", "level": "text"}
+ANNOUNCE_OPTIONAL = ("body", "on_date", "until_date", "repeat", "source", "symbol", "side", "min_amount", "held",
+                     "quarter", "shift_days")
 
 
 # ---------- 공시 보고 일정 (STP-5400, R-123) ----------
@@ -1534,6 +1601,12 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("month_day", "scope", "effective_from"), audit="REBALANCE_SCHEDULE", writer=False),
     Action("STP1120U04", "리밸런싱 일정 끄기", {"effective_from": "date", "reason": "text"}, _schedule_off,
            optional=("effective_from",), audit="REBALANCE_SCHEDULE", writer=False),
+    Action("STP0200U01", "공지 추가", ANNOUNCE_PARAMS, _announce_add, optional=ANNOUNCE_OPTIONAL,
+           audit="ANNOUNCE_RULE", target=("title",), writer=False),
+    Action("STP0200U02", "공지 수정", {"rule_id": "text", **ANNOUNCE_PARAMS}, _announce_edit,
+           optional=ANNOUNCE_OPTIONAL, audit="ANNOUNCE_RULE", target=("rule_id",), writer=False),
+    Action("STP0200U03", "공지 삭제", {"rule_id": "text"}, _announce_remove, audit="ANNOUNCE_RULE",
+           target=("rule_id",), writer=False),
     Action("STP8100U01", "전략 추가", {"name": "text"}, _strategy_add, audit="STRATEGY_ADD", target=("name",),
            writer=False),
     Action("STP8100U02", "버전 추가", {"strategy_id": "text", "source_text": "text", "kind": "text", "symbols": "text",

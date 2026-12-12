@@ -41,7 +41,7 @@
     "받는 중": "ok", "갱신 멈춤": "warn", "직전 거래일": "info", "못 받음": "bad",   // 지수 (R-119)
     "정상": "ok", "주의": "warn", "확인 필요": "bad", "평가 전": "info",
     "보고 대기": "info", "기한 임박": "warn", "기한 지남": "bad", "보고함": "ok", "보고 불필요": "ok",   // 공시 (R-123)
-    "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info", "새 화면": "info",
+    "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info", "새 화면": "info", "중요": "bad", "안내": "info",
     RENAMED: "warn", DIFFERENT: "bad", DELISTED: "bad", MISSING: "miss",   // 종목 마스터 대조 (R-95)
     "등록": "info", "신규": "info", "변경": "warn", "빠짐": "miss", "상장폐지": "miss",
     "거래정지": "bad", "정리매매": "bad", "관리종목": "warn", "투자주의": "warn", "투자경고": "warn", "투자위험": "bad",
@@ -3511,15 +3511,21 @@
       const sc = g.columns.find(c => c.name === g.calendar.state);
       const rest = g.columns.filter(c => c !== sc && c.name !== g.calendar.date);
       const at = dayIndex();
-      const span = [...at.keys()].some(d => dow(d) > 4) ? 7 : 5;
+      const span = g.calendar.lines || [...at.keys()].some(d => dow(d) > 4) ? 7 : 5;   // 공지 달력은 늘 일주일 칸
       const dayCell = (d, n, i) => {
         const r = view[i];
         const lines = [`${d} (${WEEK[dow(d)]}) ${fmt(r[sc.name], sc.format)}`, ...rest
           .filter(c => r[c.name] !== null && r[c.name] !== undefined && r[c.name] !== "")
           .map(c => `${c.label} ${codeName(c, r[c.name]) ?? fmt(r[c.name], c.format)}`)];
+        // 칸에 적을 제목 (calendar.lines, 공지 캘린더): 세 줄까지, 넘으면 '외 n건'
+        const said = g.calendar.lines ? (Array.isArray(r[g.calendar.lines]) ? r[g.calendar.lines] : []) : null;
+        if (said) lines.push(...said);
         return h("button", { type: "button", "data-i": i, "data-k": rowKey(r), tabindex: "-1", "aria-pressed": "false",
           class: ["day", tone(r[sc.name], sc.color, r), d === DATA.today ? "today" : "", flashed(r, sc.name) ? "flash" : ""].filter(Boolean).join(" "),
-          title: lines.join("\n"), "aria-label": lines.join(", "), onclick: () => select(i) }, String(n));
+          title: lines.join("\n"), "aria-label": lines.join(", "), onclick: () => select(i) }, said
+          ? [h("b", { class: "dn", text: String(n) }), ...said.slice(0, 3).map(t => h("span", { class: "dl", text: t })),
+             said.length > 3 ? h("span", { class: "dl more", text: `외 ${said.length - 3}건` }) : null]
+          : String(n));
       };
       const months = [...new Set([...at.keys()].map(d => d.slice(0, 7)))].sort().map(m => {
         const [y, mo] = m.split("-").map(Number);
@@ -3529,6 +3535,11 @@
           if (col >= span) continue;
           const i = at.get(d);
           const cell = i === undefined ? h("span", { class: "day off", "aria-hidden": "true", text: n }) : dayCell(d, n, i);
+          // 휴일 음영 (공지 달력): 토·일과 서버가 준 휴장일(meta.holidays)
+          if (g.calendar.lines && (col > 4 || (meta0.holidays || []).includes(d))) {
+            cell.classList.add("rest");
+            if (col === 6 || (col < 5 && (meta0.holidays || []).includes(d))) cell.classList.add("sun");
+          }
           cells.push([cell, col, Math.floor((n - 1 + lead) / 7)]);
         }
         const top = Math.min(...cells.map(c => c[2]));   // a month that starts on a weekend has no first row
@@ -3546,7 +3557,7 @@
       const order = ["st-ok", "st-warn", "st-bad", "st-miss", ""];
       const legend = h("div", { class: "legend" }, [...seen].sort((a, b) => order.indexOf(a[1].cls) - order.indexOf(b[1].cls))
         .map(([v, e]) => h("span", {}, h("i", { class: ("day " + e.cls).trim(), "aria-hidden": "true" }), `${v} ${nf.format(e.n)}일`)));
-      body.replaceChildren(h("div", { class: "cal", role: "group", "aria-label": g.title, onkeydown: calKey }, legend, months));
+      body.replaceChildren(h("div", { class: "cal" + (g.calendar.lines ? " agenda" : ""), role: "group", "aria-label": g.title, onkeydown: calKey }, legend, months));
     }
     // ←/→ a day, ↑/↓ a week; days without a row (weekends, days out of range) are stepped over.
     function calKey(e) {

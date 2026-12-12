@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.48  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.49  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -2275,6 +2275,39 @@ create unique index if not exists rebalance_runs_once on rebalance_runs (account
     where kind = 'SCHEDULED' and status <> 'FAILED';
 create index if not exists rebalance_runs_account_idx on rebalance_runs (account_id, base_date);
 
+-- 공지 규칙 (R-154, v2.47): 사람이 등록한 공지. 자동 공지는 저장하지 않고 그때그때 계산해요.
+create table if not exists announcement_rules (
+    rule_id     text not null check (rule_id ~ '^N[0-9]{4}$'),
+    version     integer not null check (version > 0),
+    title       text not null check (length(btrim(title)) between 1 and 60),
+    body        text not null default '' check (length(body) <= 1000),
+    scope       text not null check (scope in ('COMMON', 'ACCOUNT')),
+    account_id  text references trading_accounts (account_id),
+    method      text not null check (method in ('DATE', 'RULE')),
+    on_date     date,
+    until_date  date,
+    repeat      text not null default 'NONE' check (repeat in ('NONE', 'MONTHLY', 'YEARLY')),
+    source      text check (source in ('SETTLEMENT', 'DIVIDEND_RECORD', 'DIVIDEND_EX', 'DIVIDEND_PAY', 'BOND_PAYMENT',
+                                       'REBALANCE', 'DISCLOSURE', 'DERIV_EXPIRY', 'HOLIDAY', 'MONTH_END')),
+    filters     jsonb not null default '{}' check (jsonb_typeof(filters) ~ '^object$'),
+    shift_days  integer not null default 0 check (abs(shift_days) <= 20),
+    level       text not null check (level in ('INFO', 'WARN', 'IMPORTANT')),
+    in_use      boolean not null default true,
+    set_by      text not null check (set_by <> ''),
+    created_at  timestamptz not null default now(),
+    primary key (rule_id, version),
+    check ((scope = 'ACCOUNT') = (account_id is not null)),
+    check (method <> 'DATE' or (on_date is not null and source is null and shift_days = 0 and filters = '{}')),
+    check (method <> 'RULE' or (source is not null and on_date is null and until_date is null and repeat = 'NONE')),
+    check (until_date is null or (until_date >= on_date and until_date < on_date + 31))
+);
+
+-- 규칙마다 마지막 판 (삭제한 규칙은 in_use = false인 판이 마지막이에요).
+create or replace view announcement_rules_v as
+select distinct on (rule_id) rule_id, version, title, body, scope, account_id, method, on_date, until_date, repeat,
+       source, filters, shift_days, level, in_use, set_by, created_at
+  from announcement_rules order by rule_id, version desc;
+
 do $$
 begin
     if not exists (select 1 from pg_trigger where tgname = 'allocation_symbol_targets_total') then
@@ -2324,7 +2357,8 @@ begin
                              'valuation_prices', 'valuation_price_decisions',
                              'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs', 'etf_pdf_loads', 'etf_pdf_items',
                              'app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens',
-                             'user_roles', 'app_user_credentials', 'login_events'] loop
+                             'user_roles', 'app_user_credentials', 'login_events',
+                             'announcement_rules'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -5094,6 +5128,42 @@ comment on column rebalance_runs.note is '비고';
 comment on column rebalance_runs.inputs is '근거 (비중·주문안, JSON)';
 comment on column rebalance_runs.run_by is '실행자';
 comment on column rebalance_runs.created_at is '기록 시각';
+comment on table announcement_rules is '공지 규칙 (사람이 등록한 공지: 특정일이나 조건, 고치면 다음 판, 수정·삭제 불가)';
+comment on column announcement_rules.rule_id is '공지 ID';
+comment on column announcement_rules.version is '판';
+comment on column announcement_rules.title is '제목';
+comment on column announcement_rules.body is '내용';
+comment on column announcement_rules.scope is '대상 (COMMON 공통 / ACCOUNT 계좌)';
+comment on column announcement_rules.account_id is '계좌 ID (계좌 공지만)';
+comment on column announcement_rules.method is '방식 (DATE 특정일 / RULE 조건)';
+comment on column announcement_rules.on_date is '날짜 (특정일)';
+comment on column announcement_rules.until_date is '끝 날짜 (기간 공지, 31일 안)';
+comment on column announcement_rules.repeat is '반복 (NONE 없음 / MONTHLY 매월 / YEARLY 매년)';
+comment on column announcement_rules.source is '원천 (조건 공지: 날을 내는 기록, 공통코드 ANNOUNCE_SOURCE)';
+comment on column announcement_rules.filters is '거르기 조건 (종목·매매구분·금액 이상·보유 종목만·분기말 달만, 모두 맞아야)';
+comment on column announcement_rules.shift_days is '앞당김·미룸 (영업일, 음수면 앞)';
+comment on column announcement_rules.level is '중요도 (INFO 안내 / WARN 주의 / IMPORTANT 중요)';
+comment on column announcement_rules.in_use is '사용 (삭제하면 사용 안 함 판)';
+comment on column announcement_rules.set_by is '등록한 사람';
+comment on column announcement_rules.created_at is '기록 시각';
+comment on view announcement_rules_v is '공지 규칙 현재 (규칙마다 마지막 판)';
+comment on column announcement_rules_v.rule_id is '공지 ID';
+comment on column announcement_rules_v.version is '판';
+comment on column announcement_rules_v.title is '제목';
+comment on column announcement_rules_v.body is '내용';
+comment on column announcement_rules_v.scope is '대상';
+comment on column announcement_rules_v.account_id is '계좌 ID';
+comment on column announcement_rules_v.method is '방식';
+comment on column announcement_rules_v.on_date is '날짜';
+comment on column announcement_rules_v.until_date is '끝 날짜';
+comment on column announcement_rules_v.repeat is '반복';
+comment on column announcement_rules_v.source is '원천';
+comment on column announcement_rules_v.filters is '거르기 조건';
+comment on column announcement_rules_v.shift_days is '앞당김·미룸 (영업일)';
+comment on column announcement_rules_v.level is '중요도';
+comment on column announcement_rules_v.in_use is '사용';
+comment on column announcement_rules_v.set_by is '등록한 사람';
+comment on column announcement_rules_v.created_at is '기록 시각';
 
 -- 분개 모형·계정과목 관리 (ERD v2.46, R-153): 세목 계정, 계정 변경 이력, 모형 변경 이력과 사용자 모형.
 -- 원장은 기본 계정·코드의 모형으로 분개하고, 분개 조회·ERP 전표가 이 표로 보여 줄 계정을 정한다.

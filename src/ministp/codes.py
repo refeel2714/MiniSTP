@@ -53,6 +53,7 @@ class CodeGroup:
 # 0039 the bond market, asset type and three bond groups (v2.39).
 # 0045 the rebalance groups and actions (v2.45), 0046 the journal master actions (v2.46).
 # 0047 the ETF composition source group and its load action (v2.47).
+# 0049 the five announcement groups and the rule action (v2.49).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -484,6 +485,32 @@ SEED: tuple[CodeGroup, ...] = (
         ("IN_RANGE", "범위 안", "범위 밖 자산군이 없어 주문안이 없음"),
         ("NO_LINES", "낼 줄 없음", "조정 금액이 1주 값보다 작거나 대표·목표 종목이 없음"),
         ("FAILED", "못 함", "미분류 종목·가격 없음·묶음 검증 걸림 등. 고친 뒤 다시 돌릴 수 있어요"))),
+    CodeGroup("ANNOUNCE_SCOPE", "공지 대상", "등록 공지를 누가 보나 (R-157).", "announcement_rules.scope", (
+        ("COMMON", "공통", "모든 계좌에서 보임"),
+        ("ACCOUNT", "계좌", "그 계좌를 볼 때만 보임"))),
+    CodeGroup("ANNOUNCE_METHOD", "공지 방식", "등록 공지의 날을 정하는 방법 (R-157).", "announcement_rules.method", (
+        ("DATE", "특정일", "날짜(기간·매월·매년 반복)를 직접 정함"),
+        ("RULE", "조건", "원천이 내는 날에 거르기 조건과 앞당김을 더함"))),
+    CodeGroup("ANNOUNCE_REPEAT", "공지 반복", "특정일 공지의 반복 (R-157).", "announcement_rules.repeat", (
+        ("NONE", "반복 없음", "그날 한 번"),
+        ("MONTHLY", "매월", "매월 같은 날 (그 달에 없으면 말일)"),
+        ("YEARLY", "매년", "매년 같은 날"))),
+    CodeGroup("ANNOUNCE_SOURCE", "공지 원천", "조건 공지의 날을 내는 기록 (R-157). 계산이 프로그램에 있어 이름·설명만 고쳐요.",
+              "announcement_rules.source", (
+        ("SETTLEMENT", "결제 예정", "결제되지 않은 체결의 결제일 (계좌)"),
+        ("DIVIDEND_RECORD", "배당 기준일", "등록된 현금배당의 기준일 (계좌)"),
+        ("DIVIDEND_EX", "배당락일", "배당 기준일의 한 영업일 전 (결제 T+2, 계좌)"),
+        ("DIVIDEND_PAY", "배당 지급일", "등록된 현금배당의 지급일 (계좌)"),
+        ("BOND_PAYMENT", "채권 이자·원금 지급일", "보유 채권 현금흐름표의 지급일 (계좌)"),
+        ("REBALANCE", "정기 리밸런싱 기준일", "계좌의 리밸런싱 일정이 정한 기준일 (계좌)"),
+        ("DISCLOSURE", "공시 보고 기한", "보고하지 않은 지분 공시 사건의 기한 (계좌의 법인)"),
+        ("DERIV_EXPIRY", "파생상품 만기일", "매월 둘째 목요일 (휴장이면 앞 영업일)"),
+        ("HOLIDAY", "휴장일", "거래소 휴장일 (거래 기준 STP-4300)"),
+        ("MONTH_END", "월말 영업일", "매월 마지막 영업일"))),
+    CodeGroup("ANNOUNCE_LEVEL", "공지 중요도", "달력 칸의 색 (R-157).", "announcement_rules.level", (
+        ("INFO", "안내", "알아 두면 되는 일"),
+        ("WARN", "주의", "그날 할 일이나 확인할 일"),
+        ("IMPORTANT", "중요", "놓치면 안 되는 일 (장 운영 변경, 기한)"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -607,7 +634,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("ROLE_ASSIGN", "권한 그룹 배정", "사용자를 권한 그룹에 넣음"),
         ("ROLE_UNASSIGN", "권한 그룹 배정 해제", "사용자를 권한 그룹에서 뺌"),
         ("USER_PASSWORD", "비밀번호 설정", "사용자의 비밀번호를 정함 (관리자가 정하면 첫 로그인 때 변경 필요)"),
-        ("USER_UNLOCK", "로그인 잠금 해제", "5번 틀려 잠긴 사용자를 풂"))),
+        ("USER_UNLOCK", "로그인 잠금 해제", "5번 틀려 잠긴 사용자를 풂"),
+        ("ANNOUNCE_RULE", "공지 규칙 저장", "공지를 추가·수정·삭제함 (판을 쌓음)"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -830,7 +858,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, login, mandates, rebalance, screen_rights, strategy_ops, upload
+    from . import ai_ops, allocation, announcements, asset_allocation, blocks, bonds, disclosures, login, mandates, rebalance, screen_rights, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -882,6 +910,11 @@ def program_codes() -> dict[str, set[str]]:
         "REBALANCE_SCOPE": set(rebalance.SCOPES),
         "REBALANCE_KIND": set(rebalance.KINDS),
         "REBALANCE_STATUS": set(rebalance.STATUSES),
+        "ANNOUNCE_SCOPE": set(announcements.SCOPES),
+        "ANNOUNCE_METHOD": set(announcements.METHODS),
+        "ANNOUNCE_REPEAT": set(announcements.REPEATS),
+        "ANNOUNCE_SOURCE": set(announcements.SOURCES),
+        "ANNOUNCE_LEVEL": set(announcements.LEVELS),
         "DISCLOSE_METHOD": set(disclosures.METHODS),
         "DUE_KIND": set(disclosures.DUE_KINDS),
         "HOLD_PURPOSE": set(disclosures.PURPOSES) | {"ANY"},

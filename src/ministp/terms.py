@@ -36,6 +36,7 @@ SEQ = {
     "mandate": ("strategy_mandates", "mandate_id", "M", 3, "위임 ID"),
     "backtest": ("strategy_backtests", "run_id", "L", 4, "실험 ID"),
     "role": ("screen_roles", "role_id", "P", 2, "권한 그룹 ID"),
+    "announcement": ("announcement_rules", "rule_id", "N", 4, "공지 ID"),
 }
 
 
