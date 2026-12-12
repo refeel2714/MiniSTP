@@ -1986,7 +1986,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "dividend":   # pay: one account's books
                 day = args.date or today
-                paid = rights.record_payment(books, args.action_id, day, args.gross, args.tax)
+                paid = rights.record_payment(books, args.action_id, day, args.gross, args.tax, today=today)
                 print(f"[{day}] 배당 입금 CA-{paid.action_id} {paid.symbol}: 세전 {paid.paid_gross:,}원, 세금 {paid.tax:,}원, "
                       f"예수금 +{paid.paid_gross - paid.tax:,}원" + (
                           f" (인식했던 {paid.accrued:,}원과의 차이는 배당수익에 반영)" if paid.accrued != paid.paid_gross else ""))
@@ -2092,7 +2092,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 day = args.date or today
                 if not calendar.is_business_day(day):
                     return _not_now(conn, args, today, f"{day}는 영업일이 아니에요.")
-                if args.date is None and started.time() < DAILY_FROM:
+                if day > today:       # v1.98: --date는 지난 영업일을 다시 돌릴 때만이에요
+                    return _not_now(conn, args, today, f"{day}은 아직 오지 않은 날짜예요. 일 마감은 오늘이나 지난 영업일만 "
+                                    "해요. 아무것도 기록하지 않았어요. 날짜를 확인해 주세요 (--date).")
+                if day == today and started.time() < DAILY_FROM:   # --date로 오늘을 적어도 같아요 (v1.98)
                     return _not_now(conn, args, today, "장 마감 후(15:40 이후)에 실행해 주세요.")
                 given = {}
                 for part in args.closes:
