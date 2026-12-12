@@ -26,7 +26,7 @@ from db.test_ops import CAL, FEES  # noqa: E402
 URL = os.environ.get("MINISTP_TEST_DATABASE_URL")
 pytestmark = [pytest.mark.db, pytest.mark.skipif(not URL, reason="MINISTP_TEST_DATABASE_URL not set")]
 ME = audit.os_user()
-STEPS = ["요청", "IT 확인", "AI 해석", "설계·개발", "테스트", "배포"]
+STEPS = ["요청", "확인", "해석", "개발", "테스트", "배포"]
 
 
 @pytest.fixture(scope="module")
@@ -115,12 +115,14 @@ def test_the_request_and_its_trail_read_as_documents(ctx):
     assert doc.meta["title"] == "개발 요청 DR-0004 수입배당금 익금불산입 구분"
     first, state = rows(doc)[:2]
     assert first["who"] == "person" and first["head"].startswith("DR-0004 요청서 1판 (지금) · lee.fin")
-    assert "**구분** 제도 도입" in first["text"] and "`JT-6001`" in first["text"] and "제18조의2" in first["text"]
+    assert "구분  제도 도입 · 희망 시행일 2027-01-01" in first["text"] and " · JT-6001 · " in first["text"]
+    assert "**" not in first["text"]                                            # 사람이 쓴 글은 쓴 그대로
     assert state["who"] == "system" and "**AI 해석 완료** (3 AI 해석)" in state["text"]
     trail = run_tx("STP9510R04", ctx, {"request_no": 4})
     heads = [r["head"].split(" · ", 2)[-1] for r in rows(trail)]
-    assert heads == ["요청 · 요청", "증적 · 의견", "IT 확인 · 접수", "AI 해석 · AI 해석 중", "AI 해석 · AI 해석 완료",
-                     "증적 · 회의록"]
+    assert heads == ["요청 · 요청", "증적 · 의견 · 참고 조문", "IT 확인 · 접수", "AI 해석 · AI 해석 중",
+                     "AI 해석 · AI 해석 완료", "증적 · 회의록 · 익금불산입 구분 방향 회의"]
+    assert not any("**" in r["text"] for r in rows(trail) if r["who"] == "person")   # 사람이 쓴 글은 쓴 그대로
     assert trail.meta["evidence_lock"] == "" and trail.meta["developing_lock"] == "DR-0004은 지금 AI 해석 완료이에요"
     done = " ".join(r["text"] for r in rows(run_tx("STP9500R03", ctx, {"request_no": 1})))
     assert "PR #150" in done and "운영 커밋 `3e0865e1`" in done and "verify 이상 없음 (18개 점검)" in done

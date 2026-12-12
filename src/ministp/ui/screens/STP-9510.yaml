@@ -47,9 +47,9 @@ grids:
       - {name: request_no, source: dev_requests.request_no, hidden: true}
       - {name: request_text, label: 요청번호, format: code, help: "DR- + 네 자리. 처음부터 차례로 매겨요"}
       - {name: title, source: dev_request_texts.title}
-      - {name: category_name, label: 구분}
       - {name: status, label: 상태, display: pill, color: status, working: [AI 해석 중], help: "단계 이력의 마지막 행. AI 해석 중은 AI 색으로 반짝여요"}
-      - {name: progress, label: 진행, format: steps, display: steps, steps: [요청, IT 확인, AI 해석, 설계·개발, 테스트, 배포]}
+      - {name: progress, label: 진행, format: steps, display: steps, steps: [요청, 확인, 해석, 개발, 테스트, 배포], help: "요청 · IT 확인 · AI 해석 · 설계·개발 · 테스트 · 운영 배포"}
+      - {name: category_name, label: 구분}
       - {name: requested_by, source: dev_requests.requested_by}
       - {name: requested_on, source: dev_requests.requested_on, format: date}
       - {name: due_date, source: dev_request_texts.due_date, format: date}

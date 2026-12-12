@@ -719,15 +719,14 @@ def render(it: dict, source: dict | None = None) -> str:
     head = " · ".join(x for x in (f"소스 `{source['commit']}`" if source.get("commit") else "",
                                    f"스펙 v{source['spec']}" if source.get("spec") else "",
                                    f"ERD v{source['erd']}" if source.get("erd") else "",
-                                   f"읽은 파일 {source['files']}" if source.get("files") else "") if x)
+                                   f"열어 본 파일 {source['files']}개" if source.get("files") else "") if x)
     if head:
         out += [head, ""]
     out += ["## 1. 요구 요약", "", (it.get("summary") or "").strip() or "(요약 없음)", ""]
     facts = it.get("facts") or []
     out += ["## 2. 지금 시스템이 하는 것 (근거)", ""]
-    if facts:
-        out += ["| 사실 | 근거 |", "|---|---|"]
-        out += [f"| {_cell(f.get('text'))} | `{_cell(f.get('ref'))}` |" for f in facts]
+    if facts:       # 글이 길어 표 대신 목록으로 (좁은 칸에서도 줄이 접혀요), 근거는 그 줄 끝에
+        out += [f"{i}. {_cell(f.get('text'))} — 근거 `{_cell(f.get('ref'))}`" for i, f in enumerate(facts, 1)]
     else:
         out.append("(근거 없음)")
     out.append("")
@@ -749,7 +748,7 @@ def render(it: dict, source: dict | None = None) -> str:
     names = {"tables": "표·스키마", "logic": "로직", "screens": "화면", "rules": "스펙 규칙", "tests": "시험"}
     rows = [(names[k], ", ".join(str(x) for x in impact.get(k) or [])) for k in names if impact.get(k)]
     if rows:
-        out += ["| 층 | 무엇 |", "|---|---|"] + [f"| {a} | {_cell(b)} |" for a, b in rows]
+        out += [f"- **{a}** {_cell(b)}" for a, b in rows]
     else:
         out.append("(아직 정하지 않음)")
     out.append("")

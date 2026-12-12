@@ -4682,12 +4682,13 @@ def _dev_of(c: TxContext, p):
 
 
 def _dev_text_md(t) -> str:
+    """요청서 한 판: 사람이 쓴 글이라 문서 보기가 쓴 그대로(마크다운 없이) 보여요. 머리 세 줄 + 빈 줄 + 내용."""
     from .. import dev
     version, title, category, body, related, due, by, at = t
-    head = [f"**제목** {title}", f"**구분** {dev.CATEGORIES[category]}" + (f" · **희망 시행일** {due}" if due else "")]
+    head = [f"제목  {title}", f"구분  {dev.CATEGORIES[category]}" + (f" · 희망 시행일 {due:%Y-%m-%d}" if due else "")]
     if related:
-        head.append("**관련** " + " · ".join(f"`{x}`" for x in related))
-    return "  \n".join(head) + "\n\n" + body
+        head.append("관련  " + " · ".join(related))
+    return "\n".join(head) + "\n\n" + body
 
 
 def _dev_request_doc(c: TxContext, p) -> TxResult:
@@ -4775,12 +4776,14 @@ def _dev_trail(c: TxContext, r) -> list[tuple]:
         items.append((at, who, f"{_at(at)} · {'AI' if who == 'ai' else by} · {dev.STAGES[dev.STAGE_OF.get(status, 1)]}"
                       f" · {dev.STATUSES[status]}", text))
     for _, kind, title, body, url, fname, size, digest, by, at in dev.evidence(c.conn, r.no):
-        parts = [f"**{title}**" if title else "", body]
+        # 사람이 남긴 글이라 쓴 그대로 보여요(마크다운 없이). 제목은 머리에, 링크·첨부는 아래 줄에
+        parts = [body]
         if url:
-            parts.append(f"[{url}]({url})")
+            parts.append(f"링크 {url}")
         if fname:
-            parts.append(f"📎 `{fname}` · {size:,}바이트 · sha256 `{digest[:12]}…`")
-        items.append((at, "person", f"{_at(at)} · {by} · 증적 · {dev.EVIDENCE[kind]}", "\n\n".join(x for x in parts if x)))
+            parts.append(f"첨부 {fname} · {size:,}바이트 · sha256 {digest[:12]}… (dev show --save로 꺼내요)")
+        items.append((at, "person", f"{_at(at)} · {by} · 증적 · {dev.EVIDENCE[kind]}" + (f" · {title}" if title else ""),
+                      "\n\n".join(x for x in parts if x) or dev.EVIDENCE[kind]))
     for _, kind, iv, opt, body, pr, branch, commit, migs, spec, erd, verify, by, at in dev.records(c.conn, r.no):
         if kind == "TEST":
             continue        # 테스트 결과는 단계 이력의 의견과 같아요
