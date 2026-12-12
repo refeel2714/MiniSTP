@@ -360,7 +360,7 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
             refuse_halted(books, ln.symbol)
         register_from_master(books, [ln.symbol for ln in lines])
         check_allocations(conn, books.account_id, lines, allocations)
-        allocs = resolve_sells(conn, books.ledger, books.account_id, lines, allocations)
+        allocs = resolve_sells(conn, books.ledger, books.account_id, lines, allocations, trade_date)
         allocs, by_ratio = apply_ratio(conn, books.account_id, lines, allocs, ratio)
         check_fvoci_eligible(conn, books.account_id, lines, allocs, books.instruments, by_ratio)
         live = requests(conn, account_id=books.account_id, from_date=today, statuses=LIVE)
