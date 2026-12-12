@@ -335,3 +335,87 @@ def test_the_trace_file_is_read_from_the_environment(tmp_path):
     env = {"MINISTP_KIS_APP_KEY": "k", "MINISTP_KIS_APP_SECRET": "s", "MINISTP_KIS_ACCOUNT": "12345678-01"}
     assert KisConfig.from_env(env).trace is None
     assert KisConfig.from_env(env | {"MINISTP_KIS_TRACE": str(tmp_path / "t.jsonl")}).trace == tmp_path / "t.jsonl"
+
+
+# ---------- queries when KIS cannot be reached (v1.95) ----------
+
+class Script:
+    """A transport that plays a list: an exception is raised, anything else is the answer (status, headers, body)."""
+
+    def __init__(self, *steps):
+        self.steps, self.calls = list(steps), []
+
+    def __call__(self, method, url, headers, body):
+        self.calls.append((method, url, headers))
+        if url.endswith("/oauth2/tokenP"):
+            return 200, {}, {"access_token": f"tok{sum(u.endswith('/oauth2/tokenP') for _, u, _ in self.calls)}",
+                             "access_token_token_expired": "2026-11-18 09:00:00"}
+        step = self.steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+PRICE = (200, {}, {"rt_cd": "0", "output": {"stck_prpr": "40125"}})
+
+
+def test_a_query_with_no_answer_is_asked_again_and_then_fails_in_plain_words(cfg):
+    import urllib.error
+    slept = []
+    fake = Script(TimeoutError("timed out"), urllib.error.URLError("connection reset"), PRICE)
+    c = KisClient(cfg, fake, now=lambda: NOW, sleep=slept.append)
+    assert c.get_price("069500") == 40_125
+    assert sum(u.endswith("inquire-price?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD=069500") for _, u, _ in fake.calls) == 3
+    assert [s for s in slept if s >= 1] == [1.0, 2.0]          # a little later each time
+
+    fake = Script(*[TimeoutError("timed out")] * 3)
+    with pytest.raises(KisError, match=r"FHKST01010100: 증권사 응답 없음 \(3번 시도, TimeoutError: timed out\)"):
+        KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None).get_price("069500")
+    assert fake.steps == []
+
+
+def test_a_gateway_error_is_asked_again_but_an_answer_of_kis_is_not(cfg):
+    fake = Script((502, {}, {}), PRICE)
+    assert KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None).get_price("069500") == 40_125
+    said_no = (500, {}, {"rt_cd": "1", "msg_cd": "OPSQ2001", "msg1": "ERROR INPUT FIELD"})
+    fake = Script(said_no, PRICE)
+    with pytest.raises(KisError, match="OPSQ2001"):
+        KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None).get_price("069500")
+    assert fake.steps == [PRICE]                                # not asked a second time
+
+
+def test_a_token_the_server_no_longer_takes_is_replaced_once(cfg):
+    expired = (500, {}, {"rt_cd": "1", "msg_cd": "EGW00123", "msg1": "기간이 만료된 token 입니다."})
+    fake = Script(expired, PRICE)
+    c = KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None)
+    assert c.get_price("069500") == 40_125
+    used = [h["authorization"] for m, u, h in fake.calls if "inquire-price" in u]
+    assert used == ["Bearer tok1", "Bearer tok2"]
+
+    fake = Script(expired, expired)
+    with pytest.raises(KisError, match="EGW00123"):             # a new token did not help: said, not looped
+        KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None).get_price("069500")
+    assert fake.steps == []
+
+
+def test_an_answer_without_a_price_is_an_error_not_a_crash(cfg):
+    fake = Script((200, {}, {"rt_cd": "0", "output": {}}))
+    with pytest.raises(KisError, match="069500 현재가가 없는 응답"):
+        KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None).get_price("069500")
+
+
+def test_an_order_is_still_never_sent_twice(cfg):
+    from ministp.broker import OrderOutcomeUnknown
+    fake = Script(TimeoutError("timed out"), PRICE)
+    with pytest.raises(OrderOutcomeUnknown):
+        KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None).place_order("069500", "BUY", 1, None)
+    assert sum("order-cash" in u for _, u, _ in fake.calls) == 1 and fake.steps == [PRICE]
+
+
+def test_an_order_handed_out_on_two_pages_is_listed_once_with_its_latest_state(cfg):
+    r1 = {"odno": "0000117057", "pdno": "069500", "sll_buy_dvsn_cd": "02", "ord_qty": "10",
+          "tot_ccld_qty": "4", "tot_ccld_amt": "160000", "cnc_cfrm_qty": "0", "rjct_qty": "0"}
+    fake = FakeKisRoutes({"/uapi/domestic-stock/v1/trading/inquire-daily-ccld": [
+        ok(output1=[r1], more=True), ok(output1=[{**r1, "tot_ccld_qty": "6", "tot_ccld_amt": "240000"}])]})
+    orders = KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None).daily_orders(d("11-17"))
+    assert [(o.order_no, o.filled_qty, o.filled_amount) for o in orders] == [("0000117057", 6, 240_000)]

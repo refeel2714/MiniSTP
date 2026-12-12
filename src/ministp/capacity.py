@@ -78,6 +78,35 @@ def capacity(ledger: Ledger, open_orders: list[OpenOrder], symbol: str, ref_pric
                     held_qty=held, pending_sell_qty=selling, sellable_qty=max(held - selling, 0))
 
 
+def capacities(ledger: Ledger, open_orders: list[OpenOrder], items, limits: RiskLimits = RiskLimits(),
+               ref_prices: dict[str, int] | None = None) -> list[Capacity]:
+    """`capacity` for many symbols at once: `items` is (symbol, ref_price) pairs. The same numbers, with what
+    does not depend on the symbol (cash, settlements due, the reserved buys) worked out once instead of once
+    per symbol. Only a symbol with an open market buy that `ref_prices` cannot price changes the reserved amount
+    by its own reference price, so that one goes through `capacity` itself."""
+    base = ref_prices or {}
+    projected, cash = ledger.projected_cash(), ledger.cash_balance()
+    reserved, unpriced = pending_buy_value(open_orders, base)
+    own_price = {o.symbol for o in open_orders
+                 if o.side is Side.BUY and not o.limit_price and o.symbol not in base}
+    selling: dict[str, int] = {}
+    for o in open_orders:
+        if o.side is Side.SELL:
+            selling[o.symbol] = selling.get(o.symbol, 0) + o.remaining_qty
+    out = []
+    for symbol, ref_price in items:
+        if symbol in own_price:
+            out.append(capacity(ledger, open_orders, symbol, ref_price, limits, ref_prices))
+            continue
+        held, sell = ledger.position(symbol).qty, selling.get(symbol, 0)
+        out.append(Capacity(symbol=symbol, ref_price=ref_price, cash_d0=cash, projected_cash=projected,
+                            pending_buy_value=reserved, unpriced_buy_orders=unpriced,
+                            available_cash=projected - reserved,
+                            max_buy_qty=_max_buy_qty(limits, projected - reserved, ref_price),
+                            held_qty=held, pending_sell_qty=sell, sellable_qty=max(held - sell, 0)))
+    return out
+
+
 def check(cap: Capacity, side: Side, qty: int, limits: RiskLimits = RiskLimits(),
           halted: bool = False, *, limit_price: int | None = None,
           asset_type: AssetType | None = None, business_day: bool = True,

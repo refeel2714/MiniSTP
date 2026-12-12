@@ -9,7 +9,7 @@ times without double booking (R-76).
 import datetime as dt
 from dataclasses import dataclass, field
 
-from .broker.base import BrokerBalance, BrokerGateway, OrderAck, OrderRejected, recon_items
+from .broker.base import BrokerBalance, BrokerGateway, OrderAck, OrderRejected, recon_items, unique_orders
 from .ledger import ExecutionEvent, LateExecutionEvent, Ledger, LedgerHaltedError, Side
 from .oms import InvalidTransition, OrderManager, OrderStatus, OverfillError
 from .recon import ReconItem, ReconResult, reconcile
@@ -20,6 +20,11 @@ from .risk import RiskLimits, explain
 def exec_prefix(day: dt.date, order_no: str) -> str:
     """Execution ids are `YYYYMMDD-주문번호-순번`: brokers reuse order numbers on other days."""
     return f"{day:%Y%m%d}-{order_no}-"
+
+
+def day_executions(ledger, day: dt.date) -> list:
+    """The executions the ledger has booked with trade date `day`, in booking order."""
+    return [e for e in ledger.events if isinstance(e, ExecutionEvent) and e.trade_date == day]
 
 
 def failure_text(detail: str) -> str:
@@ -95,15 +100,17 @@ class TradingSession:
         return capacity(self.ledger, self.open_orders(), symbol, ref_price, self.limits, ref_prices)
 
     def restore(self, day: dt.date, client_id: str, symbol: str, side: Side, qty: int, limit_price: int | None,
-                ack: OrderAck, cancel_requested: bool = False) -> None:
+                ack: OrderAck, cancel_requested: bool = False, booked=None) -> None:
         """Re-track an order placed earlier today by another process, with fills already in the ledger.
-        `cancel_requested`: that process asked the broker to cancel it (R-45)."""
+        `cancel_requested`: that process asked the broker to cancel it (R-45).
+        `booked`: the ledger's executions of `day` in booking order, when the caller restores many orders and
+        has read them once (`day_executions`); without it the whole event stream is read for this one order."""
         self.oms.create(client_id, symbol=symbol, side=side, qty=qty, limit_price=limit_price or 0)
         self.oms.on_accepted(client_id)
         t = _Tracked(client_id, day, ack)
         prefix = exec_prefix(day, ack.order_no)
-        for e in self.ledger.events:
-            if isinstance(e, ExecutionEvent) and e.trade_date == day and e.exec_id.startswith(prefix):
+        for e in day_executions(self.ledger, day) if booked is None else booked:
+            if e.exec_id.startswith(prefix):
                 t.fills += 1
                 t.booked_qty += e.qty
                 t.booked_amount += e.qty * e.price
@@ -293,7 +300,7 @@ class TradingSession:
                 self._seen_notices.add(key)
                 self._pending_notices.append(n)
         booked = []
-        self._broker_orders = self.broker.daily_orders(day)
+        self._broker_orders = unique_orders(self.broker.daily_orders(day))   # one row per order (v1.95)
         by_no = {b.order_no: b for b in self._broker_orders}
         for b in self._broker_orders:        # R-103 first: a notice may belong to an order found only now
             if b.order_no not in self._by_broker_no and self.unacked:
@@ -408,7 +415,7 @@ class TradingSession:
         """R-70~71: positions, book cost, cash and today's filled quantity."""
         bal = self.last_balance = self.broker.get_balance()
         items = recon_items(self.ledger, bal)
-        broker_qty = sum(b.filled_qty for b in self.broker.daily_orders(day))
+        broker_qty = sum(b.filled_qty for b in unique_orders(self.broker.daily_orders(day)))
         mine = sum(e.qty for e in self.ledger.events
                    if isinstance(e, ExecutionEvent) and e.trade_date == day)
         items.append(ReconItem("EXEC_QTY", day.isoformat(), mine, broker_qty))

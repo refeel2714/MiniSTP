@@ -61,14 +61,23 @@ def closes_by_day(ledger: Ledger) -> dict[dt.date, tuple[dict[str, int], dict[st
     return {d: (v[0], v[1]) for d, v in sorted(days.items())}
 
 
-def price_checks(ledger: Ledger, rules: PriceRules = PriceRules()) -> list[PriceCheck]:
-    """One row for every close the books took, oldest day first, symbols in order."""
+def price_checks(ledger: Ledger, rules: PriceRules = PriceRules(), date_from: dt.date | None = None,
+                 date_to: dt.date | None = None) -> list[PriceCheck]:
+    """One row for every close the books took, oldest day first, symbols in order.
+    With a period, only the rows of its days: the days before it are read for the close each row is compared
+    with and make no row (a year of closes of every listed symbol is several hundred thousand rows)."""
     fills: dict[tuple[dt.date, str], list[int]] = {}
     for ev in ledger.events:
         if isinstance(ev, ExecutionEvent):
             fills.setdefault((ev.trade_date, ev.symbol), []).append(ev.price)
     out, last = [], {}
     for day, (valued, struck) in closes_by_day(ledger).items():
+        if date_to is not None and day > date_to:
+            break
+        if date_from is not None and day < date_from:   # only what a later row compares with
+            for symbol in valued.keys() | struck.keys():
+                last[symbol] = (day, struck.get(symbol, valued.get(symbol)))
+            continue
         for symbol in sorted(set(valued) | set(struck)):
             close = struck.get(symbol, valued.get(symbol))
             reasons: list[tuple[str, str]] = []
@@ -93,7 +102,7 @@ def price_checks(ledger: Ledger, rules: PriceRules = PriceRules()) -> list[Price
                 gap = max((Decimal(p) / close - 1 for p in fills[(day, symbol)]), key=abs)
                 if abs(gap) > rules.warn_exec_gap:
                     reasons.append((WARN, f"그날 체결단가와 종가가 {_pct(rules.warn_exec_gap)} 넘게 벌어져요"))
-            level = max((lv for lv, _ in reasons), key=_RANK.get, default=OK)
+            level = max((lv for lv, _ in reasons), key=_RANK.get) if reasons else OK
             out.append(PriceCheck(day, symbol, close, prev_date, prev_close, change, gap, level,
                                   tuple(text for _, text in reasons)))
             last[symbol] = (day, close)

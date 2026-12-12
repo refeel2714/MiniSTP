@@ -111,3 +111,23 @@ def test_every_refusal_has_a_wording():
                    "SHORT_SELL", "INSUFFICIENT_CASH"):
         assert REASON_TEXT[reason] and explain(reason).endswith(f"[{reason}]")
     assert explain("SOMETHING_NEW") == "SOMETHING_NEW"
+
+
+def test_many_symbols_at_once_give_the_numbers_of_one_at_a_time(ledger):
+    """`capacities` works the account-wide part out once; every row must still be what `capacity` says."""
+    import random
+
+    from ministp.capacity import capacities
+    ledger.deposit(DAY, 50_000_000)
+    ledger.execute("E1", DAY, "A", Side.BUY, 100, 50_000)
+    ledger.execute("E2", DAY, "E", Side.BUY, 40, 12_000)
+    rng = random.Random(3)
+    for _ in range(200):
+        orders = [OpenOrder(f"C{i}", rng.choice("ABE"), rng.choice((Side.BUY, Side.SELL)), rng.randint(1, 30),
+                            rng.choice((None, None, 9_000, 49_000))) for i in range(rng.randint(0, 6))]
+        ref_prices = rng.choice(({}, {"A": 50_500}, {"A": 50_500, "B": 20_000}, {"A": 50_500, "B": 20_000, "E": 12_100}))
+        items = [(s, rng.choice((10_000, 33_300, 70_000))) for s in "ABE"]
+        limits = rng.choice((RiskLimits(), RiskLimits(max_order_value=1_000_000)))
+        assert capacities(ledger, orders, items, limits, ref_prices) == \
+            [capacity(ledger, orders, s, p, limits, ref_prices) for s, p in items]
+        assert capacities(ledger, orders, items) == [capacity(ledger, orders, s, p) for s, p in items]

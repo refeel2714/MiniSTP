@@ -308,8 +308,14 @@ def check_fvoci_eligible(conn: psycopg.Connection, account_id: str, lines, alloc
                               f"주식(지분상품)만 돼요(ETF 같은 수익증권은 당기손익-공정가치). {how}")
 
 
-def pending_sells(conn: psycopg.Connection, account_id: str) -> dict[tuple[str, str], int]:
-    """(장부, 종목)마다 결재 중이거나 승인된(아직 나가지 않은) 매도 요청 수량."""
+def pending_sells(conn: psycopg.Connection, account_id: str, day: dt.date | None = None) -> dict[tuple[str, str], int]:
+    """(장부, 종목)마다 이미 팔기로 잡혀 있는 수량: 결재 중이거나 승인된(아직 나가지 않은) 매도 요청 수량, 그리고 `day`를
+    주면 그날 증권사에 나가 있는 매도 주문의 미체결 잔량(요청 줄의 장부 배분 수량 − 그 장부가 이미 받은 체결).
+
+    나가 있는 주문을 빼지 않으면(v1.96 전) 같은 장부의 주식을 두 번 팔 수 있었어요: 계좌 합계로는 다른 장부의 보유가
+    있어 주문 검증(매도가능수량)을 통과하고, 둘 다 체결되면 그 장부 보유가 음수가 돼요. 주문은 당일만 살아 있어서 `day`의
+    요청 줄만 보고, 취소를 요청해 증권사가 받은 주문(R-45)은 잔량이 없어요. 증권사 화면에서 직접 취소한 주문은 DB가
+    모르므로 그날은 잡힌 채로 남아요(주문가능 조회 `stored_open_orders`와 같이 안전한 쪽)."""
     pending: dict[tuple[str, str], int] = {}
     for book, sym, q in conn.execute(
             "select v.book_id, l.symbol, v.qty from order_line_books_v v"
@@ -317,13 +323,33 @@ def pending_sells(conn: psycopg.Connection, account_id: str) -> dict[tuple[str, 
             " join order_requests_v q using (trade_date, request_no)"
             " where q.account_id = %s and l.side = 'SELL' and q.status in ('PENDING', 'APPROVED')", (account_id,)):
         pending[(book, sym)] = pending.get((book, sym), 0) + q
+    if day is None:
+        return pending
+    for book, sym, q in conn.execute(
+            "select v.book_id, l.symbol, v.qty - coalesce((select sum(a.qty) from execution_allocations a"
+            "         where a.account_id = q.account_id and a.trade_date = v.trade_date"
+            "           and a.request_no = v.request_no and a.line_no = v.line_no and a.book_id = v.book_id), 0)"
+            "  from order_line_books_v v"
+            "  join order_request_lines l using (trade_date, request_no, line_no)"
+            "  join order_requests q using (trade_date, request_no)"
+            "  join order_sends s using (trade_date, request_no, line_no)"
+            "  left join oms_order_acks k on k.client_id = s.client_id"
+            " where q.account_id = %s and l.side = 'SELL' and v.trade_date = %s and s.outcome = 'SENT'"
+            "   and (k.client_id is null or k.outcome = 'ACCEPTED')"
+            "   and not exists (select 1 from broker_snapshots b where b.kind = 'CANCEL_REQUEST'"
+            "                   and b.account_id = q.account_id and b.date = v.trade_date"
+            "                   and b.payload ->> 'client_id' = s.client_id)", (account_id, day)):
+        if q > 0:
+            pending[(book, sym)] = pending.get((book, sym), 0) + int(q)
     return pending
 
 
-def book_sellable(conn: psycopg.Connection, ledger, account_id: str) -> dict[tuple[str, str], int]:
-    """(장부, 종목)마다 팔 수 있는 수량 = 장부 보유 − 결재 중인 매도 (장부 간 공매도 막기, 바스켓 매도에 써요)."""
+def book_sellable(conn: psycopg.Connection, ledger, account_id: str,
+                  day: dt.date | None = None) -> dict[tuple[str, str], int]:
+    """(장부, 종목)마다 팔 수 있는 수량 = 장부 보유 − 결재 중인 매도 − `day`에 나가 있는 매도 주문의 미체결 잔량
+    (장부 간 공매도 막기, 바스켓 매도에 써요)."""
     bl = book_ledger(conn, ledger, account_id)
-    pending = pending_sells(conn, account_id)
+    pending = pending_sells(conn, account_id, day)
     return {(b, sym): max(p.qty - pending.get((b, sym), 0), 0)
             for b, pos in bl.positions.items() for sym, p in pos.items() if p.qty > 0}
 
@@ -371,16 +397,18 @@ def sell_rule(mine: dict[str, "Book"], free: dict[str, int], symbol: str, qty: i
     return {b: q for b, q in split_by(qty, fvpl).items() if q}, "FVOCI 아닌 장부의 보유 비율"
 
 
-def resolve_sells(conn: psycopg.Connection, ledger, account_id: str, lines, allocations) -> list:
+def resolve_sells(conn: psycopg.Connection, ledger, account_id: str, lines, allocations,
+                  day: dt.date | None = None) -> list:
     """매도 줄의 장부를 정해요. 장부 배분이 없으면 기본 매도 규칙(`sell_rule`: FVOCI 아닌 장부의 보유 비율, 12/2 '9번'),
-    있으면 장부마다 (보유 − 아직 나가지 않은 매도 요청) 안에서만 (장부 간 공매도 막기)."""
+    있으면 장부마다 (보유 − 아직 나가지 않은 매도 요청 − `day`에 나가 있는 매도 주문의 미체결 잔량) 안에서만
+    (장부 간 공매도 막기)."""
     from .ledger import Side
     allocs = list(allocations) if allocations is not None else [None] * len(lines)
     if not any(ln.side is Side.SELL for ln in lines):
         return allocs
     bl = book_ledger(conn, ledger, account_id)
     mine = {b.book_id: b for b in books(conn, account_id=account_id)}
-    pending = pending_sells(conn, account_id)
+    pending = pending_sells(conn, account_id, day)
     used: dict[tuple[str, str], int] = {}
     for i, (ln, al) in enumerate(zip(lines, allocs), 1):
         if ln.side is not Side.SELL:
@@ -401,7 +429,7 @@ def resolve_sells(conn: psycopg.Connection, ledger, account_id: str, lines, allo
             free = holders.get(b, 0) - pending.get((b, ln.symbol), 0) - used.get((b, ln.symbol), 0)
             if q > free:
                 raise AllocationError(f"{i}번 줄 {ln.symbol} 매도: 장부 {b}에서 팔 수 있는 수량은 {max(free, 0):,}주예요 "
-                                      f"(보유 {holders.get(b, 0):,}주, 결재 중인 매도 {pending.get((b, ln.symbol), 0):,}주).")
+                                      f"(보유 {holders.get(b, 0):,}주, 결재 중이거나 나가 있는 매도 {pending.get((b, ln.symbol), 0):,}주).")
             used[(b, ln.symbol)] = used.get((b, ln.symbol), 0) + q
     return allocs
 
@@ -1061,7 +1089,9 @@ class BookPosition:
         if left == 0:
             cos, exact = self.cost, Fraction(0)
         elif trade_date >= v2_from:
-            exact = self.exact_cost * left / self.qty
+            # 보유가 0인 장부의 매도는 배분 정정을 미리 얹어 볼 때만 생겨요(`_check_fix`): 0으로 나누지 않고 음수 보유로
+            # 남겨서, 그 검사가 '판 수량보다 적게 갖게 되는 정정'이라고 사용자 말로 거절하게 해요.
+            exact = self.exact_cost * left / self.qty if self.qty else Fraction(0)
             cos = self.cost - int(exact)
         else:
             cos = truncate_won(Decimal(self.cost) * q / self.qty) if self.qty else 0
@@ -1082,7 +1112,7 @@ class BookEntry:
     book_id: str
     date: dt.date
     kind: str            # OPENING / EXECUTION / SETTLEMENT / COST_CORRECTION / VALUATION_REVERSAL / VALUATION
-                         # / DIVIDEND_ACCRUAL / DIVIDEND / DIVIDEND_CANCEL / 입출금·조정(CASH_KINDS) / BOOK_CASH_MOVE
+                         # / DIVIDEND_ACCRUAL / DIVIDEND / DIVIDEND_CANCEL / 입출금·조정(CASH_KINDS) / BOOK_CASH_MOVE / BOOK_COST_MOVE
     source_id: str
     symbol: str
     lines: tuple[BookLine, ...]
@@ -1409,6 +1439,36 @@ def _book_share_change(bl: "BookLedger", ev, default: str | None) -> None:
         bl.positions.setdefault(book, {}).setdefault(ev.symbol, BookPosition()).qty += d
         bl.lots.setdefault((book, ev.symbol), []).append((ev.effective, d))
         bl.moves.append(BookMove(book, ev.symbol, ev.date, type(ev).__name__, d, 0, None))
+    if ev.kind == "SPLIT" and ev.qty_delta < 0:
+        _move_cost_of_emptied_books(bl, ev)
+
+
+def _move_cost_of_emptied_books(bl: "BookLedger", ev) -> None:
+    """병합으로 한 장부의 주식이 0주가 되면 그 장부의 장부금액을 주식이 남은 장부로 옮겨요 (R-126 v1.97, 12/11 사용자 결정).
+    계좌 원장은 병합 때 수량만 바뀌고 장부금액이 그대로라, 장부에서도 금액이 사라지지 않고 주식을 따라가요. 받는 장부는
+    보유 목적이 같은 장부 먼저, 그다음 그 종목을 가장 많이 가진 장부, 같으면 장부 번호가 앞선 장부예요. 계좌 전표는 없고
+    장부별 원장에만 전표 한 쌍: 보내는 장부 차 투자원금(3010) / 대 금융자산, 받는 장부 차 금융자산 / 대 3010."""
+    held = {b: syms[ev.symbol] for b, syms in bl.positions.items() if ev.symbol in syms and b in bl.books}
+    left = {b: p for b, p in held.items() if p.qty > 0}
+    if not left:
+        return
+    ref = f"CA-{ev.action_id}"
+    for giver in sorted(b for b, p in held.items() if p.qty == 0 and p.cost > 0):
+        p, purpose = held[giver], bl.books[giver].purpose
+        taker = min(left, key=lambda b: (bl.books[b].purpose != purpose, -left[b].qty, b))
+        q, amt = left[taker], p.cost
+        if p.exact is not None or q.exact is not None:
+            q.exact = q.exact_cost + p.exact_cost
+        q.cost, q.v2 = q.cost + amt, q.v2 + p.v2
+        p.cost, p.exact, p.v2 = 0, None, Fraction(0)
+        for b, d, lines in ((giver, -amt, (_dr("3010", amt), _cr(_asset_of(bl, giver), amt))),
+                            (taker, amt, (_dr(_asset_of(bl, taker), amt), _cr("3010", amt)))):
+            bl.entries.append(BookEntry(b, ev.date, "BOOK_COST_MOVE", ref, ev.symbol, _lines(*lines)))
+            bl.moves.append(BookMove(b, ev.symbol, ev.date, type(ev).__name__, 0, d, None))
+
+
+def _asset_of(bl: "BookLedger", book_id: str) -> str:
+    return "1120" if bl.books[book_id].purpose == "FVOCI" else "1100"
 
 
 def _dividend_weights(bl: "BookLedger", action_id: int, symbol: str, default: str | None) -> dict[str, int]:
