@@ -166,3 +166,20 @@ def test_abor_replays_with_the_cost_rule_date_of_the_books_it_came_from(calendar
     abor = led.abor()
     assert abor.sell_cost_v2_from == led.sell_cost_v2_from
     assert abor.position("A") == led.position("A") and abor.journal == led.journal
+
+
+def test_the_holdings_kept_at_the_close_are_the_holdings_of_a_replay_up_to_it(traded):
+    """`closed_positions` is what `abor().positions()` rebuilds, without the second replay (R-79)."""
+    assert traded.closed_positions() == {}                       # nothing closed yet
+    traded.close_day(d("11-02"))
+    assert traded.closed_positions() == traded.abor().positions()
+    for day in ("11-03", "11-04", "11-05"):
+        date = d(day)
+        if day == "11-04":
+            traded.execute("X3", date, "A", Side.SELL, 3, 10_500)
+        day_end(traded, date, {"A": 10_300})
+        traded.close_day(date)
+        assert traded.closed_positions() == traded.abor().positions()
+    last = traded.closed_positions()
+    traded.execute("X4", d("11-06"), "A", Side.BUY, 5, 10_000)   # booked after the close: the kept holdings stand
+    assert traded.closed_positions() == last == traded.abor().positions() != traded.positions()

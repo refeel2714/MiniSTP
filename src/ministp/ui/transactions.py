@@ -32,6 +32,7 @@ class TxContext:
     dart_key: str = ""                  # R-118: MINISTP_DART_KEY. Never saved, never shown
     dart_dir: Path | None = None        # where the DART 고유번호 list is kept (data/dart)
     dart_download: object = None        # (url) -> bytes; tests pass a fake
+    books_cache: object = None          # ops.BooksCache: the screen server keeps a replayed ledger while its events stand
 
     @cached_property
     def books(self) -> Books:
@@ -40,7 +41,15 @@ class TxContext:
             listing = listing_for(self.conn, self.master_dir, self.today)
         except (MasterError, OSError, ValueError):   # 화면은 계속 열리고, 원장에 없는 종목만 찾지 못해요
             listing = Listing()
+        if self.books_cache is not None:
+            return self.books_cache.load(self.conn, self.calendar, self.fees, self.account_id, listing=listing)
         return load_books(self.conn, self.calendar, self.fees, self.account_id, listing=listing)
+
+    def books_of(self, account_id: str) -> Books:
+        """Another account's books for a screen that reads several accounts (no market master, as before)."""
+        if self.books_cache is not None:
+            return self.books_cache.load(self.conn, self.calendar, self.fees, account_id)
+        return load_books(self.conn, self.calendar, self.fees, account_id)
 
 
 @dataclass(frozen=True)
@@ -331,6 +340,8 @@ def _subledger(c: TxContext, p) -> TxResult:
 
 
 def _subledger_moves(c: TxContext, p) -> TxResult:
+    if not p.get("symbol"):      # 왼쪽 목록에서 종목을 고르면 오는 조회예요: 종목 없이 부르면 500이 아니라 사유를
+        raise TxError("종목을 골라 주세요")
     day = p.get("day") or c.today
     bl, want = _book_view(c, p, upto=day, one=True)
     if bl is not None:
@@ -857,7 +868,7 @@ def _group_accounts(c: TxContext, p) -> TxResult:
     for a in c.conn.execute("select t.account_id, t.alias, c.alias from trading_accounts t join companies c using"
                             " (company_id) join account_status_v s using (account_id) where s.status = 'OPEN'"
                             " order by t.company_id, t.account_id").fetchall():
-        pf = load_portfolio(load_books(c.conn, c.calendar, c.fees, a[0]), c.conn, c.today)
+        pf = load_portfolio(c.books_of(a[0]), c.conn, c.today)
         rows.append((a[0], a[2], a[1], pf.available_cash))
     return TxResult({"main": Dataset(("account_id", "company_alias", "alias", "available_cash"), tuple(rows))})
 
@@ -2072,7 +2083,7 @@ def _limit_status(c: TxContext, p) -> TxResult:
     if acct and acct != c.account_id:
         if c.conn.execute("select 1 from trading_accounts where account_id = %s", (acct,)).fetchone() is None:
             return TxResult({"main": Dataset(USAGE_COLUMNS, ())}, {"account": acct, "guide": "등록되지 않은 계좌"})
-        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct, c.master_dir)
+        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct, c.master_dir, books_cache=c.books_cache)
     state = approval.account_state(c.books, c.today)
     g = state.guide
     usage = _limit_usage(state)
@@ -2686,7 +2697,7 @@ def _holding_books(c: TxContext, p) -> tuple[str, dict[tuple, dict]]:
         accounts.setdefault(r[2], r[:4])
     units: dict[tuple, dict] = {}
     for account_id, (company_id, company_alias, _, account_alias) in accounts.items():
-        books = c.books if account_id == c.account_id else load_books(c.conn, c.calendar, c.fees, account_id)
+        books = c.books if account_id == c.account_id else c.books_of(account_id)
         bl = book_ledger(c.conn, books.ledger, account_id)
         for b in bl.books.values():
             if p.get("book_id") and b.book_id != p["book_id"]:

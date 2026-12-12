@@ -22,6 +22,11 @@ def exec_prefix(day: dt.date, order_no: str) -> str:
     return f"{day:%Y%m%d}-{order_no}-"
 
 
+def day_executions(ledger, day: dt.date) -> list:
+    """The executions the ledger has booked with trade date `day`, in booking order."""
+    return [e for e in ledger.events if isinstance(e, ExecutionEvent) and e.trade_date == day]
+
+
 def failure_text(detail: str) -> str:
     """An anomaly detail for a person: `risk: BAD_TICK` -> `주문 검증: 호가단위에 맞지 않는 … [BAD_TICK]`."""
     kind, _, rest = detail.partition(": ")
@@ -95,15 +100,17 @@ class TradingSession:
         return capacity(self.ledger, self.open_orders(), symbol, ref_price, self.limits, ref_prices)
 
     def restore(self, day: dt.date, client_id: str, symbol: str, side: Side, qty: int, limit_price: int | None,
-                ack: OrderAck, cancel_requested: bool = False) -> None:
+                ack: OrderAck, cancel_requested: bool = False, booked=None) -> None:
         """Re-track an order placed earlier today by another process, with fills already in the ledger.
-        `cancel_requested`: that process asked the broker to cancel it (R-45)."""
+        `cancel_requested`: that process asked the broker to cancel it (R-45).
+        `booked`: the ledger's executions of `day` in booking order, when the caller restores many orders and
+        has read them once (`day_executions`); without it the whole event stream is read for this one order."""
         self.oms.create(client_id, symbol=symbol, side=side, qty=qty, limit_price=limit_price or 0)
         self.oms.on_accepted(client_id)
         t = _Tracked(client_id, day, ack)
         prefix = exec_prefix(day, ack.order_no)
-        for e in self.ledger.events:
-            if isinstance(e, ExecutionEvent) and e.trade_date == day and e.exec_id.startswith(prefix):
+        for e in day_executions(self.ledger, day) if booked is None else booked:
+            if e.exec_id.startswith(prefix):
                 t.fills += 1
                 t.booked_qty += e.qty
                 t.booked_amount += e.qty * e.price
