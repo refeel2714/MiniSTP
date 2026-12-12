@@ -323,10 +323,9 @@ def check_closes(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEF
     expected = [close_row(ledger, ev) for ev in ledger.events if isinstance(ev, DayClosedEvent)]
     diff += _row_diff([r[:4] for r in stored], expected, lambda r: f"{r[0]} 순자산 {int(r[1]):,} 기준가 {r[3]}")
     # R-79: the ABOR view (rows up to the last close) holds what a replay up to that close holds
-    abor = ledger.abor()
     view = {s: (int(q), int(c)) for s, q, c in conn.execute(
         "select symbol, qty, book_cost from abor_positions_v where account_id = %s", (account_id,))}
-    mem = {s: (p.qty, p.book_cost) for s, p in abor.positions().items()} if abor else {}
+    mem = {s: (p.qty, p.book_cost) for s, p in ledger.closed_positions().items()}   # = abor().positions()
     diff += [f"마감 보유 {s} 저장 {view.get(s)} / 재생 {mem.get(s)}" for s in sorted(set(view) | set(mem))
              if view.get(s) != mem.get(s)]
     if diff:
@@ -345,8 +344,9 @@ def check_closes(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEF
 # here is shown, not a reason for every command to refuse to start.
 
 def tie_rows(conn: psycopg.Connection, ledger: Ledger,
-             account_id: str = DEFAULT_ACCOUNT) -> list[tuple[str, int, int, str]]:
-    """(item, account balance, what it has to equal, where that comes from), stored rows where they exist."""
+             account_id: str = DEFAULT_ACCOUNT, book_ledger=None) -> list[tuple[str, int, int, str]]:
+    """(item, account balance, what it has to equal, where that comes from), stored rows where they exist.
+    `book_ledger`: a callable giving the account's book ledger, when the caller shares one reading of it."""
     acct = {c: int(b) for c, b in conn.execute("select code, balance from account_balances_v where account_id = %s",
                                                    (account_id,))}
     book = int(conn.execute("select coalesce(sum(book_cost), 0) from positions_v where account_id = %s",
@@ -371,10 +371,11 @@ def tie_rows(conn: psycopg.Connection, ledger: Ledger,
             (f"{a.SELL_RECEIVABLE.code} {a.SELL_RECEIVABLE.value[1]}", acct.get(a.SELL_RECEIVABLE.code, 0), sells,
              f"결제 전 매도 {sum(s.side is Side.SELL for s in pending)}건의 정산금액 합계"),
             (f"{a.FVPL_VALUATION.code} {a.FVPL_VALUATION.value[1]}", acct.get(a.FVPL_VALUATION.code, 0), valuation,
-             "마지막 평가 전표 금액 (앞 평가는 모두 되돌렸어야 함)")] + _book_cash_rows(conn, ledger, account_id, acct.get(a.CASH.code, 0))
+             "마지막 평가 전표 금액 (앞 평가는 모두 되돌렸어야 함)")] + _book_cash_rows(
+                 conn, ledger, account_id, acct.get(a.CASH.code, 0), book_ledger)
 
 
-def _book_cash_rows(conn: psycopg.Connection, ledger: Ledger, account_id: str, cash: int) -> list[tuple]:
+def _book_cash_rows(conn: psycopg.Connection, ledger: Ledger, account_id: str, cash: int, book_ledger=None) -> list[tuple]:
     """R-120 (v1.84): 입출금·대체·조정에 장부를 남긴 계좌는 계좌 예치금 = 장부별 예치금 합 + 장부 미지정이어야 해요.
     그리고 남긴 금액은 그 이벤트가 움직인 예수금과 같아야 해요. 남긴 행이 없는 계좌는 보지 않아요."""
     from .. import allocation
@@ -382,7 +383,7 @@ def _book_cash_rows(conn: psycopg.Connection, ledger: Ledger, account_id: str, c
                         (account_id,)).fetchall()
     if not rows:
         return []
-    c = allocation.book_cash(ledger, allocation.book_ledger(conn, ledger, account_id))
+    c = allocation.book_cash(ledger, book_ledger() if book_ledger else allocation.book_ledger(conn, ledger, account_id))
     name = f"{Account.CASH.code} {Account.CASH.value[1]}"
     seqs = [q for (q,) in conn.execute("select seq from ledger_events where account_id = %s order by seq",
                                        (account_id,))]
@@ -397,8 +398,8 @@ def _book_cash_rows(conn: psycopg.Connection, ledger: Ledger, account_id: str, c
              sum(moved.get(q, 0) for q, _ in rows), "그 입출금·대체·조정 이벤트가 움직인 예수금 합계")]
 
 
-def check_ties(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
-    rows = tie_rows(conn, ledger, account_id)
+def check_ties(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT, book_ledger=None) -> Check:
+    rows = tie_rows(conn, ledger, account_id, book_ledger)
     diff = [f"{item} {bal:,} / {basis} {want:,}" for item, bal, want, basis in rows if bal != want]
     if diff:
         return Check("ties", "계정과 원장 맞물림", False, f"맞지 않는 계정: {_some(diff)}")
@@ -423,7 +424,8 @@ def check_cost_rule(ledger: Ledger) -> Check:
                  f"장부금액이 새 규칙 결과와 달라요: {said}. `python -m ministp cost-fix`로 확인 뒤 정정하세요")
 
 
-def check_book_journal(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
+def check_book_journal(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT,
+                       book_ledger=None) -> Check:
     """R-120 (v1.79): 일 마감 때 확정 저장한 장부 전표(`book_journal_entries`)가 지금 다시 계산한 값과 같은지.
     장부 전표는 계좌 원장 이벤트와 체결 배분에서 나오는 값이라, 저장한 뒤에 달라졌다면 배분 기록이나 장부 규칙이 바뀐
     거예요. 명령을 막지는 않고(계좌 원장은 그대로 맞아요) 다음 마감과 ERP 장부 전표 내보내기가 멈춰요."""
@@ -434,7 +436,7 @@ def check_book_journal(conn: psycopg.Connection, ledger: Ledger, account_id: str
     if not stored and not books:
         return Check("book_journal", title, True, "장부 배분 계좌가 아니라 계좌 전표가 공식 전표예요")
     try:
-        vouchers = allocation.book_vouchers(conn, ledger, account_id)
+        vouchers = allocation.book_vouchers(conn, ledger, account_id, bl=book_ledger() if book_ledger else None)
     except allocation.AllocationError as e:
         return Check("book_journal", title, False, str(e))
     drift = allocation.book_journal_drift(conn, ledger, account_id, vouchers, stored)
@@ -450,8 +452,16 @@ def check_book_journal(conn: psycopg.Connection, ledger: Ledger, account_id: str
 
 
 def rule_checks(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Check]:
-    return [replace(c, account=account_id) for c in (check_ties(conn, ledger, account_id), check_cost_rule(ledger),
-                                                     check_book_journal(conn, ledger, account_id))]
+    from .. import allocation
+    read: list = []
+
+    def book_ledger():   # 장부 원장은 계좌 이벤트 전체를 다시 읽는 계산이라, 두 점검이 한 번 읽은 것을 같이 써요
+        if not read:
+            read.append(allocation.book_ledger(conn, ledger, account_id))
+        return read[0]
+    return [replace(c, account=account_id) for c in (check_ties(conn, ledger, account_id, book_ledger),
+                                                     check_cost_rule(ledger),
+                                                     check_book_journal(conn, ledger, account_id, book_ledger))]
 
 
 def check_dividends(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
@@ -530,8 +540,10 @@ def projection_checks(conn: psycopg.Connection, ledger: Ledger, account_id: str 
     return [replace(c, account=account_id) for c in checks]
 
 
-def integrity_report(conn: psycopg.Connection, calendar, fees, instruments) -> list[Check]:
-    """All checks, in the order a person reads them. Reads only; replays each account's events itself."""
+def integrity_report(conn: psycopg.Connection, calendar, fees, instruments, ledgers: dict | None = None) -> list[Check]:
+    """All checks, in the order a person reads them. Reads only; replays each account's events itself.
+    `ledgers`: a dict the caller hands in to take each account's replay (account id -> Ledger) instead of
+    replaying the same events once more."""
     top = conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
     with conn.transaction():
         if top:   # one snapshot, so a write in another session cannot split the picture
@@ -551,5 +563,7 @@ def integrity_report(conn: psycopg.Connection, calendar, fees, instruments) -> l
             except Exception as e:   # a stored event the rules reject is itself the finding
                 checks.append(Check("replay", "이벤트 재생", False, f"{type(e).__name__}: {e}", account_id))
                 continue
+            if ledgers is not None:
+                ledgers[account_id] = ledger
             checks += projection_checks(conn, ledger, account_id) + rule_checks(conn, ledger, account_id)
         return checks

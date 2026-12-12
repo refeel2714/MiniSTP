@@ -251,9 +251,11 @@ def fills_after_nav(ledger: Ledger) -> dict[dt.date, int]:
 
 
 def board(ledger: Ledger, calendar, today: dt.date, outside: Outside,
-          steps: tuple[StepDef, ...] = STEP_DEFAULTS) -> dict[dt.date, list[Step]]:
+          steps: tuple[StepDef, ...] = STEP_DEFAULTS, date_from: dt.date | None = None,
+          date_to: dt.date | None = None) -> dict[dt.date, list[Step]]:
     """Every business day from the day the books started to today, newest first, with its steps: those in use,
-    in their order, and of those with an asset type only the ones for an asset type the account has had."""
+    in their order, and of those with an asset type only the ones for an asset type the account has had.
+    With a period, only its days (the same steps those days have on the whole board)."""
     from .pricecheck import BAD as PRICE_BAD, WARN as PRICE_WARN, closes_by_day, price_checks
     from .queries import _order_key, _settlement_facts, nav_changes, order_progress
 
@@ -273,7 +275,7 @@ def board(ledger: Ledger, calendar, today: dt.date, outside: Outside,
     after_nav = fills_after_nav(ledger)
     valued = closes_by_day(ledger)
     prices: dict[dt.date, list[str]] = {}
-    for c in price_checks(ledger):
+    for c in price_checks(ledger, date_from=date_from, date_to=date_to):
         prices.setdefault(c.date, []).append(c.level)
     navs = {c.date: c for c in nav_changes(ledger)}
 
@@ -401,7 +403,9 @@ def board(ledger: Ledger, calendar, today: dt.date, outside: Outside,
              and (d.asset_type is None or outside.asset_types is None or d.asset_type in outside.asset_types)
              and (d.code != "BOOKS" or outside.books is not None)]
 
-    out, day = {}, today
+    out, day = {}, today if date_to is None else min(today, date_to)
+    if date_from is not None:
+        start = max(start, date_from)
     while day >= start:
         try:
             open_day = calendar.is_business_day(day)

@@ -592,7 +592,7 @@ TestAllocationInvariants = AllocationMachine.TestCase
 # ---------- 무작위 시험이 찾은 것 (2026-12-11) ----------
 
 def test_a_working_sell_order_keeps_the_shares_of_its_book():
-    """찾은 결함 2 (v1.95): 증권사에 나가 있는 매도 주문의 미체결 잔량은 그 장부가 이미 팔기로 한 주식이에요.
+    """찾은 결함 2 (v1.96): 증권사에 나가 있는 매도 주문의 미체결 잔량은 그 장부가 이미 팔기로 한 주식이에요.
     고치기 전에는 전송된 주문을 세지 않아 같은 장부의 주식을 한 번 더 팔 수 있었어요: 계좌 합계로는 다른 장부의 보유가
     있어 주문 검증을 통과하고, 둘 다 체결되면 그 장부 보유가 음수가 됐어요."""
     m = AllocationMachine()
