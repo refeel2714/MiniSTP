@@ -33,6 +33,7 @@ class TxContext:
     dart_dir: Path | None = None        # where the DART 고유번호 list is kept (data/dart)
     dart_download: object = None        # (url) -> bytes; tests pass a fake
     books_cache: object = None          # ops.BooksCache: the screen server keeps a replayed ledger while its events stand
+    server: dict = field(default_factory=dict)   # STP-0700: 이 화면 서버의 환경·처리 버튼·증권사 연결
 
     @cached_property
     def books(self) -> Books:
@@ -4675,6 +4676,64 @@ def _announce_history(c: TxContext, p) -> TxResult:
     return TxResult({"main": Dataset(ANN_RULE_COLUMNS, tuple(_rule_row(r) for r in (an.history(c.conn, rid) if rid else [])))})
 
 
+# ---------- 0 시작하기 정보 화면 (STP-0300~0700) ----------
+
+def _flow_list(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    ds = ip.flow_list(p.get("keyword"))
+    return TxResult({"main": ds}, {"flows": sum(r[1] == "class" for r in ds.rows)})
+
+
+def _flow_screens(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    return TxResult({"main": ip.flow_screens(p.get("node"))})
+
+
+def _change_feed(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    today = dt.date.today()   # 변경 소식은 달력 날짜로 (샘플 DB의 기준일은 지난 날이라)
+    ds = ip.changes(p.get("date_from") or today, p.get("date_to") or today, p.get("kind"), p.get("keyword"))
+    return TxResult({"main": ds}, ip.change_counts(ds))
+
+
+def _change_detail(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    return TxResult({"main": ip.change_detail(p.get("key"))})
+
+
+def _rule_index(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    ds = ip.rule_list(p.get("keyword"), bool(p.get("used_only")))
+    return TxResult({"main": ds}, ip.rule_counts(ds))
+
+
+def _rule_about(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    return TxResult({"main": ip.rule_about(p.get("rule_id"))})
+
+
+def _rule_screens(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    return TxResult({"main": ip.rule_screens(p.get("rule_id"))})
+
+
+def _glossary(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    ds = ip.term_list(p.get("keyword"), p.get("group"))
+    return TxResult({"main": ds}, {"terms": len(ds.rows)})
+
+
+def _term_screens(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    return TxResult({"main": ip.term_screens(p.get("term"))})
+
+
+def _system_status(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    ds = ip.status(c.conn, c.calendar, c.today, c.account_id, c.server)
+    return TxResult({"main": ds}, {"check": sum(r[3] == "주의" for r in ds.rows) or "없음"})
+
+
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP0100R01", "화면 목록 (메뉴트리 순서)", {"keyword": "text", "only_new": "bool"}, _screen_tree),
     Tx("STP0100R02", "화면 개요", {"node": "text"}, _screen_about),
@@ -4685,6 +4744,17 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP0200R03", "등록한 공지", {"deleted": "bool"}, _announce_rules),
     Tx("STP0200R04", "공지가 뜨는 날 (90일)", {"rule_id": "text", "day": "date"}, _announce_preview),
     Tx("STP0200R05", "공지 판 이력", {"rule_id": "text"}, _announce_history),
+    Tx("STP0300R01", "업무 흐름 (흐름 → 단계)", {"keyword": "text"}, _flow_list),
+    Tx("STP0300R02", "흐름을 맡는 화면", {"node": "text"}, _flow_screens),
+    Tx("STP0400R01", "변경 소식", {"date_from": "date", "date_to": "date", "kind": "text", "keyword": "text"},
+       _change_feed),
+    Tx("STP0400R02", "변경 전문", {"key": "text"}, _change_detail),
+    Tx("STP0500R01", "업무 규칙 목록", {"keyword": "text", "used_only": "bool"}, _rule_index),
+    Tx("STP0500R02", "규칙 전문", {"rule_id": "text"}, _rule_about),
+    Tx("STP0500R03", "규칙을 쓰는 화면", {"rule_id": "text"}, _rule_screens),
+    Tx("STP0600R01", "업무 용어", {"keyword": "text", "group": "text"}, _glossary),
+    Tx("STP0600R02", "용어가 쓰이는 화면", {"term": "text"}, _term_screens),
+    Tx("STP0700R01", "시스템 상태", {}, _system_status),
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),
     Tx("STP1100R02", "예수금·주문가능금액", {}, _cash),
     Tx("STP1300R01", "종목별 주문가능", {}, _capacities),

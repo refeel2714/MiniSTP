@@ -553,8 +553,8 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each
     assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-3301", "STP-4421", "STP-4701", "STP-5101", "STP-7101", "STP-7102"]   # 딸린 화면 under their parent
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
-    assert placed[:2] == ["STP-0100", "STP-0200"]   # 화면 안내, 공지 캘린더
-    placed = placed[2:]
+    assert placed[:7] == ["STP-0100", "STP-0200", "STP-0300", "STP-0400", "STP-0500", "STP-0600", "STP-0700"]   # 0 시작하기
+    placed = placed[7:]
     assert placed[:8] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1320", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
     for a in tree:
         for g in a["groups"]:                                                    # the number says where a screen is

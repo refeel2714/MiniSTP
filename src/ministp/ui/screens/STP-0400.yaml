@@ -1,0 +1,51 @@
+id: STP-0400
+title: 변경 소식
+added: 2026-12-12
+purpose: 무엇이 언제 바뀌었는지 날짜순으로 보는 화면이에요. 새 화면(화면 정의의 처음 연 날), 스펙 판(업무 규칙이 바뀐 줄), 스키마 판(ERD 이력), 머지(운영 폴더 저장소에 들어온 PR)를 한 목록에 새 것부터 늘어놓아요. 조회기간은 처음에 오늘 하루이고, 구분과 검색어로 좁혀요. 새 화면 줄의 화면코드를 누르면 그 화면이 열려요. 줄을 고르면 오른쪽에 바뀐 내용 전문이 나와요. 여기 나오는 글은 따로 적지 않아요. 화면 정의, 스펙 README의 버전 표, ERD 이력 표, 저장소의 머지 기록에서 그대로 읽어요(저장소가 아닌 설치에서는 머지만 빠져요).
+summary: 새 화면, 스펙·스키마 판, 머지된 변경을 날짜순으로 보여 줘요.
+guide:
+  - target: conditions
+    title: 기간과 구분
+    text: 처음엔 오늘 하루예요. 날짜는 8자리로 쳐도 돼요(`20261201`). **구분**으로 새 화면·스펙·스키마·머지만 골라 볼 수 있어요.
+  - target: grid.feed.col.kind
+    title: 구분
+    text: '**새 화면**은 화면 정의의 처음 연 날, **스펙**은 업무 규칙 문서의 판, **스키마**는 DB 구조(ERD)의 판, **머지**는 운영 폴더에 들어온 변경이에요.'
+  - target: grid.detail
+    title: 전문
+    text: 고른 줄의 바뀐 내용 전부예요. 스펙 줄의 R-번호는 **업무 규칙 색인**(STP-0500)에서 찾아요.
+layout: split
+left: 60
+conditions:
+  - {name: date_from, type: date, label: 시작일, default: today}
+  - {name: date_to, type: date, label: 종료일, default: today}
+  - {name: kind, type: select, label: 구분, options: [새 화면, 스펙, 스키마, 머지]}
+  - {name: keyword, label: 검색어}
+grids:
+  - id: feed
+    title: 변경 소식
+    tx: STP0400R01
+    load: open
+    key: key
+    meta: {split: 나눔}
+    columns:
+      - {name: key, label: 줄 키, hidden: true}
+      - {name: day, label: 날짜, format: date}
+      - {name: kind, label: 구분}
+      - {name: ref, label: 번호, format: code}
+      - {name: title, label: 내용}
+      - {name: screen_id, label: 화면코드, format: code, display: screen}
+      - {name: detail, label: 전문, hidden: true}
+  - id: detail
+    title: 전문
+    tx: STP0400R02
+    load: master
+    master: feed
+    link: {key: key}
+    about: [ref]
+    view: cards
+    columns:
+      - {name: day, label: 날짜, format: date}
+      - {name: kind, label: 구분}
+      - {name: ref, label: 번호, format: code}
+      - {name: screen_id, label: 화면코드, format: code, display: screen}
+      - {name: detail, label: 전문}

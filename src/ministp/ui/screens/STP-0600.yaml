@@ -1,0 +1,47 @@
+id: STP-0600
+title: 업무 용어집
+added: 2026-12-12
+purpose: 화면에 나오는 업무 용어(주문지, 결제일, 장부금액, FVOCI, 배당락일 같은)의 뜻을 찾는 화면이에요. 분류(주문·결재, 체결·결제, 원장·회계, 대사·마감, 장부 배분, 권리·시장)마다 용어, 영문, 뜻, 근거 규칙, 대표 화면을 늘어놓아요. 줄을 고르면 오른쪽에 그 용어의 대표 화면과, 화면 요약·설명·설명 단계에 그 용어가 나오는 화면이 나와요. 화면코드를 누르면 그 화면으로 가요. 기준정보의 용어 사전(STP-4610)은 영어 코드 이름을 만드는 단어장이라 성격이 달라요. 용어와 뜻은 glossary.yaml에 적고, 쓰이는 화면은 화면 정의에서 찾아요.
+summary: 업무 용어의 뜻과 영문, 근거 규칙, 그 용어가 쓰이는 화면을 찾아요.
+guide:
+  - target: grid.terms
+    title: 용어
+    text: 분류마다 용어와 뜻이에요. **근거**는 업무 규칙 번호이고 **업무 규칙 색인**(STP-0500)에서 전문을 봐요.
+  - target: grid.terms.col.uses
+    title: 쓰는 화면 수
+    text: 대표 화면과, 화면 글에 이 용어가 나오는 화면을 더한 수예요.
+  - target: grid.screens
+    title: 쓰이는 화면
+    text: 고른 용어의 대표 화면이 먼저, 그다음 설명에 나오는 화면이에요. 화면코드를 누르면 그 화면으로 가요.
+layout: split
+left: 62
+conditions:
+  - {name: group, type: select, label: 분류, options: [주문·결재, 체결·결제, 원장·회계, 대사·마감, 장부 배분, 권리·시장]}
+  - {name: keyword, label: 검색어}
+grids:
+  - id: terms
+    title: 업무 용어
+    tx: STP0600R01
+    load: open
+    key: term
+    meta: {terms: 용어}
+    columns:
+      - {name: group, label: 분류}
+      - {name: term, label: 용어}
+      - {name: en, label: 영문}
+      - {name: meaning, label: 뜻}
+      - {name: rule, label: 근거, format: code}
+      - {name: screens, label: 대표 화면, format: code}
+      - {name: uses, label: 화면 수, format: number, help: "대표 화면 + 설명에 이 용어가 나오는 화면"}
+  - id: screens
+    title: 쓰이는 화면
+    tx: STP0600R02
+    load: master
+    master: terms
+    link: {term: term}
+    about: [term]
+    columns:
+      - {name: screen_id, label: 화면코드, format: code, display: screen}
+      - {name: title, label: 화면명}
+      - {name: why, label: 구분}
+      - {name: summary, label: 요약}

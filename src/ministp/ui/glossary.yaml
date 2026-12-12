@@ -1,0 +1,85 @@
+# 업무 용어집 (STP-0600): 업무 용어의 뜻. STP-4610 용어 사전(영어 코드를 만드는 단어장)과는 다른 것이에요.
+# group: 분류. rule: 스펙 02의 R-번호. screens: 대표 화면(그 밖에 화면 글에 나오는 화면은 화면이 찾아요).
+terms:
+  # 주문·결재
+  - {term: 주문지, en: Order ticket, group: 주문·결재, rule: R-100, screens: [STP-1210, STP-5100],
+     meaning: "결재를 받는 단위. 줄이 하나든 여럿이든 하나의 주문지로 올려요. 번호는 R0001-01처럼 날마다 다시 매겨요."}
+  - {term: 결재 요청, en: Approval request, group: 주문·결재, rule: R-100, screens: [STP-5100],
+     meaning: "주문지를 결재자에게 올리는 일. 승인되어야 증권사로 보낼 수 있어요."}
+  - {term: 셀프 승인, en: Self approval, group: 주문·결재, rule: R-99, screens: [STP-5200],
+     meaning: "자기가 쓴 주문지를 자기가 승인하는 것. 권한에 따로 허락이 있어야 해요."}
+  - {term: 주문가능, en: Buying power, group: 주문·결재, rule: R-37, screens: [STP-1300],
+     meaning: "지금 낼 수 있는 주문의 크기. 예수금·미결제·보유 수량·투자 지침 한도로 계산해요."}
+  - {term: 미확인 주문, en: Unknown send, group: 주문·결재, rule: R-103, screens: [STP-1200],
+     meaning: "증권사로 보냈는데 접수됐는지 모르는 주문. 확인 전에는 다시 보내지 않아요."}
+  - {term: 투자 지침, en: Investment guideline, group: 주문·결재, rule: R-107, screens: [STP-5300],
+     meaning: "계좌·장부에 거는 한도(종목당 비중, 지정가 괴리 등). 주문 검사가 이걸 봐요."}
+  - {term: 바스켓, en: Basket, group: 주문·결재, rule: R-97, screens: [STP-1310],
+     meaning: "여러 종목을 한 번에 사는 묶음 주문. 금액과 비율로 종목별 수량을 계산해요."}
+  # 체결·결제
+  - {term: 체결, en: Execution, group: 체결·결제, rule: R-51, screens: [STP-1200, STP-3100],
+     meaning: "주문이 거래소에서 성립한 것. 이 시스템에서는 체결이 곧 전표예요."}
+  - {term: 결제일, en: Settlement date, group: 체결·결제, rule: R-11, screens: [STP-3400],
+     meaning: "체결 대금과 주식이 실제로 오가는 날. 주식은 체결일 다음 두 번째 영업일(T+2)이에요."}
+  - {term: T+2, en: Trade date plus two, group: 체결·결제, rule: R-11, screens: [STP-3400],
+     meaning: "체결일(T)에서 영업일로 이틀 뒤. 결제 규칙은 적용 시작일과 함께 바뀔 수 있어요(T+1 대비)."}
+  - {term: 예수금, en: Cash balance, group: 체결·결제, rule: R-13, screens: [STP-1100, STP-3400],
+     meaning: "계좌에 있는 현금. D+0은 오늘, 결제 후는 미결제 체결이 결제된 뒤의 금액이에요."}
+  - {term: 출금가능금액, en: Withdrawable cash, group: 체결·결제, rule: R-64, screens: [STP-3400],
+     meaning: "지금 빼낼 수 있는 현금. 결제되지 않은 매도 대금은 빠져요."}
+  - {term: 영업일, en: Business day, group: 체결·결제, rule: R-10, screens: [STP-4300],
+     meaning: "거래소가 여는 날. 휴장일 확인 기한 뒤의 날은 영업일인지 추정하지 않아요."}
+  # 원장·회계
+  - {term: 원장, en: Ledger, group: 원장·회계, rule: R-04, screens: [STP-3100],
+     meaning: "모든 사건을 순서대로 쌓은 기록. 고치거나 지우지 않고 반대·정정 이벤트로 바로잡아요."}
+  - {term: 분개, en: Journal entry, group: 원장·회계, rule: R-50, screens: [STP-3200],
+     meaning: "사건 하나를 차변·대변 계정으로 적은 것. 차변 합과 대변 합은 늘 같아요."}
+  - {term: 분개 모형, en: Journal template, group: 원장·회계, rule: R-153, screens: [STP-4500],
+     meaning: "사건 종류마다 어떤 계정에 어떻게 적을지 정한 틀. 법인 계정으로 바꿔 보여 줄 수 있어요."}
+  - {term: 장부금액, en: Book cost, group: 원장·회계, rule: R-31, screens: [STP-1400, STP-3301],
+     meaning: "보유 종목을 사는 데 들인 금액(수수료 포함). 매도할 때 이동평균 단가로 줄어요."}
+  - {term: 이동평균, en: Moving average cost, group: 원장·회계, rule: R-32, screens: [STP-1400],
+     meaning: "살 때마다 장부금액을 수량으로 다시 나눈 단가. 이 시스템의 기본 매입단가 방식이에요."}
+  - {term: 실현손익, en: Realized P&L, group: 원장·회계, rule: R-34, screens: [STP-6100],
+     meaning: "판 금액에서 판 수량만큼의 장부금액과 비용을 뺀 손익."}
+  - {term: 평가손익, en: Unrealized P&L, group: 원장·회계, rule: R-35, screens: [STP-1400],
+     meaning: "지금 값으로 쳤을 때의 손익. 팔지 않았으니 아직 확정되지 않았어요."}
+  - {term: 시산표, en: Trial balance, group: 원장·회계, rule: R-50, screens: [STP-3300],
+     meaning: "계정마다 차변·대변 잔액을 모은 표. 합계가 같으면 분개가 맞게 쌓였다는 뜻이에요."}
+  - {term: 마감일 잠금, en: Closed day lock, group: 원장·회계, rule: R-78, screens: [STP-2400],
+     meaning: "마감한 날의 원장은 바뀌지 않아요. 고칠 일이 생기면 그 뒤 날짜에 정정 이벤트를 넣어요."}
+  # 대사·마감
+  - {term: 대사, en: Reconciliation, group: 대사·마감, rule: R-71, screens: [STP-2100],
+     meaning: "두 기록이 같은지 맞춰 보는 일. 증권사 잔고와 원장, 계좌 합계와 장부 합계를 맞춰요."}
+  - {term: 무오류, en: Clean day, group: 대사·마감, rule: R-74, screens: [STP-2200],
+     meaning: "그날 대사에서 다른 것이 없었거나 모두 원인을 판단해 풀린 날. 연속 일수를 세요."}
+  - {term: 원인 코드, en: Break cause, group: 대사·마감, rule: R-72, screens: [STP-2100],
+     meaning: "대사가 다를 때 붙이는 이유(수수료 차이, 미반영 체결 등)."}
+  - {term: 순자산, en: Net assets, group: 대사·마감, rule: R-60, screens: [STP-2200],
+     meaning: "예수금과 보유 평가액에서 갚을 돈을 뺀 금액."}
+  - {term: 기준가, en: "NAV per 1,000 units", group: 대사·마감, rule: R-62, screens: [STP-2200, STP-2210],
+     meaning: "순자산을 좌수로 나눠 1,000좌로 친 값. 처음 시작할 때 1,000원이에요."}
+  - {term: 좌수, en: Units, group: 대사·마감, rule: R-61, screens: [STP-2210],
+     meaning: "입금할 때 그날 기준가로 발행하는 몫. 입출금이 수익률을 흐리지 않게 해요."}
+  # 장부 배분
+  - {term: 장부, en: Book, group: 장부 배분, rule: R-120, screens: [STP-4410],
+     meaning: "한 계좌 안의 몫을 나눠 따로 보는 단위(보유 목적, 사업부·자금 출처, 그룹 법인)."}
+  - {term: 장부 배분, en: Book allocation, group: 장부 배분, rule: R-120, screens: [STP-1220, STP-1230],
+     meaning: "주문·체결을 장부에 나눠 담는 일. 계좌 합계와 장부 합계는 늘 같아야 해요."}
+  - {term: FVPL, en: Fair value through P&L, group: 장부 배분, rule: R-120, screens: [STP-4410],
+     meaning: "당기손익 공정가치 측정. 평가손익이 손익에 바로 잡혀요(단기 매매 목적)."}
+  - {term: FVOCI, en: Fair value through OCI, group: 장부 배분, rule: R-120, screens: [STP-4410],
+     meaning: "기타포괄손익 공정가치 측정. 평가손익이 자본(기타포괄손익)에 쌓여요. 주식은 처음에 지정해요."}
+  - {term: 상각후원가, en: Amortized cost, group: 장부 배분, rule: R-143, screens: [STP-1420],
+     meaning: "채권을 만기까지 보유할 때 유효이자율로 이자를 인식하며 장부금액을 맞춰 가는 방식(AC)."}
+  # 권리·시장
+  - {term: 배당락일, en: Ex-dividend date, group: 권리·시장, rule: R-57, screens: [STP-7100, STP-0200],
+     meaning: "이날부터 사면 배당을 못 받는 날. 기준일의 한 영업일 전이에요(결제 T+2)."}
+  - {term: 배당 기준일, en: Record date, group: 권리·시장, rule: R-57, screens: [STP-7100],
+     meaning: "이날 주주명부에 있는 사람이 배당을 받아요."}
+  - {term: 동시만기일, en: Quadruple witching, group: 권리·시장, screens: [STP-0200],
+     meaning: "3·6·9·12월 둘째 목요일. 주가지수 선물·옵션과 개별 주식 선물·옵션이 함께 만기라 장 막판 변동이 커요."}
+  - {term: 휴장일 확인 기한, en: Holidays verified until, group: 권리·시장, rule: R-10, screens: [STP-4300],
+     meaning: "휴장일이 확정된 마지막 날. 거래소가 다음 해 휴장일을 공고하면 늘려요."}
+  - {term: 공시 보고 기한, en: Disclosure deadline, group: 권리·시장, rule: R-123, screens: [STP-5400],
+     meaning: "지분 변동이 생긴 날부터 보고해야 하는 기한. 공지 캘린더에도 떠요."}
