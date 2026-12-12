@@ -226,6 +226,21 @@ SEED: tuple[CodeGroup, ...] = (
         ("ORDER_APPROVE", "주문 승인", "요청을 승인·반려함. 1건 한도와 셀프 승인 허용을 함께 둠"),
         ("RIGHTS_ADMIN", "권한 관리", "사용자를 등록하고 권한을 주거나 거둠"),
         ("AI_ADMIN", "AI 운영", "AI 모델·노력 수준·호출·비용 한도를 정함 (R-130). 업무 통제(위임·반출·킬 스위치)는 권한 관리가 해요"))),
+    CodeGroup("USER_STATUS", "사용자 상태", "사용자 마스터의 상태 (R-155). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.",
+              "app_user_profiles.status", (
+        ("ACTIVE", "사용", "화면과 결재 권한을 써요"),
+        ("LOCKED", "정지", "잠시 막아 둠. 다시 사용으로 바꿀 수 있어요"),
+        ("RETIRED", "퇴사", "더는 쓰지 않음(삭제). 지난 기록의 이름으로는 남아요"))),
+    CodeGroup("SCREEN_ACCESS", "화면 권한", "권한 그룹이 화면마다 갖는 권한 (R-155). 처리는 조회를 포함해요.",
+              "role_screens.access", (
+        ("NONE", "권한 없음", "메뉴에 보이지 않고 열지 못해요"),
+        ("READ", "조회", "보기만 하고 처리 버튼은 잠겨요"),
+        ("WRITE", "조회·처리", "보고 처리 버튼도 눌러요 (결재 권한이 필요한 버튼은 결재 권한도 봐요)"))),
+    CodeGroup("LOGIN_EVENT", "로그인 기록 종류", "로그인 기록의 종류 (R-156).", "login_events.kind", (
+        ("LOGIN_OK", "로그인", "아이디·비밀번호가 맞아 들어옴"),
+        ("LOGIN_FAIL", "로그인 실패", "아이디·비밀번호가 틀렸거나 잠겼거나 쓸 수 없는 사용자"),
+        ("LOGOUT", "로그아웃", "스스로 나감"),
+        ("UNLOCK", "잠금 해제", "권한 관리자가 잠금을 풂 (틀린 횟수를 처음부터 다시 셈)"))),
     CodeGroup("APPROVAL_ACTION", "결재 행위", "주문 요청에 일어난 일. 순서는 DB가 지켜요 (R-100).",
               "order_approvals.action", (
                   ("REQUEST", "결재 요청", "작성자가 요청을 올림"),
@@ -584,7 +599,15 @@ SEED: tuple[CodeGroup, ...] = (
         ("CHART_ACCOUNT_SET", "계정과목 변경", "계정명이나 사용 여부를 바꿈 (이력 한 행)"),
         ("TEMPLATE_ADD", "사용자 분개 모형 추가", "기본 모형 하나에 조건(자산 유형·시장)을 더한 모형을 만듦"),
         ("TEMPLATE_SET", "분개 모형 변경", "모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음"),
-        ("ETF_PDF_LOAD", "ETF 구성종목 적재", "받은 KIS 응답이나 KRX PDF 엑셀을 기준일의 구성종목으로 넣음 (R-154)"))),
+        ("ETF_PDF_LOAD", "ETF 구성종목 적재", "받은 KIS 응답이나 KRX PDF 엑셀을 기준일의 구성종목으로 넣음 (R-154)"),
+        ("USER_SET", "사용자 정보 변경", "사용자의 이름·부서·상태(사용·정지·퇴사)를 바꿈"),
+        ("ROLE_ADD", "권한 그룹 추가", "화면 권한을 묶는 권한 그룹을 만듦"),
+        ("ROLE_SET", "권한 그룹 변경", "권한 그룹의 이름·설명·사용 여부를 바꿈"),
+        ("ROLE_SCREEN", "화면 권한 변경", "권한 그룹이 화면마다 갖는 권한(권한 없음·조회·조회·처리)을 바꿈"),
+        ("ROLE_ASSIGN", "권한 그룹 배정", "사용자를 권한 그룹에 넣음"),
+        ("ROLE_UNASSIGN", "권한 그룹 배정 해제", "사용자를 권한 그룹에서 뺌"),
+        ("USER_PASSWORD", "비밀번호 설정", "사용자의 비밀번호를 정함 (관리자가 정하면 첫 로그인 때 변경 필요)"),
+        ("USER_UNLOCK", "로그인 잠금 해제", "5번 틀려 잠긴 사용자를 풂"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -807,7 +830,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, mandates, rebalance, strategy_ops, upload
+    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, login, mandates, rebalance, screen_rights, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -830,6 +853,9 @@ def program_codes() -> dict[str, set[str]]:
         "SECURITY_GROUP": set(MASTER_GROUPS),
         "MASTER_MATCH": set(MATCH_STATUSES),
         "USER_RIGHT": set(approval.RIGHTS),
+        "USER_STATUS": set(screen_rights.USER_STATUSES),
+        "SCREEN_ACCESS": set(screen_rights.ACCESS),
+        "LOGIN_EVENT": set(login.EVENTS),
         "APPROVAL_ACTION": set(approval.ACTIONS),
         "REQUEST_STATUS": set(approval.STATUSES),
         "ORDER_TYPE": set(approval.ORDER_TYPES),

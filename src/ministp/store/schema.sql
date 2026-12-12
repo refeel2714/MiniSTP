@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.47  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.48  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -668,6 +668,88 @@ create table if not exists user_rights (
     check (right_code = 'ORDER_APPROVE' or (max_order_value is null and not self_approve))
 );
 create index if not exists user_rights_user_idx on user_rights (user_id, right_code);
+
+-- v2.48: 사용자 마스터와 화면 권한 (R-155)·로그인 (R-156). 사용자 정보 이력, 권한 그룹과 그 이력, 그룹별 화면 권한, 사용자 그룹 배정.
+-- 모두 추가만 한다. 사용자 그룹 배정이 한 행이라도 생기면 그때부터 화면 권한을 검사한다.
+-- 사용자 정보 이력: 이름·부서·상태를 적용시작일과 함께 쌓는다. 행이 없으면 app_users의 이름, 상태 사용.
+create table if not exists app_user_profiles (
+    row_id         bigserial primary key,
+    user_id        text not null references app_users (user_id),
+    name           text not null check (length(btrim(name)) between 1 and 30),
+    dept           text check (dept is null or length(btrim(dept)) between 1 and 30),
+    status         text not null check (status in ('ACTIVE', 'LOCKED', 'RETIRED')),
+    effective_from date not null,
+    changed_by     text not null check (changed_by <> ''),
+    reason         text,
+    created_at     timestamptz not null default now()
+);
+create index if not exists app_user_profiles_user_idx on app_user_profiles (user_id, effective_from);
+
+-- 권한 그룹: ID는 P + 2자리 순번. 이름·설명·사용 여부는 버전 행으로 쌓는다.
+create table if not exists screen_roles (
+    role_id    text primary key check (role_id ~ '^P[0-9]{2}$'),
+    created_by text not null check (created_by <> ''),
+    created_at timestamptz not null default now()
+);
+
+create table if not exists screen_role_versions (
+    row_id      bigserial primary key,
+    role_id     text not null references screen_roles (role_id),
+    name        text not null check (length(btrim(name)) between 1 and 30),
+    description text check (description is null or length(btrim(description)) between 1 and 200),
+    in_use      boolean not null,
+    changed_by  text not null check (changed_by <> ''),
+    reason      text,
+    created_at  timestamptz not null default now()
+);
+create index if not exists screen_role_versions_role_idx on screen_role_versions (role_id, row_id);
+
+-- 그룹별 화면 권한 이력: 그룹 × 대표 화면마다 마지막 행이 지금 권한. 딸린 화면은 대표 화면을 따른다(프로그램).
+create table if not exists role_screens (
+    row_id     bigserial primary key,
+    role_id    text not null references screen_roles (role_id),
+    screen_id  text not null check (screen_id ~ '^STP-[0-9]{3}0$'),
+    access     text not null check (access in ('NONE', 'READ', 'WRITE')),
+    changed_by text not null check (changed_by <> ''),
+    reason     text,
+    created_at timestamptz not null default now()
+);
+create index if not exists role_screens_role_idx on role_screens (role_id, screen_id, row_id);
+
+-- 사용자 그룹 배정 이력: 사용자 × 그룹마다 마지막 행이 배정(granted)이면 지금 그 그룹.
+create table if not exists user_roles (
+    row_id     bigserial primary key,
+    user_id    text not null references app_users (user_id),
+    role_id    text not null references screen_roles (role_id),
+    granted    boolean not null,
+    changed_by text not null check (changed_by <> ''),
+    reason     text,
+    created_at timestamptz not null default now()
+);
+create index if not exists user_roles_user_idx on user_roles (user_id, role_id, row_id);
+
+-- 로그인 (R-156): 비밀번호 이력. 사용자마다 마지막 행이 지금 비밀번호(원문은 저장하지 않고 scrypt 해시만).
+-- 한 행이라도 있으면 화면 서버가 로그인을 요구한다.
+create table if not exists app_user_credentials (
+    row_id      bigserial primary key,
+    user_id     text not null references app_users (user_id),
+    pw_hash     text not null check (pw_hash like 'scrypt$%'),
+    must_change boolean not null,
+    changed_by  text not null check (changed_by <> ''),
+    reason      text,
+    created_at  timestamptz not null default now()
+);
+create index if not exists app_user_credentials_user_idx on app_user_credentials (user_id, row_id);
+
+-- 로그인 기록: 성공·실패·로그아웃·잠금 해제. 마지막 성공·잠금 해제·새 비밀번호 뒤의 실패가 5번이면 잠긴다.
+create table if not exists login_events (
+    row_id     bigserial primary key,
+    user_id    text not null check (length(user_id) between 1 and 64),
+    kind       text not null check (kind in ('LOGIN_OK', 'LOGIN_FAIL', 'LOGOUT', 'UNLOCK')),
+    detail     text,
+    created_at timestamptz not null default now()
+);
+create index if not exists login_events_user_idx on login_events (user_id, row_id);
 
 -- v2.16: 투자 지침 (R-107). 한도 종류(사용자가 만들고 고침, 계산 방식은 프로그램), 지침(한도 묶음)과 종류별 한도 이력,
 -- 계좌 매핑 이력(G00 = 지침 없음). 데이터(G00·G01과 기본 계좌 매핑)는 init_schema가 0016 마이그레이션과 같게 넣는다.
@@ -2240,7 +2322,9 @@ begin
                              'bond_orders', 'bond_order_acks', 'bond_order_cancels',
                              'bond_order_requests', 'bond_order_approvals', 'bond_order_send_fails',
                              'valuation_prices', 'valuation_price_decisions',
-                             'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs', 'etf_pdf_loads', 'etf_pdf_items'] loop
+                             'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs', 'etf_pdf_loads', 'etf_pdf_items',
+                             'app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens',
+                             'user_roles', 'app_user_credentials', 'login_events'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2975,6 +3059,49 @@ select r.user_id, u.name as user_name, r.account_id, r.right_code, r.max_order_v
   join app_users u using (user_id)
  where r.granted;
 
+-- 지금 사용자: 오늘 적용되는 최근 정보 행(없으면 등록 때 이름, 상태 사용).
+create or replace view app_users_v as
+select u.user_id, coalesce(p.name, u.name) as name, p.dept, coalesce(p.status, 'ACTIVE') as status,
+       p.effective_from as status_from, u.created_by, u.created_at
+  from app_users u
+  left join lateral (select x.name, x.dept, x.status, x.effective_from from app_user_profiles x
+                      where x.user_id = u.user_id and x.effective_from <= current_date
+                      order by x.effective_from desc, x.row_id desc limit 1) p on true;
+
+-- 지금 권한 그룹: 최근 버전 행.
+create or replace view screen_roles_v as
+select r.role_id, v.name, v.description, v.in_use, r.created_by, r.created_at
+  from screen_roles r
+  join lateral (select x.name, x.description, x.in_use from screen_role_versions x
+                 where x.role_id = r.role_id order by x.row_id desc limit 1) v on true;
+
+-- 지금 그룹별 화면 권한: 그룹 × 화면마다 최근 행 (권한 없음 행 포함).
+create or replace view role_screens_v as
+select distinct on (role_id, screen_id) role_id, screen_id, access, changed_by, reason, created_at, row_id
+  from role_screens order by role_id, screen_id, row_id desc;
+
+-- 지금 사용자 그룹 배정: 최근 행이 배정이고 그룹이 사용 중인 것.
+create or replace view user_roles_v as
+select a.user_id, a.role_id, a.changed_by, a.reason, a.created_at, a.row_id
+  from (select distinct on (user_id, role_id) * from user_roles order by user_id, role_id, row_id desc) a
+  join screen_roles_v r using (role_id)
+ where a.granted and r.in_use;
+
+-- 로그인 상태: 비밀번호가 있는지, 첫 변경이 필요한지, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤로 틀린 횟수.
+create or replace view login_status_v as
+select u.user_id, c.row_id is not null as has_password, coalesce(c.must_change, false) as must_change,
+       c.created_at as password_set_at, ok.last_login,
+       (select count(*) from login_events f
+         where f.user_id = u.user_id and f.kind = 'LOGIN_FAIL'
+           and f.created_at > greatest(c.created_at, r.reset_at, '-infinity'::timestamptz))::int as failures
+  from app_users u
+  left join lateral (select x.row_id, x.must_change, x.created_at from app_user_credentials x
+                      where x.user_id = u.user_id order by x.row_id desc limit 1) c on true
+  left join lateral (select max(e.created_at) as last_login from login_events e
+                      where e.user_id = u.user_id and e.kind = 'LOGIN_OK') ok on true
+  left join lateral (select max(e.created_at) as reset_at from login_events e
+                      where e.user_id = u.user_id and e.kind in ('LOGIN_OK', 'UNLOCK')) r on true;
+
 create or replace view order_requests_v as
 select q.trade_date, q.request_no, q.account_id, q.order_type, q.created_by, q.created_at,
        n.lines as line_count, n.amount,
@@ -3657,6 +3784,96 @@ comment on column user_rights_v.effective_from is '적용 시작일';
 comment on column user_rights_v.granted_by is '부여한 사람';
 comment on column user_rights_v.reason is '사유';
 comment on column user_rights_v.right_row_id is '권한 행 번호';
+comment on table app_user_profiles is '사용자 정보 이력 (이름·부서·상태, 적용시작일, 수정·삭제 불가)';
+comment on column app_user_profiles.row_id is '행 번호';
+comment on column app_user_profiles.user_id is '사용자 ID';
+comment on column app_user_profiles.name is '이름';
+comment on column app_user_profiles.dept is '부서';
+comment on column app_user_profiles.status is '상태 (ACTIVE 사용 / LOCKED 정지 / RETIRED 퇴사)';
+comment on column app_user_profiles.effective_from is '적용 시작일';
+comment on column app_user_profiles.changed_by is '바꾼 사람';
+comment on column app_user_profiles.reason is '사유';
+comment on column app_user_profiles.created_at is '기록 시각';
+comment on table screen_roles is '권한 그룹 (화면 권한을 묶어 사용자에게 주는 단위, ID P + 2자리, 수정·삭제 불가)';
+comment on column screen_roles.role_id is '권한 그룹 ID';
+comment on column screen_roles.created_by is '만든 사람';
+comment on column screen_roles.created_at is '만든 시각';
+comment on table screen_role_versions is '권한 그룹 이력 (이름·설명·사용 여부, 바꿀 때마다 한 행, 수정·삭제 불가)';
+comment on column screen_role_versions.row_id is '행 번호';
+comment on column screen_role_versions.role_id is '권한 그룹 ID';
+comment on column screen_role_versions.name is '권한 그룹명';
+comment on column screen_role_versions.description is '설명';
+comment on column screen_role_versions.in_use is '사용 여부';
+comment on column screen_role_versions.changed_by is '바꾼 사람';
+comment on column screen_role_versions.reason is '사유';
+comment on column screen_role_versions.created_at is '기록 시각';
+comment on table role_screens is '그룹별 화면 권한 이력 (그룹 × 대표 화면마다 마지막 행이 지금 권한, 딸린 화면은 대표 화면을 따름, 수정·삭제 불가)';
+comment on column role_screens.row_id is '행 번호';
+comment on column role_screens.role_id is '권한 그룹 ID';
+comment on column role_screens.screen_id is '화면번호';
+comment on column role_screens.access is '화면 권한 (NONE 권한 없음 / READ 조회 / WRITE 조회·처리)';
+comment on column role_screens.changed_by is '바꾼 사람';
+comment on column role_screens.reason is '사유';
+comment on column role_screens.created_at is '기록 시각';
+comment on table user_roles is '사용자 그룹 배정 이력 (배정·해제마다 한 행, 한 행이라도 있으면 화면 권한을 검사, 수정·삭제 불가)';
+comment on column user_roles.row_id is '행 번호';
+comment on column user_roles.user_id is '사용자 ID';
+comment on column user_roles.role_id is '권한 그룹 ID';
+comment on column user_roles.granted is '배정 여부 (거짓이면 해제 행)';
+comment on column user_roles.changed_by is '바꾼 사람';
+comment on column user_roles.reason is '사유';
+comment on column user_roles.created_at is '기록 시각';
+comment on view app_users_v is '지금 사용자 (오늘 적용되는 최근 정보 행, 없으면 등록 때 이름·사용)';
+comment on column app_users_v.user_id is '사용자 ID';
+comment on column app_users_v.name is '이름';
+comment on column app_users_v.dept is '부서';
+comment on column app_users_v.status is '상태';
+comment on column app_users_v.status_from is '상태 적용 시작일';
+comment on column app_users_v.created_by is '등록한 사람';
+comment on column app_users_v.created_at is '등록 시각';
+comment on view screen_roles_v is '지금 권한 그룹 (최근 버전 행)';
+comment on column screen_roles_v.role_id is '권한 그룹 ID';
+comment on column screen_roles_v.name is '권한 그룹명';
+comment on column screen_roles_v.description is '설명';
+comment on column screen_roles_v.in_use is '사용 여부';
+comment on column screen_roles_v.created_by is '만든 사람';
+comment on column screen_roles_v.created_at is '만든 시각';
+comment on view role_screens_v is '지금 그룹별 화면 권한 (그룹 × 화면마다 최근 행)';
+comment on column role_screens_v.role_id is '권한 그룹 ID';
+comment on column role_screens_v.screen_id is '화면번호';
+comment on column role_screens_v.access is '화면 권한';
+comment on column role_screens_v.changed_by is '바꾼 사람';
+comment on column role_screens_v.reason is '사유';
+comment on column role_screens_v.created_at is '기록 시각';
+comment on column role_screens_v.row_id is '행 번호';
+comment on view user_roles_v is '지금 사용자 그룹 배정 (최근 행이 배정이고 그룹이 사용 중)';
+comment on column user_roles_v.user_id is '사용자 ID';
+comment on column user_roles_v.role_id is '권한 그룹 ID';
+comment on column user_roles_v.changed_by is '배정한 사람';
+comment on column user_roles_v.reason is '사유';
+comment on column user_roles_v.created_at is '배정 시각';
+comment on column user_roles_v.row_id is '행 번호';
+comment on table app_user_credentials is '비밀번호 이력 (사용자마다 마지막 행이 지금 비밀번호, 원문 없이 해시만, 한 행이라도 있으면 화면이 로그인을 요구, 수정·삭제 불가)';
+comment on column app_user_credentials.row_id is '행 번호';
+comment on column app_user_credentials.user_id is '사용자 ID';
+comment on column app_user_credentials.pw_hash is '비밀번호 해시 (scrypt, 원문은 저장하지 않음)';
+comment on column app_user_credentials.must_change is '변경 필요 여부 (관리자가 정한 비밀번호는 첫 로그인 때 바꿈)';
+comment on column app_user_credentials.changed_by is '정한 사람';
+comment on column app_user_credentials.reason is '사유';
+comment on column app_user_credentials.created_at is '기록 시각';
+comment on table login_events is '로그인 기록 (성공·실패·로그아웃·잠금 해제, 수정·삭제 불가)';
+comment on column login_events.row_id is '행 번호';
+comment on column login_events.user_id is '사용자 ID (실패는 입력한 그대로)';
+comment on column login_events.kind is '기록 종류 (LOGIN_OK 로그인 / LOGIN_FAIL 실패 / LOGOUT 로그아웃 / UNLOCK 잠금 해제)';
+comment on column login_events.detail is '내용';
+comment on column login_events.created_at is '기록 시각';
+comment on view login_status_v is '로그인 상태 (비밀번호 유무, 변경 필요, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤로 틀린 횟수)';
+comment on column login_status_v.user_id is '사용자 ID';
+comment on column login_status_v.has_password is '비밀번호 여부';
+comment on column login_status_v.must_change is '변경 필요 여부';
+comment on column login_status_v.password_set_at is '비밀번호 정한 시각';
+comment on column login_status_v.last_login is '마지막 로그인';
+comment on column login_status_v.failures is '틀린 횟수';
 
 comment on view order_requests_v is '주문 요청 현황 (요청마다 한 행, 상태는 결재 이력의 마지막 행과 줄별 전송 결과)';
 comment on column order_requests_v.trade_date is '주문일';

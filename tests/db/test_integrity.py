@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "bonds", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "123개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "130개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -380,6 +380,16 @@ def _an_asset_allocation(conn, tmp):
         aa.set_targets(conn, "G07", aa.parse_targets("KR_EQ=60:50:70:WARN,CASH=40:30:50"), day, "점검용", day)
 
 
+def _a_login(conn, tmp):
+    """로그인 (R-156): 샘플 관리자가 한 번 틀리고 들어와요(샘플은 비밀번호만 정하고 로그인 기록은 없어요)."""
+    from ministp import login
+    from ministp.sample import SAMPLE_PASSWORD
+    day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+    with pytest.raises(login.LoginError):
+        login.sign_in(conn, "choi.cfo", "wrong-pass1", day)
+    login.sign_in(conn, "choi.cfo", SAMPLE_PASSWORD, day)
+
+
 def _a_rebalance(conn, tmp):
     """정기 리밸런싱 (R-152): 종목 목표가 있는 목표 한 벌, 계좌의 월말 일정, 그 일정으로 돌린 실행 한 번."""
     from ministp import audit, rebalance
@@ -584,6 +594,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                                        _an_asset_allocation),
                        **dict.fromkeys(("allocation_symbol_targets", "rebalance_schedules", "rebalance_runs"),
                                        _a_rebalance),
+                       "login_events": _a_login,
                        **dict.fromkeys(("strategies", "strategy_versions", "strategy_events", "strategy_orders"),
                                        _a_strategy_order),
                        **dict.fromkeys(("ai_jobs", "ai_job_events", "ai_calls", "ai_job_reviews", "ai_company_settings",

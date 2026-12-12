@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.47 · 스키마 해시: `4d44571bad74`
+ERD 버전: v2.48 · 스키마 해시: `6fb3b7e0c8b7`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -481,6 +481,66 @@ erDiagram
         date effective_from "적용 시작일"
         text granted_by "부여·회수한 사람"
         text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    app_user_profiles {
+        bigint row_id PK "행 번호"
+        text user_id FK "사용자 ID"
+        text name "이름"
+        text dept "부서"
+        text status "상태 (ACTIVE 사용 / LOCKED 정지 / RETIRED 퇴사)"
+        date effective_from "적용 시작일"
+        text changed_by "바꾼 사람"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    screen_roles {
+        text role_id PK "권한 그룹 ID"
+        text created_by "만든 사람"
+        timestamptz created_at "만든 시각"
+    }
+    screen_role_versions {
+        bigint row_id PK "행 번호"
+        text role_id FK "권한 그룹 ID"
+        text name "권한 그룹명"
+        text description "설명"
+        boolean in_use "사용 여부"
+        text changed_by "바꾼 사람"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    role_screens {
+        bigint row_id PK "행 번호"
+        text role_id FK "권한 그룹 ID"
+        text screen_id "화면번호"
+        text access "화면 권한 (NONE 권한 없음 / READ 조회 / WRITE 조회·처리)"
+        text changed_by "바꾼 사람"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    user_roles {
+        bigint row_id PK "행 번호"
+        text user_id FK "사용자 ID"
+        text role_id FK "권한 그룹 ID"
+        boolean granted "배정 여부 (거짓이면 해제 행)"
+        text changed_by "바꾼 사람"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    app_user_credentials {
+        bigint row_id PK "행 번호"
+        text user_id FK "사용자 ID"
+        text pw_hash "비밀번호 해시 (scrypt, 원문은 저장하지 않음)"
+        boolean must_change "변경 필요 여부 (관리자가 정한 비밀번호는 첫 로그인 때 바꿈)"
+        text changed_by "정한 사람"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    login_events {
+        bigint row_id PK "행 번호"
+        text user_id "사용자 ID (실패는 입력한 그대로)"
+        text kind "기록 종류 (LOGIN_OK 로그인 / LOGIN_FAIL 실패 / LOGOUT 로그아웃 / UNLOCK 잠금 해제)"
+        text detail "내용"
         timestamptz created_at "기록 시각"
     }
     limit_kinds {
@@ -1458,6 +1518,12 @@ erDiagram
     recon_results ||--o{ recon_results : "supersedes_id"
     app_users ||--o{ user_rights : "user_id"
     trading_accounts ||--o{ user_rights : "account_id"
+    app_users ||--o{ app_user_profiles : "user_id"
+    screen_roles ||--o{ screen_role_versions : "role_id"
+    screen_roles ||--o{ role_screens : "role_id"
+    app_users ||--o{ user_roles : "user_id"
+    screen_roles ||--o{ user_roles : "role_id"
+    app_users ||--o{ app_user_credentials : "user_id"
     investment_guides ||--o{ guide_limits : "guide_id"
     limit_kinds ||--o{ guide_limits : "limit_kind"
     trading_accounts ||--o{ account_guides : "account_id"
@@ -2200,6 +2266,87 @@ erDiagram
 | `effective_from` | 적용 시작일 | date | Y |  |
 | `granted_by` | 부여·회수한 사람 | text | Y |  |
 | `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### app_user_profiles — 사용자 정보 이력 (이름·부서·상태, 적용시작일, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
+| `name` | 이름 | text | Y |  |
+| `dept` | 부서 | text |  |  |
+| `status` | 상태 (ACTIVE 사용 / LOCKED 정지 / RETIRED 퇴사) | text | Y |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `changed_by` | 바꾼 사람 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### screen_roles — 권한 그룹 (화면 권한을 묶어 사용자에게 주는 단위, ID P + 2자리, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `role_id` | 권한 그룹 ID | text | Y | PK |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 만든 시각 | timestamp with time zone | Y |  |
+
+### screen_role_versions — 권한 그룹 이력 (이름·설명·사용 여부, 바꿀 때마다 한 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `role_id` | 권한 그룹 ID | text | Y | FK → screen_roles.role_id |
+| `name` | 권한 그룹명 | text | Y |  |
+| `description` | 설명 | text |  |  |
+| `in_use` | 사용 여부 | boolean | Y |  |
+| `changed_by` | 바꾼 사람 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### role_screens — 그룹별 화면 권한 이력 (그룹 × 대표 화면마다 마지막 행이 지금 권한, 딸린 화면은 대표 화면을 따름, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `role_id` | 권한 그룹 ID | text | Y | FK → screen_roles.role_id |
+| `screen_id` | 화면번호 | text | Y |  |
+| `access` | 화면 권한 (NONE 권한 없음 / READ 조회 / WRITE 조회·처리) | text | Y |  |
+| `changed_by` | 바꾼 사람 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### user_roles — 사용자 그룹 배정 이력 (배정·해제마다 한 행, 한 행이라도 있으면 화면 권한을 검사, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
+| `role_id` | 권한 그룹 ID | text | Y | FK → screen_roles.role_id |
+| `granted` | 배정 여부 (거짓이면 해제 행) | boolean | Y |  |
+| `changed_by` | 바꾼 사람 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### app_user_credentials — 비밀번호 이력 (사용자마다 마지막 행이 지금 비밀번호, 원문 없이 해시만, 한 행이라도 있으면 화면이 로그인을 요구, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
+| `pw_hash` | 비밀번호 해시 (scrypt, 원문은 저장하지 않음) | text | Y |  |
+| `must_change` | 변경 필요 여부 (관리자가 정한 비밀번호는 첫 로그인 때 바꿈) | boolean | Y |  |
+| `changed_by` | 정한 사람 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### login_events — 로그인 기록 (성공·실패·로그아웃·잠금 해제, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `user_id` | 사용자 ID (실패는 입력한 그대로) | text | Y |  |
+| `kind` | 기록 종류 (LOGIN_OK 로그인 / LOGIN_FAIL 실패 / LOGOUT 로그아웃 / UNLOCK 잠금 해제) | text | Y |  |
+| `detail` | 내용 | text |  |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
 
 ### limit_kinds — 투자 지침 한도 종류 (사용자가 만들고 이름·위반 기준·사용·순서를 고침, 삭제 불가) (테이블)
@@ -3692,6 +3839,63 @@ erDiagram
 | `reason` | 사유 | text |  |  |
 | `right_row_id` | 권한 행 번호 | bigint |  |  |
 
+### app_users_v — 지금 사용자 (오늘 적용되는 최근 정보 행, 없으면 등록 때 이름·사용) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `user_id` | 사용자 ID | text |  |  |
+| `name` | 이름 | text |  |  |
+| `dept` | 부서 | text |  |  |
+| `status` | 상태 | text |  |  |
+| `status_from` | 상태 적용 시작일 | date |  |  |
+| `created_by` | 등록한 사람 | text |  |  |
+| `created_at` | 등록 시각 | timestamp with time zone |  |  |
+
+### screen_roles_v — 지금 권한 그룹 (최근 버전 행) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `role_id` | 권한 그룹 ID | text |  |  |
+| `name` | 권한 그룹명 | text |  |  |
+| `description` | 설명 | text |  |  |
+| `in_use` | 사용 여부 | boolean |  |  |
+| `created_by` | 만든 사람 | text |  |  |
+| `created_at` | 만든 시각 | timestamp with time zone |  |  |
+
+### role_screens_v — 지금 그룹별 화면 권한 (그룹 × 화면마다 최근 행) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `role_id` | 권한 그룹 ID | text |  |  |
+| `screen_id` | 화면번호 | text |  |  |
+| `access` | 화면 권한 | text |  |  |
+| `changed_by` | 바꾼 사람 | text |  |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone |  |  |
+| `row_id` | 행 번호 | bigint |  |  |
+
+### user_roles_v — 지금 사용자 그룹 배정 (최근 행이 배정이고 그룹이 사용 중) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `user_id` | 사용자 ID | text |  |  |
+| `role_id` | 권한 그룹 ID | text |  |  |
+| `changed_by` | 배정한 사람 | text |  |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 배정 시각 | timestamp with time zone |  |  |
+| `row_id` | 행 번호 | bigint |  |  |
+
+### login_status_v — 로그인 상태 (비밀번호 유무, 변경 필요, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤로 틀린 횟수) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `user_id` | 사용자 ID | text |  |  |
+| `has_password` | 비밀번호 여부 | boolean |  |  |
+| `must_change` | 변경 필요 여부 | boolean |  |  |
+| `password_set_at` | 비밀번호 정한 시각 | timestamp with time zone |  |  |
+| `last_login` | 마지막 로그인 | timestamp with time zone |  |  |
+| `failures` | 틀린 횟수 | integer |  |  |
+
 ### order_requests_v — 주문 요청 현황 (요청마다 한 행, 상태는 결재 이력의 마지막 행과 줄별 전송 결과) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3969,3 +4173,4 @@ erDiagram
 | v2.45 | 2026-12-12 | 포트폴리오 관리와 정기 리밸런싱(스펙 R-152 v1.109, 마이그레이션 `0045_portfolio_rebalance`, 12/12 사용자 '자산별/종목별 포트폴리오 관리화면, 지정한 날마다 목표값 리밸런싱', 초안). 종목 목표 `allocation_symbol_targets`(목표 한 벌 안에서 자산군마다 종목별 비중, 자산군 안 합계 100은 트랜잭션 끝 트리거, 현금성 제외), 리밸런싱 일정 `rebalance_schedules`(계좌마다 주기 월말·분기말·반기말·연말·매월 N일·끔과 대상 범위 밖만·전부, 적용 시작일 이력), 리밸런싱 실행 `rebalance_runs`(정기·수동 한 번의 결과 결재 요청·범위 안·낼 줄 없음·못 함, 주문지와 근거 JSON, 정기는 계좌·기준일마다 한 번)를 만들고(셋 다 수정·삭제 금지), 공통코드 그룹 넷(주기·대상·구분·결과)과 감사 행위 둘을 더한다. 기존 행은 그대로이고 적용 직후 동작은 전과 같다. 처음엔 0039·v2.39였는데 채권 원장(#187)이 먼저 머지돼 옮겼다. 테이블 128개, 추가 전용 121개. |
 | v2.46 | 2026-12-12 | 분개 모형·계정과목 관리(스펙 R-153 v1.111, 마이그레이션 `0046_journal_masters`, 12/12 사용자 '5400 분개모형 CRUD, 계정코드 마스터 관리', 결정 '출력에 반영, 원장 계산은 기본 계정', 초안). 원장 엔진은 그대로 기본 계정·코드의 모형으로 분개·저장하고, 분개 조회·ERP 전표에 보여 줄 계정만 관리한다. `accounts_chart`에 상위 계정 `parent_code`(세목만, 같은 중분류·넷째 자리 1~9, 상위는 기본 계정, 정상잔액 방향 같음: 트리거 `ministp_account_parent`), 계정 변경 이력 `accounts_chart_history`(계정명·사용 여부, 마지막 행이 현재 값)와 뷰 `accounts_chart_v`, 관리하는 분개 모형 `journal_templates`(기본 모형 JT-는 처음 고칠 때, 사용자 모형 JU-는 바탕 기본 모형과 함께), 모형 이력 `journal_template_versions`(적용시작일, 이벤트명, 자산 유형·시장 조건, 참고, 사용), 버전의 줄 `journal_template_lines`(차대·금액 산식은 기본 모형 그대로, 보여 줄 계정은 기본 계정이나 그 세목: 트리거 `ministp_template_line_account`) 신설, 넷 다 수정·삭제·비우기 금지. 감사 행위 넷. 기존 행은 그대로이고 적용 직후에는 행이 없어 화면·ERP 전표는 전과 같다. 분개 모형 코드 다시 채번(12/12 사용자): 이벤트 성격·보유 목적·순번 네 자리(JT-04 → JT-2102), `company_template_maps.template_code` CHECK `^JT-[1-9][0-3][0-9]{2}$`와 옛 코드 행 변환, `journal_templates`는 사용자 모형 = 순번 51~99·바탕과 앞 두 자리 같음(CHECK), `journal_template_versions.asset_type`에 BOND. |
 | v2.47 | 2026-12-12 | ETF 구성종목(스펙 R-154 v1.112, 마이그레이션 `0047_etf_pdf`, 12/12 사용자 결정 "KIS 주 출처 + KRX 엑셀 보조", "상위 30 + 기타 묶음, 필요할 때 KRX", 초안). 적재 `etf_pdf_loads`(받은 파일 하나 = ETF × 기준일 × 출처 KIS·KRX, 파일 SHA-256, ETF 기본의 구성종목 수·NAV·CU)와 구성종목 줄 `etf_pdf_items`(비중 큰 순, KIS는 상위 30 + 남은 비중 '기타' 한 줄, KRX는 CU당 수량까지 전체) 신설, 둘 다 수정·삭제 금지. 뷰 `etf_pdf_current_v`는 ETF·기준일마다 KRX가 있으면 KRX, 없으면 마지막 KIS. 공통코드 그룹 `ETF_PDF_SOURCE`와 감사 행위 `ETF_PDF_LOAD`. 기존 행은 바뀌지 않는다. |
+| v2.48 | 2026-12-12 | 사용자 마스터·화면 권한과 로그인(스펙 R-155·R-156 v1.113, 마이그레이션 `0048_screen_rights`, 12/12 사용자 '사용자 마스터 및 화면별 권한 관리 화면, 결재 권한 화면을 디벨롭', '권한별 사용자로 시험할 로그인', 초안). 사용자 정보 이력 `app_user_profiles`(이름·부서·상태 ACTIVE 사용·LOCKED 정지·RETIRED 퇴사, 적용시작일), 권한 그룹 `screen_roles`(ID P + 2자리)와 이력 `screen_role_versions`(이름·설명·사용 여부), 그룹별 화면 권한 이력 `role_screens`(대표 화면 STP-ABC0마다 NONE 권한 없음·READ 조회·WRITE 조회·처리, 마지막 행이 지금), 사용자 그룹 배정 이력 `user_roles`(배정·해제), 비밀번호 이력 `app_user_credentials`(scrypt 해시만, 사용자마다 마지막 행이 지금 값, 첫 로그인 때 변경 필요 여부), 로그인 기록 `login_events`(LOGIN_OK 로그인·LOGIN_FAIL 실패·LOGOUT 로그아웃·UNLOCK 잠금 해제) 신설, 일곱 다 수정·삭제 금지. 뷰 `app_users_v`·`screen_roles_v`·`role_screens_v`·`user_roles_v`(사용 중인 그룹만)·`login_status_v`(비밀번호 유무, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤 틀린 횟수). 공통코드 그룹 USER_STATUS·SCREEN_ACCESS·LOGIN_EVENT와 감사 행위 여덟(USER_SET, ROLE_ADD, ROLE_SET, ROLE_SCREEN, ROLE_ASSIGN, ROLE_UNASSIGN, USER_PASSWORD, USER_UNLOCK, 비밀번호는 남기지 않음). 결재 권한 `user_rights`는 그대로이고, 정지·퇴사 사용자는 그날부터 결재 권한도 없다(프로그램). 사용자 그룹 배정이 한 행이라도 생기면 화면 권한을, 비밀번호가 하나라도 생기면 로그인을 요구한다(그 전에는 지금과 같다). 기존 행은 그대로. 처음엔 v2.39(0039)였고 채권 #187, 포트폴리오 #192, 분개 모형 #191, ETF 구성종목 #189가 먼저 머지돼 옮김. |

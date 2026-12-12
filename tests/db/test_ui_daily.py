@@ -21,6 +21,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient  # noqa: E402
 
 from db.test_ops import CAL, FEES  # noqa: E402
+from db.test_screen_rights import login_as  # noqa: E402
 
 URL = os.environ.get("MINISTP_TEST_DATABASE_URL")
 pytestmark = [pytest.mark.db, pytest.mark.skipif(not URL, reason="MINISTP_TEST_DATABASE_URL not set")]
@@ -163,6 +164,8 @@ def test_ui_broker_takes_the_keys_of_the_accounts_it_is_opened_with(sample, conn
     assert cli._ui(URL, env, CAL, FEES, True, 9999, serve=apps.append) == 0     # 샘플: 연습용 증권사
     assert "연습용 증권사" in capsys.readouterr().out
     c = TestClient(apps[-1], base_url="http://127.0.0.1")
+    assert c.get("/screen/STP-2400", follow_redirects=False).status_code == 303   # 샘플 사용자는 비밀번호가 있어 로그인부터 (R-156)
+    assert login_as(c, "choi.cfo").status_code == 303
     c.headers["X-STPUI-Token"] = json.loads(re.search(
         r'<script id="stpui-data" type="application/json">(.*?)</script>',
         c.get("/screen/STP-2400").text, re.S).group(1))["token"]
