@@ -238,12 +238,12 @@
   const act = (tx, params) => post("/api/action/" + tx, { params, account: ACCOUNT }, { "X-STPUI-Token": DATA.token });
 
   const TOAST_KEY = "stpui.toast";   // what a 처리 said, carried over a page reload
-  function toast(text) {
+  function toast(text, bad = false) {
     let box = document.getElementById("toast");
     if (!box) { box = h("div", { id: "toast", role: "status", "aria-live": "polite" }); document.body.append(box); }
-    const t = h("div", { class: "toast", text });
+    const t = h("div", { class: "toast" + (bad ? " bad" : ""), text });
     box.append(t);
-    setTimeout(() => t.remove(), 5000);
+    setTimeout(() => t.remove(), bad ? 9000 : 5000);
   }
 
   // ---------- formatting ----------
@@ -992,6 +992,7 @@
       return out;
     }
     const ok = h("button", { type: "submit", class: "primary" }, b.label);
+    if (opts.lead) err.textContent = opts.lead;   // 바로 실행이 더 물어서 열린 창: 왜 묻는지
     async function submit(e) {
       e.preventDefault();
       const missing = b.fields.filter(f => f.required && f.type !== "bool" && inputs[f.name].value.trim() === "");
@@ -1666,7 +1667,7 @@
       const cv = Object.assign(condValues(), editValues());
       const extra = Object.fromEntries((b.params || []).filter(p => p in given || p in cv).map(p => [p, p in given ? given[p] : cv[p]]));
       const n = g.pick && b.params.includes(g.pick.param) ? grids[g.id].pickedKeys().length : 0;
-      openForm(def, g, b, ctx, async res => {
+      const done = async res => {
         if (b.reload) {   // the top bar shows it too (계좌 선택): open the page again and say it there
           try { sessionStorage.setItem(TOAST_KEY, res.message); } catch (e) { /* private mode */ }
           return location.reload();
@@ -1675,7 +1676,22 @@
         toast(res.message);
         await refresh();
         status.textContent = `${b.tx} ${res.elapsed_ms}ms · ${res.message}`;
-      }, { extra, about: n ? `체크한 ${n}건: ${grids[g.id].pickedKeys().join(", ")}` : null });
+      };
+      const form = lead => openForm(def, g, b, ctx, done,
+        { extra, lead, about: n ? `체크한 ${n}건: ${grids[g.id].pickedKeys().join(", ")}` : null });
+      if (!b.direct) return form();
+      // 바로 실행(12/12 사용자): 창 없이 고른 행의 값으로 처리해요. 서버가 더 물을 때(ask)만 그 까닭과 함께 창을 띄우고,
+      // 거부되면 까닭을 알림으로 보여요.
+      const fromRow = Object.fromEntries(b.fields.filter(f => f.readonly && f.column && ctx[f.column] != null)
+        .map(f => [f.name, ctx[f.column]]));
+      status.textContent = `${b.tx} ${b.label} 처리 중…`;
+      act(b.tx, Object.assign(fromRow, extra)).then(async res => {
+        if (res.ask && res.ask.length) {
+          await refresh();
+          return form(res.message);
+        }
+        return done(res);
+      }, ex => { toast(ex.message, true); status.textContent = `${b.tx} · ${ex.message}`; });
     }
     // 요청 상자: 보내고 나면 목록을 조회조건대로 다시 읽어 맨 위(방금 맡긴 일)를 골라요
     async function composed(g, b, values) {

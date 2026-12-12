@@ -132,16 +132,24 @@ def same_origin(request: Request) -> bool:
     return request.headers.get("sec-fetch-site", "same-origin") == "same-origin"
 
 
+EVENING = dt.time(18, 0)   # 지난날에 사는 화면(샘플 DB)의 '지금': 그날 장 마감 뒤
+
+
 def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today=None,
                connect=psycopg.connect, allowed_hosts=LOCAL_HOSTS, label: str = "",
                write_dsn: str | None = None, env: str = "paper", logo_dir=None, master_dir=None,
-               dart_key: str = "", dart_dir=None, dart_download=None) -> FastAPI:
+               dart_key: str = "", dart_dir=None, dart_download=None, broker=None, now=None) -> FastAPI:
     """`today`: a date, or a callable giving one (the sample DB passes its last business day).
     `write_dsn`: where 처리 buttons write. Without it the server is read only and the buttons are off.
     `env`: sample, paper or live (ENVS). Every page of a live server wears the 실전 frame.
     `logo_dir`: the PC's folder of institution logos (`inst logo`); without it every name keeps its letter badge.
     `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet).
-    `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works."""
+    `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works.
+    `broker`: (Books, day) -> the account's broker, for STP-2400 '일 마감 실행' (v1.110). `ui --write --broker` gives the KIS
+    clients of the accounts it was opened with, the sample DB a practice broker mirroring its books. Without it that button
+    says why and writes nothing.
+    `now`: () -> the time the daily rules see (15:40, a day still to come). By default the real time; when `today` is given
+    (the sample DB lives in the past) the evening of that day."""
     if env not in ENVS:
         raise ValueError(f"env는 {sorted(ENVS)} 중 하나")
     screens = load_screens()
@@ -160,6 +168,8 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     tree = menu_tree(classes, screens)  # 왼쪽 메뉴트리와 첫 화면이 그리는 것
     jump = jump_targets(screens, catalog, lookups)   # 바로 가기 창: 화면 말고 찾을 수 있는 코드와 그 코드로 열 화면
     business_day = today if callable(today) else (lambda: today or dt.date.today())
+    if now is None:
+        now = dt.datetime.now if today is None else (lambda: dt.datetime.combine(business_day(), EVENING))
     from ..ops import BooksCache
     books_cache = BooksCache()   # 조회는 계좌의 이벤트가 그대로인 동안 원장을 다시 계산하지 않아요 (처리 버튼은 매번 다시 읽어요)
 
@@ -334,14 +344,15 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                 require_current_schema(conn)  # like every CLI command: never write a ledger of another shape
                 with conn.transaction():      # all of it or none of it
                     message = run_action(tx_id, ActionContext(conn, calendar, fees, business_day(), account,
-                                                              master_dir),
+                                                              master_dir, broker, now),
                                          body.get("params", {}))
         except (ActionError, TxError, OpsError, CalendarNotLoadedError) as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except psycopg.Error as e:
             return JSONResponse({"error": f"DB 오류: {e.diag.message_primary or type(e).__name__}"},
                                 status_code=500)
-        return {"tx": tx_id, "message": message, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+        return {"tx": tx_id, "message": message, "ask": list(getattr(message, "ask", ())),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
 
     @app.get("/api/live")
     async def live(request: Request):
