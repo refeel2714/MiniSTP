@@ -522,3 +522,64 @@ def test_the_screen_books_are_kept_while_the_events_stand_and_reread_when_they_m
     assert conn.execute("select count(*) from ledger_events").fetchone()[0] == len(books(conn).ledger.events)
     clean = cache.load(conn, CAL, FEES)                               # and the touched copy is not handed out again
     assert clean.ledger is not kept.ledger and clean.ledger.events == books(conn).ledger.events
+
+
+def test_daily_takes_no_day_still_to_come(conn, broker, capsys):
+    """v1.98 (12/12 재점검 결함 A): `daily --date`에 아직 오지 않은 영업일을 넣으면 전에는 지금 현재가로 그날을 평가하고
+    기준가를 내고 마감까지 했어요(추가 전용 원장이라 되돌릴 수 없고, 그 사이의 실제 체결은 모두 마감 후 체결이 돼요).
+    이제 아무것도 기록하지 않고 거부해요. `--date`로 오늘을 적어도 15:40 전에는 돌리지 않아요."""
+    env = {"MINISTP_DATABASE_URL": URL, "MINISTP_KIS_APP_KEY": "k", "MINISTP_KIS_APP_SECRET": "s",
+           "MINISTP_KIS_ACCOUNT": "12345678-01"}
+    kw = dict(environ=env, client_factory=lambda cfg: broker, sleep=lambda s: None)
+    at = lambda h, m: (lambda: dt.datetime(2026, 11, 20, h, m))  # noqa: E731
+    broker.set_day(D("2026-11-20"))
+    assert cli.run(["open"], now=at(8, 0), **kw) == 0
+    n = len(books(conn).ledger.events)
+    capsys.readouterr()
+
+    assert cli.run(["daily", "--date", "2026-11-25"], now=at(16, 0), **kw) == 2
+    assert "2026-11-25은 아직 오지 않은 날짜예요" in capsys.readouterr().out
+    with pytest.raises(OpsError, match="아직 오지 않은 날짜"):       # 명령 말고 다른 길로 불러도 같아요
+        daily_close(books(conn), broker, D("2026-11-25"), now=dt.datetime(2026, 11, 20, 16, 0))
+    led = books(conn).ledger
+    assert len(led.events) == n and led.closed_through is None and not led.nav_history()
+    assert not recon_days(conn, date_from=D("2026-11-21"))
+
+    assert cli.run(["daily", "--date", "2026-11-20"], now=at(10, 0), **kw) == 2     # 오늘을 적어도 장중에는 아니에요
+    assert "장 마감 후(15:40 이후)" in capsys.readouterr().out
+    assert len(books(conn).ledger.events) == n
+    assert cli.run(["daily", "--date", "2026-11-20"], now=at(16, 0), **kw) == 0
+    assert "장부 마감: 2026-11-20까지" in capsys.readouterr().out
+
+
+def test_a_late_fill_of_an_earlier_open_day_strikes_the_later_nav_again(conn, broker):
+    """v1.98 (12/12 재점검 결함 B): 11-20 주문이 명령이 끝난 뒤 체결됐고 11-20 daily를 빠뜨렸어요. 11-23 daily는 수량이
+    어긋나 마감하지 못하고 기준가만 남겨요. `daily --date 11-20`으로 빠진 체결을 넣은 뒤 11-23 daily를 다시 돌리면, 전에는
+    '오늘 NAV는 이미 기록돼 있어'로 기준가를 다시 뽑지 않았고(체결이 빠진 값이 이력에 남고) 마감은 '기준가 바로 뒤에만'에
+    걸려 몇 번을 돌려도 못 했어요. 이제 기준가를 다시 뽑고 그날을 마감해요(11-20도 함께 닫혀요)."""
+    broker.set_day(D("2026-11-20"))
+    open_books(books(conn), broker, D("2026-11-20"))
+    let_me_order(conn)
+    broker.orders[D("2026-11-20")] = {}
+    place_order(books(conn), broker, D("2026-11-20"), "069500", Side.BUY, 2)
+    broker.fill("0000000001", 80_000)                                  # 명령이 끝난 뒤 체결
+    broker.set_day(D("2026-11-23"))
+    now = dt.datetime(2026, 11, 23, 16, 0)
+
+    first = daily_close(books(conn), broker, D("2026-11-23"), now=now)
+    assert not first.clean and not first.closed and first.nav is not None      # 증권사 3주, 원장 1주
+
+    late = daily_close(books(conn), broker, D("2026-11-20"), now=now)
+    assert late.booked == ["20261120-0000000001-1"] and late.clean and late.nav is None and not late.closed
+
+    again = daily_close(books(conn), broker, D("2026-11-23"), now=now)
+    assert any("기준가를 다시 산출했어요" in x for x in again.notes)
+    assert again.clean and again.closed
+    # 다시 뽑은 기준가에는 빠졌던 매수 2주(평가이익 540원씩, 수수료 20원)가 들어 있어요
+    assert again.nav.net_assets == first.nav.net_assets + 2 * (80_540 - 80_000) - 20
+    led = books(conn).ledger
+    assert led.closed_through == D("2026-11-23")
+    assert [(r.date, r.net_assets) for r in led.nav_history()] == [(D("2026-11-23"), again.nav.net_assets)]
+
+    once_more = daily_close(books(conn), broker, D("2026-11-23"), now=now)      # 마감한 날은 대사만
+    assert once_more.nav is None and any("이미 마감한 날" in x for x in once_more.notes)

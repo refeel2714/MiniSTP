@@ -533,7 +533,7 @@ def check_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFA
                     by_book[s] = by_book.get(s, 0) + f
             diff += [f"{s} 계좌 액면 {mem[s][0]:,} / 장부 합 {by_book.get(s, 0):,}" for s in sorted(mem)
                      if mem[s][0] != by_book.get(s, 0)]
-            subs = allocation.book_ledger(conn, ledger, account_id).bonds.subs      # v1.105: 미수수익도 장부 합 = 계좌
+            subs = allocation.book_ledger(conn, ledger, account_id).bonds.subs      # v1.106: 미수수익도 장부 합 = 계좌
             for s in sorted(mem):
                 acct, mine = ledger.bond_position(s).receivable, sum(x.bond_position(s).receivable for x in subs.values())
                 if acct != mine:

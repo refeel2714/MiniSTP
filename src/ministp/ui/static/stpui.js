@@ -725,9 +725,22 @@
           go: () => open(lk, row, t), here: t.id === here })) }];
       }
       crumb.replaceChildren();
-      input.placeholder = "화면번호, 화면명, 종목코드나 종목명";
+      input.placeholder = calm() ? "화면, 종목, 할 일을 찾아요" : "화면번호, 화면명, 종목코드나 종목명";
       hint.textContent = "↑↓ 이동 · Enter 열기 · Esc 닫기 · Ctrl+K 어디서나";
       const groups = [];
+      if (calm()) {                                           // 새 모양: 할 일(명령)도 찾아요. 비어 있으면 자주 쓰는 화면이 먼저
+        const cmds = [
+          ["오늘 할 일 보기", "첫 화면", () => { location.href = "/"; }],
+          ["예전 모양으로 보기", "모양", () => setLook(false)],
+          [document.body.dataset.nav === "off" ? "메뉴 펴기" : "메뉴 접기", "메뉴", () => { dlg.close(); document.querySelector(".navbtn")?.click(); }],
+          here ? ["이 화면의 화면정의서 열기", "문서", () => { location.href = "/spec/" + here; }] : null,
+        ].filter(Boolean).filter(c => q && rank(q, c[0], c[1]) >= 0);
+        if (!q) {
+          const quick = [...document.querySelectorAll(".tree .quick a[href^='/screen/']")].map(a => DATA.menu.find(m => "/screen/" + m.id === a.getAttribute("href"))).filter(Boolean);
+          if (quick.length) groups.push({ title: "자주 쓰는 화면", rows: quick.map(m => screenRow(m)) });
+        }
+        if (cmds.length) groups.push({ title: "할 일", rows: cmds.map(c => ({ el: [h("span", { class: "jt", text: c[0] }), h("span", { class: "jnote", text: c[1] })], go: c[2] })) });
+      }
       const screens = DATA.menu.map(m => [q ? rank(q, m.id, m.id.slice(4), m.title) : 0, m]).filter(x => x[0] >= 0);
       if (q) screens.sort((a, b) => a[0] - b[0]);
       if (screens.length) groups.push({ title: "화면", rows: screens.map(x => screenRow(x[1])) });
@@ -1030,7 +1043,7 @@
       h("a", { class: "brand", href: "/" }, "MiniSTP ", h("b", { text: "STP-UI" })),
       h("span", { class: "grow" }),
       h("button", { type: "button", class: "jumpbtn", title: "화면이나 종목으로 바로 가기 (Ctrl+K)", onclick: openJump },
-        "바로 가기", h("kbd", { text: "Ctrl K" })),
+        calm() ? "화면·종목·할 일 찾기" : "바로 가기", h("kbd", { text: "Ctrl K" })),
       DATA.user ? h("span", { class: "who", title: DATA.user.name ? "결재 사용자 (R-99): 처리 버튼은 이 이름으로 기록돼요"
         : "결재 사용자로 등록되지 않았어요. STP-5200 결재 권한에서 등록해요 (사용자 ID는 PC 로그인 이름)" },
         "사용자 ", h("b", { text: DATA.user.id }), DATA.user.name ? " " + DATA.user.name : " (미등록)") : null,
@@ -1073,8 +1086,12 @@
     return h("li", {}, h("a", { href: "/screen/" + m.id, class: on ? "on" : null, "aria-current": on ? "page" : null, title: m.id + " " + m.title },
       h("span", { class: "sid", text: m.id.slice(4) }), h("span", { class: "lt", text: m.title })));
   }
+  let treeLive = false;
+  setTimeout(() => { treeLive = true; }, 300);
   function sidebar(screen) {
-    const folded = new Set((prefs.get("folded") || "").split(",").filter(Boolean));
+    // 새 모양: 처음에는 지금 있는 대분류만 펴요 (자주 쓰는 화면이 위에 있으니까). 한 번 접거나 펴면 그 뒤로는 기억한 대로.
+    const kept = prefs.get("folded");
+    const folded = new Set(kept == null && calm() ? DATA.tree.map(a => a.id) : (kept || "").split(",").filter(Boolean));
     const here = screen ? screen.id.slice(4, 5) : null;
     const areas = DATA.tree.map(a => {
       const branched = a.groups.some(g => g.screens.length > 1);
@@ -1085,12 +1102,36 @@
         h("summary", { title: a.note }, h("span", { class: "an", text: a.id }), h("span", { class: "lt", text: a.name })),
         h("ul", {}, kids));
       d.addEventListener("toggle", () => {
+        if (calm() && !treeLive) return;                 // 새 모양: 처음 그릴 때 펴진 것은 기억하지 않아요 (사람이 접고 편 것만)
         if (d.open) folded.delete(a.id); else folded.add(a.id);
         prefs.set("folded", [...folded].join(","));
       });
       return d;
     });
-    return h("nav", { class: "tree", id: "nav-tree", "aria-label": "화면 메뉴" }, areas);
+    return h("nav", { class: "tree", id: "nav-tree", "aria-label": "화면 메뉴" }, quickMenu(screen), areas, lookSwitch());
+  }
+  // 자주 쓰는 화면 (새 모양): 이 브라우저에서 많이 연 화면 다섯 개가 메뉴 맨 위에. 아직 연 적이 없으면 하루 흐름의 대표 화면.
+  const QUICK_START = ["STP-1210", "STP-1200", "STP-1400", "STP-3200", "STP-2400"];
+  function quickMenu(screen) {
+    let seen = {};
+    try { seen = JSON.parse(prefs.get("visits") || "{}") || {}; } catch (e) { seen = {}; }
+    if (screen && !DATA.parent) { seen[screen.id] = (seen[screen.id] || 0) + 1; prefs.set("visits", JSON.stringify(seen)); }
+    const known = new Map(DATA.menu.map(m => [m.id, m]));
+    const used = Object.keys(seen).filter(id => known.has(id)).sort((a, b) => seen[b] - seen[a] || a.localeCompare(b));
+    const ids = [...new Set([...used, ...QUICK_START.filter(id => known.has(id))])].slice(0, 5);
+    return h("div", { class: "quick" },
+      h("ul", {}, h("li", {}, h("a", { href: "/", class: screen ? null : "on", "aria-current": screen ? null : "page" }, h("span", { class: "lt", text: "오늘" })))),
+      ids.length ? h("span", { class: "qname", text: "자주 쓰는 화면" }) : null,
+      h("ul", {}, ids.map(id => leaf(known.get(id), screen))));
+  }
+  // 모양 바꾸기: 새 모양(calm)과 예전 모양. 이 브라우저에만 기억해요.
+  const calm = () => document.documentElement.dataset.look === "calm";
+  function setLook(on) {
+    prefs.set("look", on ? "calm" : "classic");
+    location.reload();
+  }
+  function lookSwitch() {
+    return h("p", { class: "look" }, h("button", { type: "button", onclick: () => setLook(!calm()) }, calm() ? "예전 모양으로 보기" : "새 모양으로 보기"));
   }
   // header on top, then the menu tree on the left and the page on the right
   function frame(screen, main) {
@@ -1103,7 +1144,55 @@
     if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
   }
 
+  // 첫 화면 '오늘' (새 모양): 하루 작업 단계(마감 점검 STP2400R02)와 결재 대기(STP5100R01)를 그대로 읽어
+  // 흐름 한 줄 + 지금 할 일 + 끝난 일로 보여요. 새 조회는 없고, 누르면 그 단계의 화면이 그날로 열려요.
+  function todayHome() {
+    const day = DATA.today;
+    const names = (DATA.codes || {}).CLOSE_STEP_STATE || {};
+    const codeOf = Object.fromEntries(Object.entries(names).map(([code, name]) => [name, code]));   // 조회는 상태를 이름(완료, 대기 …)으로 줘요
+    const OPEN = { WAIT: "wait", WARN: "warn", BAD: "bad", MISSING: "bad" };
+    const left = r => OPEN[codeOf[r.state] || r.state];        // 아직 남은 단계면 그 모양(wait, warn, bad), 끝났으면 undefined
+    const longDay = new Intl.DateTimeFormat("ko-KR", { dateStyle: "full", timeZone: "UTC" }).format(new Date(day + "T00:00:00Z"));
+    const flow = h("div", { class: "tflow", role: "list", "aria-label": "하루 작업 단계" }, h("div", { class: "empty", text: "불러오는 중이에요" }));
+    const todo = h("div", { class: "tlist" }), done = h("div", { class: "tlist done" });
+    const todoHead = h("h2", { class: "thead", text: "지금 할 일" }), doneHead = h("h2", { class: "thead", text: "끝난 일" });
+    const objects = ds => ds.rows.map(r => Object.fromEntries(ds.columns.map((c, i) => [c, r[i]])));
+    const stepUrl = r => r.screen ? `/screen/${r.screen}?` + new URLSearchParams({ day, date_from: day, date_to: day }) : "/screen/STP-2400";
+    const item = (cls, title, text, url, label) => h("div", { class: "titem " + cls }, h("i", { class: "tdot", "aria-hidden": "true" }),
+      h("div", { class: "tmain" }, h("b", { text: title }), text ? h("small", { text }) : null),
+      url ? h("a", { class: "tgo", href: url, text: label }) : null);
+    async function load() {
+      const [steps, asks] = await Promise.all([
+        call("STP2400R02", { date: day }).then(res => objects(res.datasets.main)).catch(() => null),
+        call("STP5100R01", { status: "PENDING", trade_date: DATA.order_day || day }).then(res => objects(res.datasets.main)).catch(() => []),
+      ]);
+      if (!steps) { flow.replaceChildren(h("div", { class: "empty", text: "오늘의 작업 단계를 읽지 못했어요. 마감 점검(STP-2400)에서 확인해요" })); return; }
+      const open = steps.filter(left), rest = steps.filter(r => !left(r));
+      flow.replaceChildren(...steps.map(r => h("a", { class: "tstep " + (left(r) || "ok"), role: "listitem", href: stepUrl(r), title: r.detail || "" },
+        h("span", { class: "tname", text: r.step }), h("span", { class: "tstate", text: r.state }))));
+      const waiting = asks.length ? [item("ask", `결재 대기 ${nf.format(asks.length)}건`, asks.slice(0, 3).map(a => a.request_label || a.request_key).join(", ") + (asks.length > 3 ? " …" : ""),
+        "/screen/STP-5100", "주문 결재 열기")] : [];
+      const jobs = [...waiting, ...open.map(r => item(left(r), r.kind === "선택" ? `${r.step} (선택)` : r.step, r.detail, stepUrl(r), r.screen ? `${screenTitle(r.screen)} 열기` : "마감 점검 열기"))];
+      todoHead.textContent = jobs.length ? `지금 할 일 ${jobs.length}` : "지금 할 일";
+      todo.replaceChildren(...(jobs.length ? jobs : [h("div", { class: "tnone", text: "지금 할 일이 없어요. 필수 단계가 모두 끝났어요" })]));
+      doneHead.hidden = !rest.length;
+      done.replaceChildren(...rest.map(r => item("ok", r.step, r.detail, stepUrl(r), r.screen ? screenTitle(r.screen) + " ›" : null)));
+    }
+    frame(null, h("main", { class: "home today" },
+      h("p", { class: "crumb", text: longDay + (DATA.user ? " · " + (DATA.user.name || DATA.user.id) : "") }),
+      h("div", { class: "title" }, h("h1", { text: "오늘" })),
+      h("p", { class: "purpose", text: "하루 일이 어디까지 왔는지예요. 칸이나 버튼을 누르면 그 화면이 오늘 날짜로 열려요." }),
+      flow, todoHead, todo, doneHead, done,
+      h("details", { class: "tall" }, h("summary", { text: "모든 화면" }), DATA.tree.map(a => h("section", { class: "harea" },
+        h("h2", {}, a.name, h("span", { class: "hnote", text: a.note })),
+        h("div", { class: "tiles" }, a.groups.flatMap(g => g.screens.map(m => h("a", { class: "tile", href: "/screen/" + m.id },
+          h("span", { class: "tt", text: m.title }), h("span", { class: "tg", text: g.name + " · " + m.id.slice(4) }))))))))));
+    load();
+    window.addEventListener("focus", load);
+    setInterval(() => { if (!document.hidden) load(); }, 30000);
+  }
   function home() {
+    if (calm()) return todayHome();
     frame(null, h("main", { class: "home" },
       h("h1", { text: "업무 화면" }),
       h("p", { class: "lead", text: "화면은 거래가 흘러가는 순서로 나눠요. 화면번호의 첫 자리가 대분류, 둘째 자리까지가 중분류예요. 화면은 정의 파일(YAML)에서 만들어지고, 열 이름은 DB 주석에서 가져와요." }),
@@ -3406,6 +3495,7 @@
       const peak = Object.fromEntries(cols.filter(scaled).map(c =>
         [c.name, Math.max(0, ...rows.map(r => Math.max(Math.abs(Number(r[c.name]) || 0),
           ...(c.goal || []).map(x => Number(r[x]) || 0))))]));
+      const more = calm() && (!!g.drill || g.columns.some(c => c.link));   // 새 모양: 줄 끝 ··· (이 줄에서 갈 곳)
       const edges = new Set();   // 묶음 머리: a line down the table where each band after the first starts
       g.bands.reduce((at, b) => { if (at) edges.add(at); return at + b.span; }, 0);
       allBox = pk ? h("input", { type: "checkbox", class: "pkbox", "aria-label": "보이는 행 중 체크할 수 있는 행 모두",
@@ -3433,7 +3523,7 @@
         dwellTip(th, () => columnHelp(c, peak[c.name]));
         if (c.width) th.style.width = c.width + "px";
         return th;
-      }));
+      }), more ? h("th", { class: "rowmore", scope: "col", "aria-label": "이 줄에서 갈 곳" }) : null);
       const rolls = [];
       const focused = document.activeElement;   // 새 행의 칸에 쓰던 중 결과가 와서 다시 그려도 그 칸에 머물러요
       drawing = true;
@@ -3482,7 +3572,10 @@
           if (was) rolls.push([td, was[c.name], v, c.format]);
         }
         return td;
-      }))), freshRows(cols));
+      }), more ? h("td", { class: "rowmore" }, goItems(r).length ? h("button", { type: "button", title: "이 줄에서 갈 곳", "aria-label": "이 줄에서 갈 곳", "aria-haspopup": "menu",
+          ondblclick: e => e.stopPropagation(),
+          onclick: e => { e.stopPropagation(); if (sel !== i) { sel = i; mark(false); onSelect(view[i]); }
+            const b = e.currentTarget.getBoundingClientRect(); rowMenu(view[i], b.right - 250, b.bottom + 4, e.currentTarget); } }, "···") : null) : null)), freshRows(cols));
       editTotal = null;
       const foot = g.totals.length ? h("tfoot", {}, h("tr", {}, h("td", { class: "rn", text: q || filters.size ? "보이는 행 합계" : "합계" }), pk ? h("td", {}) : null, cols.map(c =>
         ed && c.name === ed.column ? (editTotal = h("td", { class: "r" }))
@@ -3490,12 +3583,12 @@
           ? (sum => h("td", { class: ("r " + (c.color === "sign" ? tone(sum, "sign") : "")).trim(), text: fmt(sum, c.format) }))(
               (q || filters.size ? view : rows).filter(r => !(g.emphasis && LEVELS.has(r[g.emphasis])))
                 .reduce((s, r) => s + (Number(r[c.name]) || 0), 0))
-          : h("td", {})))) : null;
+          : h("td", {})), more ? h("td", {}) : null)) : null;
       const table = h("table", { tabindex: "0", role: "grid", "aria-rowcount": rows.length,
         onkeydown: key, class: ["grid", g.bands.length ? "banded" : "", g.emphasis ? "emph" : ""].filter(Boolean).join(" ") },
         h("thead", {}, g.bands.length ? h("tr", { class: "band" }, h("th", { class: "rn", "aria-hidden": "true" }),
           pk ? h("th", { class: "pk", "aria-hidden": "true" }) : null,
-          g.bands.map(b => h("th", { scope: "colgroup", colspan: b.span, text: b.label }))) : null, head), tbody, foot);
+          g.bands.map(b => h("th", { scope: "colgroup", colspan: b.span, text: b.label })), more ? h("th", { "aria-hidden": "true" }) : null) : null, head), tbody, foot);
       body.replaceChildren(table, h("div", { class: "selbar", "aria-hidden": "true" }));
       if (focused && focused !== document.activeElement && focused.isConnected && body.contains(focused)) focused.focus({ preventScroll: true });
       drawing = false;
@@ -3621,6 +3714,27 @@
         gone.size ? { label: "숨긴 열 모두 보이기", icon: "↺", on: () => setGone(new Set()) } : null,
       ], { label: "그리드 메뉴", back: btn });
     }
+    // 이 줄에서 갈 곳: 줄의 값으로 열 수 있는 화면 전부 (열마다의 셀 연결 + 그리드의 상세 화면). 같은 곳은 한 번만.
+    function goItems(r, skip) {
+      const seen = new Set(skip ? [skip] : []), out = [];
+      for (const c of g.columns) {
+        const url = linkUrl(c.link, r);
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        out.push({ label: `${screenTitle(c.link.screen)} 열기`, icon: "↗", hint: c.link.screen.slice(4), on: () => { location.href = url; } });
+      }
+      const to = g.drill ? (g.drill.by ? r[g.drill.by] : g.drill.screen) : null;
+      if (to && (!g.drill.by || (g.drill.screens || []).includes(to)) && to !== screenId)
+        out.unshift({ label: `${screenTitle(to)} 열기`, icon: "↗", hint: "두 번 누르기", on: () => onDrill(r) });
+      return out;
+    }
+    function rowMenu(r, x, y, back) {
+      hideTip();
+      const cols = exportCols();
+      popMenu(x, y, [{ section: "이 줄에서 갈 곳" }, ...goItems(r), "sep",
+        { label: "행 복사", icon: "≡", hint: "머리 포함", on: () => copyText(cols.map(c => c.label).join("\t") + "\n" + cols.map(c => fmt(r[c.name], c.format)).join("\t")) },
+      ], { label: "이 줄에서 갈 곳", back });
+    }
     // 셀 우클릭: 이 값만/빼고 보기, 복사, 엑셀
     function cellMenu(r, c, x, y) {
       hideTip();
@@ -3638,6 +3752,7 @@
         can ? { label: `‘${short}’ 빼고 보기`, icon: "⊖", on: without } : null,
         can ? "sep" : null,
         c && linkUrl(c.link, r) ? { label: `${linkName(c.link)} 열기`, icon: "↗", hint: "두 번 누르기", on: () => { location.href = linkUrl(c.link, r); } } : null,
+        ...(calm() ? goItems(r, c ? linkUrl(c.link, r) : null) : []),
         c ? { label: "셀 복사", icon: "⧉", on: () => copyText(fmt(r[c.name], c.format)) } : null,
         { label: "행 복사", icon: "≡", hint: "머리 포함", on: () => copyText(cols.map(x => x.label).join("\t") + "\n" + cols.map(x => fmt(r[x.name], x.format)).join("\t")) },
         "sep",

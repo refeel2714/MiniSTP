@@ -2,7 +2,7 @@
 -- erd: 2.39
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.38 -> v2.39 (스펙 R-133·R-134 v1.98, 12/11 사용자 결정 '다음 자산은 장내 국고채, 보유 목적 FVPL·FVOCI·AC 모두').
+-- ERD v2.38 -> v2.39 (스펙 R-133·R-134 v1.99, 12/11 사용자 결정 '다음 자산은 장내 국고채, 보유 목적 FVPL·FVOCI·AC 모두').
 -- 채권 원장의 첫 단계다. 종목 테이블이 자산 유형 BOND와 시장 KRX_BOND(KRX 일반채권시장)를 받고, 채권 종목
 -- bond_issues(발행 조건, 버전)와 현금흐름표 bond_cashflows, 자산별 거래 규칙 asset_rules(수량 단위·가격 기준 수량·
 -- 결제 주기)를 만든다. 셋 다 수정·삭제 금지다. 기존 행은 바뀌지 않고 주식·ETF의 계산은 그대로다(주식·ETF 규칙 행은

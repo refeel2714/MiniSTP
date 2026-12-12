@@ -184,6 +184,8 @@ def test_the_actual_payment_can_be_recorded_by_hand(conn, broker):
         rights.record_payment(books(conn), 2, WED)
     with pytest.raises(OpsError, match="세금은 0 이상"):
         rights.record_payment(books(conn), 1, WED, tax=450)
+    with pytest.raises(OpsError, match="아직 오지 않은 날짜"):          # v1.98: 입출금처럼 오지 않은 날로는 넣지 않아요
+        rights.record_payment(books(conn), 1, WED, gross=460, tax=70, today=TUE)
     paid = rights.record_payment(books(conn), 1, WED, gross=460, tax=70)   # the broker paid 10 won more than expected
     assert (paid.accrued, paid.paid_gross, paid.tax, paid.status) == (450, 460, 70, "PAID")
     never = rights.record_payment(books(conn), 2, WED, gross=300, tax=46)   # the holding from before the ledger
