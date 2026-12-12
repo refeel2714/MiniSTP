@@ -648,7 +648,7 @@ button.primary:active, .tile:active { transform: scale(.97); }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .top .who { font-size: 12px; color: var(--top-muted); white-space: nowrap; }
 .top .who b { color: var(--top-ink); font-weight: 600; }
-/* 화면 사용자 (R-154, R-155): 이름 머리글자 동그라미 + 이름 + 아이디. 로그인했으면 누르면 작은 창 */
+/* 화면 사용자 (R-155, R-156): 이름 머리글자 동그라미 + 이름 + 아이디. 로그인했으면 누르면 작은 창 */
 .top .who { display: inline-flex; align-items: center; gap: 6px; }
 .top .who .avatar { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px;
   font-weight: 700; color: #fff; background: var(--ai-grad); flex: none; }
@@ -673,7 +673,7 @@ button.primary:active, .tile:active { transform: scale(.97); }
 .brand .word { font-weight: 700; letter-spacing: -.01em; }
 .brand .ai { font-weight: 800; font-size: .82em; letter-spacing: .02em; background: var(--ai-grad); -webkit-background-clip: text;
   background-clip: text; color: transparent; }
-/* 화면 권한이 없을 때 (R-154) */
+/* 화면 권한이 없을 때 (R-155) */
 main.denied { max-width: 560px; margin: 15vh auto; padding: 24px; font-family: inherit; line-height: 1.6; }
 main.denied h1 { font-size: 20px; margin: 0 0 8px; }
 button.act, button.ghost, button.find { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong);

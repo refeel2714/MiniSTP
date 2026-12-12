@@ -100,7 +100,7 @@ BUSINESS_BUTTONS = {
     "AI 번역", "답 달기", "검토", "재개", "해제", "사후 확인", "보내기",   # AI 지원 (R-129~R-132)
     "전일 가격 이월",                                                # 평가가격 (R-151)
     "일 마감 실행", "장부 마감",                                       # 일 마감 (v1.110): 명령 창의 daily·close
-    "잠금 해제",                                                     # 로그인 (R-155)
+    "잠금 해제",                                                     # 로그인 (R-156)
 }
 
 
@@ -120,7 +120,7 @@ MAX_DETAILS = 3                # a split screen shows at most this many detail g
 CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
 # account: 화면이 보는 계좌(맨 위 계좌 선택과 같은 값)를 조회조건 맨 앞에 둬요. 트랜잭션 조건이 아니고 바꾸면 화면을 다시 열어요.
 # an input window takes the same kinds of value as a search condition, and one more: textarea, 여러 줄 글 (요청·답처럼 줄글)
-FIELD_TYPES = (CONDITION_TYPES - {"account"}) | {"textarea", "password"}   # password: 비밀번호 칸 (R-155)
+FIELD_TYPES = (CONDITION_TYPES - {"account"}) | {"textarea", "password"}   # password: 비밀번호 칸 (R-156)
 FIELD_KINDS = {"date": {"date"}, "text": {"text", "select", "textarea"}, "int": {"number", "text", "select"}, "bool": {"bool"},
                "secret": {"password"}}   # secret: 감사 로그와 오류에 값을 남기지 않는 입력 (비밀번호)
 SCREEN_ID = re.compile(r"^STP-\d{4}$")
@@ -1521,7 +1521,7 @@ def usages(screens: dict[str, Screen]) -> dict[str, list[str]]:
     return dict(sorted(out.items()))
 
 
-# ---------- 화면 권한 (R-154): 트랜잭션이 어느 화면 것인지 ----------
+# ---------- 화면 권한 (R-155): 트랜잭션이 어느 화면 것인지 ----------
 # 화면 서버는 조회·처리 트랜잭션마다 그 트랜잭션을 쓰는 화면을 보고 화면 권한을 검사해요. 찾기 팝업과 자동 채번 미리 보기는
 # 여러 화면이 함께 쓰는 것이라(어느 화면의 입력 칸에서든 열려요) 화면을 하나라도 쓸 수 있는 사용자면 돼요.
 SHARED_TX = frozenset({"STP4610R03"})   # 자동 채번 미리 보기 (stpui.js AUTO_TX)

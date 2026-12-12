@@ -275,7 +275,7 @@ def test_applying_a_migration_is_the_first_row_of_a_migrated_database(capsys):
     capsys.readouterr()
     with psycopg.connect(URL, autocommit=True) as c:
         assert list(mg.applied(c)) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
-        assert log(c) == [("DB_MIGRATE", "DONE", None, "ERD v2.47")]
+        assert log(c) == [("DB_MIGRATE", "DONE", None, "ERD v2.48")]
         assert len(last(c).detail["applied"]) == 47 and last(c).channel == "CLI"
         assert codes.check(c) == [] and audit.chain_problems(c)[2] == []
 

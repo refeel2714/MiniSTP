@@ -8,7 +8,7 @@ single-writer lock. Such a request must come from a page this server sent (a
 token made at start, same origin, JSON), so no other web page can press a button.
 The server answers only on 127.0.0.1/localhost (Host header check against DNS
 rebinding) and never shows keys or account numbers.
-Who is using it (R-154, R-155): once anyone has a password the server asks to log in (sessions live in this
+Who is using it (R-155, R-156): once anyone has a password the server asks to log in (sessions live in this
 process: a restart logs everyone out); before that the user is the PC login name of whoever started it.
 At start it checks every screen definition against the live schema and refuses
 to start if one does not match, so a screen can never drift from the DB.
@@ -52,7 +52,7 @@ READ_ONLY = "-c default_transaction_read_only=on"
 # A live page says so before any script runs: the frame is drawn from an attribute the server writes.
 ENVS = {"sample": "샘플", "paper": "모의", "live": "실전"}
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
-SESSION_COOKIE = "stpui_session"   # 로그인 (R-155): 이 화면 서버 프로세스만 아는 세션 번호
+SESSION_COOKIE = "stpui_session"   # 로그인 (R-156): 이 화면 서버 프로세스만 아는 세션 번호
 SESSION_IDLE = 8 * 3600            # 이만큼 아무것도 안 하면 다시 로그인해요(초)
 PUBLIC_PATHS = ("/login", "/static/")   # 로그인 없이 열리는 곳
 
@@ -161,8 +161,8 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     says why and writes nothing.
     `now`: () -> the time the daily rules see (15:40, a day still to come). By default the real time; when `today` is given
     (the sample DB lives in the past) the evening of that day.
-    `user`: 로그인하지 않을 때 화면의 사용자 (R-154). 없으면 이 화면 서버를 띄운 PC 로그인 이름.
-    `login` (R-155): True면 늘, None이면 비밀번호가 한 사람이라도 있을 때 로그인을 요구해요(ui 명령은 None). 로그인하면
+    `user`: 로그인하지 않을 때 화면의 사용자 (R-155). 없으면 이 화면 서버를 띄운 PC 로그인 이름.
+    `login` (R-156): True면 늘, None이면 비밀번호가 한 사람이라도 있을 때 로그인을 요구해요(ui 명령은 None). 로그인하면
     그 사람이 화면의 사용자예요: 처리 버튼과 감사 로그는 그 사람으로 기록되고, 화면 권한도 그 사람 것으로 봐요.
     `auth_dsn`: 로그인 기록과 비밀번호 변경을 쓰는 곳(없으면 write_dsn, 그것도 없으면 dsn). 조회 전용 서버도 로그인은 남겨요."""
     if env not in ENVS:
@@ -182,7 +182,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     menu = [{"id": s.id, "title": s.title} for s in screens.values()]
     tree = menu_tree(classes, screens)  # 왼쪽 메뉴트리와 첫 화면이 그리는 것
     jump = jump_targets(screens, catalog, lookups)   # 바로 가기 창: 화면 말고 찾을 수 있는 코드와 그 코드로 열 화면
-    owners = tx_screens(screens, lookups)            # 화면 권한 (R-154): 트랜잭션마다 그것을 쓰는 화면
+    owners = tx_screens(screens, lookups)            # 화면 권한 (R-155): 트랜잭션마다 그것을 쓰는 화면
     auth = auth_dsn or write_dsn or dsn              # 로그인 기록을 쓰는 연결
     sessions: dict[str, dict] = {}                   # 세션 번호 -> 사용자, 변경 필요, 마지막 요청 시각
     login_state = {"on": None, "at": 0.0}            # 로그인을 요구하는지 (2초 동안 기억)
@@ -217,7 +217,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
 
     @app.middleware("http")
     async def gate(request: Request, call_next):
-        """로그인 (R-155): 로그인을 요구하는 서버면 세션이 있어야 해요. 화면은 로그인 화면으로 보내고 API는 401.
+        """로그인 (R-156): 로그인을 요구하는 서버면 세션이 있어야 해요. 화면은 로그인 화면으로 보내고 API는 401.
         관리자가 정해 준 비밀번호로 들어온 사람은 바꾸기 전까지 비밀번호 변경 화면만 열려요."""
         path = request.url.path
         request.state.uid = None
@@ -284,7 +284,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             return institutions.logo_map(conn, Path(logo_dir), business_day())
 
     def user_of(request: Request | None) -> str:
-        """이 요청의 사용자: 로그인한 사람(R-155), 로그인을 요구하지 않는 서버면 서버를 띄운 사람."""
+        """이 요청의 사용자: 로그인한 사람(R-156), 로그인을 요구하지 않는 서버면 서버를 띄운 사람."""
         uid = getattr(request.state, "uid", None) if request is not None else None
         return uid or user or audit.os_user()
 
@@ -293,7 +293,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             return sr.access_of(conn, uid, business_day())
 
     def who(uid: str, acc: sr.Access) -> dict:
-        """화면 사용자 (R-99, R-154, R-155): 결재와 처리 버튼은 이 사람으로 기록돼요. 로그인했으면 로그아웃·비밀번호 변경도."""
+        """화면 사용자 (R-99, R-155, R-156): 결재와 처리 버튼은 이 사람으로 기록돼요. 로그인했으면 로그아웃·비밀번호 변경도."""
         p = acc.profile
         out = {"id": uid, "name": p.name if p else None, "dept": p.dept if p else None,
                "status": sr.USER_STATUSES[p.status] if p else None, "roles": [f"{r} {n}" for r, n in acc.roles],
@@ -334,7 +334,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         from .. import approval
         day = business_day()   # 주문일 기본값(12/6): 장 마감 전이면 오늘, 뒤면 다음 영업일
         can_write = write_dsn is not None and (screen_id is None or acc.can_write(screen_id))
-        # 화면 권한 (R-154): 볼 수 없는 화면은 메뉴·바로 가기에 없어요. 조회 권한만 있으면 처리 버튼이 까닭과 함께 잠겨요
+        # 화면 권한 (R-155): 볼 수 없는 화면은 메뉴·바로 가기에 없어요. 조회 권한만 있으면 처리 버튼이 까닭과 함께 잠겨요
         seen = [m for m in menu if acc.can_read(m["id"])]
         jumps = [{**j, "into": [t for t in j["into"] if acc.can_read(t["id"])]} for j in jump]
         data = {"menu": seen, "jump": [j for j in jumps if j["into"]], "today": day.isoformat(), "db": db_name,
@@ -388,7 +388,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             raise HTTPException(403, f"화면 권한이 없어요: {screen_id}")
         return resolved[screen_id]
 
-    # ---------- 로그인 (R-155) ----------
+    # ---------- 로그인 (R-156) ----------
 
     async def form_of(request: Request) -> dict[str, str]:
         raw = (await request.body())[:8192].decode("utf-8", "replace")
@@ -588,7 +588,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             with connect(write_dsn, autocommit=True) as conn, audit.acting_as("UI", uid, tx=tx_id), audit.refusals(
                     conn, lambda: known.named(body.get("params", {})) if known else None,
                     refused=(ActionError, TxError, OpsError), failed=(CalendarNotLoadedError, psycopg.Error)):
-                # 화면 권한 (R-154): 그 버튼이 있는 화면에 조회·처리 권한이 있어야 해요. 거부도 감사 로그에 남아요
+                # 화면 권한 (R-155): 그 버튼이 있는 화면에 조회·처리 권한이 있어야 해요. 거부도 감사 로그에 남아요
                 denied = tx_allowed(sr.access_of(conn, uid, business_day()), tx_id, write=True)
                 if denied:
                     raise ActionError(denied)

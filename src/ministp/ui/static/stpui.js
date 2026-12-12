@@ -51,7 +51,7 @@
     "범위 안": "ok", "상한 초과": "bad", "하한 미달": "warn", "목표 없음": "info", "미분류": "miss",   // 목표 자산배분 (R-122)
     "지정": "ok", "자동(주권)": "info", "지난 목표": "miss",
     "결재 요청": "info", "낼 줄 없음": "warn", "못 함": "bad", "지난 일정": "miss",   // 정기 리밸런싱 (R-152)
-    LOCKED: "warn", RETIRED: "miss", "잠김": "bad", "변경 필요": "warn", "미설정": "miss",   // 사용자 상태·로그인 (R-154·R-155)
+    LOCKED: "warn", RETIRED: "miss", "잠김": "bad", "변경 필요": "warn", "미설정": "miss",   // 사용자 상태·로그인 (R-155·R-156)
     "종목 목표": "ok", "대표 종목": "info", "목표 밖": "miss", "정기": "info", "수동": "info",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
     "운용 중": "ok", "승인 요청": "info", "반려": "bad", "중지": "warn", "끝남": "miss",   // 전략 버전 (R-128)
@@ -231,13 +231,13 @@
       body: JSON.stringify(payload),
     });
     const body = await r.json().catch(() => ({ error: "응답을 읽지 못했어요 (HTTP " + r.status + ")" }));
-    // 로그인 (R-155): 세션이 끝났으면 로그인 화면으로, 비밀번호를 바꿔야 하면 변경 화면으로
+    // 로그인 (R-156): 세션이 끝났으면 로그인 화면으로, 비밀번호를 바꿔야 하면 변경 화면으로
     if (body.login && r.status === 401) location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
     if (body.login && r.status === 403) location.href = "/password";
     if (!r.ok || body.error) throw new Error(body.error || "HTTP " + r.status);
     return body;
   }
-  // 처리 버튼이 잠긴 까닭: 서버가 조회 전용으로 열렸거나, 이 사용자에게 이 화면의 처리 권한이 없어요 (R-154)
+  // 처리 버튼이 잠긴 까닭: 서버가 조회 전용으로 열렸거나, 이 사용자에게 이 화면의 처리 권한이 없어요 (R-155)
   const RO_WHY = DATA.ro_why || "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
   const call = (tx, params) => post("/api/tx/" + tx, { params, account: ACCOUNT });   // 조회
   // 처리: only a page this server sent knows the token, so no other site can press a button.
@@ -850,7 +850,7 @@
     if (f.type === "bool") return h("input", { ...attrs, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
     if (f.type === "date") return dateInput({ ...attrs, readonly: f.readonly }, start);
     if (f.type === "textarea") return h("textarea", { ...attrs, rows: attrs.rows || 5, readonly: f.readonly, spellcheck: "false", text: start ?? "" });
-    // 비밀번호 칸 (R-155): 가려서 쓰고 브라우저가 기억하지 않게 해요
+    // 비밀번호 칸 (R-156): 가려서 쓰고 브라우저가 기억하지 않게 해요
     if (f.type === "password") return h("input", { ...attrs, type: "password", value: "", autocomplete: "new-password", spellcheck: "false" });
     if (f.integer || (f.presets && f.presets.length)) return wholeInput(f, start, attrs);
     return h("input", { ...attrs, type: f.type === "number" ? "number" : "text",
@@ -1060,7 +1060,7 @@
         window.dispatchEvent(new Event("resize"));      // a split screen fits itself to the room it has
       } }, h("span", { class: "bars", "aria-hidden": "true" }), "메뉴");
     toggle.setAttribute("aria-expanded", String(!shut()));
-    // 화면 사용자 (R-99, R-154, R-155): 처리 버튼과 감사 로그는 이 사람으로 기록돼요. 로그인했으면 누르면 작은 창에
+    // 화면 사용자 (R-99, R-155, R-156): 처리 버튼과 감사 로그는 이 사람으로 기록돼요. 로그인했으면 누르면 작은 창에
     // 권한 그룹, 비밀번호 변경, 로그아웃이 있어요. 로그인 전 서버(비밀번호가 아직 없음)는 PC 로그인 이름이에요.
     function whoChip() {
       const u = DATA.user;

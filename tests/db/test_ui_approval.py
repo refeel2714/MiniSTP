@@ -67,7 +67,7 @@ def cash_and_price(ctx) -> tuple[int, str, int]:
 
 def test_the_sample_has_users_rights_and_requests_to_show(conn, sample):
     users = dict(conn.execute("select user_id, name from app_users").fetchall())
-    assert {u for u, _, _ in SAMPLE_USERS} | {ME, "park.audit"} == set(users)   # 박감사: 조회 전용 (R-154)
+    assert {u for u, _, _ in SAMPLE_USERS} | {ME, "park.audit"} == set(users)   # 박감사: 조회 전용 (R-155)
     statuses = [r.status for r in approval.requests(conn, account_id=DEFAULT_ACCOUNT)]
     assert sorted(statuses) == ["APPROVED", "PENDING", "PENDING", "REJECTED"]
     made = approval.requests(conn, account_id=DEFAULT_ACCOUNT)
@@ -273,7 +273,7 @@ def test_a_locked_button_pressed_anyway_is_refused_by_the_same_check(sample, con
                   if r.created_by == "kim.trader" and r.order_type == "BASKET")
     monkeypatch.setattr(audit, "os_user", lambda: "kim.trader")   # 작성만 있는 사람이 승인을 누르면
     r = client.post("/api/action/STP5100U01", json={"params": {"picked": str(basket.key)}})
-    # 두 층 (R-154): 운용역 그룹은 주문 결재 화면이 조회뿐이라 화면 권한이 먼저 막아요 (결재 권한도 없어요)
+    # 두 층 (R-155): 운용역 그룹은 주문 결재 화면이 조회뿐이라 화면 권한이 먼저 막아요 (결재 권한도 없어요)
     assert r.status_code == 400 and "STP-5100의 처리 권한이 없어요" in r.json()["error"]
     assert "ORDER_APPROVE" not in approval.rights_of(conn, "kim.trader", None, sample.last_day)
     refused = audit.rows(conn, limit=1, action="ORDER_APPROVE", outcome="REFUSED")[0]

@@ -1298,7 +1298,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     what.add_parser("list")
     q = what.add_parser("add")
     q.add_argument("user_id", metavar="사용자ID"), q.add_argument("name", metavar="이름")
-    q = what.add_parser("password", help="화면 로그인 비밀번호를 정해요 (R-155). 첫 비밀번호는 본인 것부터. 묻는 칸에 두 번 넣어요")
+    q = what.add_parser("password", help="화면 로그인 비밀번호를 정해요 (R-156). 첫 비밀번호는 본인 것부터. 묻는 칸에 두 번 넣어요")
     q.add_argument("user_id", metavar="사용자ID")
     q.add_argument("--reason", metavar="사유")
     q.add_argument("--keep", action="store_true", help="남의 비밀번호여도 첫 로그인 때 바꾸지 않게 (기본은 바꾸게)")
@@ -2428,7 +2428,7 @@ def _sample_db(url: str, environ, connect, calendar, days: int, accounts: int = 
         if s.others:
             print("화면(ui --sample)의 위쪽 막대에서 계좌를 골라 볼 수 있어요.")
         from .sample import SAMPLE_PASSWORD
-        print(f"로그인(R-155): 샘플 사용자는 모두 비밀번호 {SAMPLE_PASSWORD}예요. 로그인 화면의 목록에서 골라 권한별로 들어가 보세요.")
+        print(f"로그인(R-156): 샘플 사용자는 모두 비밀번호 {SAMPLE_PASSWORD}예요. 로그인 화면의 목록에서 골라 권한별로 들어가 보세요.")
         print(said)
     print("운영 DB(ministp)는 건드리지 않았어요. pgAdmin에서 ministp_sample을 열어 보세요.")
     return 0
@@ -3682,7 +3682,7 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
                          master_dir=None if sample else _master_dir(environ),
                          dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ),
                          broker=broker,
-                         # 로그인 (R-155): 비밀번호가 한 사람이라도 있으면 로그인 화면부터. 기록은 명령과 같은 DB URL로 남겨요
+                         # 로그인 (R-156): 비밀번호가 한 사람이라도 있으면 로그인 화면부터. 기록은 명령과 같은 DB URL로 남겨요
                          login=None, auth_dsn=dsn if sample else url)
     except KisError:
         print("오류: MINISTP_KIS_ENV는 paper(모의)나 live(실전)여야 해요.")

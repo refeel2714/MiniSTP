@@ -1953,7 +1953,7 @@ def _approval_set(c: TxContext, p) -> TxResult:
 
 
 def _app_users(c: TxContext, p) -> TxResult:
-    """STP-5200 사용자: 사용자 마스터(오늘의 이름·부서·상태)와 권한 그룹·결재 권한 수. 목록은 작은 창으로 (R-154)."""
+    """STP-5200 사용자: 사용자 마스터(오늘의 이름·부서·상태)와 권한 그룹·결재 권한 수. 목록은 작은 창으로 (R-155)."""
     from .. import approval, login
     from .. import screen_rights as sr
     user, _ = _who(c)
@@ -2002,7 +2002,7 @@ _SCREENS = None
 
 
 def _user_screens(c: TxContext, p) -> TxResult:
-    """STP-5200 사용자의 화면 권한: 대표 화면마다 지금 권한과 근거 그룹 (R-154)."""
+    """STP-5200 사용자의 화면 권한: 대표 화면마다 지금 권한과 근거 그룹 (R-155)."""
     from .. import screen_rights as sr
     if not p.get("user_id"):
         raise TxError("사용자 ID가 필요해요")

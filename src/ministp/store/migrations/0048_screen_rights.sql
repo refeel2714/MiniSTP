@@ -1,14 +1,14 @@
 -- title: 사용자 마스터·화면 권한·로그인: 사용자 정보·상태 이력, 권한 그룹, 그룹별 화면 권한, 사용자 그룹 배정, 비밀번호·로그인 기록
--- erd: 2.47
+-- erd: 2.48
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.46 -> v2.47 (스펙 R-154·R-155 v1.112, 12/12 사용자 "사용자 마스터 및 화면별 권한 관리 화면, 결재 권한 화면을 디벨롭").
+-- ERD v2.47 -> v2.48 (스펙 R-155·R-156 v1.113, 12/12 사용자 "사용자 마스터 및 화면별 권한 관리 화면, 결재 권한 화면을 디벨롭").
 -- 지금까지 사용자는 결재 권한(user_rights)을 받는 ID와 이름뿐이고, 모든 화면은 누구나 보고 처리 버튼을 눌렀다.
 -- 이제 사용자에게 부서와 상태(사용·정지·퇴사)를 이력으로 두고, 화면 권한은 권한 그룹(P01 …)에 화면마다
 -- 권한 없음·조회·조회·처리로 주고 사용자를 그룹에 배정한다. 결재 권한(계좌·1건 한도·셀프 승인)은 그대로 따로 둔다.
 -- 모두 수정·삭제 금지(이력으로만 쌓음). 사용자 그룹 배정이 한 행이라도 생기면 그때부터 화면 권한을 검사한다
 -- (그 전에는 지금처럼 모든 화면이 열려 있어 적용 직후 동작은 같다).
--- 로그인(R-155): 비밀번호 이력과 로그인 기록. 비밀번호가 한 사람이라도 생기면 화면 서버가 로그인을 요구한다
+-- 로그인(R-156): 비밀번호 이력과 로그인 기록. 비밀번호가 한 사람이라도 생기면 화면 서버가 로그인을 요구한다
 -- (그 전에는 지금처럼 화면 서버를 띄운 PC 로그인 이름이 사용자). 기존 행은 바뀌지 않는다.
 
 -- 사용자 정보 이력: 이름·부서·상태를 적용시작일과 함께 쌓는다. 행이 없으면 app_users의 이름, 상태 사용.
@@ -68,7 +68,7 @@ create table user_roles (
 );
 create index user_roles_user_idx on user_roles (user_id, role_id, row_id);
 
--- 로그인 (R-155): 비밀번호 이력. 사용자마다 마지막 행이 지금 비밀번호(원문은 저장하지 않고 scrypt 해시만).
+-- 로그인 (R-156): 비밀번호 이력. 사용자마다 마지막 행이 지금 비밀번호(원문은 저장하지 않고 scrypt 해시만).
 -- 한 행이라도 있으면 화면 서버가 로그인을 요구한다.
 create table app_user_credentials (
     row_id      bigserial primary key,
@@ -147,9 +147,9 @@ select u.user_id, c.row_id is not null as has_password, coalesce(c.must_change, 
                       where e.user_id = u.user_id and e.kind in ('LOGIN_OK', 'UNLOCK')) r on true;
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
-    ('LOGIN_EVENT', '로그인 기록 종류', '로그인 기록의 종류 (R-155).', 'login_events.kind', true),
-    ('USER_STATUS', '사용자 상태', '사용자 마스터의 상태 (R-154). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.', 'app_user_profiles.status', true),
-    ('SCREEN_ACCESS', '화면 권한', '권한 그룹이 화면마다 갖는 권한 (R-154). 처리는 조회를 포함해요.', 'role_screens.access', true);
+    ('LOGIN_EVENT', '로그인 기록 종류', '로그인 기록의 종류 (R-156).', 'login_events.kind', true),
+    ('USER_STATUS', '사용자 상태', '사용자 마스터의 상태 (R-155). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.', 'app_user_profiles.status', true),
+    ('SCREEN_ACCESS', '화면 권한', '권한 그룹이 화면마다 갖는 권한 (R-155). 처리는 조회를 포함해요.', 'role_screens.access', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
     ('USER_STATUS', 'ACTIVE', '사용', '화면과 결재 권한을 써요', 1),
     ('USER_STATUS', 'LOCKED', '정지', '잠시 막아 둠. 다시 사용으로 바꿀 수 있어요', 2),
