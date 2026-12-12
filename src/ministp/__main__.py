@@ -20,6 +20,7 @@
     python -m ministp master fetch                # 시장 전체 종목정보(KIS 마스터 파일) 받아 두기, 키 필요 없음
     python -m ministp master check                # 받은 종목정보 점검: 전일 대비, 등록 종목, 기준가 대조 (읽기 전용)
     python -m ministp master load                 # 받은 종목정보를 DB 이력에 넣기: 바뀐 종목만 (ERD v2.7)
+    python -m ministp etf-pdf fetch 069500        # ETF 구성종목(KIS 구성종목시세)을 날짜별 폴더에 그대로 받아 두기 (DB 안 씀)
     python -m ministp erp export --from 2026-11-18  # 분개를 ERP 일반전표 업로드 CSV와 통제 파일로 (전송 이력)
     python -m ministp close-check                 # 마감 점검: 오늘 단계별 결과를 보고 이력에 남기기 (단계 기준은 close-step list)
     python -m ministp basket simulate --amount 10000000  # 바스켓 주문 시뮬레이션 (계산만, 주문 안 함)
@@ -395,6 +396,49 @@ def _inst_fetch(args, environ, started: dt.datetime, download=None, connect=None
           + ("" if r.changed else " (오늘 받아 둔 것과 같아요)"))
     print(f"다음: inst stage {args.source} 로 DB와의 차이를 만들어요.")
     return 0
+
+
+def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime) -> int:
+    """`etf-pdf fetch`: 이 PC에서만 (KIS 키가 필요해요). 종목을 적지 않으면 등록 종목 중 ETF 전부. DB에는 쓰지 않아요 (R-133)."""
+    from . import etf_pdf
+    symbols = list(dict.fromkeys(args.symbols))
+    if not symbols:
+        with connect(database_url(environ)) as conn:
+            symbols = [s for (s,) in conn.execute("select symbol from instruments where asset_type = 'ETF' order by symbol")]
+        if not symbols:
+            print("등록 종목에 ETF가 없어요. 종목코드를 적어 주세요 (예: etf-pdf fetch 069500).")
+            return 2
+    env = ask_missing(environ)
+    cfg = KisConfig.from_env(env)
+    if cfg.env != "paper":
+        print("Phase 4 전까지는 모의투자 서버에서만 실행해요.")
+        return 2
+    client = client_factory(cfg)
+    root = etf_pdf.default_dir(environ)
+    failed = 0
+    for sym in symbols:
+        try:
+            body = client.get_etf_components(sym)
+        except KisError as exc:
+            print(f"  {sym}: 받지 못했어요 ({exc})")
+            failed += 1
+            continue
+        saved = etf_pdf.save(root, started.date(), sym, body, started)
+        c = etf_pdf.parse(sym, body)
+        nav = f"{c.nav:,.2f}" if c.nav is not None else "-"
+        print(f"  {sym}: 구성종목 {len(c.components)}개 (ETF 기본의 구성종목 수 {c.count if c.count is not None else '-'}),"
+              f" 비중 합 {c.weight_sum:.2f}%, NAV {nav}, 파일 {saved.path}" + ("" if saved.changed else " (오늘 받아 둔 것과 같아요)"))
+        for comp in sorted(c.components, key=lambda x: -(x.weight or 0))[:args.top]:
+            print(f"      {comp.code:8} {comp.name[:20]:20} 비중 {comp.weight if comp.weight is not None else '-':>7}%"
+                  f"  평가금액 {comp.value if comp.value is not None else '-'}")
+        if c.missing:
+            print(f"      응답에 없던 필드: {', '.join(c.missing)}")
+        if args.keys:
+            head = body.get("output1") or {}
+            rows = body.get("output2") or []
+            print(f"      output1 키: {', '.join(sorted(head if isinstance(head, dict) else (head[0] if head else {})))}")
+            print(f"      output2 키: {', '.join(sorted(rows[0])) if rows else '(빈 목록)'}")
+    return 1 if failed == len(symbols) else 0
 
 
 def _logo_fetch(conn, args, today: dt.date, environ) -> int:
@@ -1760,6 +1804,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--symbol", help="이 종목만 (보유하지 않은 종목도 됨)")
     p.add_argument("--all", action="store_true", help="임원·주요주주·대량보유자의 지분 보고도 보이기 (기본은 건수만)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)의 보유 종목으로")
+    p = sub.add_parser("etf-pdf", help="ETF 구성종목(PDF): KIS 구성종목시세를 날짜별 폴더에 그대로 받아 두기 (DB 안 씀, R-133)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("fetch", help="지금 시점의 구성종목을 받아 data/etf-pdf/날짜/종목코드.json으로")
+    q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만 (기본: 등록 종목 중 ETF 전부)")
+    q.add_argument("--top", type=int, default=5, metavar="N", help="비중 큰 구성종목 N개를 보여요 (기본 5)")
+    q.add_argument("--keys", action="store_true", help="응답의 필드 이름도 보여요 (첫 실응답 확인용)")
     p = sub.add_parser("mcp", help="AI 에이전트(Claude 등)용 읽기 전용 MCP 서버 (stdio). 주문·결재·마감 도구 없음")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
     p.add_argument("--mapping", help="ERP 계정 매핑 파일 (erp_preview에 씀, 없으면 MiniSTP 계정 그대로)")
@@ -1782,6 +1832,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         return _upload(None, args, today)
     if args.cmd == "inst" and args.what == "fetch":
         return _inst_fetch(args, environ, started, inst_download, connect)
+    if args.cmd == "etf-pdf":
+        return _etf_pdf_fetch(args, environ, client_factory, connect, started)
     url = database_url(environ, args.cmd)
 
     try:
