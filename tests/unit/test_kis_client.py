@@ -220,7 +220,7 @@ def test_get_price(cfg):
 
 
 def test_get_close_reads_that_days_daily_bar(cfg):
-    """v1.99: 지난 영업일 종가는 국내주식기간별시세(일봉, 원주가) 한 줄. 그날 줄이 없으면(거래정지 등) None이에요."""
+    """v1.109: 지난 영업일 종가는 국내주식기간별시세(일봉, 원주가) 한 줄. 그날 줄이 없으면(거래정지 등) None이에요."""
     bar = {"stck_bsop_date": "20261208", "stck_clpr": "80540", "stck_oprc": "80000"}
     route = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice"
     fake = FakeKisRoutes({route: [

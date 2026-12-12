@@ -137,7 +137,7 @@ def test_steps_are_changed_in_the_database_and_never_removed(conn, sample, capsy
         names = [s["step"] for s in tx(conn, sample.last_day, "STP2400R02", date=sample.last_day).datasets["main"].records()]
         assert "시세" not in names and len(names) == 8
         for bad, said in [(["NOPE", "--name", "x"], "NOPE가 없어요"), (["NAV", "--screen", "STP-9999"], "열 수 있는 화면"),
-                          (["NAV", "--asset-type", "BOND"], "BOND"), (["NAV"], "바뀐 값이 없어요")]:
+                          (["NAV", "--asset-type", "FUND"], "FUND"), (["NAV"], "바뀐 값이 없어요")]:
             capsys.readouterr()
             assert cli.run(["close-step", "set", *bad], environ=env) == 1 and said in capsys.readouterr().out
         for change in ("delete from close_steps where step_code = 'NAV'",

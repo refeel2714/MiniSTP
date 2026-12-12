@@ -525,7 +525,7 @@ def test_the_screen_books_are_kept_while_the_events_stand_and_reread_when_they_m
 
 
 def test_a_past_days_close_comes_from_the_brokers_daily_bars(conn, broker, capsys):
-    """v1.99 (12/12 사용자 '종목마다 종가를 수기로 입력하라는 거야?'): 그 뒤로 장이 다시 열린 지난 날은 증권사 일자별 시세
+    """v1.109 (12/12 사용자 '종목마다 종가를 수기로 입력하라는 거야?'): 그 뒤로 장이 다시 열린 지난 날은 증권사 일자별 시세
     (`get_close`)에서 그날 종가를 받아 평가해요. 받지 못한 종목만 전처럼 넣으라고 하고, 넣은 값이 먼저예요."""
     env = {"MINISTP_DATABASE_URL": URL, "MINISTP_KIS_APP_KEY": "k", "MINISTP_KIS_APP_SECRET": "s",
            "MINISTP_KIS_ACCOUNT": "12345678-01"}

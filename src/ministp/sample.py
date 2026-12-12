@@ -19,13 +19,13 @@ from typing import TYPE_CHECKING
 import psycopg
 
 from .broker.sim import SimBroker
-from . import adjustments, audit, cash
+from . import adjustments, audit, bond_issues, bond_orders, cash
 from .calendar import BusinessCalendar
 from .fees import FeeSchedule
 from .instruments import AssetType, Instrument, Market
 from .ledger import Side
 from .accounts import add_account, add_company, set_status
-from .ops import (Books, add_instrument, clean_streak, close_books, daily_close, load_books, open_books, place_order,
+from .ops import (Books, add_instrument, clean_streak, close_books, daily_close, load_books, load_instruments, open_books, place_order,
                   resolve_break)
 from .recon import Cause, Status
 from .store import DEFAULT_ACCOUNT, PostgresLedgerStore
@@ -133,10 +133,13 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
     for inst, _ in SAMPLE_INSTRUMENTS:
         add_instrument(conn, inst)
 
+    _sample_bonds(conn)
+
     rng = random.Random(seed)
     instruments = {i.symbol: i for i, _ in SAMPLE_INSTRUMENTS}
-    broker = SimBroker(calendar, fees, instruments, OPENING_CASH,
+    broker = SimBroker(calendar, fees, load_instruments(conn), OPENING_CASH,
                        {i.symbol: p for i, p in SAMPLE_INSTRUMENTS}, day)
+    broker.bonds = bond_issues.load_all(conn)       # 모의 증권사가 채권 주문과 이표를 받게 (R-140)
     open_books(_books(conn, calendar, fees), broker, day)
     summary = SampleSummary(day, day)
     skew_day, cancel_day, partial_day = days // 3, days // 2, (2 * days) // 3
@@ -160,6 +163,12 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
             adjustments.add(books, day, "INTEREST", INTEREST, INTEREST_TAX, "샘플: 예탁금 이용료", today=day)
         for _ in range(rng.choice((0, 1, 1, 2))):
             _random_trade(books, broker, day, rng, summary, partial=(n == partial_day))
+        _bond_prices(broker, day)
+        if n == 1:                             # 둘째 날 국고채 두 종목을 사요 (당일 결제). 하나는 며칠 뒤 이표가 들어와요
+            for (isin, *_), face in zip(SAMPLE_BONDS, SAMPLE_BOND_BUYS):
+                _bond_trade(books, broker, day, isin, Side.BUY, face)
+        elif n == days - 1 and n > 1:          # 마지막 날 한 종목을 일부 팔아요 (처분손익과 보유기간 이자의 원천징수)
+            _bond_trade(books, broker, day, SAMPLE_BONDS[0][0], Side.SELL, SAMPLE_BOND_BUYS[0] // 2)
         if n == cancel_day:
             _unfilled_then_canceled(books, broker, day, summary)
         broker.cash_skew = -5 if n == skew_day else 0  # one day the broker shows 5 won less
@@ -516,6 +525,44 @@ def _sample_limits(conn, calendar, fees, day: dt.date) -> None:
             limits.assign(conn, "A0002", "G02", max(start, opened["A0002"]), "샘플: 소형주 편입 계좌", day)
 
 
+# 채권 (ERD v2.39~v2.41, R-134·R-140~R-142): 국고채 세 종목의 발행 조건과 현금흐름표, 그리고 기본 계좌의 매매예요.
+# 잔존만기가 달라 호가단위가 종목마다 다르게 보여요. 둘째 날 두 종목을 사고(둘째 종목은 9/10에 이표가 들어와요)
+# 마지막 날 첫 종목의 절반을 팔아요(채권 주문 화면이 그날 주문을 보여 줘요). 종목번호와 종목명, 가격은 지어낸 값이에요.
+SAMPLE_BONDS = [  # (종목번호, 종목명, 발행일, 만기일, 표면이율 %, 경과이자를 뺀 가격)
+    ("KR103501GE64", "국고03250-2906(26-4)", dt.date(2026, 6, 10), dt.date(2029, 6, 10), "3.25", "9990"),
+    ("KR103502GE30", "국고03500-3603(26-2)", dt.date(2026, 3, 10), dt.date(2036, 3, 10), "3.5", "10050"),
+    ("KR103501GD99", "국고02875-2712(25-9)", dt.date(2025, 12, 10), dt.date(2027, 12, 10), "2.875", "9960"),
+]
+SAMPLE_BOND_BUYS = (6_000_000, 10_000_000)   # 앞의 두 종목을 사는 액면
+
+
+def _sample_bonds(conn) -> None:
+    from decimal import Decimal
+
+    from .bonds import BondIssue
+    with audit.acting_as("SYSTEM", "sample"):
+        for isin, name, issued, maturity, rate, _ in SAMPLE_BONDS:
+            bond_issues.register(conn, BondIssue(isin, name, issued, maturity, Decimal(rate)), "샘플", "sample")
+
+
+def _bond_prices(broker: SimBroker, day: dt.date) -> None:
+    """그날의 채권 가격: 지어낸 '경과이자를 뺀 가격'에 그날의 경과이자를 더해 호가단위로 내려요."""
+    from decimal import Decimal
+
+    from . import bonds
+    for isin, *_, clean in SAMPLE_BONDS:
+        issue, flows = broker.bonds[isin]
+        tick = bonds.tick_size(issue, day)
+        dirty = Decimal(clean) + Decimal(bonds.accrued_interest(flows, 1_000_000, day)) / 100
+        broker.bond_prices[isin] = str((dirty // tick) * tick)
+
+
+def _bond_trade(books: Books, broker: SimBroker, day: dt.date, isin: str, side: Side, face: int) -> None:
+    cid = bond_orders.place(books, broker, day, isin, side, face, broker.bond_prices[isin])
+    order_no = next(o.order_no for o in bond_orders.orders(books, day) if o.client_id == cid)
+    broker.fill_bond(order_no)      # 그날 마감(daily)이 체결을 원장에 반영해요
+
+
 # 기관 정보 (ERD v2.23, R-113·109): 증권사·운용사·평가사·신평사를 손으로 등록하고 ETF를 운용사에 연결해요. 첫날
 # 받은 DART 파일(삼성전자 한 줄)은 적용해 두고, 마지막 날 받은 금융위 목록은 차이 확인 중으로 남겨 STP-4701에서
 # 적용·버리기를 해 볼 수 있게 해요. 번호는 모두 지어낸 값이에요.
@@ -772,7 +819,7 @@ def _unfilled_then_canceled(books: Books, broker: SimBroker, day: dt.date, summa
 
 
 def practice_broker(books: Books, fees: FeeSchedule, day: dt.date) -> SimBroker:
-    """샘플 화면(ui --sample)의 '일 마감 실행'이 쓰는 연습용 증권사 (v1.99). 진짜 증권사가 아니고 키도 없어요.
+    """샘플 화면(ui --sample)의 '일 마감 실행'이 쓰는 연습용 증권사 (v1.109). 진짜 증권사가 아니고 키도 없어요.
 
     지금 장부를 그대로 비춰요: 예수금·결제 예정·보유 수량과 매입금액은 원장 값, 종가는 마지막 기준가에 쓴 종가, 그날
     주문은 원장에 남은 그날 주문과 그 체결의 합이에요. 그래서 대사는 일치로 나오고 새 체결은 없어요. 샘플 DB의 마지막
@@ -796,6 +843,7 @@ def practice_broker(books: Books, fees: FeeSchedule, day: dt.date) -> SimBroker:
     broker.set_day(day)        # 그날까지 결제일이 온 것은 증권사 예수금에 들어가 있어요 (원장은 daily가 결제해요)
     broker.positions = {s: [p.qty, p.book_cost] for s, p in held.items() if p.qty}
     broker.closes = past       # 일자별 시세: 기준가에 쓴 그날 종가
+    _practice_bonds(books, broker, day)
     fills = day_executions(led, day)
     orders = {}
     for _cid, sym, side, qty, _limit, outcome, order_no, org_no in _stored_orders(books.conn, day, books.account_id):
@@ -807,3 +855,18 @@ def practice_broker(books: Books, fees: FeeSchedule, day: dt.date) -> SimBroker:
                                        0, 0, org_no or "")
     broker.orders[day] = orders
     return broker
+
+
+def _practice_bonds(books: Books, broker: SimBroker, day: dt.date) -> None:
+    """연습용 증권사의 채권 (R-151): 원장의 보유 액면을 그대로 비추고, 채권 시세는 평가가격 원장에서 그날(없으면 그 앞
+    가장 가까운 날) 채택된 가격이에요. 그래서 채권 대사는 일치로 나오고 일 마감이 채권 가격 때문에 멈추지 않아요."""
+    from . import valuation_prices
+    for symbol, p in books.ledger.bond_positions().items():
+        if not p.face:
+            continue
+        broker.bonds[symbol] = bond_issues.load(books.conn, symbol)
+        broker.bond_book[symbol] = [p.face, p.bought, p.period_end]
+        price = (valuation_prices.chosen(books.conn, [symbol], day).get(symbol)
+                 or valuation_prices.last_before(books.conn, symbol, day))
+        if price is not None:
+            broker.bond_prices[symbol] = str(price.price.normalize())
