@@ -15,7 +15,7 @@ def test_rules_are_read_from_the_spec():
     assert len(got) > 100
     assert ip.rule_code("R-11") == "R-011" and ip.rule_about("R-011").rows[0][0] == "R-011"
     assert got["R-11"][1] == "결제일" and got["R-11"][3].startswith("2.")
-    refs = ip.rule_screens("R-154").rows
+    refs = ip.rule_screens("R-157").rows
     assert ip.rule_list("R-037").rows[0][0] == "R-037"
     assert ("STP-0200", "공지 캘린더") == refs[0][:2]
 
@@ -53,6 +53,6 @@ def test_db_changes_read_the_migration():
     col = next(r for r in rows if r[1] == "announcement_rules.shift_days")
     assert col[2].startswith("앞당김") and col[3] == "integer" and "abs(shift_days) <= 20" in col[4]
     assert any(r[0] == "공통코드" and r[1] == "ANNOUNCE_LEVEL.IMPORTANT" for r in rows)
-    spec = next(r for r in ip.changes(dt.date(2026, 12, 12), dt.date(2026, 12, 12), "스펙").rows if r[3] == "v1.112")
+    spec = next(r for r in ip.changes(dt.date(2026, 12, 12), dt.date(2026, 12, 12), "스펙").rows if r[3] == "v1.114")
     ds, meta = ip.change_db(spec[0])
-    assert meta["migration"].startswith("0047_announcements") and len(ds.rows) == len(rows)
+    assert meta["migration"].startswith("0049_announcements") and len(ds.rows) == len(rows)

@@ -52,6 +52,8 @@ class CodeGroup:
 # 0033 two mapping actions (v2.33), 0035·0036 the strategy and AI groups and actions (v2.35, v2.36).
 # 0039 the bond market, asset type and three bond groups (v2.39).
 # 0045 the rebalance groups and actions (v2.45), 0046 the journal master actions (v2.46).
+# 0047 the ETF composition source group and its load action (v2.47).
+# 0049 the five announcement groups and the rule action (v2.49).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -226,6 +228,21 @@ SEED: tuple[CodeGroup, ...] = (
         ("RIGHTS_ADMIN", "권한 관리", "사용자를 등록하고 권한을 주거나 거둠"),
         ("AI_ADMIN", "AI 운영", "AI 모델·노력 수준·호출·비용 한도를 정함 (R-130). 업무 통제(위임·반출·킬 스위치)는 권한 관리가 해요"),
         ("SYS_ADMIN", "시스템 관리", "시스템 상태(STP-0700)를 봄: 접속 DB·마이그레이션·화면 서버 설정. 모든 계좌 권한으로만 줘요"))),
+    CodeGroup("USER_STATUS", "사용자 상태", "사용자 마스터의 상태 (R-155). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.",
+              "app_user_profiles.status", (
+        ("ACTIVE", "사용", "화면과 결재 권한을 써요"),
+        ("LOCKED", "정지", "잠시 막아 둠. 다시 사용으로 바꿀 수 있어요"),
+        ("RETIRED", "퇴사", "더는 쓰지 않음(삭제). 지난 기록의 이름으로는 남아요"))),
+    CodeGroup("SCREEN_ACCESS", "화면 권한", "권한 그룹이 화면마다 갖는 권한 (R-155). 처리는 조회를 포함해요.",
+              "role_screens.access", (
+        ("NONE", "권한 없음", "메뉴에 보이지 않고 열지 못해요"),
+        ("READ", "조회", "보기만 하고 처리 버튼은 잠겨요"),
+        ("WRITE", "조회·처리", "보고 처리 버튼도 눌러요 (결재 권한이 필요한 버튼은 결재 권한도 봐요)"))),
+    CodeGroup("LOGIN_EVENT", "로그인 기록 종류", "로그인 기록의 종류 (R-156).", "login_events.kind", (
+        ("LOGIN_OK", "로그인", "아이디·비밀번호가 맞아 들어옴"),
+        ("LOGIN_FAIL", "로그인 실패", "아이디·비밀번호가 틀렸거나 잠겼거나 쓸 수 없는 사용자"),
+        ("LOGOUT", "로그아웃", "스스로 나감"),
+        ("UNLOCK", "잠금 해제", "권한 관리자가 잠금을 풂 (틀린 횟수를 처음부터 다시 셈)"))),
     CodeGroup("APPROVAL_ACTION", "결재 행위", "주문 요청에 일어난 일. 순서는 DB가 지켜요 (R-100).",
               "order_approvals.action", (
                   ("REQUEST", "결재 요청", "작성자가 요청을 올림"),
@@ -469,17 +486,17 @@ SEED: tuple[CodeGroup, ...] = (
         ("IN_RANGE", "범위 안", "범위 밖 자산군이 없어 주문안이 없음"),
         ("NO_LINES", "낼 줄 없음", "조정 금액이 1주 값보다 작거나 대표·목표 종목이 없음"),
         ("FAILED", "못 함", "미분류 종목·가격 없음·묶음 검증 걸림 등. 고친 뒤 다시 돌릴 수 있어요"))),
-    CodeGroup("ANNOUNCE_SCOPE", "공지 대상", "등록 공지를 누가 보나 (R-154).", "announcement_rules.scope", (
+    CodeGroup("ANNOUNCE_SCOPE", "공지 대상", "등록 공지를 누가 보나 (R-157).", "announcement_rules.scope", (
         ("COMMON", "공통", "모든 계좌에서 보임"),
         ("ACCOUNT", "계좌", "그 계좌를 볼 때만 보임"))),
-    CodeGroup("ANNOUNCE_METHOD", "공지 방식", "등록 공지의 날을 정하는 방법 (R-154).", "announcement_rules.method", (
+    CodeGroup("ANNOUNCE_METHOD", "공지 방식", "등록 공지의 날을 정하는 방법 (R-157).", "announcement_rules.method", (
         ("DATE", "특정일", "날짜(기간·매월·매년 반복)를 직접 정함"),
         ("RULE", "조건", "원천이 내는 날에 거르기 조건과 앞당김을 더함"))),
-    CodeGroup("ANNOUNCE_REPEAT", "공지 반복", "특정일 공지의 반복 (R-154).", "announcement_rules.repeat", (
+    CodeGroup("ANNOUNCE_REPEAT", "공지 반복", "특정일 공지의 반복 (R-157).", "announcement_rules.repeat", (
         ("NONE", "반복 없음", "그날 한 번"),
         ("MONTHLY", "매월", "매월 같은 날 (그 달에 없으면 말일)"),
         ("YEARLY", "매년", "매년 같은 날"))),
-    CodeGroup("ANNOUNCE_SOURCE", "공지 원천", "조건 공지의 날을 내는 기록 (R-154). 계산이 프로그램에 있어 이름·설명만 고쳐요.",
+    CodeGroup("ANNOUNCE_SOURCE", "공지 원천", "조건 공지의 날을 내는 기록 (R-157). 계산이 프로그램에 있어 이름·설명만 고쳐요.",
               "announcement_rules.source", (
         ("SETTLEMENT", "결제 예정", "결제되지 않은 체결의 결제일 (계좌)"),
         ("DIVIDEND_RECORD", "배당 기준일", "등록된 현금배당의 기준일 (계좌)"),
@@ -491,7 +508,7 @@ SEED: tuple[CodeGroup, ...] = (
         ("DERIV_EXPIRY", "파생상품 만기일", "매월 둘째 목요일 (휴장이면 앞 영업일)"),
         ("HOLIDAY", "휴장일", "거래소 휴장일 (거래 기준 STP-4300)"),
         ("MONTH_END", "월말 영업일", "매월 마지막 영업일"))),
-    CodeGroup("ANNOUNCE_LEVEL", "공지 중요도", "달력 칸의 색 (R-154).", "announcement_rules.level", (
+    CodeGroup("ANNOUNCE_LEVEL", "공지 중요도", "달력 칸의 색 (R-157).", "announcement_rules.level", (
         ("INFO", "안내", "알아 두면 되는 일"),
         ("WARN", "주의", "그날 할 일이나 확인할 일"),
         ("IMPORTANT", "중요", "놓치면 안 되는 일 (장 운영 변경, 기한)"))),
@@ -610,6 +627,15 @@ SEED: tuple[CodeGroup, ...] = (
         ("CHART_ACCOUNT_SET", "계정과목 변경", "계정명이나 사용 여부를 바꿈 (이력 한 행)"),
         ("TEMPLATE_ADD", "사용자 분개 모형 추가", "기본 모형 하나에 조건(자산 유형·시장)을 더한 모형을 만듦"),
         ("TEMPLATE_SET", "분개 모형 변경", "모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음"),
+        ("ETF_PDF_LOAD", "ETF 구성종목 적재", "받은 KIS 응답이나 KRX PDF 엑셀을 기준일의 구성종목으로 넣음 (R-154)"),
+        ("USER_SET", "사용자 정보 변경", "사용자의 이름·부서·상태(사용·정지·퇴사)를 바꿈"),
+        ("ROLE_ADD", "권한 그룹 추가", "화면 권한을 묶는 권한 그룹을 만듦"),
+        ("ROLE_SET", "권한 그룹 변경", "권한 그룹의 이름·설명·사용 여부를 바꿈"),
+        ("ROLE_SCREEN", "화면 권한 변경", "권한 그룹이 화면마다 갖는 권한(권한 없음·조회·조회·처리)을 바꿈"),
+        ("ROLE_ASSIGN", "권한 그룹 배정", "사용자를 권한 그룹에 넣음"),
+        ("ROLE_UNASSIGN", "권한 그룹 배정 해제", "사용자를 권한 그룹에서 뺌"),
+        ("USER_PASSWORD", "비밀번호 설정", "사용자의 비밀번호를 정함 (관리자가 정하면 첫 로그인 때 변경 필요)"),
+        ("USER_UNLOCK", "로그인 잠금 해제", "5번 틀려 잠긴 사용자를 풂"),
         ("ANNOUNCE_RULE", "공지 규칙 저장", "공지를 추가·수정·삭제함 (판을 쌓음)"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
@@ -775,6 +801,10 @@ SEED: tuple[CodeGroup, ...] = (
         ("ACCEPTED", "채택", ""),
         ("REJECTED", "버림", ""),
         ("HOLD", "승인 대기", "검증에 걸려 사람의 판정을 기다림"))),
+    CodeGroup("ETF_PDF_SOURCE", "ETF 구성종목 출처", "ETF 구성종목을 어디서 받았는지 (R-154). 같은 날 KRX가 있으면 KRX를 써요.",
+              "etf_pdf_loads.source", (
+        ("KIS", "KIS 구성종목시세", "매일 받는 비중 상위 30개, 남은 비중은 '기타' 한 줄"),
+        ("KRX", "KRX PDF 엑셀", "KRX 정보데이터시스템 [13108]에서 내려받은 전체 구성"))),
 )
 
 
@@ -829,7 +859,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import ai_ops, allocation, announcements, asset_allocation, blocks, bonds, disclosures, mandates, rebalance, strategy_ops, upload
+    from . import ai_ops, allocation, announcements, asset_allocation, blocks, bonds, disclosures, login, mandates, rebalance, screen_rights, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -852,6 +882,9 @@ def program_codes() -> dict[str, set[str]]:
         "SECURITY_GROUP": set(MASTER_GROUPS),
         "MASTER_MATCH": set(MATCH_STATUSES),
         "USER_RIGHT": set(approval.RIGHTS),
+        "USER_STATUS": set(screen_rights.USER_STATUSES),
+        "SCREEN_ACCESS": set(screen_rights.ACCESS),
+        "LOGIN_EVENT": set(login.EVENTS),
         "APPROVAL_ACTION": set(approval.ACTIONS),
         "REQUEST_STATUS": set(approval.STATUSES),
         "ORDER_TYPE": set(approval.ORDER_TYPES),

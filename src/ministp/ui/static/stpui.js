@@ -53,6 +53,7 @@
     "범위 안": "ok", "상한 초과": "bad", "하한 미달": "warn", "목표 없음": "info", "미분류": "miss",   // 목표 자산배분 (R-122)
     "지정": "ok", "자동(주권)": "info", "지난 목표": "miss",
     "결재 요청": "info", "낼 줄 없음": "warn", "못 함": "bad", "지난 일정": "miss",   // 정기 리밸런싱 (R-152)
+    LOCKED: "warn", RETIRED: "miss", "잠김": "bad", "변경 필요": "warn", "미설정": "miss",   // 사용자 상태·로그인 (R-155·R-156)
     "종목 목표": "ok", "대표 종목": "info", "목표 밖": "miss", "정기": "info", "수동": "info",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
     "운용 중": "ok", "승인 요청": "info", "반려": "bad", "중지": "warn", "끝남": "miss",   // 전략 버전 (R-128)
@@ -232,9 +233,14 @@
       body: JSON.stringify(payload),
     });
     const body = await r.json().catch(() => ({ error: "응답을 읽지 못했어요 (HTTP " + r.status + ")" }));
+    // 로그인 (R-156): 세션이 끝났으면 로그인 화면으로, 비밀번호를 바꿔야 하면 변경 화면으로
+    if (body.login && r.status === 401) location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
+    if (body.login && r.status === 403) location.href = "/password";
     if (!r.ok || body.error) throw new Error(body.error || "HTTP " + r.status);
     return body;
   }
+  // 처리 버튼이 잠긴 까닭: 서버가 조회 전용으로 열렸거나, 이 사용자에게 이 화면의 처리 권한이 없어요 (R-155)
+  const RO_WHY = DATA.ro_why || "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
   const call = (tx, params) => post("/api/tx/" + tx, { params, account: ACCOUNT });   // 조회
   // 처리: only a page this server sent knows the token, so no other site can press a button.
   const act = (tx, params) => post("/api/action/" + tx, { params, account: ACCOUNT }, { "X-STPUI-Token": DATA.token });
@@ -846,6 +852,8 @@
     if (f.type === "bool") return h("input", { ...attrs, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
     if (f.type === "date") return dateInput({ ...attrs, readonly: f.readonly }, start);
     if (f.type === "textarea") return h("textarea", { ...attrs, rows: attrs.rows || 5, readonly: f.readonly, spellcheck: "false", text: start ?? "" });
+    // 비밀번호 칸 (R-156): 가려서 쓰고 브라우저가 기억하지 않게 해요
+    if (f.type === "password") return h("input", { ...attrs, type: "password", value: "", autocomplete: "new-password", spellcheck: "false" });
     if (f.integer || (f.presets && f.presets.length)) return wholeInput(f, start, attrs);
     return h("input", { ...attrs, type: f.type === "number" ? "number" : "text",
       value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
@@ -1054,15 +1062,39 @@
         window.dispatchEvent(new Event("resize"));      // a split screen fits itself to the room it has
       } }, h("span", { class: "bars", "aria-hidden": "true" }), "메뉴");
     toggle.setAttribute("aria-expanded", String(!shut()));
+    // 화면 사용자 (R-99, R-155, R-156): 처리 버튼과 감사 로그는 이 사람으로 기록돼요. 로그인했으면 누르면 작은 창에
+    // 권한 그룹, 비밀번호 변경, 로그아웃이 있어요. 로그인 전 서버(비밀번호가 아직 없음)는 PC 로그인 이름이에요.
+    function whoChip() {
+      const u = DATA.user;
+      const groups = (u.roles || []).length ? "권한 그룹: " + u.roles.join(", ")
+        : u.enforced ? "권한 그룹 없음" : "화면 권한 검사 전 (그룹 배정 전이라 모든 화면이 열려 있어요)";
+      const tip = (u.name ? `${u.id} ${u.name}${u.dept ? " · " + u.dept : ""} · ${u.status}` : `${u.id} (미등록)`)
+        + "\n" + groups + (u.admin ? "\n권한 관리자" : "") + (u.blocked ? "\n" + u.blocked : "")
+        + "\n처리 버튼과 감사 로그는 이 사용자로 기록돼요";
+      const face = [h("span", { class: "avatar", "aria-hidden": "true", text: (u.name || u.id || "?").slice(0, 1) }),
+        h("b", { text: u.name || u.id }), u.name ? h("span", { class: "uid", text: u.id }) : " (미등록)"];
+      if (!u.login) return h("span", { class: "who", title: tip + "\n(로그인 전: 화면 서버를 띄운 PC 로그인 이름)" }, ...face);
+      const out = () => post("/logout", {}, { "X-STPUI-Token": DATA.token })
+        .then(b => { location.href = b.to || "/login"; }).catch(e => toast(String(e.message || e), "err"));
+      return h("details", { class: "who menu" },
+        h("summary", { title: tip }, ...face),
+        h("div", { class: "whobox" },
+          h("p", { class: "whohead" }, h("b", { text: u.name || u.id }), " ", h("span", { text: u.id }),
+            u.dept ? h("span", { class: "dept", text: " · " + u.dept }) : null),
+          h("p", { class: "whogroups", text: groups + (u.admin ? " · 권한 관리자" : "") }),
+          h("a", { href: "/password", text: "비밀번호 변경" }),
+          h("button", { type: "button", class: "ghost", onclick: out, text: "로그아웃" })));
+    }
     return h("header", { class: "top" },
       toggle,
-      h("a", { class: "brand", href: "/" }, "MiniSTP ", h("b", { text: "STP-UI" })),
+      // Tradger AI (12/12 사용자 결정): Trader + Ledger, AI는 뒤에 붙는 기능 이름
+      h("a", { class: "brand", href: "/", title: "Tradger AI · 체결이 곧 전표다" },
+        h("img", { class: "mark", src: "/static/brand/tradger-mark.svg", alt: "", width: 22, height: 22 }),
+        h("span", { class: "word", text: "Tradger" }), h("span", { class: "ai", text: "AI" })),
       h("span", { class: "grow" }),
       h("button", { type: "button", class: "jumpbtn", title: "화면이나 종목으로 바로 가기 (Ctrl+K)", onclick: openJump },
         calm() ? "화면·종목·할 일 찾기" : "바로 가기", h("kbd", { text: "Ctrl K" })),
-      DATA.user ? h("span", { class: "who", title: DATA.user.name ? "결재 사용자 (R-99): 처리 버튼은 이 이름으로 기록돼요"
-        : "결재 사용자로 등록되지 않았어요. STP-5200 결재 권한에서 등록해요 (사용자 ID는 PC 로그인 이름)" },
-        "사용자 ", h("b", { text: DATA.user.id }), DATA.user.name ? " " + DATA.user.name : " (미등록)") : null,
+      DATA.user ? whoChip() : null,
       accountPicker(),
       h("span", { class: "env", title: DATA.writable
         ? `DB ${DATA.db} · 조회는 읽기 전용 연결, 처리 버튼을 누를 때만 쓰기 연결`
@@ -1960,7 +1992,7 @@
       }
       function sync() {
         const open = grids[dst.id].params !== undefined && grids[src.id].params !== undefined;
-        const ro = !DATA.writable && "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
+        const ro = !DATA.writable && RO_WHY;
         const a = grids[src.id].moving(), r = grids[dst.id].moving();
         put(right, a.length, ro || (!open ? "목록에서 행을 먼저 고르세요" : !a.length ? `${src.title}에서 넣을 행을 체크하세요` : ""),
           `${t.add_title}: ${src.title}에서 ${a.length}건을 ${dst.title}에 넣어요 (${a.join(", ")})`);
@@ -2993,7 +3025,7 @@
         if (!b) continue;
         const unmet = Object.entries(b.when || {}).filter(([c, vals]) => !row || !vals.includes(row[c]));
         let why = "";
-        if (!DATA.writable) why = "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
+        if (!DATA.writable) why = RO_WHY;
         else if (g.load === "master" && !loaded) why = "목록에서 행을 먼저 고르세요";
         else if (b.needs_row && !row) why = "행을 먼저 고르세요";
         else if (unmet.length) why = unmet.map(([c, vals]) => `${g.columns.find(x => x.name === c).label}: ${vals.join("·")}인 행만 처리해요`).join(", ");
@@ -3004,13 +3036,13 @@
         btn.classList.toggle("locked", !!locked);
         btn.title = locked ? "잠김: " + locked : why || (inline(b) ? `그리드 맨 아래에 빈 행을 넣어요 · ${b.title} (${b.tx})` : `${b.title} (${b.tx})`);
       }
-      if (composer) composer.lock(!DATA.writable ? "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요."
+      if (composer) composer.lock(!DATA.writable ? RO_WHY
         : composer.b.lock && meta0[composer.b.lock] ? String(meta0[composer.b.lock]) : "");
       if (saveBtn) {
         const n = fresh.filter(nr => nr.kind === "action").length;
         saveBtn.disabled = !DATA.writable || !n || saving;
         saveBtn.classList.toggle("ready", n > 0);
-        saveBtn.title = !DATA.writable ? "조회 전용으로 열려 있어요" : n ? `새 행 ${n}개를 저장해요 (Enter)` : "추가로 넣은 새 행이 없어요";
+        saveBtn.title = !DATA.writable ? RO_WHY : n ? `새 행 ${n}개를 저장해요 (Enter)` : "추가로 넣은 새 행이 없어요";
       }
     }
     syncActions();
