@@ -48,6 +48,26 @@ def _hit(words: list[str], *texts) -> bool:
     return all(w in blob for w in words)
 
 
+def rule_code(rid: str | None) -> str | None:
+    """화면에 보이는 규칙 번호는 세 자리(12/12 사용자: R-37 → R-037). 스펙 문서의 R-37과 같은 규칙이에요."""
+    m = re.fullmatch(r"R-0*(\d+)", (rid or "").strip().upper())
+    return f"R-{int(m.group(1)):03d}" if m else rid
+
+
+def rule_codes(text: str | None) -> str | None:
+    """글 속의 규칙 번호를 모두 세 자리로 (R-99~101 → R-099~101)."""
+    if not text:
+        return text
+    text = re.sub(r"R-0*(\d+)", lambda m: f"R-{int(m.group(1)):03d}", text)
+    return re.sub(r"~0*(\d+)", lambda m: f"~{int(m.group(1)):03d}", text)
+
+
+def _spec_id(rid: str | None) -> str | None:
+    """화면 번호(R-037)를 스펙 번호(R-37)로."""
+    m = re.fullmatch(r"R-0*(\d+)", (rid or "").strip().upper())
+    return f"R-{int(m.group(1))}" if m else rid
+
+
 def _screen_name(sid: str) -> str:
     _, screens = _defs()
     return screens[sid].title if sid in screens else sid
@@ -88,6 +108,7 @@ def flow_list(keyword: str | None = None) -> Dataset:
         steps = f["steps"]
         keep = [(i, st) for i, st in enumerate(steps, 1)
                 if not words or _hit(words, f["name"], f.get("note"), st["name"], st.get("text"), st.get("who"),
+                                     st.get("rule"), rule_code(st.get("rule")),
                                      *st.get("screens", []), *map(_screen_name, st.get("screens", [])))]
         if not keep:
             continue
@@ -95,7 +116,7 @@ def flow_list(keyword: str | None = None) -> Dataset:
                      None, None, None, " → ".join(st["name"] for st in steps)))
         for i, st in keep:
             rows.append((f"S:{f['id']}:{i}", "", f["name"], i, st["name"], None, st.get("who"),
-                         " · ".join(st.get("screens", [])), st.get("rule"), st.get("text")))
+                         " · ".join(st.get("screens", [])), rule_code(st.get("rule")), st.get("text")))
     return Dataset(FLOW_COLUMNS, tuple(rows))
 
 
@@ -265,9 +286,9 @@ def rule_list(keyword: str | None = None, used_only: bool = False) -> Dataset:
         n = len({sid for sid, _ in _rule_refs(rid)})
         if used_only and not n:
             continue
-        if words and not _hit(words, rid, title, tag, section, text):
+        if words and not _hit(words, rid, rule_code(rid), title, tag, section, text):
             continue
-        rows.append((rid, title, tag, section, n or None, text))
+        rows.append((rule_code(rid), title, tag, section, n or None, text))
     return Dataset(RULE_COLUMNS, tuple(rows))
 
 
@@ -275,8 +296,18 @@ def rule_counts(ds: Dataset) -> dict:
     return {"rules": len(ds.rows), "used": sum(1 for r in ds.rows if r[4])}
 
 
+def sentences(text: str) -> str:
+    """문장마다 줄을 바꿔요(12/12 사용자: 전문 가독성). 한글이나 닫는 괄호 뒤 마침표에서 끊어요(v1.93 같은 판 번호는 그대로).
+    스펙의 **굵게** 표시는 화면에서 글자 그대로 보이니 뺍니다."""
+    text = text.replace("**", "")
+    return re.sub(r"(?<=[가-힣)`]\.)\s+", "\n", text).strip()
+
+
 def rule_about(rid: str | None) -> Dataset:
+    rid = _spec_id(rid)
     row = next((r for r in rules() if r[0] == rid), None)
+    if row:
+        row = (rule_code(row[0]),) + row[1:4] + (sentences(row[4]),)
     cols = ("rule_id", "title", "tag", "section", "text")
     return Dataset(cols, (row,) if row else ())
 
@@ -287,7 +318,7 @@ REF_COLUMNS = ("screen_id", "title", "place")
 def rule_screens(rid: str | None) -> Dataset:
     if not rid:
         return Dataset(REF_COLUMNS, ())
-    return Dataset(REF_COLUMNS, tuple((sid, _screen_name(sid), where) for sid, where in _rule_refs(rid)))
+    return Dataset(REF_COLUMNS, tuple((sid, _screen_name(sid), where) for sid, where in _rule_refs(_spec_id(rid))))
 
 
 # ---------- 0600 업무 용어집 ----------
@@ -330,15 +361,24 @@ def term_list(keyword: str | None = None, group: str | None = None) -> Dataset:
     for t in sorted(glossary(), key=lambda t: (t["group"], t["term"])):
         if group and t["group"] != group:
             continue
-        if words and not _hit(words, t["term"], t.get("en"), t["meaning"], t["group"]):
+        if words and not _hit(words, t["term"], t.get("en"), t["meaning"], t["group"], rule_code(t.get("rule"))):
             continue
-        rows.append((t["term"], t.get("en"), t["group"], t["meaning"], t.get("rule"),
+        rows.append((t["term"], t.get("en"), t["group"], t["meaning"], rule_code(t.get("rule")),
                      " · ".join(t.get("screens", [])) or None, len(set(_uses(t["term"])) | set(t.get("screens", [])))))
     return Dataset(TERM_COLUMNS, tuple(rows))
 
 
 def term_groups() -> list[str]:
     return sorted({t["group"] for t in glossary()})
+
+
+def term_about(term: str | None) -> Dataset:
+    cols = ("term", "en", "group", "rule", "screens", "meaning")
+    t = next((t for t in glossary() if t["term"] == term), None)
+    if t is None:
+        return Dataset(cols, ())
+    return Dataset(cols, ((t["term"], t.get("en"), t["group"], rule_code(t.get("rule")), " · ".join(t.get("screens", [])) or None,
+                           sentences(t["meaning"])),))
 
 
 TERM_SCREEN_COLUMNS = ("screen_id", "title", "why", "summary")
@@ -414,7 +454,7 @@ def status(conn, calendar, today: dt.date, account_id: str, server: dict) -> Dat
         from ..ops import clean_streak
         streak = clean_streak(conn, calendar, today, account_id)
         add("계좌", f"{account_id} 대사 무오류 연속", f"{streak}영업일", "정상" if streak else "주의",
-            "R-74: 끊긴 날은 일일 대사 결과에서", "STP-2100")
+            "R-074: 끊긴 날은 일일 대사 결과에서", "STP-2100")
     except Exception:   # noqa: BLE001  기한 밖 날짜 등: 상태 화면은 계속 열려요
         pass
     return Dataset(STATUS_COLUMNS, tuple(rows))
@@ -422,3 +462,149 @@ def status(conn, calendar, today: dt.date, account_id: str, server: dict) -> Dat
 
 def _has(conn, table: str) -> bool:
     return conn.execute("select to_regclass(%s)", (table,)).fetchone()[0] is not None
+
+
+# ---------- 0400 DB 변경 (IT 담당자용, 12/12 사용자 '스펙 변경을 DB 스펙 기준으로도') ----------
+
+DB_COLUMNS = ("seq", "change", "object", "name_ko", "dtype", "rule")
+_CONSTRAINT_HEADS = ("primary key", "check", "unique", "foreign key", "constraint", "exclude")
+
+
+def _strip_sql_comments(sql: str) -> str:
+    return re.sub(r"--[^\n]*", "", sql)
+
+
+def _block(sql: str, start: int) -> str:
+    """start의 '(' 에서 짝이 맞는 ')'까지 (따옴표 안의 괄호는 세지 않음)."""
+    depth, i, quote = 0, start, False
+    while i < len(sql):
+        ch = sql[i]
+        if ch == "'":
+            quote = not quote
+        elif not quote and ch == "(":
+            depth += 1
+        elif not quote and ch == ")":
+            depth -= 1
+            if depth == 0:
+                return sql[start + 1:i]
+        i += 1
+    return sql[start + 1:]
+
+
+def _split_top(body: str) -> list[str]:
+    """괄호·따옴표 밖의 쉼표로 나눠요."""
+    out, depth, quote, cur = [], 0, False, []
+    for ch in body:
+        if ch == "'":
+            quote = not quote
+        elif not quote and ch == "(":
+            depth += 1
+        elif not quote and ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0 and not quote:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if "".join(cur).strip():
+        out.append("".join(cur).strip())
+    return out
+
+
+def _col_rule(rest: str) -> tuple[str, str]:
+    """'text not null check (...) references t (c)' → (타입, 제약 요약)."""
+    m = re.match(r"([a-z_]+(?:\s*\([^)]*\))?(?:\s+with time zone)?(?:\[\])?)\s*(.*)", rest, re.S | re.I)
+    dtype, tail = (m.group(1), m.group(2)) if m else (rest, "")
+    tail = " ".join(tail.split())
+    bits = []
+    if re.search(r"\bnot null\b", tail, re.I):
+        bits.append("필수")
+    d = re.search(r"\bdefault\s+('[^']*'|[^\s,]+(?:\(\))?)", tail, re.I)
+    if d:
+        bits.append(f"기본값 {d.group(1)}")
+    r = re.search(r"\breferences\s+([a-z_]+)\s*\(([^)]*)\)", tail, re.I)
+    if r:
+        bits.append(f"참조 {r.group(1)}.{r.group(2).strip()}")
+    c = re.search(r"\bcheck\s*\((.*)\)", tail, re.I | re.S)
+    if c:
+        bits.append(f"검사 {c.group(1).strip()}")
+    if re.search(r"\bprimary key\b", tail, re.I):
+        bits.append("기본키")
+    if re.search(r"\bunique\b", tail, re.I):
+        bits.append("유일")
+    return dtype.strip(), " · ".join(bits)
+
+
+def db_changes(sql: str) -> list[tuple]:
+    """마이그레이션 SQL 하나가 바꾸는 DB 객체: (구분, 객체, 한글명, 타입, 제약·설명)."""
+    raw = sql
+    sql = _strip_sql_comments(sql)
+    names = {(t, None): v for t, v in re.findall(r"comment on (?:table|view) ([a-z_]+) is '((?:[^']|'')*)'", raw, re.I)}
+    names.update({(t, c): v for t, c, v in re.findall(r"comment on column ([a-z_]+)\.([a-z_]+) is '((?:[^']|'')*)'",
+                                                     raw, re.I)})
+    out = []
+    for m in re.finditer(r"create table (?:if not exists )?([a-z_]+)\s*\(", sql, re.I):
+        table = m.group(1)
+        out.append(("테이블 신설", table, names.get((table, None), ""), "", ""))
+        for part in _split_top(_block(sql, m.end() - 1)):
+            low = part.lower()
+            if low.startswith(_CONSTRAINT_HEADS):
+                out.append(("테이블 제약", table, "", "", " ".join(part.split())))
+                continue
+            col, _, rest = part.partition(" ")
+            dtype, rule = _col_rule(rest.strip())
+            out.append(("컬럼", f"{table}.{col}", names.get((table, col), ""), dtype, rule))
+    for m in re.finditer(r"alter table ([a-z_]+) add column (?:if not exists )?([a-z_]+)\s+([^;]*);", sql, re.I):
+        dtype, rule = _col_rule(m.group(3))
+        out.append(("컬럼 추가", f"{m.group(1)}.{m.group(2)}", names.get((m.group(1), m.group(2)), ""), dtype, rule))
+    for m in re.finditer(r"alter table ([a-z_]+) add constraint ([a-z_]+)\s+([^;]*);", sql, re.I):
+        out.append(("제약 추가", f"{m.group(1)}.{m.group(2)}", "", "", " ".join(m.group(3).split())))
+    for m in re.finditer(r"alter table ([a-z_]+) drop constraint (?:if exists )?([a-z_]+)", sql, re.I):
+        out.append(("제약 삭제", f"{m.group(1)}.{m.group(2)}", "", "", ""))
+    for m in re.finditer(r"create (?:or replace )?view ([a-z_]+)", sql, re.I):
+        out.append(("뷰", m.group(1), names.get((m.group(1), None), ""), "", ""))
+    for m in re.finditer(r"create (?:or replace )?function ([a-z_]+)", sql, re.I):
+        out.append(("함수·트리거", m.group(1), "", "", "DB가 직접 지키는 규칙"))
+    for m in re.finditer(r"create (?:unique )?index (?:if not exists )?([a-z_]+) on ([a-z_]+)\s*(?:using \w+\s*)?\(([^;]*)\)",
+                         sql, re.I):
+        out.append(("인덱스", f"{m.group(2)}.{m.group(1)}", "", "", " ".join(m.group(3).split())))
+    if re.search(r"ministp_forbid_change", sql):
+        for t in sorted(set(re.findall(r"before update or delete on ([a-z_]+)", sql, re.I))):
+            out.append(("수정·삭제 금지", t, names.get((t, None), ""), "", "UPDATE·DELETE·TRUNCATE를 DB가 거부"))
+    for m in re.finditer(r"insert into code_groups \([^)]*\) values(.*?);", sql, re.I | re.S):
+        for g in re.findall(r"\(\s*'([A-Z_]+)',\s*'((?:[^']|'')*)'", m.group(1)):
+            out.append(("공통코드 그룹", g[0], g[1], "", ""))
+    for m in re.finditer(r"insert into common_codes \([^)]*\) values(.*?);", sql, re.I | re.S):
+        for g in re.findall(r"\(\s*'([A-Z_]+)',\s*'([A-Z0-9_]+)',\s*'((?:[^']|'')*)'", m.group(1)):
+            out.append(("공통코드", f"{g[0]}.{g[1]}", g[2], "", ""))
+    return out
+
+
+@lru_cache(maxsize=1)
+def _migrations() -> dict[str, object]:
+    """ERD 판(2.47) → 마이그레이션."""
+    from ..store import migrate as mg
+    return {m.erd_version: m for m in mg.discover() if m.erd_version}
+
+
+def change_db(key: str | None) -> tuple[Dataset, dict]:
+    """고른 변경 줄의 DB 변경. 스키마 줄은 그 판, 스펙 줄은 글에 적힌 ERD 판, 머지 줄은 글에 적힌 마이그레이션 번호."""
+    rows = change_detail(key).rows
+    if not rows:
+        return Dataset(DB_COLUMNS, ()), {}
+    _, _, kind, ref, _, detail, _ = rows[0]
+    by_erd = _migrations()
+    found = []
+    if kind == "스키마":
+        found = [by_erd.get(ref.lstrip("v"))]
+    elif kind in ("스펙", "머지"):
+        found = [by_erd.get(v) for v in dict.fromkeys(re.findall(r"ERD v(\d+\.\d+)", detail))]
+        nums = set(int(n) for n in re.findall(r"`?(\d{4})_[a-z_]+`?", detail))
+        found += [m for m in by_erd.values() if m.version in nums]
+    found = list({m.version: m for m in found if m}.values())
+    out = []
+    for m in sorted(found, key=lambda m: m.version):
+        out += [(f"{m.version:04d}",) + r for r in db_changes(m.sql)]
+    meta = {"migration": " · ".join(f"{m.version:04d}_{m.name} (ERD v{m.erd_version})" for m in found)
+            or "DB 변경 없음"}
+    return Dataset(DB_COLUMNS, tuple(out)), meta

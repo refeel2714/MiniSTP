@@ -887,4 +887,4 @@ def test_right_tabs_show_one_detail_at_a_time_instead_of_stacking():
     assert "좌우 구성(layout: split)에만" in _layout_problems(replace(s, layout="stack"), "s")[0]
     one = replace(s, grids=[g for g in s.grids if g.id in ("jobs", "result")])
     assert any("둘 이상일 때" in e for e in _layout_problems(one, "s"))
-    assert sorted(k for k, x in screens.items() if x.right != "stack") == ["STP-0100", "STP-9100"]   # 화면 안내도 탭(개요·설명 단계·구성)
+    assert sorted(k for k, x in screens.items() if x.right != "stack") == ["STP-0100", "STP-0400", "STP-9100"]   # 화면 안내(개요·설명 단계·구성), 변경 소식(전문·DB 변경)

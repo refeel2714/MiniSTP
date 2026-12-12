@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.47 · 스키마 해시: `26298d102df1`
+ERD 버전: v2.48 · 스키마 해시: `c5c3fa28ccdc`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -451,7 +451,7 @@ erDiagram
         bigint right_row_id PK "권한 행 번호"
         text user_id FK "사용자 ID"
         text account_id FK "계좌 ID (비어 있으면 모든 계좌)"
-        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영)"
+        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / SYS_ADMIN 시스템 관리)"
         boolean granted "부여 여부 (거짓이면 회수 행)"
         bigint max_order_value "1건 승인 한도 (원, 비어 있으면 한도 없음)"
         boolean self_approve "셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)"
@@ -2160,7 +2160,7 @@ erDiagram
 | `right_row_id` | 권한 행 번호 | bigint | Y | PK |
 | `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
 | `account_id` | 계좌 ID (비어 있으면 모든 계좌) | text |  | FK → trading_accounts.account_id |
-| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영) | text | Y |  |
+| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / SYS_ADMIN 시스템 관리) | text | Y |  |
 | `granted` | 부여 여부 (거짓이면 회수 행) | boolean | Y |  |
 | `max_order_value` | 1건 승인 한도 (원, 비어 있으면 한도 없음) | bigint |  |  |
 | `self_approve` | 셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음) | boolean | Y |  |
@@ -3967,3 +3967,4 @@ erDiagram
 | v2.45 | 2026-12-12 | 포트폴리오 관리와 정기 리밸런싱(스펙 R-152 v1.109, 마이그레이션 `0045_portfolio_rebalance`, 12/12 사용자 '자산별/종목별 포트폴리오 관리화면, 지정한 날마다 목표값 리밸런싱', 초안). 종목 목표 `allocation_symbol_targets`(목표 한 벌 안에서 자산군마다 종목별 비중, 자산군 안 합계 100은 트랜잭션 끝 트리거, 현금성 제외), 리밸런싱 일정 `rebalance_schedules`(계좌마다 주기 월말·분기말·반기말·연말·매월 N일·끔과 대상 범위 밖만·전부, 적용 시작일 이력), 리밸런싱 실행 `rebalance_runs`(정기·수동 한 번의 결과 결재 요청·범위 안·낼 줄 없음·못 함, 주문지와 근거 JSON, 정기는 계좌·기준일마다 한 번)를 만들고(셋 다 수정·삭제 금지), 공통코드 그룹 넷(주기·대상·구분·결과)과 감사 행위 둘을 더한다. 기존 행은 그대로이고 적용 직후 동작은 전과 같다. 처음엔 0039·v2.39였는데 채권 원장(#187)이 먼저 머지돼 옮겼다. 테이블 128개, 추가 전용 121개. |
 | v2.46 | 2026-12-12 | 분개 모형·계정과목 관리(스펙 R-153 v1.111, 마이그레이션 `0046_journal_masters`, 12/12 사용자 '5400 분개모형 CRUD, 계정코드 마스터 관리', 결정 '출력에 반영, 원장 계산은 기본 계정', 초안). 원장 엔진은 그대로 기본 계정·코드의 모형으로 분개·저장하고, 분개 조회·ERP 전표에 보여 줄 계정만 관리한다. `accounts_chart`에 상위 계정 `parent_code`(세목만, 같은 중분류·넷째 자리 1~9, 상위는 기본 계정, 정상잔액 방향 같음: 트리거 `ministp_account_parent`), 계정 변경 이력 `accounts_chart_history`(계정명·사용 여부, 마지막 행이 현재 값)와 뷰 `accounts_chart_v`, 관리하는 분개 모형 `journal_templates`(기본 모형 JT-는 처음 고칠 때, 사용자 모형 JU-는 바탕 기본 모형과 함께), 모형 이력 `journal_template_versions`(적용시작일, 이벤트명, 자산 유형·시장 조건, 참고, 사용), 버전의 줄 `journal_template_lines`(차대·금액 산식은 기본 모형 그대로, 보여 줄 계정은 기본 계정이나 그 세목: 트리거 `ministp_template_line_account`) 신설, 넷 다 수정·삭제·비우기 금지. 감사 행위 넷. 기존 행은 그대로이고 적용 직후에는 행이 없어 화면·ERP 전표는 전과 같다. 분개 모형 코드 다시 채번(12/12 사용자): 이벤트 성격·보유 목적·순번 네 자리(JT-04 → JT-2102), `company_template_maps.template_code` CHECK `^JT-[1-9][0-3][0-9]{2}$`와 옛 코드 행 변환, `journal_templates`는 사용자 모형 = 순번 51~99·바탕과 앞 두 자리 같음(CHECK), `journal_template_versions.asset_type`에 BOND. |
 | v2.47 | 2026-12-12 | 공지 캘린더(스펙 R-154 v1.112, 마이그레이션 `0047_announcements`, 12/12 사용자 '공지사항을 캘린더 형식으로, 내 계좌 이벤트와 공통 이벤트, 화면에서 특정일이나 여러 DB 조건을 조합해 직접 등록', 초안). 사람이 등록한 공지 규칙 `announcement_rules`(공지 ID N0001마다 판을 쌓음, 대상 공통·계좌, 방식 특정일(날짜, 31일 안 기간, 매월·매년 반복)·조건(원천 열 가지 + 거르기 조건 JSON + 영업일 앞당김·미룸 ±20), 중요도 안내·주의·중요, 삭제는 사용 안 함 판, 수정·삭제·비우기 금지)와 마지막 판 뷰 `announcement_rules_v`, 공통코드 그룹 다섯(대상·방식·반복·원천·중요도)과 감사 행위 `ANNOUNCE_RULE`. 자동 공지(결제·배당·채권 지급·리밸런싱·공시 기한·휴장일·파생 만기·연말 폐장과 배당락·새해 개장 지연)는 저장하지 않고 계산한다. 적용 직후에는 행이 없어 동작은 전과 같다. 같은 날 열린 초안(#189·#191·#193)이 0046을 먼저 쓰면 뒤로 옮긴다. |
+| v2.48 | 2026-12-12 | 시스템 관리 권한(스펙 R-99 보강 v1.113, 마이그레이션 `0048_system_admin`, 12/12 사용자 '시스템 상태 화면은 시스템 관리자 고유권한으로'). `user_rights.right_code`에 `SYS_ADMIN`(시스템 관리)을 더하고(CHECK 다시 만듦), 공통코드 USER_RIGHT에 한 행. 테이블은 그대로이고 적용 직후에는 아무도 이 권한이 없다. |

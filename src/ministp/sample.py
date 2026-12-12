@@ -387,6 +387,7 @@ def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
     me = audit.os_user()
     with audit.acting_as("SYSTEM", "choi.cfo"):     # 업무 통제는 권한 관리 (R-130)
         approval.grant(conn, me, "AI_ADMIN", day, reason="샘플: 이 PC 사용자가 AI 운영 화면(STP-9400)을 써 볼 수 있게")
+        approval.grant(conn, me, "SYS_ADMIN", day, reason="샘플: 이 PC 사용자가 시스템 상태 화면(STP-0700)을 볼 수 있게")
         ai_ops.set_company(conn, "C0001", day, reason="샘플: 시범 운영", ai_enabled=True, external_llm=True,
                            mandates_allowed=True)
     with audit.acting_as("SYSTEM", me):             # 운영은 AI 운영 권한

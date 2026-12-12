@@ -1079,3 +1079,4 @@ body.docprint .dmsg.wait { display: none; }
 .cal.agenda .day.off.rest { border-radius: 6px; }
 .cal.agenda .day.rest .dn, .cal.agenda .day.off.rest { color: var(--muted); }
 .cal.agenda .day.rest.sun .dn, .cal.agenda .day.off.rest.sun { color: #c0392b; }
+.card.long .cv { white-space: pre-line; }   /* 문장마다 줄 바꾼 긴 글 (STP-0500 전문 등) */

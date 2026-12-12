@@ -29,6 +29,8 @@
     timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
   });
+  // 규칙 번호는 세 자리로 보여요 (12/12 사용자: R-37 → R-037, 스펙 문서의 번호와 같은 규칙)
+  const ruleCode = t => String(t).replace(/R-0*(\d+)/g, (_, n) => "R-" + n.padStart(3, "0")).replace(/~0*(\d+)/g, (_, n) => "~" + n.padStart(3, "0"));
   const STATUS = {
     MATCH: "ok", ACCEPTED: "ok", FILLED: "ok", true: "ok",
     BREAK: "bad", REJECTED: "bad", false: "bad",
@@ -2142,7 +2144,7 @@
       const next = h("button", { type: "button", class: "primary", onclick: () => go(i + 1) }, last ? "마치기" : "다음");
       tour.pop.replaceChildren(
         h("div", { class: "thd" }, h("span", { class: "tno", text: i + 1 }), h("b", { class: "ttl", text: st.title }),
-          st.rule ? h("span", { class: "trule", title: "근거 요건", text: st.rule }) : null),
+          st.rule ? h("span", { class: "trule", title: "근거 요건", text: ruleCode(st.rule) }) : null),
         h("p", { class: "tbody" }, richText(st.text)),
         h("div", { class: "tft" },
           h("span", { class: "tdots", "aria-label": `${steps.length}단계 중 ${i + 1}단계` },

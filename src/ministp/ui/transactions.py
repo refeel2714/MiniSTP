@@ -4701,6 +4701,12 @@ def _change_detail(c: TxContext, p) -> TxResult:
     return TxResult({"main": ip.change_detail(p.get("key"))})
 
 
+def _change_db(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    ds, meta = ip.change_db(p.get("key"))
+    return TxResult({"main": ds}, meta)
+
+
 def _rule_index(c: TxContext, p) -> TxResult:
     from . import info_pages as ip
     ds = ip.rule_list(p.get("keyword"), bool(p.get("used_only")))
@@ -4723,13 +4729,23 @@ def _glossary(c: TxContext, p) -> TxResult:
     return TxResult({"main": ds}, {"terms": len(ds.rows)})
 
 
+def _term_about(c: TxContext, p) -> TxResult:
+    from . import info_pages as ip
+    return TxResult({"main": ip.term_about(p.get("term"))})
+
+
 def _term_screens(c: TxContext, p) -> TxResult:
     from . import info_pages as ip
     return TxResult({"main": ip.term_screens(p.get("term"))})
 
 
 def _system_status(c: TxContext, p) -> TxResult:
+    """시스템 관리 권한(SYS_ADMIN, 모든 계좌)이 있는 사람만 봐요 (12/12 사용자)."""
+    from .. import approval
     from . import info_pages as ip
+    user = approval.actor()
+    if "SYS_ADMIN" not in approval.rights_of(c.conn, user, None, c.today):
+        raise TxError(f"{user}에게 시스템 관리 권한이 없어요. 권한 관리자가 결재 권한(STP-5200)에서 '시스템 관리'를 줘야 볼 수 있어요")
     ds = ip.status(c.conn, c.calendar, c.today, c.account_id, c.server)
     return TxResult({"main": ds}, {"check": sum(r[3] == "주의" for r in ds.rows) or "없음"})
 
@@ -4749,10 +4765,12 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP0400R01", "변경 소식", {"date_from": "date", "date_to": "date", "kind": "text", "keyword": "text"},
        _change_feed),
     Tx("STP0400R02", "변경 전문", {"key": "text"}, _change_detail),
+    Tx("STP0400R03", "DB 변경 (테이블·컬럼·제약·코드)", {"key": "text"}, _change_db),
     Tx("STP0500R01", "업무 규칙 목록", {"keyword": "text", "used_only": "bool"}, _rule_index),
     Tx("STP0500R02", "규칙 전문", {"rule_id": "text"}, _rule_about),
     Tx("STP0500R03", "규칙을 쓰는 화면", {"rule_id": "text"}, _rule_screens),
     Tx("STP0600R01", "업무 용어", {"keyword": "text", "group": "text"}, _glossary),
+    Tx("STP0600R03", "용어 뜻", {"term": "text"}, _term_about),
     Tx("STP0600R02", "용어가 쓰이는 화면", {"term": "text"}, _term_screens),
     Tx("STP0700R01", "시스템 상태", {}, _system_status),
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),

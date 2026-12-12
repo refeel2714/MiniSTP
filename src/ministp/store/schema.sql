@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.47  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.48  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -623,7 +623,7 @@ create table if not exists user_rights (
     right_row_id    bigserial primary key,
     user_id         text not null references app_users (user_id),
     account_id      text references trading_accounts (account_id),
-    right_code      text not null check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN', 'AI_ADMIN')),
+    right_code      text not null check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN', 'AI_ADMIN', 'SYS_ADMIN')),
     granted         boolean not null,
     max_order_value bigint check (max_order_value > 0),
     self_approve    boolean not null default false,
@@ -3569,7 +3569,7 @@ comment on table user_rights is '결재 권한 이력 (부여·회수마다 한 
 comment on column user_rights.right_row_id is '권한 행 번호';
 comment on column user_rights.user_id is '사용자 ID';
 comment on column user_rights.account_id is '계좌 ID (비어 있으면 모든 계좌)';
-comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영)';
+comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / SYS_ADMIN 시스템 관리)';
 comment on column user_rights.granted is '부여 여부 (거짓이면 회수 행)';
 comment on column user_rights.max_order_value is '1건 승인 한도 (원, 비어 있으면 한도 없음)';
 comment on column user_rights.self_approve is '셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)';
