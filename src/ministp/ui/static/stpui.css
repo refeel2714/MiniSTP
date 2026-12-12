@@ -1027,3 +1027,9 @@ body.docprint .dmsg.wait { display: none; }
   .dmsg.think .dthinking, .dmsg.think .dwho .aimark, .ddots i, .dghost i { animation: none !important; }
   .dmsg.think .dthinking { color: var(--ai-ink); background: none; }
 }
+/* 화면코드 링크 (display: screen · tour, 화면 안내 STP-0100) */
+.slink { color: var(--accent); text-decoration: none; font-weight: 600; font-family: var(--mono, ui-monospace, monospace); }
+.slink:hover { text-decoration: underline; }
+.slink.tour { font-family: inherit; border: 1px solid var(--accent); border-radius: 999px; padding: 1px 9px; font-size: 12px; }
+.slink.tour:hover { background: var(--accent); color: var(--accent-ink); text-decoration: none; }
+.slink.off { color: var(--muted, #8a94a3); font-weight: 400; cursor: not-allowed; }

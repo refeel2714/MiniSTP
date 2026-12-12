@@ -4424,7 +4424,33 @@ def _lab_fills(c: TxContext, p) -> TxResult:
                                       "amount", "fee"), rows)})
 
 
+# 화면 안내 (STP-0100): 메뉴(menu.yaml)와 화면 정의(YAML)만 읽어요. DB는 열 이름(주석)에만 써요
+def _screen_tree(c: TxContext, p) -> TxResult:
+    from . import screen_index as si
+    today = dt.date.today()   # 새 화면은 달력 날짜로 (샘플 DB의 기준일은 지난 날이라)
+    return TxResult({"main": si.tree(today, p.get("keyword"), bool(p.get("only_new")))}, si.counts(today))
+
+
+def _screen_about(c: TxContext, p) -> TxResult:
+    from . import screen_index as si
+    return TxResult({"main": si.about(p.get("node"))})
+
+
+def _screen_steps(c: TxContext, p) -> TxResult:
+    from . import screen_index as si
+    return TxResult({"main": si.steps(c.conn, p.get("node"))})
+
+
+def _screen_parts(c: TxContext, p) -> TxResult:
+    from . import screen_index as si
+    return TxResult({"main": si.parts(c.conn, p.get("node"))})
+
+
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
+    Tx("STP0100R01", "화면 목록 (메뉴트리 순서)", {"keyword": "text", "only_new": "bool"}, _screen_tree),
+    Tx("STP0100R02", "화면 개요", {"node": "text"}, _screen_about),
+    Tx("STP0100R03", "설명 단계", {"node": "text"}, _screen_steps),
+    Tx("STP0100R04", "화면 구성·연결", {"node": "text"}, _screen_parts),
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),
     Tx("STP1100R02", "예수금·주문가능금액", {}, _cash),
     Tx("STP1300R01", "종목별 주문가능", {}, _capacities),
