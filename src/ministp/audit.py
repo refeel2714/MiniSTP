@@ -136,6 +136,8 @@ ACTIONS = {
     "MANDATE_ORDER": "위임 결재",
     "MANDATE_CONFIRM": "위임 주문 사후 확인",
     "STRATEGY_BACKTEST": "전략 실험",
+    "REBALANCE_SCHEDULE": "리밸런싱 일정 지정",
+    "REBALANCE_RUN": "리밸런싱 실행",
 }
 MESSAGE_MAX = 500
 

@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.38 · 스키마 해시: `9fe72929556a`
+ERD 버전: v2.39 · 스키마 해시: `ef132cd3fbd2`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -1181,6 +1181,43 @@ erDiagram
         text run_by "실행자"
         timestamptz run_at "실행 시각"
     }
+    allocation_symbol_targets {
+        bigint set_id PK,FK "목표 번호"
+        text class_code PK,FK "자산군"
+        text symbol PK "종목코드"
+        numeric(5,2) weight_pct "자산군 안 비중 (%)"
+    }
+    rebalance_schedules {
+        bigint schedule_id PK "일정 번호"
+        text account_id FK "계좌 ID"
+        text frequency "주기 (OFF 끔 / MONTH_END 월말 / QUARTER_END 분기말 / HALF_END 반기말 / YEAR_END 연말 / MONTH_DAY 매월 N일)"
+        smallint month_day "매월 날짜 (매월 N일만)"
+        text scope "대상 (OUT_OF_RANGE 범위 밖만 / ALL 전부)"
+        date effective_from "적용 시작일"
+        text reason "사유"
+        text set_by "정한 사람"
+        timestamptz created_at "기록 시각"
+    }
+    rebalance_runs {
+        bigint run_id PK "실행 번호"
+        text account_id FK "계좌 ID"
+        date base_date "기준일"
+        text kind "구분 (SCHEDULED 정기 / MANUAL 수동)"
+        bigint schedule_id FK "일정 번호"
+        text scope "대상"
+        text status "결과 (REQUESTED 결재 요청 / IN_RANGE 범위 안 / NO_LINES 낼 줄 없음 / FAILED 못 함)"
+        text guide_id "지침 ID"
+        bigint target_set_id FK "목표 번호"
+        bigint total_assets "총자산"
+        numeric(6,2) drift_pct "괴리 (%p)"
+        date trade_date FK "주문일"
+        integer request_no FK "요청 번호"
+        integer lines "주문 줄 수"
+        text note "비고"
+        jsonb inputs "근거 (비중·주문안, JSON)"
+        text run_by "실행자"
+        timestamptz created_at "기록 시각"
+    }
     schema_migrations {
         integer version PK "마이그레이션 번호"
         text name "마이그레이션 이름"
@@ -1341,6 +1378,12 @@ erDiagram
     strategy_mandates ||--o{ mandate_orders : "mandate_id"
     mandate_orders ||--o{ mandate_confirmations : "trade_date, request_no"
     strategy_versions ||--o{ strategy_backtests : "strategy_id, version"
+    allocation_targets ||--o{ allocation_symbol_targets : "set_id, class_code"
+    trading_accounts ||--o{ rebalance_schedules : "account_id"
+    trading_accounts ||--o{ rebalance_runs : "account_id"
+    rebalance_schedules ||--o{ rebalance_runs : "schedule_id"
+    allocation_target_sets ||--o{ rebalance_runs : "target_set_id"
+    order_requests ||--o{ rebalance_runs : "trade_date, request_no"
 ```
 
 ## 데이터 사전
@@ -2854,6 +2897,52 @@ erDiagram
 | `run_by` | 실행자 | text | Y |  |
 | `run_at` | 실행 시각 | timestamp with time zone | Y |  |
 
+### allocation_symbol_targets — 종목 목표 (목표 한 벌 안에서 자산군 안 종목 비중 %, 자산군마다 합계 100, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `set_id` | 목표 번호 | bigint | Y | PK, FK → allocation_targets.set_id |
+| `class_code` | 자산군 | text | Y | PK, FK → allocation_targets.class_code |
+| `symbol` | 종목코드 | text | Y | PK |
+| `weight_pct` | 자산군 안 비중 (%) | numeric(5,2) | Y |  |
+
+### rebalance_schedules — 정기 리밸런싱 일정 (계좌마다 적용 시작일이 있는 이력, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `schedule_id` | 일정 번호 | bigint | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `frequency` | 주기 (OFF 끔 / MONTH_END 월말 / QUARTER_END 분기말 / HALF_END 반기말 / YEAR_END 연말 / MONTH_DAY 매월 N일) | text | Y |  |
+| `month_day` | 매월 날짜 (매월 N일만) | smallint |  |  |
+| `scope` | 대상 (OUT_OF_RANGE 범위 밖만 / ALL 전부) | text | Y |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 정한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### rebalance_runs — 리밸런싱 실행 (정기·수동 한 번의 결과와 근거, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `run_id` | 실행 번호 | bigint | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `base_date` | 기준일 | date | Y |  |
+| `kind` | 구분 (SCHEDULED 정기 / MANUAL 수동) | text | Y |  |
+| `schedule_id` | 일정 번호 | bigint |  | FK → rebalance_schedules.schedule_id |
+| `scope` | 대상 | text | Y |  |
+| `status` | 결과 (REQUESTED 결재 요청 / IN_RANGE 범위 안 / NO_LINES 낼 줄 없음 / FAILED 못 함) | text | Y |  |
+| `guide_id` | 지침 ID | text |  |  |
+| `target_set_id` | 목표 번호 | bigint |  | FK → allocation_target_sets.set_id |
+| `total_assets` | 총자산 | bigint |  |  |
+| `drift_pct` | 괴리 (%p) | numeric(6,2) |  |  |
+| `trade_date` | 주문일 | date |  | FK → order_requests.trade_date |
+| `request_no` | 요청 번호 | integer |  | FK → order_requests.request_no |
+| `lines` | 주문 줄 수 | integer | Y |  |
+| `note` | 비고 | text | Y |  |
+| `inputs` | 근거 (비중·주문안, JSON) | jsonb | Y |  |
+| `run_by` | 실행자 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
 ### schema_migrations — 스키마 마이그레이션 적용 기록 (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3340,3 +3429,4 @@ erDiagram
 | v2.36 | 2026-12-10 | AI 지원(스펙 R-129~R-132 v1.92, 마이그레이션 `0036_ai_support`, 12/12 통합 때 v2.28에서 번호를 옮김, D11 S2·S3·S6, 12/10 사용자 '9천번대까지 이어서 쭉 진행', 초안). LLM은 매매 루프 밖에 둔다. AI 작업 `ai_jobs`(요청일 + 작업 번호 J0001, 종류 전략 번역·질문(사실·의견, 12/10 사용자: 추천 의견을 합침)·회귀 시험·실행 요청(12/10 사용자: 일회성 주문안, 주문은 사람이), 출발 화면, 계좌·전략, 요청 원문, 질문에 답을 달아 이어진 앞 작업)와 작업 이력 `ai_job_events`(처리 중 → 끝남·질문 있음·실패 한 번, 시작 전에만 취소: 트리거 `ministp_ai_job_event_order`), 호출 기록 `ai_calls`(모델 ID, 프롬프트 이름, 노력 수준, 도구 왕복, 부른 도구, 보낸 내용(마스킹 뒤), 마스킹 수, 토큰, 달러·원 비용, 걸린 시간, 결과 정상·오류·거절·막음), 결과 검토 `ai_job_reviews`(채택·보류·기각) 신설, MCP 도구 호출 기록 `mcp_calls`(12/10 사용자 'MCP 추가 개발 시작': 세션, 클라이언트, 부른 사람, 계좌, 도구, 입력, 내보낸 행 수, 마스킹 수, 반출 내용(마스킹 뒤), 걸린 시간, 결과 정상·오류·막음) 신설. MCP 서버도 AI 작업자와 같은 통제(계좌 권한, 킬 스위치, 법인 AI 사용·외부 반출)를 지나고 호출마다 기록을 남기며, 기록을 못 남기면 결과를 내보내지 않는다. 읽기 역할 `ministp_reader`가 있으면 `mcp_calls` 기록 권한을 준다. 통제는 법인 설정 `ai_company_settings`(AI 사용, 외부 반출, 계좌·이름 마스킹, 파일 첨부, 자동 실행 위임 허용, 사유)와 킬 스위치 `ai_kill_switch`, 운영은 작업 종류별 모델 `ai_model_settings`(정확한 모델 ID, 노력 수준, 출력 한도)·하루 한도 `ai_limits`(전체·법인·사용자·작업 종류별 호출 수·원)·작업자 기록 `ai_worker_events`. 블록 요청서 `block_requests`(K001, 블록 코드 유일, 블록 종류)·`block_request_links`(기다리는 전략·작업과 근거 문장)·`block_request_events`(처리 상태). 자동 실행 위임 `strategy_mandates`(M001, 전략 버전, 하루 금액·주문 수 한도, 기간 366일까지)와 `strategy_mandate_events`(승인·반려는 요청자·버전 작성자가 아닌 사람, 승인 뒤에만 해제: 트리거 `ministp_mandate_event_order`), 위임 주문 `mandate_orders`(승인자 = 위임 승인자, 계좌 일치: `ministp_mandate_order_match`)와 사후 확인 `mandate_confirmations`. 전략 실험 `strategy_backtests`(L0001, 버전·명세 해시·기간·시작 금액·결과). 열여덟 테이블 모두 수정·삭제·비우기 금지(테이블 103개). `user_rights.right_code`에 AI 운영 `AI_ADMIN`을 더함(모델·한도는 AI 운영, 위임·반출·킬 스위치는 권한 관리). 공통코드 그룹 열하나(AI 작업 종류·상태, 노력 수준, 호출 결과, 결과 검토, 한도 범위, 작업자 기록, 블록 종류, 블록 요청 상태, 위임 처리·상태)와 감사 행위 열여섯. 마이그레이션 `0028_ai_support`. 적용 직후에는 행이 없어 AI 작업자도 MCP 서버도 꺼져 있다(법인 설정 행이 생겨야 켜짐, MCP 서버는 그 전까지 막음으로 답함). |
 | v2.37 | 2026-12-11 | 결제·배당 이벤트는 계좌마다 한 번(스펙 R-04 v1.94, 마이그레이션 `0037_event_once`, 12/11 코어 로직 점검, 초안). `ledger_events`에 부분 유일 인덱스 둘: 체결 하나에 결제 이벤트 하나(`ledger_events_settlement_key`), 권리 하나에 배당 인식·입금·취소 이벤트 하나씩(`ledger_events_dividend_key`). 테이블·컬럼은 그대로다. 메모리 원장만 지키던 규칙을 DB도 지킨다. |
 | v2.38 | 2026-12-11 | 병합 장부금액 대체(스펙 R-126 v1.97, 마이그레이션 `0038_book_cost_move`, 12/11 속성 기반 시험이 찾은 것, 사용자 결정 '남은 장부로 옮기기', 초안). 공통코드 JOURNAL_KIND에 `BOOK_COST_MOVE` 하나를 더한다. 테이블·컬럼·기존 행은 그대로. |
+| v2.39 | 2026-12-12 | 포트폴리오 관리와 정기 리밸런싱(스펙 R-152 v1.99, 마이그레이션 `0039_portfolio_rebalance`, 12/12 사용자 '자산별/종목별 포트폴리오 관리화면, 지정한 날마다 목표값 리밸런싱', 초안). 종목 목표 `allocation_symbol_targets`(목표 한 벌 안에서 자산군마다 종목별 비중, 자산군 안 합계 100은 트랜잭션 끝 트리거, 현금성 제외), 리밸런싱 일정 `rebalance_schedules`(계좌마다 주기 월말·분기말·반기말·연말·매월 N일·끔과 대상 범위 밖만·전부, 적용 시작일 이력), 리밸런싱 실행 `rebalance_runs`(정기·수동 한 번의 결과 결재 요청·범위 안·낼 줄 없음·못 함, 주문지와 근거 JSON, 정기는 계좌·기준일마다 한 번)를 만들고(셋 다 수정·삭제 금지), 공통코드 그룹 넷(주기·대상·구분·결과)과 감사 행위 둘을 더한다. 기존 행은 그대로이고 적용 직후 동작은 전과 같다. 채권 원장(#187, 0039~0044)이 먼저 머지되면 0045·v2.45로 옮긴다. |

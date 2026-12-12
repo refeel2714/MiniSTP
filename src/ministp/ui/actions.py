@@ -631,23 +631,61 @@ def _targets_set(c: ActionContext, p) -> str:
 
 
 def _rebalance_request(c: ActionContext, p) -> str:
-    from .. import asset_allocation as aa
+    """STP-1120 리밸런싱 주문안 → 결재 요청 (R-122). R-152부터 수동 실행으로 리밸런싱 실행 이력에도 남아요."""
+    from .. import rebalance as rb
     from ..basket import load_portfolio
-    from ..ledger import Side
     now = dt.datetime.combine(c.today, dt.datetime.now().time())
     books = _books(c)
     pf = load_portfolio(books, c.conn, c.today, now)
-    try:
-        _, lines = aa.plan_for(c.conn, books, pf, c.today, all_classes=p.get("scope") == "전부")
-    except aa.AssetAllocationError as e:
-        raise ActionError(str(e)) from None
-    orders = [approval.Line(ln.symbol, Side(ln.side), ln.qty, None) for ln in lines if ln.side and ln.qty]
-    if not orders:
-        raise ActionError("낼 주문 줄이 없어요 (범위 밖 자산군이 없거나, 1주 값보다 작거나, 대표 종목이 없어요).")
-    day = approval.order_day(c.calendar, now)
-    keys, _ = approval.submit(books, c.today, day, orders, basket=True, now=now, prices=pf.prices)
-    return (f"리밸런싱 주문안 {len(orders)}줄을 바스켓 1건으로 결재 요청했어요 ({day} 주문): 요청 {_numbers(keys)}."
-            " 다른 승인자가 주문 승인(STP-5100)에서 승인하면 장중 run이 보내요.")
+    sched = rb.schedule_on(c.conn, books.account_id, c.today)
+    r = rb.run(books, pf, c.calendar, now, c.today, kind="MANUAL", scope="ALL" if p.get("scope") == "전부" else "OUT_OF_RANGE",
+               sched=sched if sched and sched.on else None)
+    if r.status == "FAILED":
+        raise ActionError(f"결재 요청하지 않았어요: {r.note} (리밸런싱 실행 {r.run_id}에 남겼어요)")
+    if r.status != "REQUESTED":
+        raise ActionError(f"낼 주문 줄이 없어요: {rb.STATUSES[r.status]}" + (f" ({r.note})" if r.note else "")
+                          + f". 리밸런싱 실행 {r.run_id}에 남겼어요.")
+    return (f"리밸런싱 주문안 {r.lines}줄을 바스켓 1건으로 결재 요청했어요 ({r.trade_date} 주문): 요청 {r.request_label}."
+            " 다른 승인자가 주문 승인(STP-5100)에서 승인하면 장중 run이 보내요. 정기 리밸런싱 탭의 실행 이력에 남았어요.")
+
+
+def _symbol_targets_set(c: ActionContext, p) -> str:
+    """STP-1120 종목별: 고른 줄 자산군의 종목 목표 (R-152). 계좌에 매핑된 지침의 목표를 새 한 벌로 쌓아요."""
+    from .. import asset_allocation as aa
+    from .. import limits
+    gid, _ = limits.assigned_on(c.conn, c.account_id, c.today)
+    if gid == limits.NONE_GUIDE:
+        raise ActionError(f"계좌 {c.account_id}에 지침이 없어요(G00). 투자 지침(STP-5300)에서 지침을 매핑하고 목표를 정해 주세요.")
+    day = p.get("effective_from") or c.today
+    t = aa.set_symbol_targets(c.conn, gid, p["class_code"], aa.parse_weights(p.get("weights") or ""), day, p["reason"],
+                              c.today)
+    nm = aa.names(c.conn)
+    pairs = t.symbols_of(p["class_code"].upper())
+    n = len(limits.accounts_of(c.conn, gid, max(day, c.today)))
+    return (f"{gid} {nm.get(p['class_code'].upper(), p['class_code'])} 종목 목표를 "
+            + (", ".join(f"{s} {w}%" for s, w in pairs) if pairs else "없앴어요(대표 종목으로)")
+            + f"{'로 정했어요' if pairs else ''} ({day}부터, 매핑된 계좌 {n}개). 이전 목표는 이력에 남아요.")
+
+
+def _schedule_set(c: ActionContext, p) -> str:
+    """STP-1120 정기 리밸런싱: 계좌의 일정 (R-152)."""
+    from .. import rebalance as rb
+    freq, mday = rb.parse_frequency(p["frequency"] if p["frequency"] != "매월 지정일"
+                                    else f"MONTH_DAY:{p.get('month_day') or ''}")
+    s = rb.set_schedule(c.conn, c.account_id, freq, mday, rb.parse_scope(p.get("scope")), p.get("effective_from") or c.today,
+                        p["reason"], c.today)
+    nxt = rb.next_base_date(c.calendar, s, max(c.today, s.effective_from))
+    return (f"계좌 {s.account_id} 정기 리밸런싱을 {s.text} · {rb.SCOPES[s.scope]}로 정했어요 ({s.effective_from}부터)."
+            + (f" 다음 기준일 {nxt}, 그날 일 마감 뒤 종가로 계산해 다음 영업일 시가 바스켓으로 결재 요청해요." if nxt else ""))
+
+
+def _schedule_off(c: ActionContext, p) -> str:
+    from .. import rebalance as rb
+    s = rb.set_schedule(c.conn, c.account_id, "OFF", None, "OUT_OF_RANGE", p.get("effective_from") or c.today, p["reason"],
+                        c.today)
+    return f"계좌 {s.account_id} 정기 리밸런싱을 껐어요 ({s.effective_from}부터). 수동 결재 요청은 그대로 돼요."
+
+
 # ---------- 공시 보고 일정 (STP-5400, R-123) ----------
 def _disclose_file(c: ActionContext, p) -> str:
     from .. import disclosures as ds
@@ -1075,7 +1113,15 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                          "reason": "text"}, _targets_set,
            optional=("effective_from",), audit="TARGET_SET", target=("guide_id",), writer=False),
     Action("STP1120U01", "리밸런싱 결재 요청", {"scope": "text"}, _rebalance_request,
-           optional=("scope",), audit="ORDER_REQUEST", writer=False),
+           optional=("scope",), audit="REBALANCE_RUN", writer=False),
+    Action("STP1120U02", "종목 목표 변경", {"class_code": "text", "weights": "text", "effective_from": "date",
+                                       "reason": "text"}, _symbol_targets_set,
+           optional=("weights", "effective_from"), audit="TARGET_SET", target=("class_code",), writer=False),
+    Action("STP1120U03", "리밸런싱 일정 변경", {"frequency": "text", "month_day": "text", "scope": "text",
+                                          "effective_from": "date", "reason": "text"}, _schedule_set,
+           optional=("month_day", "scope", "effective_from"), audit="REBALANCE_SCHEDULE", writer=False),
+    Action("STP1120U04", "리밸런싱 일정 끄기", {"effective_from": "date", "reason": "text"}, _schedule_off,
+           optional=("effective_from",), audit="REBALANCE_SCHEDULE", writer=False),
     Action("STP8100U01", "전략 추가", {"name": "text"}, _strategy_add, audit="STRATEGY_ADD", target=("name",),
            writer=False),
     Action("STP8100U02", "버전 추가", {"strategy_id": "text", "source_text": "text", "kind": "text", "symbols": "text",

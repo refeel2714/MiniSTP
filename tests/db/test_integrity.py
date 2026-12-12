@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "106개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "109개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -368,6 +368,29 @@ def _an_asset_allocation(conn, tmp):
         aa.set_targets(conn, "G07", aa.parse_targets("KR_EQ=60:50:70:WARN,CASH=40:30:50"), day, "점검용", day)
 
 
+def _a_rebalance(conn, tmp):
+    """정기 리밸런싱 (R-152): 종목 목표가 있는 목표 한 벌, 계좌의 월말 일정, 그 일정으로 돌린 실행 한 번."""
+    from ministp import audit, rebalance
+    from ministp import asset_allocation as aa
+    from ministp.basket import load_portfolio
+    if not conn.execute("select count(*) from allocation_targets").fetchone()[0]:
+        _an_asset_allocation(conn, tmp)
+    books = load_books(conn, CAL, FEES)
+    day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+    admin = conn.execute("select user_id from user_rights where right_code = 'RIGHTS_ADMIN' limit 1").fetchone()
+    with audit.acting_as("CLI", admin[0] if admin else "ops"):
+        gid, cls = conn.execute("select s.guide_id, t.class_code from allocation_targets t join allocation_target_sets s"
+                                " using (set_id) where t.class_code <> 'CASH' order by set_id desc limit 1").fetchone()
+        symbol = conn.execute("select symbol from instrument_asset_classes where class_code = %s limit 1",
+                              (cls,)).fetchone()[0]
+        start = conn.execute("select max(effective_from) from allocation_target_sets where guide_id = %s",
+                             (gid,)).fetchone()[0]
+        aa.set_symbol_targets(conn, gid, cls, [(symbol, 100)], max(start, day), "점검용", max(start, day))
+        sched = rebalance.set_schedule(conn, books.account_id, "MONTH_END", None, "ALL", day, "점검용", day)
+        now = dt.datetime.combine(day, dt.time(16))
+        rebalance.run(books, load_portfolio(books, conn, day, now), CAL, now, day, kind="SCHEDULED", sched=sched)
+
+
 def _a_strategy_order(conn, tmp):
     """전략 운용 (R-128): lee가 쓰고 park이 승인한 전략 버전과, 그 버전을 근거로 남긴 결재 요청 한 건."""
     from ministp import approval, audit
@@ -481,6 +504,8 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        **dict.fromkeys(("book_journal_entries", "book_journal_lines"), _a_book_journal),
                        **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),
                                        _an_asset_allocation),
+                       **dict.fromkeys(("allocation_symbol_targets", "rebalance_schedules", "rebalance_runs"),
+                                       _a_rebalance),
                        **dict.fromkeys(("strategies", "strategy_versions", "strategy_events", "strategy_orders"),
                                        _a_strategy_order),
                        **dict.fromkeys(("ai_jobs", "ai_job_events", "ai_calls", "ai_job_reviews", "ai_company_settings",
