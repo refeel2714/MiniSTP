@@ -51,7 +51,7 @@ class CodeGroup:
 # 0026 the disclosure groups and actions (v2.26).
 # 0033 two mapping actions (v2.33), 0035·0036 the strategy and AI groups and actions (v2.35, v2.36).
 # 0039 the bond market, asset type and three bond groups (v2.39).
-# 0045 the rebalance groups and actions (v2.45).
+# 0045 the rebalance groups and actions (v2.45), 0046 the journal master actions (v2.46).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -468,17 +468,17 @@ SEED: tuple[CodeGroup, ...] = (
         ("IN_RANGE", "범위 안", "범위 밖 자산군이 없어 주문안이 없음"),
         ("NO_LINES", "낼 줄 없음", "조정 금액이 1주 값보다 작거나 대표·목표 종목이 없음"),
         ("FAILED", "못 함", "미분류 종목·가격 없음·묶음 검증 걸림 등. 고친 뒤 다시 돌릴 수 있어요"))),
-    CodeGroup("ANNOUNCE_SCOPE", "공지 대상", "등록 공지를 누가 보나 (R-153).", "announcement_rules.scope", (
+    CodeGroup("ANNOUNCE_SCOPE", "공지 대상", "등록 공지를 누가 보나 (R-154).", "announcement_rules.scope", (
         ("COMMON", "공통", "모든 계좌에서 보임"),
         ("ACCOUNT", "계좌", "그 계좌를 볼 때만 보임"))),
-    CodeGroup("ANNOUNCE_METHOD", "공지 방식", "등록 공지의 날을 정하는 방법 (R-153).", "announcement_rules.method", (
+    CodeGroup("ANNOUNCE_METHOD", "공지 방식", "등록 공지의 날을 정하는 방법 (R-154).", "announcement_rules.method", (
         ("DATE", "특정일", "날짜(기간·매월·매년 반복)를 직접 정함"),
         ("RULE", "조건", "원천이 내는 날에 거르기 조건과 앞당김을 더함"))),
-    CodeGroup("ANNOUNCE_REPEAT", "공지 반복", "특정일 공지의 반복 (R-153).", "announcement_rules.repeat", (
+    CodeGroup("ANNOUNCE_REPEAT", "공지 반복", "특정일 공지의 반복 (R-154).", "announcement_rules.repeat", (
         ("NONE", "반복 없음", "그날 한 번"),
         ("MONTHLY", "매월", "매월 같은 날 (그 달에 없으면 말일)"),
         ("YEARLY", "매년", "매년 같은 날"))),
-    CodeGroup("ANNOUNCE_SOURCE", "공지 원천", "조건 공지의 날을 내는 기록 (R-153). 계산이 프로그램에 있어 이름·설명만 고쳐요.",
+    CodeGroup("ANNOUNCE_SOURCE", "공지 원천", "조건 공지의 날을 내는 기록 (R-154). 계산이 프로그램에 있어 이름·설명만 고쳐요.",
               "announcement_rules.source", (
         ("SETTLEMENT", "결제 예정", "결제되지 않은 체결의 결제일 (계좌)"),
         ("DIVIDEND_RECORD", "배당 기준일", "등록된 현금배당의 기준일 (계좌)"),
@@ -490,7 +490,7 @@ SEED: tuple[CodeGroup, ...] = (
         ("DERIV_EXPIRY", "파생상품 만기일", "매월 둘째 목요일 (휴장이면 앞 영업일)"),
         ("HOLIDAY", "휴장일", "거래소 휴장일 (거래 기준 STP-4300)"),
         ("MONTH_END", "월말 영업일", "매월 마지막 영업일"))),
-    CodeGroup("ANNOUNCE_LEVEL", "공지 중요도", "달력 칸의 색 (R-153).", "announcement_rules.level", (
+    CodeGroup("ANNOUNCE_LEVEL", "공지 중요도", "달력 칸의 색 (R-154).", "announcement_rules.level", (
         ("INFO", "안내", "알아 두면 되는 일"),
         ("WARN", "주의", "그날 할 일이나 확인할 일"),
         ("IMPORTANT", "중요", "놓치면 안 되는 일 (장 운영 변경, 기한)"))),
@@ -605,6 +605,10 @@ SEED: tuple[CodeGroup, ...] = (
         ("PRICE_DECIDE", "평가가격 판정", "승인 대기인 평가가격을 채택하거나 버림"),
         ("REBALANCE_SCHEDULE", "리밸런싱 일정 지정", "계좌의 정기 리밸런싱 주기·대상을 적용 시작일과 함께 정함"),
         ("REBALANCE_RUN", "리밸런싱 실행", "정기·수동 리밸런싱을 계산하고 주문안을 결재 요청함"),
+        ("CHART_ACCOUNT_ADD", "세목 계정 추가", "기본 계정 아래 세목 계정을 만듦 (코드는 상위 계정의 다음 세목)"),
+        ("CHART_ACCOUNT_SET", "계정과목 변경", "계정명이나 사용 여부를 바꿈 (이력 한 행)"),
+        ("TEMPLATE_ADD", "사용자 분개 모형 추가", "기본 모형 하나에 조건(자산 유형·시장)을 더한 모형을 만듦"),
+        ("TEMPLATE_SET", "분개 모형 변경", "모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음"),
         ("ANNOUNCE_RULE", "공지 규칙 저장", "공지를 추가·수정·삭제함 (판을 쌓음)"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
@@ -1063,10 +1067,13 @@ SAME_CODES = {"order_request_lines.side": "ORDER_SIDE",
               "institution_industries.source": "INST_SOURCE",
               "allocation_targets.class_code": "ASSET_CLASS",
               "ai_model_settings.job_kind": "AI_JOB_KIND", "ai_model_settings.effort": "AI_EFFORT",
+              "journal_template_versions.asset_type": "ASSET_TYPE",
+              "journal_template_lines.side": "NORMAL_SIDE",
               "rebalance_runs.scope": "REBALANCE_SCOPE"}
 # Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
 # 상태 그룹의 '대기'·'접수'는 이력 행이 없을 때라 이력 컬럼에는 없어요.
 SUBSET_CODES = {"instrument_master.market": "MARKET",          # 주식 마스터 파일은 채권시장이 없어요 (v2.39)
+                "journal_template_versions.market": "MARKET",  # 사용자 모형의 시장 조건은 주식 시장만 (채권은 v2.46)
                 "company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",
                 "ai_job_events.status": "AI_JOB_STATUS", "block_request_events.status": "BLOCK_REQUEST_STATUS",
                 "mcp_calls.outcome": "AI_CALL_OUTCOME"}

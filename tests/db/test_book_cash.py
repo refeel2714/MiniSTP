@@ -240,7 +240,7 @@ def test_cash_moves_between_books_and_the_account_does_not_change(team):
                             (2, "B0003", "BM-1", [("1010", 2_000_000, 0), ("3010", 0, 2_000_000)])]
     from ministp import journal_templates as jt
     assert [jt.fitting("BOOK_CASH_MOVE", [(ln.code, ln.debit) for ln in x.entry.lines])[0].code for x in v] == [
-        "JT-42", "JT-43"]
+        "JT-1005", "JT-1006"]
     d = team.execute("select target, detail, actor from audit_log where action = 'BOOK_CASH_MOVE'").fetchone()
     assert d[0] == f"{DAY:%Y%m%d}-M0001" and d[1]["from_book"] == "B0001" and d[1]["move_id"] == 1 and d[2] == "kim"
     assert integrity.check_ties(team, led, "A0001").ok

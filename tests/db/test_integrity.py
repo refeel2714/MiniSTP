@@ -248,7 +248,7 @@ def _a_company_chart(conn, tmp):
     from db.test_company_mapping import START, _chart_from_example
     from ministp import company_chart as cc
     _chart_from_example(conn)
-    cc.set_template_map(conn, "C0001", "JT-05", "C", "1100", None, "1130100", None, START, "점검용")
+    cc.set_template_map(conn, "C0001", "JT-2103", "C", "1100", None, "1130100", None, START, "점검용")
 
 
 def _upload_csv(conn, path, rows):

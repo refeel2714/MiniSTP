@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.46 · 스키마 해시: `dde739f4cb7b`
+ERD 버전: v2.47 · 스키마 해시: `26298d102df1`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -13,6 +13,7 @@ erDiagram
         text name "계정명"
         char1 normal_side "정상잔액 방향 (D 차변 / C 대변)"
         boolean in_use "사용 여부 (사용 중지한 계정은 지난 전표만 가리키고 새 분개에 쓰지 않음)"
+        text parent_code FK "상위 계정 (세목만, 기본 계정은 빈칸)"
     }
     companies {
         text company_id PK "법인 ID"
@@ -935,7 +936,7 @@ erDiagram
     company_template_maps {
         bigint id PK "행 번호"
         text company_id FK "법인 ID"
-        text template_code "분개 모형 코드 (JT-01~)"
+        text template_code "분개 모형 코드 (JT- + 이벤트 성격·보유 목적·순번 네 자리)"
         char1 side "차대 (D 차변 / C 대변)"
         text ministp_account FK "MiniSTP 계정코드"
         text asset_type "자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두)"
@@ -1369,6 +1370,44 @@ erDiagram
         text checksum "적용한 파일의 해시"
         timestamptz applied_at "적용 시각"
     }
+    accounts_chart_history {
+        bigint id PK "행 번호"
+        text code FK "계정코드"
+        text name "계정명"
+        boolean in_use "사용 여부"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz created_at "기록 시각"
+    }
+    journal_templates {
+        text code PK "모형 코드 (JT- + 이벤트 성격·보유 목적·순번, 사용자 모형은 순번 51~99)"
+        text base_code FK "바탕 기본 모형 (사용자 모형만)"
+        text created_by "만든 사람"
+        timestamptz created_at "기록 시각"
+    }
+    journal_template_versions {
+        bigint id PK "버전 번호"
+        text code FK "모형 코드"
+        date effective_from "적용시작일"
+        text name "이벤트명"
+        text asset_type "자산 유형 조건 (빈칸은 전체)"
+        text market "시장 조건 (빈칸은 전체)"
+        text note "참고"
+        boolean in_use "사용 여부"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz created_at "기록 시각"
+    }
+    journal_template_lines {
+        bigint version_id PK,FK "버전 번호"
+        integer seq PK "순번"
+        char1 side "차대 (D 차변 / C 대변)"
+        text base_account FK "기본 계정 (원장이 쓰는 계정, 빈칸은 원 전표를 따름)"
+        text account_code FK "보여 줄 계정 (기본 계정이나 그 세목)"
+        text amount "금액 산식"
+        text rule "업무 규칙"
+    }
+    accounts_chart ||--o{ accounts_chart : "parent_code"
     companies ||--o{ trading_accounts : "company_id"
     trading_accounts ||--o{ account_status_history : "account_id"
     companies ||--o{ company_erp_codes : "company_id"
@@ -1548,6 +1587,12 @@ erDiagram
     allocation_target_sets ||--o{ rebalance_runs : "target_set_id"
     order_requests ||--o{ rebalance_runs : "trade_date, request_no"
     trading_accounts ||--o{ announcement_rules : "account_id"
+    accounts_chart ||--o{ accounts_chart_history : "code"
+    journal_templates ||--o{ journal_templates : "base_code"
+    journal_templates ||--o{ journal_template_versions : "code"
+    journal_template_versions ||--o{ journal_template_lines : "version_id"
+    accounts_chart ||--o{ journal_template_lines : "base_account"
+    accounts_chart ||--o{ journal_template_lines : "account_code"
 ```
 
 ## 데이터 사전
@@ -1560,6 +1605,7 @@ erDiagram
 | `name` | 계정명 | text | Y |  |
 | `normal_side` | 정상잔액 방향 (D 차변 / C 대변) | character(1) | Y |  |
 | `in_use` | 사용 여부 (사용 중지한 계정은 지난 전표만 가리키고 새 분개에 쓰지 않음) | boolean | Y |  |
+| `parent_code` | 상위 계정 (세목만, 기본 계정은 빈칸) | text |  | FK → accounts_chart.code |
 
 ### companies — 법인 (장부를 가진 회사, 별칭만 관리) (테이블)
 
@@ -2749,7 +2795,7 @@ erDiagram
 |---|---|---|---|---|
 | `id` | 행 번호 | bigint | Y | PK |
 | `company_id` | 법인 ID | text | Y | FK → companies.company_id |
-| `template_code` | 분개 모형 코드 (JT-01~) | text | Y |  |
+| `template_code` | 분개 모형 코드 (JT- + 이벤트 성격·보유 목적·순번 네 자리) | text | Y |  |
 | `side` | 차대 (D 차변 / C 대변) | character(1) | Y |  |
 | `ministp_account` | MiniSTP 계정코드 | text | Y | FK → accounts_chart.code |
 | `asset_type` | 자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두) | text |  |  |
@@ -3300,6 +3346,55 @@ erDiagram
 | `checksum` | 적용한 파일의 해시 | text | Y |  |
 | `applied_at` | 적용 시각 | timestamp with time zone | Y |  |
 
+### accounts_chart_history — 계정과목 변경 이력 (계정명·사용 여부를 고칠 때마다 한 행, 마지막 행이 현재 값, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `code` | 계정코드 | text | Y | FK → accounts_chart.code |
+| `name` | 계정명 | text | Y |  |
+| `in_use` | 사용 여부 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### journal_templates — 관리하는 분개 모형 (기본 모형은 처음 고칠 때, 사용자 모형은 만들 때 한 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `code` | 모형 코드 (JT- + 이벤트 성격·보유 목적·순번, 사용자 모형은 순번 51~99) | text | Y | PK |
+| `base_code` | 바탕 기본 모형 (사용자 모형만) | text |  | FK → journal_templates.code |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### journal_template_versions — 분개 모형 이력 (적용시작일마다 이름·조건·참고·사용, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 버전 번호 | bigint | Y | PK |
+| `code` | 모형 코드 | text | Y | FK → journal_templates.code |
+| `effective_from` | 적용시작일 | date | Y |  |
+| `name` | 이벤트명 | text | Y |  |
+| `asset_type` | 자산 유형 조건 (빈칸은 전체) | text |  |  |
+| `market` | 시장 조건 (빈칸은 전체) | text |  |  |
+| `note` | 참고 | text | Y |  |
+| `in_use` | 사용 여부 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### journal_template_lines — 분개 모형 버전의 줄 (차대·금액 산식은 기본 모형 그대로, 계정은 기본 계정이나 그 세목, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `version_id` | 버전 번호 | bigint | Y | PK, FK → journal_template_versions.id |
+| `seq` | 순번 | integer | Y | PK |
+| `side` | 차대 (D 차변 / C 대변) | character(1) | Y |  |
+| `base_account` | 기본 계정 (원장이 쓰는 계정, 빈칸은 원 전표를 따름) | text |  | FK → accounts_chart.code |
+| `account_code` | 보여 줄 계정 (기본 계정이나 그 세목) | text |  | FK → accounts_chart.code |
+| `amount` | 금액 산식 | text | Y |  |
+| `rule` | 업무 규칙 | text | Y |  |
+
 ### book_cash_move_requests_v — 장부 간 자금 대체 요청의 지금 상태 (결정이 없으면 요청) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3806,6 +3901,17 @@ erDiagram
 | `reason` | 마지막 변경 사유 | text |  |  |
 | `actor` | 바꾼 사람 | text |  |  |
 
+### accounts_chart_v — 계정과목 (현재 값: 변경 이력의 마지막 행) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `code` | 계정코드 | text |  |  |
+| `name` | 계정명 | text |  |  |
+| `normal_side` | 정상잔액 방향 (D 차변 / C 대변) | character(1) |  |  |
+| `in_use` | 사용 여부 | boolean |  |  |
+| `parent_code` | 상위 계정 | text |  |  |
+| `changed_at` | 마지막 변경 시각 | timestamp with time zone |  |  |
+
 ## 변경 이력
 
 | 버전 | 일자 | 변경 내용 |
@@ -3859,4 +3965,5 @@ erDiagram
 | v2.44 | 2026-12-12 | 평가가격 원장(스펙 R-149~R-151 v1.108, 마이그레이션 `0044_valuation_prices`, 채권 원장의 다섯째 단계, 초안). 받은 평가가격 `valuation_prices`(기준일·종목·가격·가격 유형·출처·공정가치 서열·받은 사람), 가격마다 한 번인 판정 `valuation_price_decisions`(채택·버림, 자동 채택 여부, 사유), 둘 다 수정·삭제 금지. 상태를 붙여 보는 뷰 `valuation_prices_v`(채택·버림·승인 대기). 공통코드 그룹 `PRICE_TYPE`·`PRICE_SOURCE`·`PRICE_DECISION`·`PRICE_STATUS`, 감사 로그 유형 `PRICE_ADD`·`PRICE_DECIDE`. 테이블 125개, 추가 전용 118개. 기존 행은 그대로다. |
 | v2.42 | 2026-12-11 | 채권 장부(스펙 R-144~R-146 v1.104, 마이그레이션 `0042_bond_books`, 채권 원장의 넷째 단계, 초안). 배분 장부의 보유 목적에 상각후원가 `AC` 추가(`ledger_books.purpose`), 채권 주문에 받을 장부 `bond_orders.book_id`(비우면 기본 장부). 계정과목 1320 FVOCI 채무증권, 1330 FVOCI 채무증권 평가조정, 1340 상각후원가 채무증권, 3130 FVOCI 채무증권 평가손익. 공통코드 보유 목적 `AC`, 전표 유형 `BOND_AMORTIZATION`(채권 상각). 기존 행은 바뀌지 않아요. |
 | v2.45 | 2026-12-12 | 포트폴리오 관리와 정기 리밸런싱(스펙 R-152 v1.109, 마이그레이션 `0045_portfolio_rebalance`, 12/12 사용자 '자산별/종목별 포트폴리오 관리화면, 지정한 날마다 목표값 리밸런싱', 초안). 종목 목표 `allocation_symbol_targets`(목표 한 벌 안에서 자산군마다 종목별 비중, 자산군 안 합계 100은 트랜잭션 끝 트리거, 현금성 제외), 리밸런싱 일정 `rebalance_schedules`(계좌마다 주기 월말·분기말·반기말·연말·매월 N일·끔과 대상 범위 밖만·전부, 적용 시작일 이력), 리밸런싱 실행 `rebalance_runs`(정기·수동 한 번의 결과 결재 요청·범위 안·낼 줄 없음·못 함, 주문지와 근거 JSON, 정기는 계좌·기준일마다 한 번)를 만들고(셋 다 수정·삭제 금지), 공통코드 그룹 넷(주기·대상·구분·결과)과 감사 행위 둘을 더한다. 기존 행은 그대로이고 적용 직후 동작은 전과 같다. 처음엔 0039·v2.39였는데 채권 원장(#187)이 먼저 머지돼 옮겼다. 테이블 128개, 추가 전용 121개. |
-| v2.46 | 2026-12-12 | 공지 캘린더(스펙 R-153 v1.111, 마이그레이션 `0046_announcements`, 12/12 사용자 '공지사항을 캘린더 형식으로, 내 계좌 이벤트와 공통 이벤트, 화면에서 특정일이나 여러 DB 조건을 조합해 직접 등록', 초안). 사람이 등록한 공지 규칙 `announcement_rules`(공지 ID N0001마다 판을 쌓음, 대상 공통·계좌, 방식 특정일(날짜, 31일 안 기간, 매월·매년 반복)·조건(원천 열 가지 + 거르기 조건 JSON + 영업일 앞당김·미룸 ±20), 중요도 안내·주의·중요, 삭제는 사용 안 함 판, 수정·삭제·비우기 금지)와 마지막 판 뷰 `announcement_rules_v`, 공통코드 그룹 다섯(대상·방식·반복·원천·중요도)과 감사 행위 `ANNOUNCE_RULE`. 자동 공지(결제·배당·채권 지급·리밸런싱·공시 기한·휴장일·파생 만기·연말 폐장과 배당락·새해 개장 지연)는 저장하지 않고 계산한다. 적용 직후에는 행이 없어 동작은 전과 같다. 같은 날 열린 초안(#189·#191·#193)이 0046을 먼저 쓰면 뒤로 옮긴다. |
+| v2.46 | 2026-12-12 | 분개 모형·계정과목 관리(스펙 R-153 v1.111, 마이그레이션 `0046_journal_masters`, 12/12 사용자 '5400 분개모형 CRUD, 계정코드 마스터 관리', 결정 '출력에 반영, 원장 계산은 기본 계정', 초안). 원장 엔진은 그대로 기본 계정·코드의 모형으로 분개·저장하고, 분개 조회·ERP 전표에 보여 줄 계정만 관리한다. `accounts_chart`에 상위 계정 `parent_code`(세목만, 같은 중분류·넷째 자리 1~9, 상위는 기본 계정, 정상잔액 방향 같음: 트리거 `ministp_account_parent`), 계정 변경 이력 `accounts_chart_history`(계정명·사용 여부, 마지막 행이 현재 값)와 뷰 `accounts_chart_v`, 관리하는 분개 모형 `journal_templates`(기본 모형 JT-는 처음 고칠 때, 사용자 모형 JU-는 바탕 기본 모형과 함께), 모형 이력 `journal_template_versions`(적용시작일, 이벤트명, 자산 유형·시장 조건, 참고, 사용), 버전의 줄 `journal_template_lines`(차대·금액 산식은 기본 모형 그대로, 보여 줄 계정은 기본 계정이나 그 세목: 트리거 `ministp_template_line_account`) 신설, 넷 다 수정·삭제·비우기 금지. 감사 행위 넷. 기존 행은 그대로이고 적용 직후에는 행이 없어 화면·ERP 전표는 전과 같다. 분개 모형 코드 다시 채번(12/12 사용자): 이벤트 성격·보유 목적·순번 네 자리(JT-04 → JT-2102), `company_template_maps.template_code` CHECK `^JT-[1-9][0-3][0-9]{2}$`와 옛 코드 행 변환, `journal_templates`는 사용자 모형 = 순번 51~99·바탕과 앞 두 자리 같음(CHECK), `journal_template_versions.asset_type`에 BOND. |
+| v2.47 | 2026-12-12 | 공지 캘린더(스펙 R-154 v1.112, 마이그레이션 `0047_announcements`, 12/12 사용자 '공지사항을 캘린더 형식으로, 내 계좌 이벤트와 공통 이벤트, 화면에서 특정일이나 여러 DB 조건을 조합해 직접 등록', 초안). 사람이 등록한 공지 규칙 `announcement_rules`(공지 ID N0001마다 판을 쌓음, 대상 공통·계좌, 방식 특정일(날짜, 31일 안 기간, 매월·매년 반복)·조건(원천 열 가지 + 거르기 조건 JSON + 영업일 앞당김·미룸 ±20), 중요도 안내·주의·중요, 삭제는 사용 안 함 판, 수정·삭제·비우기 금지)와 마지막 판 뷰 `announcement_rules_v`, 공통코드 그룹 다섯(대상·방식·반복·원천·중요도)과 감사 행위 `ANNOUNCE_RULE`. 자동 공지(결제·배당·채권 지급·리밸런싱·공시 기한·휴장일·파생 만기·연말 폐장과 배당락·새해 개장 지연)는 저장하지 않고 계산한다. 적용 직후에는 행이 없어 동작은 전과 같다. 같은 날 열린 초안(#189·#191·#193)이 0046을 먼저 쓰면 뒤로 옮긴다. |

@@ -1,8 +1,8 @@
 -- title: 공지 캘린더: 사람이 등록하는 공지 규칙(특정일·조건)
--- erd: 2.46
+-- erd: 2.47
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.45 -> v2.46 (스펙 R-153, 12/12 사용자 요청 '공지사항을 캘린더 형식으로, 내 계좌 이벤트와 공통 이벤트,
+-- ERD v2.46 -> v2.47 (스펙 R-154, 12/12 사용자 요청 '공지사항을 캘린더 형식으로, 내 계좌 이벤트와 공통 이벤트,
 -- 화면에서 특정일이나 여러 DB 조건을 조합해 직접 등록').
 -- 자동 공지(결제 예정, 배당, 채권 지급, 리밸런싱 기준일, 공시 기한, 휴장일, 파생 만기, 연말 폐장·배당락, 새해 개장 지연)는
 -- 원장과 기록에서 그때그때 계산하고 저장하지 않는다. 여기는 사람이 등록한 공지만 쌓는다.
@@ -90,11 +90,11 @@ comment on column announcement_rules_v.set_by is '등록한 사람';
 comment on column announcement_rules_v.created_at is '기록 시각';
 
 insert into code_groups (group_id, name, description, used_by, fixed) values
-    ('ANNOUNCE_SCOPE', '공지 대상', '등록 공지를 누가 보나 (R-153).', 'announcement_rules.scope', true),
-    ('ANNOUNCE_METHOD', '공지 방식', '등록 공지의 날을 정하는 방법 (R-153).', 'announcement_rules.method', true),
-    ('ANNOUNCE_REPEAT', '공지 반복', '특정일 공지의 반복 (R-153).', 'announcement_rules.repeat', true),
-    ('ANNOUNCE_SOURCE', '공지 원천', '조건 공지의 날을 내는 기록 (R-153). 계산이 프로그램에 있어 이름·설명만 고쳐요.', 'announcement_rules.source', true),
-    ('ANNOUNCE_LEVEL', '공지 중요도', '달력 칸의 색 (R-153).', 'announcement_rules.level', true);
+    ('ANNOUNCE_SCOPE', '공지 대상', '등록 공지를 누가 보나 (R-154).', 'announcement_rules.scope', true),
+    ('ANNOUNCE_METHOD', '공지 방식', '등록 공지의 날을 정하는 방법 (R-154).', 'announcement_rules.method', true),
+    ('ANNOUNCE_REPEAT', '공지 반복', '특정일 공지의 반복 (R-154).', 'announcement_rules.repeat', true),
+    ('ANNOUNCE_SOURCE', '공지 원천', '조건 공지의 날을 내는 기록 (R-154). 계산이 프로그램에 있어 이름·설명만 고쳐요.', 'announcement_rules.source', true),
+    ('ANNOUNCE_LEVEL', '공지 중요도', '달력 칸의 색 (R-154).', 'announcement_rules.level', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
     ('ANNOUNCE_SCOPE', 'COMMON', '공통', '모든 계좌에서 보임', 1),
     ('ANNOUNCE_SCOPE', 'ACCOUNT', '계좌', '그 계좌를 볼 때만 보임', 2),
@@ -116,4 +116,4 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('ANNOUNCE_LEVEL', 'INFO', '안내', '알아 두면 되는 일', 1),
     ('ANNOUNCE_LEVEL', 'WARN', '주의', '그날 할 일이나 확인할 일', 2),
     ('ANNOUNCE_LEVEL', 'IMPORTANT', '중요', '놓치면 안 되는 일 (장 운영 변경, 기한)', 3),
-    ('AUDIT_ACTION', 'ANNOUNCE_RULE', '공지 규칙 저장', '공지를 추가·수정·삭제함 (판을 쌓음)', 111);
+    ('AUDIT_ACTION', 'ANNOUNCE_RULE', '공지 규칙 저장', '공지를 추가·수정·삭제함 (판을 쌓음)', 115);

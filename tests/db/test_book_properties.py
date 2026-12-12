@@ -293,4 +293,4 @@ def test_a_reverse_split_leaves_no_cost_in_a_book_without_shares(three_books):
     check_books(led, bl)
     from ministp import journal_templates as jt
     assert [jt.fitting("BOOK_COST_MOVE", [(ln.code, ln.debit) for ln in e.lines])[0].code
-            for e in bl.entries if e.kind == "BOOK_COST_MOVE"] == ["JT-44", "JT-45"]
+            for e in bl.entries if e.kind == "BOOK_COST_MOVE"] == ["JT-6101", "JT-6102"]
