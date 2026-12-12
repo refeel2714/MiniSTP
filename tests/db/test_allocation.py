@@ -924,7 +924,7 @@ def test_a_fill_without_a_request_on_an_account_without_books_still_goes_to_the_
 
 def test_the_erp_journal_of_a_book_account_is_the_book_journal_with_fvoci_accounts(team, broker):
     """12/2 사용자 결정: 장부 배분 계좌의 ERP 공식 전표는 장부 단위. FVOCI 장부는 1120·1130·3110·3120,
-    줄마다 장부·장부명·보유 목적이 ERP 관리항목으로 붙고, 모든 장부 전표가 분개 모형(JT-29~35 포함)에 맞아요."""
+    줄마다 장부·장부명·보유 목적이 ERP 관리항목으로 붙고, 모든 장부 전표가 분개 모형(JT-2201·2202·2203·4201·4202·7201·7202 포함)에 맞아요."""
     add_instrument(team, SAMSUNG)                 # FVOCI 장부에는 주식만 살 수 있어요
     import datetime as dt
     from ministp import erp
@@ -956,8 +956,8 @@ def test_the_erp_journal_of_a_book_account_is_the_book_journal_with_fvoci_accoun
     for e in bl.entries:                    # 장부 전표는 모두 분개 모형에 맞아요 (평가 환입은 되돌리는 모형)
         assert e.kind == "VALUATION_REVERSAL" or fitting(e.kind, [(ln.code, ln.debit > 0) for ln in e.lines]), e
     assert {t.code for e in bl.entries if e.book_id == "B0002" and e.kind != "VALUATION_REVERSAL"
-            for t in fitting(e.kind, [(ln.code, ln.debit > 0) for ln in e.lines])} >= {"JT-29", "JT-30", "JT-32", "JT-33"}
-    # FVOCI 처분 전표(JT-30)에는 매도 수수료·거래세가 당기손익으로 (2026-12-05), 이익잉여금에는 체결금액 − 장부금액만
+            for t in fitting(e.kind, [(ln.code, ln.debit > 0) for ln in e.lines])} >= {"JT-2201", "JT-2202", "JT-4201", "JT-4202"}
+    # FVOCI 처분 전표(JT-2202)에는 매도 수수료·거래세가 당기손익으로 (2026-12-05), 이익잉여금에는 체결금액 − 장부금액만
     (sale,) = [f for f in bl.fills if f.side == "SELL"]
     (sell,) = [e for e in bl.entries if e.kind == "EXECUTION" and e.source_id == sale.exec_id]
     by_code = {ln.code: ln for ln in sell.lines if ln.code in ("5030", "5040", "3120")}
@@ -1059,7 +1059,7 @@ def test_a_dividend_is_split_by_each_book_settled_holding_on_the_record_date(tea
     assert sum(ln.debit for e in paid for ln in e.lines if ln.code == "1040") == 69
     assert sum(ln.debit - ln.credit for e in paid for ln in e.lines if ln.code == "1010") == qty * 450 + 1 - 69
     assert sum(bl.dividends.values()) == qty * 450 + 1
-    for e in bl.entries:                    # 분배금수익 4050은 계좌 전표처럼 배당 모형(JT-16~18)의 4030 자리
+    for e in bl.entries:                    # 분배금수익 4050은 계좌 전표처럼 배당 모형(JT-6001~6003)의 4030 자리
         lines = [("4030" if ln.code == "4050" else ln.code, ln.debit > 0) for ln in e.lines]
         assert e.kind == "VALUATION_REVERSAL" or fitting(e.kind, lines), e
     bal = bl.balances()

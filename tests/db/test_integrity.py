@@ -248,7 +248,7 @@ def _a_company_chart(conn, tmp):
     from db.test_company_mapping import START, _chart_from_example
     from ministp import company_chart as cc
     _chart_from_example(conn)
-    cc.set_template_map(conn, "C0001", "JT-05", "C", "1100", None, "1130100", None, START, "점검용")
+    cc.set_template_map(conn, "C0001", "JT-2103", "C", "1100", None, "1130100", None, START, "점검용")
 
 
 def _upload_csv(conn, path, rows):
@@ -274,7 +274,7 @@ def _a_fee_rate(conn, tmp):
 
 
 def _an_etf_pdf(conn, tmp):
-    """ETF 구성종목 (v2.46): 받은 KIS 응답 하나를 etf-pdf load가 넣는 길로."""
+    """ETF 구성종목 (v2.47): 받은 KIS 응답 하나를 etf-pdf load가 넣는 길로."""
     import datetime as dt
 
     from ministp import etf_pdf

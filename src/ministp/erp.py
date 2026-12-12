@@ -371,7 +371,7 @@ def _kind_names(conn: psycopg.Connection) -> dict[str, str]:
 
 def own_chart(conn: psycopg.Connection) -> Mapping:
     """MiniSTP's chart as the mapping: each account to itself. Used when no mapping file is given."""
-    return Mapping("", "", "KRW", {c: (c, n) for c, n in conn.execute("select code, name from accounts_chart")})
+    return Mapping("", "", "KRW", {c: (c, n) for c, n in conn.execute("select code, name from accounts_chart_v")})
 
 
 def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date, date_to: dt.date,
@@ -389,16 +389,20 @@ def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date
         raise ErpError(f"계좌 {account_id}가 없어요. account list로 확인하세요.")
     # 기초 잔고(R-110)의 전표는 이미 ERP 장부에 있어서 내보내지 않아요. 3자 대사(reconcile)는 넣어요.
     rows, entries, books = _journal_rows(conn, date_from, date_to, account_id, True, ledger_of, closed_only=True)
+    subs = sub_accounts(conn, rows, entries)
     tables = _tables(conn, rows, mapping, account_id)
     if tables is not None:
-        codes, settings = _table_codes(conn, rows, tables, entries=entries)
+        codes, settings = _table_codes(conn, rows, tables, entries=entries, subs=subs)
         mapping = Mapping("", "", "KRW", {}, company_chart.fingerprint(list(tables.values()), date_to))
     else:
-        unmapped = sorted({r[8] for r in rows} - set(mapping.accounts))
+        # 세목(R-153)에 매핑이 있으면 세목, 없으면 그 기본 계정의 매핑. 자체 계정과목표면 세목 그대로예요.
+        keys = [s if (s := _sub_of(subs, r)) in mapping.accounts else r[8] for r in rows]
+        unmapped = sorted(set(keys) - set(mapping.accounts))
         if unmapped:
             raise ErpError("매핑이 없는 계정이 있어 파일을 만들지 않았어요: "
                            + ", ".join(f"{c} {MINISTP_NAMES.get(c, '')}".strip() for c in unmapped))
-        codes, settings = [mapping.accounts[r[8]] + (None,) for r in rows], None
+        codes, settings = [mapping.accounts[k] + (None,) for k in keys], None
+    rows = [r[:8] + (_sub_of(subs, r),) + r[9:] for r in rows]     # MiniSTP계정 열은 보여 줄 계정(세목)으로
     if by == "entry":
         result = Export(by, _by_entry(conn, rows, codes, aliases, books), mapping, account_id)
     else:
@@ -415,6 +419,21 @@ def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date
         result.lines = [replace(ln, document_type=d, currency=c) for ln in result.lines
                         for d, c in [settings[(ln.account_id, ln.date)]]]
     return result
+
+
+def sub_accounts(conn, rows, extra: dict | None = None) -> dict[int, dict[tuple[str, bool], str]]:
+    """전표 ID → {(기본 계정, 차변인가): 보여 줄 계정} (R-153 분개 모형·세목 관리). 관리하는 모형이 없으면 빈 dict."""
+    from .journal_master import Book, line_accounts
+    book = Book(conn)
+    if book.empty or not rows:
+        return {}
+    entries = _entries(conn, {r[0] for r in rows if r[0] > 0})
+    entries.update(extra or {})
+    return line_accounts(conn, entries, book)
+
+
+def _sub_of(subs: dict, row) -> str:
+    return subs.get(row[0], {}).get((row[8], row[9] > 0), row[8])
 
 
 def _owners(conn) -> dict[str, str]:
@@ -467,7 +486,8 @@ def _entries(conn, ids: set[int]) -> dict[int, _Entry]:
     return out
 
 
-def _resolve_entries(conn, ids: set[int], tables: dict[str, company_chart.Resolver], extra: dict | None = None):
+def _resolve_entries(conn, ids: set[int], tables: dict[str, company_chart.Resolver], extra: dict | None = None,
+                     subs: dict | None = None):
     """Per entry id, {(MiniSTP code, is debit): Resolution} from its company's tables (R-109), and the lines that
     have none. A reversal takes the accounts of the entry it reverses, sides swapped. `extra`: 다시 계산한
     장부 전표(음수 ID, R-120)."""
@@ -505,7 +525,8 @@ def _resolve_entries(conn, ids: set[int], tables: dict[str, company_chart.Resolv
             return out
         for code, debit in e.lines:
             side = "D" if debit else "C"
-            found = [r.resolve(t.code, side, code, asset, e.date) for t in fits]
+            sub = (subs or {}).get(eid, {}).get((code, debit))
+            found = [r.resolve(t.code, side, code, asset, e.date, sub) for t in fits]
             if found[0] is None:
                 gaps.append(f"법인 {r.company_id} {fits[0].code} {company_chart.SIDES[side]} {code} "
                             f"{MINISTP_NAMES.get(code, '')} ({e.date})")
@@ -533,16 +554,19 @@ def company_lines(conn: psycopg.Connection, ids: set[int]) -> dict[tuple[int, st
     tables = {c: r for c in cids if (r := company_chart.Resolver(conn, c)).has_maps}
     if not tables:
         return {}
-    resolved, _ = _resolve_entries(conn, ids, tables)
+    from .journal_master import Book, line_accounts
+    book = Book(conn)
+    subs = {} if book.empty else line_accounts(conn, _entries(conn, ids), book)
+    resolved, _ = _resolve_entries(conn, ids, tables, subs=subs)
     return {(eid, code, debit): res for eid, lines in resolved.items() for (code, debit), res in lines.items()}
 
 
 def _table_codes(conn, rows, tables: dict[str, company_chart.Resolver], need_settings: bool = True,
-                 entries: dict | None = None):
+                 entries: dict | None = None, subs: dict | None = None):
     """Per row, (company account, its name, 적요 or None) from the company's tables (R-109), and per (account, day)
     the company's (전표유형, 통화). Raises ErpError naming every line or day that has nothing."""
     owner = _owners(conn)
-    resolved, gaps = _resolve_entries(conn, {r[0] for r in rows}, tables, entries)
+    resolved, gaps = _resolve_entries(conn, {r[0] for r in rows}, tables, entries, subs)
 
     codes = []
     for row in rows:
@@ -982,21 +1006,23 @@ def reconcile(conn: psycopg.Connection, mapping: Mapping | None, erp_rows: dict[
     if account_id is not None and account_id not in _aliases(conn):
         raise ErpError(f"계좌 {account_id}가 없어요. account list로 확인하세요.")
     lines_all, entries, books = _journal_rows(conn, dt.date.min, as_of, account_id, False, ledger_of)
+    subs = sub_accounts(conn, lines_all, entries)      # 내보낸 전표와 같은 계정으로 모아요 (R-153 세목)
     tables = _tables(conn, lines_all, mapping, account_id)
     amounts: dict[tuple[str, str, str], list[int]] = defaultdict(lambda: [0, 0])     # (MiniSTP, ERP code, name)
     if tables is not None:
         # 법인 매핑 표(R-109): 줄마다 정한 법인 계정으로 모아요. 모형 줄 예외가 있으면 MiniSTP 계정 하나가 둘로 갈려요.
-        codes, _ = _table_codes(conn, lines_all, tables, need_settings=False, entries=entries)
+        codes, _ = _table_codes(conn, lines_all, tables, need_settings=False, entries=entries, subs=subs)
         mapped = {c for r in tables.values() for c in r.accounts}
         for r, c in zip(lines_all, codes):
-            a = amounts[(r[8], c[0], c[1])]
+            a = amounts[(_sub_of(subs, r), c[0], c[1])]
             a[0] += r[9] - r[10]
             a[1] += (r[9] - r[10]) if r[3] >= period_from else 0
     else:
         per_code: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         for r in lines_all:
-            per_code[r[8]][0] += r[9] - r[10]
-            per_code[r[8]][1] += (r[9] - r[10]) if r[3] >= period_from else 0
+            k = s if (s := _sub_of(subs, r)) in mapping.accounts else r[8]
+            per_code[k][0] += r[9] - r[10]
+            per_code[k][1] += (r[9] - r[10]) if r[3] >= period_from else 0
         unmapped = sorted({c for c, (bal, per) in per_code.items() if bal or per} - set(mapping.accounts))
         if unmapped:
             raise ErpError("매핑이 없는 계정이 있어 대사하지 않았어요: "

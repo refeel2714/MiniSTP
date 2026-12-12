@@ -564,7 +564,7 @@ def _bond_trade(books: Books, broker: SimBroker, day: dt.date, isin: str, side: 
     broker.fill_bond(order_no)      # 그날 마감(daily)이 체결을 원장에 반영해요
 
 
-# ETF 구성종목 (ERD v2.46, R-153): 마지막 날 KIS에서 받은 모양(상위 줄 + 기타)과, 069500은 같은 날 KRX 엑셀(전체)도.
+# ETF 구성종목 (ERD v2.47, R-154): 마지막 날 KIS에서 받은 모양(상위 줄 + 기타)과, 069500은 같은 날 KRX 엑셀(전체)도.
 # 비중과 금액은 지어낸 값이에요.
 def _sample_etf_pdf(conn, day: dt.date) -> None:
     import hashlib

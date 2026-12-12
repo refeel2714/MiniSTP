@@ -40,7 +40,7 @@ def test_s6b_2026_12_01_069500_case(calendar, instruments):
     assert ledger.position("E").book_cost == 77_152
     assert ledger.cost_gaps() == {}
     fix = ledger.journal[-1]
-    assert fix.kind == "COST_CORRECTION" and template_of(fix).code == "JT-12"
+    assert fix.kind == "COST_CORRECTION" and template_of(fix).code == "JT-7102"
     assert ledger.correct_costs(d("12-02"), "다시") == {}       # 두 번 기록하지 않아요
 
     # 같은 사례가 v2 날짜였다면 정정 없이 처음부터 77,152

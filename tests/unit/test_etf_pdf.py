@@ -1,4 +1,4 @@
-"""ETF 구성종목(PDF) 받기 (R-153): KIS 응답 읽기, 날짜별 폴더 저장, 명령. 네트워크 없음."""
+"""ETF 구성종목(PDF) 받기 (R-154): KIS 응답 읽기, 날짜별 폴더 저장, 명령. 네트워크 없음."""
 import datetime as dt
 import json
 import urllib.parse

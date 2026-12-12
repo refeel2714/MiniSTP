@@ -417,7 +417,7 @@ def _inst_fetch(args, environ, started: dt.datetime, download=None, connect=None
 
 
 def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime) -> int:
-    """`etf-pdf fetch`: 이 PC에서만 (KIS 키가 필요해요). 종목을 적지 않으면 등록 종목 중 ETF 전부. DB에는 쓰지 않아요 (R-153)."""
+    """`etf-pdf fetch`: 이 PC에서만 (KIS 키가 필요해요). 종목을 적지 않으면 등록 종목 중 ETF 전부. DB에는 쓰지 않아요 (R-154)."""
     from . import etf_pdf
     symbols = list(dict.fromkeys(args.symbols))
     if not symbols:
@@ -454,7 +454,7 @@ def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime)
             print(f"      응답에 없던 필드: {', '.join(c.missing)}")
         if c.count is not None and len(c.components) < c.count:
             print(f"      구성종목이 {c.count - len(c.components)}개 덜 왔어요: KIS는 비중 큰 순으로 일부만 줄 수 있어요."
-                  " 전체 구성은 KRX 정보데이터시스템 [13108] PDF 엑셀로 보완해요 (R-153).")
+                  " 전체 구성은 KRX 정보데이터시스템 [13108] PDF 엑셀로 보완해요 (R-154).")
         if args.keys:
             head = body.get("output1") or {}
             rows = body.get("output2") or []
@@ -464,7 +464,7 @@ def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime)
 
 
 def _etf_pdf(conn, args, today: dt.date, environ) -> int:
-    """`etf-pdf load | import | list` (R-153, ERD v2.46)."""
+    """`etf-pdf load | import | list` (R-154, ERD v2.47)."""
     from pathlib import Path
 
     from . import etf_pdf
@@ -1160,7 +1160,7 @@ def _erp_mapping(url: str, connect, args, today: dt.date) -> int:
             if res else "(빈 줄)"
         asset = f" {ln.asset}" if ln.asset else ""
         print(f"  {ln.template}{asset} {ln.case[:16]:16} {cc.SIDES[ln.side]} {ln.ministp} → {where}")
-    print("평가 환입(JT-08)·조정 취소(JT-28)는 원 전표의 법인 계정을 차대만 바꿔 써요.")
+    print("평가 환입(JT-4001)·조정 취소(JT-7007)는 원 전표의 법인 계정을 차대만 바꿔 써요.")
     for msg in r.conflicts:
         print(f"  충돌: {msg}")
     if r.ok:
@@ -2018,13 +2018,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--symbol", help="이 종목만 (보유하지 않은 종목도 됨)")
     p.add_argument("--all", action="store_true", help="임원·주요주주·대량보유자의 지분 보고도 보이기 (기본은 건수만)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)의 보유 종목으로")
-    p = sub.add_parser("etf-pdf", help="ETF 구성종목(PDF): KIS 구성종목시세를 날짜별 폴더에 그대로 받아 두기 (DB 안 씀, R-153)")
+    p = sub.add_parser("etf-pdf", help="ETF 구성종목(PDF): KIS 구성종목시세를 날짜별 폴더에 그대로 받아 두기 (DB 안 씀, R-154)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("fetch", help="지금 시점의 구성종목을 받아 data/etf-pdf/날짜/종목코드.json으로")
     q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만 (기본: 등록 종목 중 ETF 전부)")
     q.add_argument("--top", type=int, default=5, metavar="N", help="비중 큰 구성종목 N개를 보여요 (기본 5)")
     q.add_argument("--keys", action="store_true", help="응답의 필드 이름도 보여요 (첫 실응답 확인용)")
-    q = what.add_parser("load", help="받아 둔 KIS 응답을 구성종목 원장에 넣어요: 상위 30 + 남은 비중 '기타' 한 줄 (ERD v2.46)")
+    q = what.add_parser("load", help="받아 둔 KIS 응답을 구성종목 원장에 넣어요: 상위 30 + 남은 비중 '기타' 한 줄 (ERD v2.47)")
     q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만 (기본: 그날 받은 파일 전부)")
     q.add_argument("--date", type=dt.date.fromisoformat, help="받은 날 (기본 오늘)")
     q = what.add_parser("import", help="KRX 정보데이터시스템 [13108] PDF에서 내려받은 엑셀·CSV를 그날의 전체 구성으로 넣어요")

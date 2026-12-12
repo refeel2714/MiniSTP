@@ -571,7 +571,7 @@ def _current_account_maps(conn, today: dt.date) -> list[list]:
 
 TEMPLATE_MAP_COLUMNS = (
     Column("company_id", "법인ID", True, "법인 시트나 이미 등록된 법인"),
-    Column("template_code", "모형코드", True, "JT-01~ (STP-4500에 보이는 코드). 평가 환입·조정 취소는 원 전표를 따라 받지 않아요"),
+    Column("template_code", "모형코드", True, "JT-1001처럼 네 자리 (STP-4500에 보이는 코드, 옛 두 자리 코드는 새 코드로 읽어요). 평가 환입·조정 취소는 원 전표를 따라 받지 않아요"),
     Column("side", "차대", True, "차변·대변, 그 모형에 있는 줄"),
     Column("ministp_account", "MiniSTP계정", True, "그 모형에 있는 줄의 계정"),
     Column("asset_type", "자산유형", False, "STOCK·ETF, 비우면 모두"),
@@ -584,15 +584,24 @@ TEMPLATE_MAP_COLUMNS = (
 
 def _template_key(r: Row) -> str:
     side = SIDE_KEYS.get(r.get("side").strip().upper(), r.get("side"))
-    return (f"{r.get('company_id')}:{r.get('template_code').upper()}:{side}:{r.get('ministp_account')}"
+    return (f"{r.get('company_id')}:{_template_code(r.get('template_code'))[0]}:{side}:{r.get('ministp_account')}"
             f":{r.get('asset_type').upper() or '*'}")
 
 
 SIDE_KEYS = {**{k.upper(): v for k, v in company_chart.SIDE_WORDS.items()}}
 
 
+def _template_code(raw: str) -> tuple[str, str | None]:
+    """모형코드와 옛 코드였으면 그 경고 (12/12 다시 채번: JT-04 → JT-2102)."""
+    from .journal_templates import OLD_CODES
+    code = (raw or "").strip().upper()
+    if code in OLD_CODES:
+        return OLD_CODES[code], f"옛 모형코드 {code}를 새 코드 {OLD_CODES[code]}로 읽었어요(12/12 다시 채번). 파일도 바꿔 주세요."
+    return code, None
+
+
 def _plan_template_map(conn, row: Row, today: dt.date) -> Plan:
-    cid, t, m = row.get("company_id"), row.get("template_code").upper(), row.get("ministp_account")
+    (t, renamed), cid, m = _template_code(row.get("template_code")), row.get("company_id"), row.get("ministp_account")
     side = _side(row.get("side"), "차대")
     asset = row.get("asset_type").upper() or None
     raw = row.get("company_account")
@@ -614,7 +623,7 @@ def _plan_template_map(conn, row: Row, today: dt.date) -> Plan:
         changes["memo"] = [last[1], memo] if last else memo
     return Plan("NEW" if last is None else "CHANGE", changes, lambda: _mapping_error(
         lambda: company_chart.set_template_map(conn, cid, t, side, m, asset, c, memo, eff, _reason(row))),
-        _warning(conn, cid, m, c, eff))
+        " ".join(w for w in (renamed, _warning(conn, cid, m, c, eff)) if w) or None)
 
 
 def _current_template_maps(conn, today: dt.date) -> list[list]:

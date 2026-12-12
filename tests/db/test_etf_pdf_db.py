@@ -1,4 +1,4 @@
-"""ETF 구성종목 원장 (R-153, ERD v2.46): KIS 상위 30 + 기타, KRX PDF 엑셀(전체), 같은 날 KRX 우선, 수정 금지."""
+"""ETF 구성종목 원장 (R-154, ERD v2.47): KIS 상위 30 + 기타, KRX PDF 엑셀(전체), 같은 날 KRX 우선, 수정 금지."""
 import datetime as dt
 import os
 

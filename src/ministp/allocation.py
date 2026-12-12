@@ -1497,7 +1497,7 @@ def _dividend_weights(bl: "BookLedger", action_id: int, symbol: str, default: st
 
 
 def _book_dividend(bl: "BookLedger", ledger, ev, default: str | None) -> None:
-    """현금배당(R-57, JT-16~18)을 장부에 나눠요 (12/2 '6번'): 기준일에 장부마다 결제된 보유 비율로 세전 배당금을 나누고
+    """현금배당(R-57, JT-6001~6003)을 장부에 나눠요 (12/2 '6번'): 기준일에 장부마다 결제된 보유 비율로 세전 배당금을 나누고
     (끝수는 split_by), 지급 때 세전 금액·원천징수도 기준일에 잡은 비율로 나눠요. 배당·분배금은 FVOCI 장부도 당기손익
     (배당금수익 4030·분배금수익 4050)이에요. 계좌 전표와 같은 모양이라 장부 전표의 합이 계좌 전표와 같아요."""
     from .ledger import DividendAccrualEvent, DividendCancelEvent, dividend_ref
@@ -1536,7 +1536,7 @@ def _book_dividend(bl: "BookLedger", ledger, ev, default: str | None) -> None:
 
 def valuation_lines(purpose: str, diff: int) -> tuple[BookLine, ...]:
     """장부 하나의 종가 평가 분개 (R-120). FVPL은 평가조정(1110)과 당기손익(4020·5020),
-    FVOCI는 평가조정(1130)과 기타포괄손익(3110). 합계 평가손익 한 줄씩(계좌 JT-09·10과 같은 모양)."""
+    FVOCI는 평가조정(1130)과 기타포괄손익(3110). 합계 평가손익 한 줄씩(계좌 JT-4101·4102과 같은 모양)."""
     if purpose == "FVOCI":
         return _lines(_dr("1130", max(diff, 0)), _cr("3110", max(diff, 0)),
                       _dr("3110", max(-diff, 0)), _cr("1130", max(-diff, 0)))
