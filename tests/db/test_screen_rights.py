@@ -186,7 +186,7 @@ def test_an_admin_always_keeps_the_rights_screen(sample, conn):
 
 
 def test_the_system_status_screen_is_the_system_admins_own(sample, conn):
-    """시스템 관리자 고유 화면(ADMIN_ONLY, STP-0700 시스템 상태): 모든 계좌의 권한 관리자만 열고 권한 그룹에는 주지
+    """시스템 관리자 고유 화면(ADMIN_ONLY, STP-0700 시스템 상태): 시스템 관리 권한(SYS_ADMIN)이 있는 사람만 열고 권한 그룹에는 주지
     않아요. 예전에 그룹에 준 행이 있어도 보지 않아요 (12/12 사용자 "시스템 관리자 고유권한으로")."""
     assert "STP-0700" in sr.ADMIN_ONLY
     day = sample.last_day
@@ -194,7 +194,8 @@ def test_the_system_status_screen_is_the_system_admins_own(sample, conn):
         with pytest.raises(sr.ScreenRightsError, match="시스템 관리자 고유 화면"):
             sr.set_screens(conn, "P04", ["STP-0700"], "READ", day)
     choi, park = sr.access_of(conn, "choi.cfo", day), sr.access_of(conn, "park.audit", day)
-    assert choi.admin and choi.level("STP-0700") == "WRITE" and choi.level("STP-0701") == "WRITE"
+    assert choi.admin and choi.sysadmin and choi.level("STP-0700") == "WRITE" and choi.level("STP-0701") == "WRITE"
+    assert sr.Access("x", True, choi.profile, True, {}).level("STP-0700") == "NONE"   # 권한 관리만으로는 못 열어요
     assert not park.admin and park.level("STP-0700") == "NONE" and park.level("STP-0100") == "READ"
     granted = sr.Access("old", True, park.profile, False, {"STP-0700": "WRITE"})   # 예전에 그룹에 준 행
     assert granted.level("STP-0700") == "NONE"

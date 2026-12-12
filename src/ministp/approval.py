@@ -31,7 +31,8 @@ from .ops import Books, OpsError, refuse_halted, register_from_master
 from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
 from .risk import RiskLimits
 
-RIGHTS = {"ORDER_WRITE": "주문 작성", "ORDER_APPROVE": "주문 승인", "RIGHTS_ADMIN": "권한 관리", "AI_ADMIN": "AI 운영"}
+RIGHTS = {"ORDER_WRITE": "주문 작성", "ORDER_APPROVE": "주문 승인", "RIGHTS_ADMIN": "권한 관리", "AI_ADMIN": "AI 운영",
+          "SYS_ADMIN": "시스템 관리"}
 ACTIONS = {"REQUEST": "결재 요청", "APPROVE": "승인", "REJECT": "반려", "CANCEL": "요청 취소", "EXPIRE": "만료"}
 STATUSES = {"PENDING": "결재 대기", "APPROVED": "승인", "REJECTED": "반려", "CANCELED": "취소",
             "SENT": "전송", "SEND_FAILED": "전송 실패", "EXPIRED": "만료", "SEND_UNKNOWN": "결과 미확인"}
@@ -92,6 +93,8 @@ def grant(conn: psycopg.Connection, user_id: str, right_code: str, today: dt.dat
     """권한을 주거나(한도·셀프 승인을 바꿀 때도 새 행) 거둬요. 권한 관리자가 없을 때는 권한 관리만 줄 수 있어요."""
     if right_code not in RIGHTS:
         raise ApprovalError(f"권한은 {', '.join(RIGHTS)} 중 하나예요: {right_code}")
+    if right_code in ("SYS_ADMIN",) and account_id:
+        raise ApprovalError("시스템 관리 권한은 계좌를 붙이지 않고 모든 계좌로만 줘요")
     if right_code != "ORDER_APPROVE" and (max_order_value is not None or self_approve):
         raise ApprovalError("1건 한도와 셀프 승인 허용은 주문 승인 권한에만 붙어요")
     if revoke and (max_order_value is not None or self_approve):

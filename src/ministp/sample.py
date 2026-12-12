@@ -204,7 +204,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
 # account so STP-1210, 5100 and 5200 have something to show. The person who builds the sample (the PC login) gets every
 # right with self-approval, so the screens can be tried on it. The requests are never sent: the sample has no `run`.
 SAMPLE_USERS = [  # (id, name, rights: (right, 1건 한도, 셀프 승인))
-    ("choi.cfo", "최재무", (("RIGHTS_ADMIN", None, False), ("ORDER_APPROVE", 10_000_000, False))),
+    ("choi.cfo", "최재무", (("RIGHTS_ADMIN", None, False), ("SYS_ADMIN", None, False), ("ORDER_APPROVE", 10_000_000, False))),
     ("kim.trader", "김운용", (("ORDER_WRITE", None, False),)),
     ("lee.fin", "이자금", (("ORDER_WRITE", None, False), ("ORDER_APPROVE", 5_000_000, True))),
 ]
@@ -436,6 +436,7 @@ def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
     me = audit.os_user()
     with audit.acting_as("SYSTEM", "choi.cfo"):     # 업무 통제는 권한 관리 (R-130)
         approval.grant(conn, me, "AI_ADMIN", day, reason="샘플: 이 PC 사용자가 AI 운영 화면(STP-9400)을 써 볼 수 있게")
+        approval.grant(conn, me, "SYS_ADMIN", day, reason="샘플: 이 PC 사용자가 시스템 상태 화면(STP-0700)을 볼 수 있게")
         ai_ops.set_company(conn, "C0001", day, reason="샘플: 시범 운영", ai_enabled=True, external_llm=True,
                            mandates_allowed=True)
     with audit.acting_as("SYSTEM", me):             # 운영은 AI 운영 권한
