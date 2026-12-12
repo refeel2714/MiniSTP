@@ -81,6 +81,7 @@ def test_code_buttons_are_the_code_command(press, conn):
 
 def test_code_buttons_refuse_what_the_command_refuses_and_write_nothing(press, conn):
     before = conn.execute("select count(*), max(updated_at) from common_codes").fetchone()
+    groups_before = conn.execute("select count(*) from code_groups").fetchone()[0]   # 새 코드 그룹이 생겨도 숫자를 고치지 않게
     for tx, params, problem in [
         ("STP4600U02", dict(group_id="ACCOUNT_STATUS", name="동결"), "프로그램이 정한 코드"),
         ("STP4600U02", dict(group_id="FUND_SOURCE", code="X", name="일반"), "없는 입력 항목: code"),   # 키는 못 넣어요
@@ -99,7 +100,7 @@ def test_code_buttons_refuse_what_the_command_refuses_and_write_nothing(press, c
         assert status == 400 and problem in said, (tx, params, said)
     assert conn.execute("select count(*), max(updated_at) from common_codes").fetchone() == before
     assert conn.execute("select name from accounts_chart where code = '1010'").fetchone()[0] == "증권예치금"
-    assert conn.execute("select count(*) from code_groups").fetchone()[0] == 99
+    assert conn.execute("select count(*) from code_groups").fetchone()[0] == groups_before
 
 
 def test_account_buttons_are_the_company_and_account_commands(press, conn):
