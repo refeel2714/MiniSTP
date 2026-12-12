@@ -1,28 +1,41 @@
 id: STP-1120
-title: 자산배분 현황
+title: 포트폴리오 관리
 added: 2026-12-01
-purpose: 계좌의 총자산(보유 평가 + 결제 후 예수금)을 자산군으로 나눠 목표 자산배분과 비교해요(R-122, D10). 목표는 계좌에 매핑된 투자 지침(STP-5300의 '목표 자산배분' 탭)에서 읽고, 자산군은 종목마다 자산군 분류(STP-4310)에서 정해요. 정하지 않은 주권은 국내주식이고, 정하지 않은 ETF는 미분류 줄로 따로 보여요. 예수금은 늘 현금성이에요. 평가는 바스켓 시뮬레이션(STP-1310)과 같은 계좌의 지금 모습(오늘 run이 받은 현재가, 없으면 최근 종가, 원장에 없는 종목은 마스터 기준가)이에요. 막대의 검은 선이 목표, 옅은 띠가 허용 범위(하한~상한)이고 막대 색은 범위 안이면 초록, 상한을 넘으면 빨강, 하한에 못 미치면 노랑이에요. 목표까지 금액 = 목표 % × 총자산 − 평가금액이에요. 아래 리밸런싱 주문안은 범위 밖 자산군(조건에서 전부를 고르면 목표가 있는 모든 자산군)의 목표까지 금액을 그 자산군의 대표 종목 수량으로 바꾼 것이에요. 수량은 1주 단위로 내리고, 매도는 대표 종목을 가진 수량까지만이에요. 현금성은 다른 자산군을 사고판 결과로 맞춰져서 주문안에 넣지 않아요. 미분류 종목이 있거나 평가 가격이 없는 종목이 있으면 주문안을 만들지 않아요. 결재 요청을 누르면 주문안을 바스켓 한 건(시장가)으로 결재 요청해요. 묶음 검증(R-98)을 통과해야 올라가고, 매도 대금은 결제(T+2) 전에는 주문가능금액에 들어오지 않아서 매수가 크면 걸릴 수 있어요. 승인과 전송은 다른 주문과 같아요(STP-5100, run). 같은 일을 `alloc status`, `alloc rebalance [--all] [--request]` 명령으로도 해요.
-summary: 계좌의 자산군 비중을 목표와 비교하고, 목표까지 금액만큼 대표 종목 주문안을 만들어 결재로 넘겨요.
+purpose: 계좌의 총자산(보유 평가 + 결제 후 예수금)을 자산군과 종목으로 나눠 목표 자산배분과 비교하고, 목표로 되돌리는 리밸런싱을 정한 날마다 결재로 넘겨요(R-122, R-152, D10). 탭은 넷이에요. 자산별 탭은 자산군 비중을 원형 그래프 둘(현재 · 목표)과 표로 보여 줘요. 목표는 계좌에 매핑된 투자 지침(STP-5300의 '목표 자산배분' 탭)에서 읽고, 자산군은 종목마다 자산군 분류(STP-4310)에서 정해요. 정하지 않은 주권은 국내주식이고, 정하지 않은 ETF는 미분류 줄로 따로 보여요. 예수금은 늘 현금성이에요. 막대의 검은 선이 목표, 옅은 띠가 허용 범위(하한~상한)이고 막대 색은 범위 안이면 초록, 상한을 넘으면 빨강, 하한에 못 미치면 노랑이에요. 목표까지 금액 = 목표 % × 총자산 − 평가금액이에요. 종목별 탭은 종목마다 총자산 비중을 원형 그래프와 표로 보여 주고, 고른 줄의 자산군 안에서 종목별 목표 비중(합계 100%)을 정해요. 종목 목표는 지침 목표와 한 벌로 쌓여서 이 지침이 매핑된 모든 계좌에 걸리고, 종목의 목표 금액 = (자산군 목표 금액 − 목표 밖 종목 평가금액) × 종목 비중이에요. 목표에 없는 보유 종목은 팔지 않고 그대로 둬요. 종목 목표가 없는 자산군은 대표 종목 하나로 맞춰요. 리밸런싱 주문안 탭은 범위 밖 자산군(조건에서 전부를 고르면 목표가 있는 모든 자산군)의 목표까지 금액을 종목 목표(없으면 대표 종목) 수량으로 바꾼 것이에요. 수량은 1주 단위로 내리고, 매도는 가진 수량까지만이에요. 현금성은 다른 자산군을 사고판 결과로 맞춰져서 주문안에 넣지 않아요. 미분류 종목이 있거나 평가 가격이 없는 종목이 있으면 주문안을 만들지 않아요. 결재 요청을 누르면 주문안을 바스켓 한 건(시장가)으로 결재 요청하고 실행 이력에 남겨요. 정기 리밸런싱 탭에서 계좌의 주기(월말·분기말·반기말·연말·매월 지정일)와 대상(범위 밖만·전부)을 정하면, 기준일 일 마감(daily) 뒤에 그날 종가로 같은 주문안을 계산해 다음 영업일 시가 바스켓으로 결재 요청까지만 올려요. 자동 전송은 없어요. 기준일은 그 달의 마지막 영업일(매월 지정일은 그날, 휴장이면 앞 영업일)이에요. 정기 실행은 계좌·기준일마다 한 번이고, 못 하면(미분류 종목, 묶음 검증 걸림 등) 까닭이 실행 이력에 남아요. 결재 요청은 묶음 검증(R-98)을 통과해야 올라가고, 매도 대금은 결제(T+2) 전에는 주문가능금액에 들어오지 않아서 매수가 크면 걸릴 수 있어요. 승인과 전송은 다른 주문과 같아요(STP-5100, run). 평가는 바스켓 시뮬레이션(STP-1310)과 같은 계좌의 지금 모습(오늘 run이 받은 현재가, 없으면 최근 종가, 원장에 없는 종목은 마스터 기준가)이에요. 같은 일을 `alloc status`, `alloc symbols`, `alloc rebalance [--all] [--request]`, `rebalance schedule | show | run` 명령으로도 해요.
+summary: 자산군·종목 비중을 원형 그래프로 목표와 비교하고, 정한 날마다 목표로 되돌리는 주문안을 결재로 넘겨요.
 guide:
   - target: grid.classes
-    title: 목표 대 현재
-    text: 총자산(보유 평가 + 결제 후 예수금)을 자산군으로 나눈 비중이에요. 막대의 검은 선이 **목표**, 옅은 띠가 **허용 범위**예요.
+    title: 자산별 비중
+    text: 총자산(보유 평가 + 결제 후 예수금)을 자산군으로 나눈 비중이에요. 원형 그래프 왼쪽이 **현재**, 오른쪽이 **목표**예요. 막대의 검은 선이 목표, 옅은 띠가 **허용 범위**예요.
     rule: R-122
   - target: grid.classes.col.to_target
     title: 조정 금액
     text: 목표 % × 총자산 − 평가금액이에요. 양수면 사야 할 금액, 음수면 팔아야 할 금액이에요. 현금성은 다른 자산군을 사고판 결과로 맞춰져요.
-  - target: grid.members
-    title: 담긴 종목
-    text: 고른 자산군에 담긴 종목과 상세분류, 정한 방법(지정 · 자동(주권) · 미분류)이에요. 자산군은 자산군 분류(STP-4310)에서 바꿔요.
+  - target: grid.symbols
+    title: 종목별 비중
+    text: 종목마다 총자산 비중이에요. 종목 목표가 있는 자산군은 **목표**와 **조정 금액**이 보여요. 목표에 없는 보유 종목은 '목표 밖'으로, 팔지 않고 그대로 둬요.
+    rule: R-152
+  - target: grid.symbol_targets
+    title: 종목 목표
+    text: 고른 줄 자산군 안의 종목별 비중(합계 100%)이에요. '종목 목표 수정'으로 바꾸면 지침 목표가 새 한 벌로 쌓여 이 지침이 매핑된 모든 계좌에 걸려요. 비우면 대표 종목으로 돌아가요.
   - target: grid.plan
     title: 리밸런싱 주문안
-    text: 범위 밖 자산군의 목표까지 금액을 **대표 종목** 수량으로 바꿨어요. 결재 요청을 누르면 바스켓 한 건으로 묶음 검증을 거쳐 올라가요. 자동으로 나가지 않아요.
+    text: 범위 밖 자산군의 목표까지 금액을 **종목 목표**(없으면 대표 종목) 수량으로 바꿨어요. 결재 요청을 누르면 바스켓 한 건으로 묶음 검증을 거쳐 올라가요. 자동으로 나가지 않아요.
     rule: R-98 · R-122
+  - target: grid.schedule
+    title: 정기 리밸런싱
+    text: 계좌의 주기와 대상이에요. 기준일 일 마감 뒤에 종가로 주문안을 계산해 **다음 영업일 시가** 바스켓으로 결재 요청까지만 올려요.
+    rule: R-152
+  - target: grid.runs
+    title: 실행 이력
+    text: 정기·수동 리밸런싱 한 번마다 결과(결재 요청 · 범위 안 · 낼 줄 없음 · 못 함)와 주문지 번호, 까닭이 남아요.
 layout: split
 left: 60
 tabs:
-  - {id: status, title: 자산군 비중}
+  - {id: status, title: 자산별}
+  - {id: symbols, title: 종목별}
   - {id: rebalance, title: 리밸런싱 주문안, layout: stack}
+  - {id: schedule, title: 정기 리밸런싱, layout: row}
 conditions:
   - {name: scope, type: select, label: 주문안 대상, options: [범위 밖만, 전부], default: 범위 밖만, tab: rebalance}
 grids:
@@ -34,6 +47,7 @@ grids:
     key: class_code
     live: true
     totals: [value]
+    chart: {kind: pie, label: class_name, value: value, target: target_value}
     meta: {guide: 지침, total: 총자산, cash: 결제 후 예수금, basis: 계산 기준, drift: 괴리, verdict: 판단}
     columns:
       - {name: class_code, source: instrument_asset_classes.class_code, hidden: true}
@@ -43,6 +57,7 @@ grids:
       - {name: target_rate, source: allocation_targets.target_pct, format: rate, hidden: true}
       - {name: lower_rate, source: allocation_targets.lower_pct, format: rate, hidden: true}
       - {name: upper_rate, source: allocation_targets.upper_pct, format: rate, hidden: true}
+      - {name: target_value, label: 목표 금액, format: money, hidden: true, help: 목표 % × 총자산}
       - {name: range_text, label: 범위}
       - {name: diff_text, label: 차이(%p), help: 지금 비중 − 목표}
       - {name: to_target, label: 조정 금액, format: money, color: sign, help: "목표 % × 총자산 − 평가금액. 양수면 살 금액, 음수면 팔 금액이에요."}
@@ -50,6 +65,7 @@ grids:
       - {name: over_buy, label: 상한 초과 매수, help: 상한을 넘기는 매수를 묶음 검증이 어떻게 볼지예요(그대로 · 경고 · 막음).}
       - {name: rep_symbol, source: allocation_targets.rep_symbol, format: code, hidden: true}
       - {name: rep_name, label: 대표 종목}
+      - {name: symbol_targets, label: 종목 목표 수, format: number, help: 종목 목표가 있으면 대표 종목 대신 종목마다 주문안을 내요(종목별 탭).}
       - {name: symbols, label: 종목 수, format: number}
   - id: members
     tab: status
@@ -71,6 +87,65 @@ grids:
       - {name: market_value, label: 평가금액, format: money}
       - {name: class_weight, label: 자산군 내 비중, format: rate, display: meter}
       - {name: weight, label: 총자산 비중(%), format: rate}
+  - id: symbols
+    tab: symbols
+    title: 종목 비중
+    tx: STP1120R04
+    load: open
+    key: row_key
+    live: true
+    totals: [value, gap]
+    chart: {kind: pie, label: instrument_name, value: value}
+    meta: {guide: 지침, total: 총자산, basis: 계산 기준}
+    columns:
+      - {name: row_key, label: 줄 키, hidden: true}
+      - {name: class_code, source: instrument_asset_classes.class_code, hidden: true}
+      - {name: class_name, label: 자산군}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: instrument_name, label: 종목}
+      - {name: asset_type, source: instruments.asset_type, format: code, hidden: true}
+      - {name: role, label: 구분, display: pill, color: status, help: "종목 목표 · 대표 종목 · 목표 밖(종목 목표가 있는 자산군의 다른 보유 종목, 팔지 않고 그대로)"}
+      - {name: qty, label: 수량, format: number}
+      - {name: price, label: 평가가, format: money}
+      - {name: value, label: 평가금액, format: money}
+      - {name: weight, label: 총자산 비중(%), format: rate}
+      - {name: class_weight, label: 자산군 내 비중(%), format: rate}
+      - {name: target_pct, label: 목표(%), format: rate, help: "총자산 대비 목표 = (자산군 목표 금액 − 목표 밖 종목) × 종목 비중 ÷ 총자산"}
+      - {name: diff_text, label: 차이(%p)}
+      - {name: gap, label: 조정 금액, format: money, color: sign, help: "목표 금액 − 평가금액. 양수면 살 금액, 음수면 팔 금액이에요."}
+      - {name: class_spec, label: 종목 목표 입력값, hidden: true}
+    actions:
+      - id: set_symbols
+        label: 종목 목표 수정
+        tx: STP1120U02
+        needs_row: true
+        lock: guide_lock
+        shows: [class_name]
+        note: "고른 줄 자산군 안의 종목별 비중을 종목코드=비중(%)으로 쉼표로 이어 써요. 예 005930=50,000660=30,035420=20. 합계는 100%예요. 비우면 종목 목표를 없애고 대표 종목으로 돌아가요. 계좌에 매핑된 지침의 목표를 새 한 벌로 쌓아서 이 지침이 매핑된 모든 계좌에 걸려요. 종목은 그날 그 자산군 종목이어야 해요(자산군 분류 STP-4310). 현금성에는 두지 않아요."
+        fields:
+          - {name: class_code, source: allocation_symbol_targets.class_code, column: class_code, readonly: true}
+          - {name: weights, label: 종목별 비중, column: class_spec}
+          - {name: effective_from, source: allocation_target_sets.effective_from, type: date, default: today}
+          - {name: reason, source: allocation_target_sets.reason}
+  - id: symbol_targets
+    tab: symbols
+    title: 종목 목표
+    tx: STP1120R05
+    load: master
+    master: symbols
+    link: {class_code: class_code}
+    totals: [value, target_amount, gap]
+    drill: {screen: STP-7100, params: {keyword: symbol}}
+    columns:
+      - {name: symbol, source: allocation_symbol_targets.symbol, format: code}
+      - {name: instrument_name, label: 종목명}
+      - {name: role, label: 구분, display: pill, color: status}
+      - {name: class_pct, source: allocation_symbol_targets.weight_pct, format: rate}
+      - {name: target_pct, label: 총자산 대비 목표(%), format: rate}
+      - {name: weight, label: 지금(%), format: rate}
+      - {name: value, label: 평가금액, format: money}
+      - {name: target_amount, label: 목표 금액, format: money}
+      - {name: gap, label: 조정 금액, format: money, color: sign}
   - id: plan
     tab: rebalance
     title: 리밸런싱 주문안
@@ -83,7 +158,7 @@ grids:
       - {name: class_name, label: 자산군}
       - {name: side, source: oms_orders.side, display: pill, color: side}
       - {name: symbol, source: instruments.symbol, format: code, hidden: true}
-      - {name: instrument_name, label: 대표 종목}
+      - {name: instrument_name, label: 종목}
       - {name: amount, label: 조정 금액, format: money}
       - {name: price, label: 주문 기준가, format: money}
       - {name: qty, label: 수량, format: number}
@@ -94,6 +169,68 @@ grids:
       - id: request
         label: 결재 요청
         tx: STP1120U01
-        note: 주문안의 줄(수량 0인 줄 빼고)을 바스켓 한 건, 시장가로 결재 요청해요. 묶음 검증을 통과해야 올라가요. 매도 대금은 결제 전에는 주문가능금액에 들어오지 않아요. 다른 승인자가 STP-5100에서 승인하면 장중 run이 보내요.
+        note: 주문안의 줄(수량 0인 줄 빼고)을 바스켓 한 건, 시장가로 결재 요청하고 정기 리밸런싱 탭의 실행 이력에 수동 실행으로 남겨요. 묶음 검증을 통과해야 올라가요. 매도 대금은 결제 전에는 주문가능금액에 들어오지 않아요. 다른 승인자가 STP-5100에서 승인하면 장중 run이 보내요.
         fields:
           - {name: scope, label: 주문안 대상, type: select, options: [범위 밖만, 전부], default: 범위 밖만}
+  - id: schedule
+    tab: schedule
+    title: 리밸런싱 일정
+    tx: STP1120R06
+    load: open
+    key: schedule_id
+    live: true
+    meta: {now: 지금 일정, next: 다음 기준일, rule: 방식}
+    columns:
+      - {name: schedule_id, source: rebalance_schedules.schedule_id, format: number}
+      - {name: state, label: 적용, display: pill, color: status}
+      - {name: frequency_text, label: 주기}
+      - {name: frequency, source: rebalance_schedules.frequency, format: code, hidden: true}
+      - {name: month_day, source: rebalance_schedules.month_day, format: number, hidden: true}
+      - {name: scope, source: rebalance_schedules.scope}
+      - {name: next_date, label: 다음 기준일, format: date, help: 그날 일 마감 뒤 종가로 계산해 다음 영업일 시가 바스켓으로 결재 요청해요.}
+      - {name: effective_from, source: rebalance_schedules.effective_from, format: date}
+      - {name: reason, source: rebalance_schedules.reason}
+      - {name: set_by, source: rebalance_schedules.set_by}
+      - {name: created_at, source: rebalance_schedules.created_at, format: datetime}
+    actions:
+      - id: set
+        label: 수정
+        tx: STP1120U03
+        lock: admin_lock
+        note: 계좌의 정기 리밸런싱 주기와 대상을 새 행으로 쌓아요. 기준일은 그 달의 마지막 영업일이고, 매월 지정일은 그날(휴장이면 앞 영업일, 그 달에 없는 날이면 말일)이에요. 기준일 일 마감 뒤에 그날 종가로 주문안을 계산해 다음 영업일 시가 바스켓으로 결재 요청까지만 올려요. 그 계좌의 권한 관리 권한이 있어야 해요.
+        fields:
+          - {name: frequency, source: rebalance_schedules.frequency, type: select, options: [월말, 분기말, 반기말, 연말, 매월 지정일], default: 월말}
+          - {name: month_day, label: 매월 날짜(지정일만)}
+          - {name: scope, source: rebalance_schedules.scope, type: select, options: [범위 밖만, 전부], default: 범위 밖만}
+          - {name: effective_from, source: rebalance_schedules.effective_from, type: date, default: today}
+          - {name: reason, source: rebalance_schedules.reason}
+      - id: off
+        label: 삭제
+        tx: STP1120U04
+        lock: admin_lock
+        note: 정기 리밸런싱을 끄는 새 행을 쌓아요(지난 일정과 실행 이력은 남아요). 리밸런싱 주문안 탭의 결재 요청은 그대로 돼요.
+        fields:
+          - {name: effective_from, source: rebalance_schedules.effective_from, type: date, default: today}
+          - {name: reason, source: rebalance_schedules.reason}
+  - id: runs
+    tab: schedule
+    title: 실행 이력
+    tx: STP1120R07
+    load: open
+    key: run_id
+    live: true
+    columns:
+      - {name: run_id, source: rebalance_runs.run_id, format: number}
+      - {name: base_date, source: rebalance_runs.base_date, format: date}
+      - {name: kind, source: rebalance_runs.kind, display: pill, color: status}
+      - {name: scope, source: rebalance_runs.scope}
+      - {name: status, source: rebalance_runs.status, display: pill, color: status}
+      - {name: drift, source: rebalance_runs.drift_pct, format: rate, help: 목표와 차이 합의 절반. 목표로 맞추려면 총자산의 몇 %를 옮겨야 하는지예요.}
+      - {name: total_assets, source: rebalance_runs.total_assets, format: money}
+      - {name: trade_date, source: rebalance_runs.trade_date, format: date}
+      - {name: request_no, source: rebalance_runs.request_no, format: number, hidden: true}
+      - {name: request_label, label: 주문지 번호, format: code}
+      - {name: lines, source: rebalance_runs.lines, format: number}
+      - {name: note, source: rebalance_runs.note}
+      - {name: run_by, source: rebalance_runs.run_by}
+      - {name: created_at, source: rebalance_runs.created_at, format: datetime}
