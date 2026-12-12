@@ -39,6 +39,8 @@ CHART_PATH = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice"
 TR_CHART = "FHKST03010100"
 INDEX_PATH = "/uapi/domestic-stock/v1/quotations/inquire-index-price"   # 국내업종 현재지수 (R-119)
 TR_INDEX = "FHPUP02100000"
+ETF_COMPONENTS_PATH = "/uapi/etfetn/v1/quotations/inquire-component-stock-price"   # ETF 구성종목시세 (R-154)
+TR_ETF_COMPONENTS = "FHKST121600C0"
 MAX_PAGES = 20
 # Client-side pacing. KIS answers EGW00201 ("초당 거래건수를 초과") when calls come
 # too fast; paper accounts allow far fewer calls per second than live ones.
@@ -383,6 +385,26 @@ class KisClient:
             return v if v.startswith("-") or not sign else sign + v
         return IndexQuote(code, str(out.get("bstp_nmix_prpr", "")).strip(), signed(out.get("bstp_nmix_prdy_vrss")),
                           signed(out.get("bstp_nmix_prdy_ctrt")))
+
+    def get_etf_components(self, symbol: str) -> dict:
+        """ETF 구성종목시세 (HTS [0245]): 그 시점의 ETF 기본(output1)과 구성종목(output2) 응답 그대로. 조회만 해요.
+        날짜를 고를 수 없어 지금 값만 와요 (R-154)."""
+        params = {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": symbol, "FID_COND_SCR_DIV_CODE": "11216"}
+        headers, body = self._get(ETF_COMPONENTS_PATH, TR_ETF_COMPONENTS, params)
+        rows = list(body.get("output2") or [])
+        conts = [headers.get("tr_cont", "")]
+        # 12/12 첫 실응답: 구성종목 201개 중 30개만 왔다. 연속 조회 표시(M/F)가 오면 다음 쪽을 이어 받는다.
+        # 같은 쪽이 되풀이되면(새 종목이 없으면) 멈춘다. 쪽마다 받은 연속 표시는 응답에 `ministp_tr_cont`로 남긴다.
+        while conts[-1] in ("M", "F") and len(conts) < MAX_PAGES:
+            self._sleep(0.5)
+            headers, more = self._get(ETF_COMPONENTS_PATH, TR_ETF_COMPONENTS, params, "N")
+            conts.append(headers.get("tr_cont", ""))
+            seen = {(r.get("stck_shrn_iscd"), r.get("hts_kor_isnm")) for r in rows}
+            new = [r for r in more.get("output2") or [] if (r.get("stck_shrn_iscd"), r.get("hts_kor_isnm")) not in seen]
+            if not new:
+                break
+            rows += new
+        return {**body, "output2": rows, "ministp_tr_cont": conts}
 
     def place_order(self, symbol: str, side: str, qty: int, limit_price: int | None) -> OrderAck:
         """현금 주문. limit_price=None means a market order (시장가)."""

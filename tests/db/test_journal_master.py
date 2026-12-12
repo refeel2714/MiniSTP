@@ -201,6 +201,7 @@ def test_the_migration_renumbers_old_codes_in_company_template_maps():
                   " (%s, 'JT-49', 'D', '1020', '1120', '2026-09-01', 't')", (cid, cid))
         [report] = mg.migrate(c, [m for m in every if m.version <= 46])   # 0046만 (뒤 번호는 따로 시험)
         assert report.migration.version == 46
+        mg.migrate(c, every)   # 뒤 번호(0047~)까지 올려도 바뀐 코드는 그대로예요
         assert sorted(r[0] for r in c.execute("select template_code from company_template_maps")) == ["JT-2102", "JT-2122"]
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
             c.execute("update company_template_maps set template_code = 'JT-2103'")

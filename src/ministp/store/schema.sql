@@ -422,6 +422,39 @@ create table if not exists instrument_master_details (
 );
 create index if not exists instrument_master_details_load_idx on instrument_master_details (load_id);
 
+-- v2.47 ETF 구성종목 (R-154): 받은 응답 파일 하나(ETF × 기준일 × 출처)가 적재 한 행. KIS는 비중 상위 30개 + 남은 비중 '기타' 한 줄,
+-- KRX [13108] PDF 엑셀은 전체 구성. 같은 날 KRX가 있으면 KRX를 쓴다(etf_pdf_current_v). 둘 다 수정·삭제 금지.
+create table if not exists etf_pdf_loads (
+    load_id         bigserial primary key,
+    etf_symbol      text not null,
+    base_date       date not null,
+    source          text not null check (source in ('KIS', 'KRX')),
+    file_sha256     text not null check (file_sha256 ~ '^[0-9a-f]{64}$'),
+    fetched_at      timestamptz,
+    reported_count  integer check (reported_count >= 0),
+    nav             numeric,
+    cu_units        numeric check (cu_units > 0),
+    loaded_by       text not null,
+    loaded_at       timestamptz not null default now(),
+    constraint etf_pdf_loads_file_key unique (etf_symbol, base_date, source, file_sha256)
+);
+create table if not exists etf_pdf_items (
+    load_id    bigint not null references etf_pdf_loads (load_id),
+    line_no    integer not null check (line_no >= 1),
+    comp_code  text,
+    comp_name  text not null,
+    shares     numeric,
+    value      numeric,
+    weight     numeric,
+    is_other   boolean not null default false,
+    primary key (load_id, line_no),
+    constraint etf_pdf_items_other_check check (not is_other or comp_code is null)
+);
+create or replace view etf_pdf_current_v as
+select distinct on (etf_symbol, base_date) load_id, etf_symbol, base_date, source, reported_count, nav, cu_units, loaded_at
+  from etf_pdf_loads
+ order by etf_symbol, base_date, (source = 'KRX') desc, loaded_at desc, load_id desc;
+
 -- v2.23 기관 마스터 (R-113, R-114): 우리 법인·증권사·은행·발행사·운용사·평가사를 기관 하나의 표에 두고, 역할과 식별자는 이력으로.
 create table if not exists institutions (
     inst_id    text primary key check (inst_id ~ '^[FBPX][A-Z][0-9]{5}$'),
@@ -2289,7 +2322,7 @@ begin
                              'bond_orders', 'bond_order_acks', 'bond_order_cancels',
                              'bond_order_requests', 'bond_order_approvals', 'bond_order_send_fails',
                              'valuation_prices', 'valuation_price_decisions',
-                             'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs',
+                             'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs', 'etf_pdf_loads', 'etf_pdf_items',
                              'app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens',
                              'user_roles', 'app_user_credentials', 'login_events'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
@@ -3530,6 +3563,36 @@ comment on column master_volumes.load_id is '적재 번호';
 comment on column master_volumes.symbol is '종목코드';
 comment on column master_volumes.prev_volume is '전일 거래량 (주)';
 comment on table master_volumes is '적재별 종목 일별 값 (마스터 파일의 전일 거래량·기준가·시가총액·락구분·증거금률, 수정·삭제 불가)';
+comment on table etf_pdf_loads is 'ETF 구성종목 적재 (받은 파일 하나 = ETF × 기준일 × 출처, 수정·삭제 불가, R-154)';
+comment on column etf_pdf_loads.load_id is '적재 번호';
+comment on column etf_pdf_loads.etf_symbol is 'ETF 종목코드';
+comment on column etf_pdf_loads.base_date is '기준일 (KIS는 받은 날, KRX는 엑셀의 조회일)';
+comment on column etf_pdf_loads.source is '출처 (KIS 구성종목시세 상위 30 / KRX 정보데이터시스템 PDF 전체)';
+comment on column etf_pdf_loads.file_sha256 is '받은 파일의 SHA-256';
+comment on column etf_pdf_loads.fetched_at is '받은 시각 (KIS 응답, KRX 엑셀은 비움)';
+comment on column etf_pdf_loads.reported_count is 'ETF 기본의 구성종목 수 (KIS가 알려 준 값, KRX는 엑셀 줄 수)';
+comment on column etf_pdf_loads.nav is 'NAV (KIS 응답, KRX 엑셀은 비움)';
+comment on column etf_pdf_loads.cu_units is 'CU 단위 증권 수 (KIS 응답, KRX 엑셀은 비움)';
+comment on column etf_pdf_loads.loaded_by is '적재한 사람 (PC 로그인)';
+comment on column etf_pdf_loads.loaded_at is '적재 시각';
+comment on table etf_pdf_items is 'ETF 구성종목 줄 (적재마다, 수정·삭제 불가)';
+comment on column etf_pdf_items.load_id is '적재 번호';
+comment on column etf_pdf_items.line_no is '줄 번호 (비중 큰 순)';
+comment on column etf_pdf_items.comp_code is '구성종목 코드 (현금·기타는 비움)';
+comment on column etf_pdf_items.comp_name is '구성종목명';
+comment on column etf_pdf_items.shares is 'CU당 수량 (KRX 엑셀, KIS는 비움)';
+comment on column etf_pdf_items.value is 'CU당 평가금액 (원)';
+comment on column etf_pdf_items.weight is '비중 (%)';
+comment on column etf_pdf_items.is_other is '기타 묶음 여부 (KIS 상위 30 밖의 남은 비중 한 줄)';
+comment on view etf_pdf_current_v is 'ETF·기준일마다 쓰는 적재 (KRX가 있으면 KRX, 없으면 마지막 KIS)';
+comment on column etf_pdf_current_v.load_id is '적재 번호';
+comment on column etf_pdf_current_v.etf_symbol is 'ETF 종목코드';
+comment on column etf_pdf_current_v.base_date is '기준일';
+comment on column etf_pdf_current_v.source is '출처';
+comment on column etf_pdf_current_v.reported_count is 'ETF 기본의 구성종목 수';
+comment on column etf_pdf_current_v.nav is 'NAV';
+comment on column etf_pdf_current_v.cu_units is 'CU 단위 증권 수';
+comment on column etf_pdf_current_v.loaded_at is '적재 시각';
 comment on column master_volumes.base_price is '기준가 (원, v2.34 전 적재는 비어 있음)';
 comment on column master_volumes.market_cap_e8 is '전일 기준 시가총액 (억 원, v2.34 전 적재는 비어 있음)';
 comment on column master_volumes.lock_code is '락구분 (00 없음, 01 권리락, 02 배당락, 03 분배락, 04 권배락, 05 중간배당락, 06 권리중간배당락, 99 기타)';

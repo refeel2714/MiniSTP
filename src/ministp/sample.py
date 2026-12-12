@@ -192,6 +192,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
     _sample_disclosures(conn, calendar, summary.first_day, summary.last_day)
     _sample_strategies(conn, summary.last_day)
     _sample_ai(conn, calendar, fees, summary.first_day, summary.last_day)
+    _sample_etf_pdf(conn, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
     for x in others:
         x.summary.streak = clean_streak(conn, calendar, summary.last_day, x.spec.account_id)
@@ -609,6 +610,28 @@ def _bond_trade(books: Books, broker: SimBroker, day: dt.date, isin: str, side: 
     cid = bond_orders.place(books, broker, day, isin, side, face, broker.bond_prices[isin])
     order_no = next(o.order_no for o in bond_orders.orders(books, day) if o.client_id == cid)
     broker.fill_bond(order_no)      # 그날 마감(daily)이 체결을 원장에 반영해요
+
+
+# ETF 구성종목 (ERD v2.47, R-154): 마지막 날 KIS에서 받은 모양(상위 줄 + 기타)과, 069500은 같은 날 KRX 엑셀(전체)도.
+# 비중과 금액은 지어낸 값이에요.
+def _sample_etf_pdf(conn, day: dt.date) -> None:
+    import hashlib
+
+    from . import etf_pdf
+    from .etf_pdf import Item
+    tops = {"069500": ([("005930", "삼성전자", 31.45, 1_306_991_700), ("000660", "SK하이닉스", 24.65, 1_044_832_000),
+                        ("402340", "SK스퀘어", 2.41, 102_672_000)], 201),
+            "360750": ([("US0378331005", "APPLE INC", 7.1, 0), ("US5949181045", "MICROSOFT CORP", 6.5, 0)], 503)}
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        for sym, (rows, count) in tops.items():
+            items = [Item(c[:6] if len(c) == 6 else None, n, None, v or None, w) for c, n, w, v in rows]
+            items.append(Item(None, f"기타 ({count - len(rows)}종목)", None, None,
+                              round(100 - sum(w for *_, w, _v in rows), 4), True))
+            etf_pdf._insert(conn, sym, day, "KIS", hashlib.sha256(f"sample-kis-{sym}".encode()).hexdigest(), items,
+                            reported=count)
+        full = [Item("005930", "삼성전자", 18_407, 1_306_897_000, 31.40), Item("000660", "SK하이닉스", 5_804, 1_044_720_000, 24.60),
+                Item(None, "원화예금", None, 1_000_000, 0.02)]
+        etf_pdf._insert(conn, "069500", day, "KRX", hashlib.sha256(b"sample-krx-069500").hexdigest(), full, reported=3)
 
 
 # 기관 정보 (ERD v2.23, R-113·109): 증권사·운용사·평가사·신평사를 손으로 등록하고 ETF를 운용사에 연결해요. 첫날

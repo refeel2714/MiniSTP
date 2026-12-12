@@ -58,6 +58,7 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "bond_order_requests", "bond_order_approvals", "bond_order_send_fails",
                       "valuation_prices", "valuation_price_decisions",
                       "allocation_symbol_targets", "rebalance_schedules", "rebalance_runs",
+                      "etf_pdf_loads", "etf_pdf_items",   # ETF 구성종목 (v2.47)
                       "app_user_profiles", "screen_roles", "screen_role_versions", "role_screens", "user_roles",
                       "app_user_credentials", "login_events")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",

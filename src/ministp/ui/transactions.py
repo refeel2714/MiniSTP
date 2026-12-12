@@ -548,6 +548,33 @@ def _instrument_rules(c: TxContext, p) -> TxResult:
             return TxResult({"main": q.Dataset(("kind", "item", "value", "note"), ())})   # not a 주권 or an ETF
         raise TxError(f"등록되지 않은 종목이에요: {sym}")
     return TxResult({"main": q.instrument_rules(c.books, sym, c.today, inst)})
+# ---------- STP-7110 ETF 구성종목 (R-154): etf-pdf load·import가 넣은 것을 읽기만 해요 ----------
+
+def _etf_pdf_loads(c: TxContext, p) -> TxResult:
+    cols = ("load_id", "etf_symbol", "etf_name", "base_date", "source", "reported_count", "rows", "top_weight", "nav")
+    day = p.get("date") or c.today
+    etf = (p.get("etf") or "").strip() or None
+    rows = c.conn.execute(
+        "select distinct on (v.etf_symbol) v.load_id, v.etf_symbol, coalesce(i.name, m.name), v.base_date, v.source,"
+        " v.reported_count, (select count(*) from etf_pdf_items x where x.load_id = v.load_id),"
+        " (select round(sum(x.weight), 2) from etf_pdf_items x where x.load_id = v.load_id and not x.is_other), v.nav"
+        "  from etf_pdf_current_v v left join instruments i on i.symbol = v.etf_symbol"
+        "  left join instrument_master_current_v m on m.symbol = v.etf_symbol"
+        " where v.base_date <= %s and (%s::text is null or v.etf_symbol = %s)"
+        " order by v.etf_symbol, v.base_date desc", (day, etf, etf)).fetchall()
+    return TxResult({"main": Dataset(cols, tuple(tuple(r) for r in rows))})
+
+
+def _etf_pdf_items(c: TxContext, p) -> TxResult:
+    if p.get("load_id") is None:
+        raise TxError("적재 번호가 필요해요")
+    cols = ("line_no", "comp_code", "comp_name", "weight", "value", "shares", "is_other")
+    rows = c.conn.execute("select line_no, comp_code, comp_name, weight, value, shares,"
+                          " case when is_other then '기타' end from etf_pdf_items where load_id = %s order by line_no",
+                          (p["load_id"],)).fetchall()
+    return TxResult({"main": Dataset(cols, tuple(tuple(r) for r in rows))})
+
+
 # ---------- STP-7300 시세·지수 (R-119): `run`이 남긴 증권사 기록만 읽어요. 화면 서버는 증권사 키가 없어요 ----------
 
 INDEX_STALE = dt.timedelta(minutes=15)
@@ -4769,6 +4796,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP7101R01", "마스터 적재 기록", {"date_from": "date", "date_to": "date", "load_id": "int"}, _master_loads),
     Tx("STP7101R02", "적재에서 바뀐 종목", {"load_id": "int", "change": "text"}, _master_changes),
     Tx("STP7200R01", "공시를 내는 등록 종목", {}, _issuers),
+    Tx("STP7110R01", "ETF와 기준일 (구성종목 적재)", {"date": "date", "etf": "text"}, _etf_pdf_loads),
+    Tx("STP7110R02", "ETF 구성종목", {"load_id": "int"}, _etf_pdf_items),
     Tx("STP7300R01", "업종지수 (run이 받은 값)", {}, _indices),
     Tx("STP7300R02", "종목 현재가 대 최근 종가", {}, _symbol_quotes),
     Tx("STP7200R02", "기업개황 (DART)", {"symbol": "text"}, _company),

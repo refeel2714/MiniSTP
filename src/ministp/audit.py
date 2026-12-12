@@ -145,6 +145,7 @@ ACTIONS = {
     "CHART_ACCOUNT_SET": "계정과목 변경",
     "TEMPLATE_ADD": "사용자 분개 모형 추가",
     "TEMPLATE_SET": "분개 모형 변경",
+    "ETF_PDF_LOAD": "ETF 구성종목 적재",
     "USER_SET": "사용자 정보 변경",
     "ROLE_ADD": "권한 그룹 추가",
     "ROLE_SET": "권한 그룹 변경",
