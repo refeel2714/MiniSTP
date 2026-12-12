@@ -218,8 +218,11 @@ GROUPS = [
     ("목표 자산배분", "장부 배분과 다른 포트폴리오 층(R-122). 자산군·상세분류는 법인이 정하는 공통코드이고, 종목마다 자산군을 "
      "적용 시작일과 함께 쌓아요(정하지 않은 주권은 국내주식). 목표는 계좌에 매핑된 투자 지침에 자산군별 목표·하한·상한과 대표 종목을 "
      "한 벌로 쌓아요(목표 합계 100). 현황은 보유 평가 + 예수금을 자산군으로 나눠 목표와 비교하고, 범위 밖 자산군의 목표까지 금액을 "
-     "대표 종목 주문안으로 바꿔 결재 요청(바스켓)으로 넘겨요.",
-     ["instrument_asset_classes", "allocation_target_sets", "allocation_targets"]),
+     "대표 종목 주문안으로 바꿔 결재 요청(바스켓)으로 넘겨요. 한 벌 안에 자산군마다 종목 목표(자산군 안 %, 합계 100)를 두면 "
+     "대표 종목 대신 종목마다 주문안을 내요(R-152). 계좌마다 정기 리밸런싱 일정(월말·분기말·반기말·연말·매월 N일)을 쌓고, "
+     "기준일 일 마감 뒤 종가로 계산해 다음 영업일 시가 바스켓으로 결재 요청해요. 정기·수동 실행마다 결과와 근거를 리밸런싱 실행에 남겨요.",
+     ["instrument_asset_classes", "allocation_target_sets", "allocation_targets", "allocation_symbol_targets",
+      "rebalance_schedules", "rebalance_runs"]),
     ("공시 보고", "지분율 공시 기준선(대량보유 5%·주요주주 10% 등)과 기준선·보유 목적별 기한은 사용자가 적용시작일 이력으로 "
      "관리해요. 일 마감이 체결일 기준으로 법인 전체 보유 + 특별관계자 보유를 상장주식수로 나눠 넘은 날을 사건으로 남기고, "
      "DART 접수번호를 적으면 닫혀요. 주문은 막지 않아요(막는 한도는 투자 지침).",
@@ -276,7 +279,8 @@ LAYOUT = [
                ["order_request_lines", "allocation_ratio_events", "unallocated_executions", "allocation_fixes",
                 "allocation_fix_decisions"], ["book_journal_entries", "book_journal_lines", "cash_allocations"]]),
     ("목표 자산배분", [["investment_guides"], ["allocation_target_sets"], ["allocation_targets"],
-                 ["instrument_asset_classes"]]),
+                 ["instrument_asset_classes", "allocation_symbol_targets"]]),
+    ("정기 리밸런싱", [["trading_accounts"], ["rebalance_schedules"], ["rebalance_runs"], ["order_requests"]]),
     ("공시 보고", [["disclosure_rules"], ["disclosure_rule_versions", "disclosure_dues"],
                 ["disclosure_events", "company_hold_purposes"], ["disclosure_filings", "related_holdings"]]),
     ("전략 운용", [["trading_accounts"], ["strategies"], ["strategy_versions", "strategy_events"],

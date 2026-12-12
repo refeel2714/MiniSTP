@@ -139,6 +139,8 @@ ACTIONS = {
     "BOND_ISSUE": "채권 종목 등록",
     "PRICE_ADD": "평가가격 입력",
     "PRICE_DECIDE": "평가가격 판정",
+    "REBALANCE_SCHEDULE": "리밸런싱 일정 지정",
+    "REBALANCE_RUN": "리밸런싱 실행",
     "USER_SET": "사용자 정보 변경",
     "ROLE_ADD": "권한 그룹 추가",
     "ROLE_SET": "권한 그룹 변경",

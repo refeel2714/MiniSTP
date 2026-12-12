@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.45  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.46  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -633,7 +633,7 @@ create table if not exists user_rights (
 );
 create index if not exists user_rights_user_idx on user_rights (user_id, right_code);
 
--- v2.45: 사용자 마스터와 화면 권한 (R-153). 사용자 정보 이력, 권한 그룹과 그 이력, 그룹별 화면 권한, 사용자 그룹 배정.
+-- v2.46: 사용자 마스터와 화면 권한 (R-153)·로그인 (R-154). 사용자 정보 이력, 권한 그룹과 그 이력, 그룹별 화면 권한, 사용자 그룹 배정.
 -- 모두 추가만 한다. 사용자 그룹 배정이 한 행이라도 생기면 그때부터 화면 권한을 검사한다.
 -- 사용자 정보 이력: 이름·부서·상태를 적용시작일과 함께 쌓는다. 행이 없으면 app_users의 이름, 상태 사용.
 create table if not exists app_user_profiles (
@@ -2170,6 +2170,83 @@ create table if not exists strategy_backtests (
     check (date_from <= date_to)
 );
 
+-- 포트폴리오 관리와 정기 리밸런싱 (ERD v2.45, R-152): 자산군 안 종목 목표, 계좌별 리밸런싱 일정, 실행 이력. 셋 다 수정·삭제 금지.
+create table if not exists allocation_symbol_targets (
+    set_id      bigint not null,
+    class_code  text not null,
+    symbol      text not null check (symbol ~ '^[0-9A-Z]{6,12}$'),
+    weight_pct  numeric(5, 2) not null check (weight_pct > 0 and weight_pct <= 100),
+    primary key (set_id, class_code, symbol),
+    foreign key (set_id, class_code) references allocation_targets (set_id, class_code),
+    check (class_code <> 'CASH')
+);
+
+-- 자산군 안 종목 비중 합계는 100 (트랜잭션 끝에 확인).
+create or replace function ministp_symbol_target_total() returns trigger language plpgsql as $$
+declare total numeric;
+begin
+    select sum(weight_pct) into total from allocation_symbol_targets
+     where set_id = new.set_id and class_code = new.class_code;
+    if total <> 100 then
+        raise exception 'allocation target set % class %: symbol weights add up to %, not 100',
+            new.set_id, new.class_code, total using errcode = 'check_violation';
+    end if;
+    return null;
+end $$;
+
+create table if not exists rebalance_schedules (
+    schedule_id    bigserial primary key,
+    account_id     text not null references trading_accounts (account_id),
+    frequency      text not null check (frequency in ('OFF', 'MONTH_END', 'QUARTER_END', 'HALF_END', 'YEAR_END',
+                                                      'MONTH_DAY')),
+    month_day      smallint check (month_day between 1 and 31),
+    scope          text not null default 'OUT_OF_RANGE' check (scope in ('OUT_OF_RANGE', 'ALL')),
+    effective_from date not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now(),
+    check ((frequency = 'MONTH_DAY') = (month_day is not null))
+);
+create index if not exists rebalance_schedules_account_idx on rebalance_schedules (account_id, effective_from);
+
+create table if not exists rebalance_runs (
+    run_id        bigserial primary key,
+    account_id    text not null references trading_accounts (account_id),
+    base_date     date not null,
+    kind          text not null check (kind in ('SCHEDULED', 'MANUAL')),
+    schedule_id   bigint references rebalance_schedules (schedule_id),
+    scope         text not null check (scope in ('OUT_OF_RANGE', 'ALL')),
+    status        text not null check (status in ('REQUESTED', 'IN_RANGE', 'NO_LINES', 'FAILED')),
+    guide_id      text,
+    target_set_id bigint references allocation_target_sets (set_id),
+    total_assets  bigint,
+    drift_pct     numeric(6, 2),
+    trade_date    date,
+    request_no    integer,
+    lines         integer not null default 0 check (lines >= 0),
+    note          text not null default '',
+    inputs        jsonb not null default '{}' check (jsonb_typeof(inputs) ~ '^object$'),
+    run_by        text not null check (run_by <> ''),
+    created_at    timestamptz not null default now(),
+    foreign key (trade_date, request_no) references order_requests (trade_date, request_no),
+    check ((status = 'REQUESTED') = (request_no is not null)),
+    check ((request_no is null) = (trade_date is null)),
+    check (kind = 'MANUAL' or schedule_id is not null),
+    check (trade_date is null or trade_date >= base_date)
+);
+-- 정기 실행은 계좌·기준일마다 한 번 (실패한 실행은 다시 할 수 있어요).
+create unique index if not exists rebalance_runs_once on rebalance_runs (account_id, base_date)
+    where kind = 'SCHEDULED' and status <> 'FAILED';
+create index if not exists rebalance_runs_account_idx on rebalance_runs (account_id, base_date);
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'allocation_symbol_targets_total') then
+        create constraint trigger allocation_symbol_targets_total after insert on allocation_symbol_targets
+            deferrable initially deferred for each row execute function ministp_symbol_target_total();
+    end if;
+end $$;
+
 do $$
 declare t text;
 begin
@@ -2209,6 +2286,7 @@ begin
                              'bond_orders', 'bond_order_acks', 'bond_order_cancels',
                              'bond_order_requests', 'bond_order_approvals', 'bond_order_send_fails',
                              'valuation_prices', 'valuation_price_decisions',
+                             'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs',
                              'app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens',
                              'user_roles', 'app_user_credentials', 'login_events'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
@@ -4915,6 +4993,41 @@ comment on column strategy_backtests.capital is '시작 금액';
 comment on column strategy_backtests.result is '결과 (지표·일별 순자산·거래, JSON)';
 comment on column strategy_backtests.run_by is '실행자';
 comment on column strategy_backtests.run_at is '실행 시각';
+
+comment on table allocation_symbol_targets is '종목 목표 (목표 한 벌 안에서 자산군 안 종목 비중 %, 자산군마다 합계 100, 수정·삭제 불가)';
+comment on column allocation_symbol_targets.set_id is '목표 번호';
+comment on column allocation_symbol_targets.class_code is '자산군';
+comment on column allocation_symbol_targets.symbol is '종목코드';
+comment on column allocation_symbol_targets.weight_pct is '자산군 안 비중 (%)';
+comment on table rebalance_schedules is '정기 리밸런싱 일정 (계좌마다 적용 시작일이 있는 이력, 수정·삭제 불가)';
+comment on column rebalance_schedules.schedule_id is '일정 번호';
+comment on column rebalance_schedules.account_id is '계좌 ID';
+comment on column rebalance_schedules.frequency is '주기 (OFF 끔 / MONTH_END 월말 / QUARTER_END 분기말 / HALF_END 반기말 / YEAR_END 연말 / MONTH_DAY 매월 N일)';
+comment on column rebalance_schedules.month_day is '매월 날짜 (매월 N일만)';
+comment on column rebalance_schedules.scope is '대상 (OUT_OF_RANGE 범위 밖만 / ALL 전부)';
+comment on column rebalance_schedules.effective_from is '적용 시작일';
+comment on column rebalance_schedules.reason is '사유';
+comment on column rebalance_schedules.set_by is '정한 사람';
+comment on column rebalance_schedules.created_at is '기록 시각';
+comment on table rebalance_runs is '리밸런싱 실행 (정기·수동 한 번의 결과와 근거, 수정·삭제 불가)';
+comment on column rebalance_runs.run_id is '실행 번호';
+comment on column rebalance_runs.account_id is '계좌 ID';
+comment on column rebalance_runs.base_date is '기준일';
+comment on column rebalance_runs.kind is '구분 (SCHEDULED 정기 / MANUAL 수동)';
+comment on column rebalance_runs.schedule_id is '일정 번호';
+comment on column rebalance_runs.scope is '대상';
+comment on column rebalance_runs.status is '결과 (REQUESTED 결재 요청 / IN_RANGE 범위 안 / NO_LINES 낼 줄 없음 / FAILED 못 함)';
+comment on column rebalance_runs.guide_id is '지침 ID';
+comment on column rebalance_runs.target_set_id is '목표 번호';
+comment on column rebalance_runs.total_assets is '총자산';
+comment on column rebalance_runs.drift_pct is '괴리 (%p)';
+comment on column rebalance_runs.trade_date is '주문일';
+comment on column rebalance_runs.request_no is '요청 번호';
+comment on column rebalance_runs.lines is '주문 줄 수';
+comment on column rebalance_runs.note is '비고';
+comment on column rebalance_runs.inputs is '근거 (비중·주문안, JSON)';
+comment on column rebalance_runs.run_by is '실행자';
+comment on column rebalance_runs.created_at is '기록 시각';
 
 -- 조회 전용 DB 역할(README의 ministp_reader)이 있으면 새 표를 읽고, MCP 호출 기록만 남길 수 있게 (그 밖의 쓰기는 없음)
 do $$

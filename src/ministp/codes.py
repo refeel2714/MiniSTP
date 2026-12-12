@@ -51,6 +51,7 @@ class CodeGroup:
 # 0026 the disclosure groups and actions (v2.26).
 # 0033 two mapping actions (v2.33), 0035·0036 the strategy and AI groups and actions (v2.35, v2.36).
 # 0039 the bond market, asset type and three bond groups (v2.39).
+# 0045 the rebalance groups and actions (v2.45).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -463,6 +464,25 @@ SEED: tuple[CodeGroup, ...] = (
         ("NONE", "그대로", "검사하지 않음"),
         ("WARN", "경고", "주문은 받고 묶음 검증에 경고"),
         ("BLOCK", "막음", "주문 전 검증에서 막음"))),
+    CodeGroup("REBALANCE_FREQUENCY", "리밸런싱 주기", "정기 리밸런싱을 하는 날 (R-152). 기준일은 주기의 마지막 영업일이고, 매월 N일은 N일(휴장이면 앞 영업일)이에요. 계산이 프로그램에 있어 이름·설명만 고쳐요.",
+              "rebalance_schedules.frequency", (
+        ("OFF", "끔", "정기 리밸런싱을 하지 않음 (수동은 됨)"),
+        ("MONTH_END", "월말", "매월 마지막 영업일"),
+        ("QUARTER_END", "분기말", "3·6·9·12월 마지막 영업일"),
+        ("HALF_END", "반기말", "6·12월 마지막 영업일"),
+        ("YEAR_END", "연말", "12월 마지막 영업일"),
+        ("MONTH_DAY", "매월 지정일", "매월 N일 (휴장이면 앞 영업일, 그 달에 없는 날이면 말일)"))),
+    CodeGroup("REBALANCE_SCOPE", "리밸런싱 대상", "주문안에 넣는 자산군 (R-152).", "rebalance_schedules.scope", (
+        ("OUT_OF_RANGE", "범위 밖만", "하한·상한을 벗어난 자산군만 목표로 맞춤"),
+        ("ALL", "전부", "목표가 있는 모든 자산군을 목표로 맞춤"))),
+    CodeGroup("REBALANCE_KIND", "리밸런싱 구분", "리밸런싱을 누가 돌렸나 (R-152).", "rebalance_runs.kind", (
+        ("SCHEDULED", "정기", "기준일 일 마감 뒤 종가로 자동 계산"),
+        ("MANUAL", "수동", "사람이 화면이나 명령으로 돌림"))),
+    CodeGroup("REBALANCE_STATUS", "리밸런싱 결과", "리밸런싱 한 번의 결과 (R-152).", "rebalance_runs.status", (
+        ("REQUESTED", "결재 요청", "주문안을 바스켓 한 건으로 결재 요청함"),
+        ("IN_RANGE", "범위 안", "범위 밖 자산군이 없어 주문안이 없음"),
+        ("NO_LINES", "낼 줄 없음", "조정 금액이 1주 값보다 작거나 대표·목표 종목이 없음"),
+        ("FAILED", "못 함", "미분류 종목·가격 없음·묶음 검증 걸림 등. 고친 뒤 다시 돌릴 수 있어요"))),
     CodeGroup("AUDIT_ACTION", "감사 로그 행위", "밖에서 시스템에 한 일의 종류.", "audit_log.action", (
         ("OPEN", "원장 시작", "증권사 잔고를 원장 시작값으로 기록"),
         ("ORDER", "주문", "주문 한 건. 검증에서 거부된 주문도 남아요"),
@@ -572,6 +592,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("BOND_ISSUE", "채권 종목 등록", "채권 종목의 발행 조건과 현금흐름표를 넣음 (조건을 바로잡으면 다음 버전)"),
         ("PRICE_ADD", "평가가격 입력", "평가가격을 넣거나 파일로 올리거나 전일 가격을 이월함"),
         ("PRICE_DECIDE", "평가가격 판정", "승인 대기인 평가가격을 채택하거나 버림"),
+        ("REBALANCE_SCHEDULE", "리밸런싱 일정 지정", "계좌의 정기 리밸런싱 주기·대상을 적용 시작일과 함께 정함"),
+        ("REBALANCE_RUN", "리밸런싱 실행", "정기·수동 리밸런싱을 계산하고 주문안을 결재 요청함"),
         ("USER_SET", "사용자 정보 변경", "사용자의 이름·부서·상태(사용·정지·퇴사)를 바꿈"),
         ("ROLE_ADD", "권한 그룹 추가", "화면 권한을 묶는 권한 그룹을 만듦"),
         ("ROLE_SET", "권한 그룹 변경", "권한 그룹의 이름·설명·사용 여부를 바꿈"),
@@ -798,7 +820,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, login, mandates, screen_rights, strategy_ops, upload
+    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, login, mandates, rebalance, screen_rights, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -846,6 +868,10 @@ def program_codes() -> dict[str, set[str]]:
         "BOOK_MOVE_STATUS": set(cash.MOVE_STATUSES),
         "GROUP_ORDER_STATUS": set(group_orders.STATUSES),
         "TARGET_OVER_BUY": set(asset_allocation.OVER_BUY),
+        "REBALANCE_FREQUENCY": set(rebalance.FREQUENCIES),
+        "REBALANCE_SCOPE": set(rebalance.SCOPES),
+        "REBALANCE_KIND": set(rebalance.KINDS),
+        "REBALANCE_STATUS": set(rebalance.STATUSES),
         "DISCLOSE_METHOD": set(disclosures.METHODS),
         "DUE_KIND": set(disclosures.DUE_KINDS),
         "HOLD_PURPOSE": set(disclosures.PURPOSES) | {"ANY"},
@@ -1030,7 +1056,8 @@ SAME_CODES = {"order_request_lines.side": "ORDER_SIDE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",
               "allocation_targets.class_code": "ASSET_CLASS",
-              "ai_model_settings.job_kind": "AI_JOB_KIND", "ai_model_settings.effort": "AI_EFFORT"}
+              "ai_model_settings.job_kind": "AI_JOB_KIND", "ai_model_settings.effort": "AI_EFFORT",
+              "rebalance_runs.scope": "REBALANCE_SCOPE"}
 # Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
 # 상태 그룹의 '대기'·'접수'는 이력 행이 없을 때라 이력 컬럼에는 없어요.
 SUBSET_CODES = {"instrument_master.market": "MARKET",          # 주식 마스터 파일은 채권시장이 없어요 (v2.39)

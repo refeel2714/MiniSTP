@@ -234,6 +234,8 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 | screen_roles · screen_role_versions | role_id · row_id, role_id, name, description, in_use | 권한 그룹(R-153). ID P + 2자리, 이름·설명·사용 여부는 버전 행 |
 | role_screens | row_id, role_id, screen_id, access, changed_by, reason | 그룹별 화면 권한 이력(R-153). 대표 화면마다 NONE·READ·WRITE, 마지막 행이 지금 |
 | user_roles | row_id, user_id, role_id, granted, changed_by, reason | 사용자 그룹 배정 이력(R-153). 한 행이라도 있으면 화면 권한 검사 |
+| app_user_credentials | row_id, user_id, pw_hash, must_change, changed_by, reason | 비밀번호 이력(R-154). scrypt 해시만(평문·감사 로그에 남기지 않음), 사용자마다 마지막 행이 지금 값, 관리자가 정하면 첫 로그인 때 변경 필요. 한 행이라도 있으면 화면이 로그인을 요구 |
+| login_events | row_id, user_id, kind, detail | 로그인 기록(R-154). LOGIN_OK·LOGIN_FAIL·LOGOUT·UNLOCK, 마지막 성공·잠금 해제·새 비밀번호 뒤 실패 5번이면 잠김(뷰 `login_status_v`) |
 | order_requests | **trade_date, request_no**, account_id, order_type, created_by | 주문 요청 = 결재 한 건. 요청 번호는 주문일마다 1부터(계좌와 무관). 주문 유형 SINGLE 단건 / BASKET 바스켓 |
 | order_request_lines | **trade_date, request_no, line_no**, symbol, side, qty, limit_price | 요청의 종목 줄. 단건은 한 줄, 바스켓은 여러 줄. 요청한 뒤에는 더하지 못함(트리거 `ministp_order_lines_fixed`) |
 | order_approvals | id, trade_date, request_no, action, actor, self_approved, reason, set_check, at | 결재 이력(R-100, 요청 단위): 요청·승인·반려·취소·만료. 순서는 트리거 `ministp_order_approval_flow`가 지킴 |
@@ -350,6 +352,9 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | instrument_asset_classes | id, symbol, class_code, subclass_code, effective_from, reason, set_by, created_at | R-122. 종목별 자산군 이력. 상세분류는 자산군 코드로 시작(CHECK), 정하지 않은 주권은 국내주식. 수정·삭제 금지 |
 | allocation_target_sets | set_id, guide_id, effective_from, reason, set_by, created_at | R-122. 지침의 목표 한 벌(적용 시작일). G00 금지. 수정·삭제 금지 |
 | allocation_targets | set_id, class_code, target_pct, lower_pct, upper_pct, over_buy, rep_symbol | R-122. 자산군별 목표·하한·상한, 상한 초과 매수, 대표 종목. 한 벌 합계 100(트랜잭션 끝 트리거). 수정·삭제 금지 |
+| allocation_symbol_targets | set_id, class_code, symbol, weight_pct | R-152. 종목 목표(목표 한 벌 안에서 자산군 안 종목 비중 %). (set_id, class_code)는 allocation_targets 행, 자산군마다 합계 100(트랜잭션 끝 트리거), 현금성 금지. 수정·삭제 금지 |
+| rebalance_schedules | schedule_id, account_id, frequency, month_day, scope, effective_from, reason, set_by, created_at | R-152. 계좌의 정기 리밸런싱 일정 이력: OFF·MONTH_END·QUARTER_END·HALF_END·YEAR_END·MONTH_DAY(이때만 month_day 1~31), 대상 OUT_OF_RANGE·ALL. 수정·삭제 금지 |
+| rebalance_runs | run_id, account_id, base_date, kind, schedule_id, scope, status, guide_id, target_set_id, total_assets, drift_pct, trade_date, request_no, lines, note, inputs, run_by, created_at | R-152. 리밸런싱 실행(SCHEDULED·MANUAL) 한 번의 결과 REQUESTED·IN_RANGE·NO_LINES·FAILED. 결재 요청이면 (trade_date, request_no)가 order_requests 행. 정기는 계좌·기준일마다 한 번(FAILED 빼고, 부분 유일 인덱스). 수정·삭제 금지 |
 
 ## 전략 운용 (v1.91, ERD v2.35, 초안)
 
