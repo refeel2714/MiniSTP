@@ -535,6 +535,36 @@ def close_books(books: Books, day: dt.date) -> NavRow:
     return nav
 
 
+DAILY_FROM = dt.time(15, 40)         # 일 마감(daily)은 장 마감 뒤 이때부터: 증권사 체결·잔고가 그날 것으로 굳은 뒤예요
+
+
+def daily_refusal(calendar, day: dt.date, now: dt.datetime) -> str | None:
+    """일 마감을 돌리지 않을 때(명령 창의 `daily`와 화면의 '일 마감 실행'이 함께 써요), 그 까닭. 돌려도 되면 None.
+
+    영업일이 아니면, 오지 않은 날이면(v1.98), 오늘인데 15:40 전이면(--date로 오늘을 적어도 같아요) 거부해요.
+    지난 영업일은 시각과 상관없이 다시 돌릴 수 있어요(빠뜨린 날 채우기, 대사만 다시)."""
+    today = now.date()
+    if not calendar.is_business_day(day):
+        return f"{day}는 영업일이 아니에요."
+    if day > today:
+        return (f"{day}은 아직 오지 않은 날짜예요. 일 마감은 오늘이나 지난 영업일만 해요. "
+                "아무것도 기록하지 않았어요. 날짜를 확인해 주세요 (--date).")
+    if day == today and now.time() < DAILY_FROM:
+        return "장 마감 후(15:40 이후)에 실행해 주세요."
+    return None
+
+
+def parse_closes(parts) -> dict[str, int]:
+    """`종목=종가` 여러 개 (명령의 --close, 화면의 종가 칸): 쉼표·빈칸으로 나눠 써도 돼요. 지난 날짜를 평가할 때만 써요."""
+    given = {}
+    for part in parts:
+        sym, _, price = part.partition("=")
+        if not sym.strip() or not price.strip().replace(",", "").isdigit():
+            raise OpsError(f"종가는 종목=종가 형식이에요 (예: 069500=80540): {part}")
+        given[sym.strip()] = int(price.strip().replace(",", ""))
+    return given
+
+
 NEXT_SESSION_FROM = dt.time(9, 0)    # 다음 영업일 정규장 시작: 이때부터 증권사 현재가는 전날 종가가 아니에요
 
 

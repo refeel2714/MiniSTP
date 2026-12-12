@@ -19,7 +19,7 @@ from ..calendar import BusinessCalendar
 from ..fees import FeeSchedule
 from ..ops import OpsError, load_books, resolve_break
 from ..queries import CHART_GROUP
-from ..recon import Cause
+from ..recon import Cause, Status
 from ..store import DEFAULT_ACCOUNT
 from .transactions import COERCE, order_date_lock, parse_lines, picked_keys, priced_lines
 
@@ -36,6 +36,10 @@ class ActionContext:
     today: dt.date
     account_id: str = DEFAULT_ACCOUNT   # the account the screen is looking at (계좌 선택)
     master_dir: object = None           # R-115: 종목 마스터 폴더. 원장에 없는 종목을 주문하면 여기서 읽어 등록해요
+    # v1.99 화면의 '일 마감 실행': (Books) -> 그 계좌의 증권사. 화면을 `ui --write --broker`로 열었을 때만 있어요(샘플 DB는
+    # 장부를 비추는 연습용 증권사). 없으면 그 버튼은 까닭을 말하고 아무것도 쓰지 않아요.
+    broker: object = None
+    now: object = None                  # () -> 지금 시각. 일 마감의 15:40·미래 날짜 규칙이 봐요
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,62 @@ class Action:
 
     def required(self, name: str) -> bool:
         return name not in self.optional
+
+
+def _daily(c: ActionContext, p) -> str:
+    """v1.99 STP-2400 '일 마감 실행': 명령 창의 `daily --date 영업일 [--close 종목=종가]`와 같은 규칙, 같은 함수예요."""
+    from .. import closeboard as cb
+    from .. import queries as q
+    from ..broker.kis import KisError
+    from ..ops import daily_close, daily_refusal, parse_closes
+    day = p["day"]
+    now = c.now() if c.now else dt.datetime.now()
+    refusal = daily_refusal(c.calendar, day, now)
+    if refusal:
+        raise ActionError(refusal)
+    if c.broker is None:
+        raise ActionError("이 화면은 증권사 연결 없이 열려 있어요. 일 마감은 증권사 체결·잔고를 받아야 해서, 화면을 "
+                          "`ui --write --broker`로 다시 열거나 명령 창에서 "
+                          f"`daily --date {day}`" + (f" --account {c.account_id}" if c.account_id != DEFAULT_ACCOUNT
+                                                     else "") + "를 실행해 주세요. 아무것도 기록하지 않았어요.")
+    closes = parse_closes(part for part in (p.get("closes") or "").replace(",", " ").split() if part)
+    books = load_books(c.conn, c.calendar, c.fees, c.account_id)
+    try:
+        report = daily_close(books, c.broker(books, day), day, now=now, closes=closes)
+    except KisError as e:
+        raise ActionError(f"증권사 조회가 실패했어요: {e}. 잠시 뒤 다시 눌러 주세요. 이번 실행은 아무것도 남기지 않았어요.") from e
+    breaks = sum(r.status is not Status.MATCH for r in report.results)
+    said = [f"{day} 일 마감: 결제 {len(report.settled)}건, 새 체결 {len(report.booked)}건"]
+    if report.nav:
+        said.append(f"순자산 {report.nav.net_assets:,}원, 기준가 {report.nav.nav_per_1000}")
+    said.append(f"대사 {len(report.results)}건 중 불일치 {breaks}건" if breaks else f"대사 {len(report.results)}건 모두 일치")
+    said.append(f"장부를 {day}까지 마감했어요" if report.closed else "")
+    said += report.notes
+    try:      # 명령 창과 같이 마감 점검 이력(R-105)을 남겨요. 남기지 못해도 일 마감은 그대로예요
+        cb.record(c.conn, c.account_id, day, q.close_day_steps(c.conn, c.calendar, c.fees, c.today, day,
+                                                               c.account_id), "daily")
+    except KeyError:
+        pass
+    return ". ".join(x.rstrip(".") for x in said if x) + "."
+
+
+def _close(c: ActionContext, p) -> str:
+    """v1.99 STP-2400 '장부 마감': 명령 창의 `close --date 영업일`. 불일치를 모두 판단한 날을 닫아요(증권사는 안 불러요)."""
+    from .. import closeboard as cb
+    from .. import queries as q
+    from ..ops import close_books
+    day = p["day"]
+    now = c.now() if c.now else dt.datetime.now()
+    if day > now.date():
+        raise ActionError(f"{day}은 아직 오지 않은 날짜예요. 아무것도 기록하지 않았어요.")
+    nav = close_books(load_books(c.conn, c.calendar, c.fees, c.account_id), day)
+    try:
+        cb.record(c.conn, c.account_id, day, q.close_day_steps(c.conn, c.calendar, c.fees, c.today, day,
+                                                               c.account_id), "close")
+    except KeyError:
+        pass
+    return (f"{day} 장부 마감: 순자산 {nav.net_assets:,}원, 기준가 {nav.nav_per_1000}. "
+            "이 날짜까지는 더 기록되지 않아요.")
 
 
 def _resolve(c: ActionContext, p) -> str:
@@ -903,6 +963,9 @@ def _lab_run(c: ActionContext, p) -> str:
 
 
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
+    Action("STP2400U01", "일 마감 실행", {"day": "date", "closes": "text"}, _daily, optional=("closes",),
+           audit="DAILY", target=("day",)),
+    Action("STP2400U02", "장부 마감", {"day": "date"}, _close, audit="CLOSE", target=("day",)),
     Action("STP2100U01", "불일치 원인 판단", {"result_id": "int", "cause": "text", "note": "text"}, _resolve,
            audit="RESOLVE", target=("result_id",)),
     Action("STP4400U01", "계좌 등록", {"company_id": "text", "alias": "text", "credential_ref": "text"}, _account_add,
