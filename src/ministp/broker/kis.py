@@ -18,8 +18,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .base import (BrokerBalance, BrokerOrder, BrokerPosition, IndexQuote, OrderAck, OrderOutcomeUnknown,
-                   OrderRejected)
+from .base import (BrokerBalance, BrokerError, BrokerOrder, BrokerPosition, IndexQuote, OrderAck,
+                   OrderOutcomeUnknown, OrderRejected, unique_orders)
 
 PAPER_URL = "https://openapivts.koreainvestment.com:29443"
 LIVE_URL = "https://openapi.koreainvestment.com:9443"
@@ -42,9 +42,17 @@ MAX_PAGES = 20
 MIN_INTERVAL = {"paper": 0.6, "live": 0.06}
 RATE_LIMIT_CODE = "EGW00201"
 RATE_LIMIT_RETRIES = 3
+# Queries only (v1.95): a network error, a timeout or an unreadable body is asked again this many times, a little
+# later each time. Orders and cancels are never asked again (R-103).
+QUERY_RETRIES = 2
+QUERY_RETRY_WAIT = 1.0
+# The token the server no longer takes although its time is not up (기간 만료 / 유효하지 않은 token): a query drops
+# the cached token and asks once more with a new one. The two codes are from the KIS error table, not yet seen
+# on the paper server.
+TOKEN_REJECTED_CODES = ("EGW00123", "EGW00121")
 
 
-class KisError(RuntimeError):
+class KisError(BrokerError):
     pass
 
 
@@ -235,10 +243,41 @@ class KisClient:
             raise KisError(f"{tr_id} failed ({status}) {body.get('msg_cd', '')}: {body.get('msg1', '')}")
 
     def _get(self, path: str, tr_id: str, params: dict, tr_cont: str = "") -> tuple[dict, dict]:
+        """A query. It changes nothing at the broker, so what an order must never do is safe here (v1.95): a
+        call that got no usable answer (network error, timeout, unreadable body) is made again, and a token the
+        server no longer takes is replaced once. What still fails is a `KisError` in plain words, never a raw
+        network error."""
         url = f"{self.cfg.base_url}{path}?{urllib.parse.urlencode(params)}"
-        status, resp_headers, body = self._call("GET", url, self._headers(tr_id, tr_cont), None)
-        self._check(tr_id, status, body)
-        return resp_headers, body
+        new_token = False
+        for attempt in range(QUERY_RETRIES + 1):
+            try:
+                status, resp_headers, body = self._call("GET", url, self._headers(tr_id, tr_cont), None)
+            except (OSError, ValueError) as exc:      # URLError, timeouts and broken JSON are all OSError/ValueError
+                if attempt < QUERY_RETRIES:
+                    self._sleep(QUERY_RETRY_WAIT * (attempt + 1))
+                    continue
+                raise KisError(f"{tr_id}: 증권사 응답 없음 ({QUERY_RETRIES + 1}번 시도, {type(exc).__name__}: {exc}). "
+                               "조회만 실패했고 아무것도 바뀌지 않았어요. 잠시 뒤 다시 실행해 주세요.") from exc
+            if not isinstance(body, dict):
+                body = {}
+            if status >= 500 and "rt_cd" not in body and attempt < QUERY_RETRIES:   # a gateway error, not KIS's answer
+                self._sleep(QUERY_RETRY_WAIT * (attempt + 1))
+                continue
+            if body.get("msg_cd") in TOKEN_REJECTED_CODES and not new_token:
+                new_token = True
+                self._drop_token()
+                continue
+            self._check(tr_id, status, body)
+            return resp_headers, body
+        raise KisError(f"{tr_id}: 접속 토큰을 새로 받아도 증권사가 받아 주지 않아요.")
+
+    def _drop_token(self) -> None:
+        """Forget the token, in memory and in the cache file, so the next call asks for a new one."""
+        self._token = None
+        try:
+            self.cfg.token_cache.unlink()
+        except OSError:
+            pass
 
     def _post(self, path: str, tr_id: str, body: dict) -> dict:
         """Orders and cancels. Never retried automatically: a retried order could double up.
@@ -311,7 +350,10 @@ class KisClient:
         """현재가 (reference price for pre-trade risk on market orders)."""
         _, body = self._get(PRICE_PATH, TR_PRICE,
                             {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": symbol})
-        return _int(body["output"]["stck_prpr"])
+        try:
+            return _int(body["output"]["stck_prpr"])
+        except (KeyError, TypeError, ValueError) as exc:   # an answer without a price is no price (v1.95)
+            raise KisError(f"{TR_PRICE}: {symbol} 현재가가 없는 응답이에요 ({type(exc).__name__})") from exc
 
     def get_index(self, code: str) -> IndexQuote:
         """업종 현재지수: 0001 코스피, 1001 코스닥, 2001 코스피200. 조회만 해요."""
@@ -368,6 +410,7 @@ class KisClient:
                     filled_amount=_int(r.get("tot_ccld_amt")),
                     canceled_qty=_int(r.get("cnc_cfrm_qty")), rejected_qty=_int(r.get("rjct_qty")),
                     org_no=r.get("ord_gno_brno") or ""))
+        out = unique_orders(out)    # a row handed out on two pages is one order (v1.95)
         if self.cfg.trace is not None and out != self._traced_orders:   # only when the list changed
             self._traced_orders = list(out)
             self._trace("daily_orders", day=ymd, orders=[o.__dict__ for o in out])
