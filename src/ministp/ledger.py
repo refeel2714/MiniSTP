@@ -402,6 +402,10 @@ def book_date(ev) -> dt.date:
     return ev.date
 
 
+# Events that change no holding (quantity, book cost): `Ledger._v2_positions` replays without them.
+_NO_HOLDING_CHANGE = (CostCorrectionEvent, RevaluationEvent, NavEvent, SettlementEvent, DayClosedEvent)
+
+
 # ---------- read models ----------
 
 @dataclass(frozen=True)
@@ -604,8 +608,10 @@ class _State:
     closed_through: dt.date | None = None                           # R-77: the last closed date
     closed_days: dict[dt.date, NavRow] = field(default_factory=dict)  # closed date -> the NAV it was closed at
     closed_at: int = 0                                              # events up to and including the last close
+    closed_positions: dict[str, Position] = field(default_factory=dict)   # the holdings as the last close left them
     dividends: dict[int, Dividend] = field(default_factory=dict)    # corporate action id -> its state here (R-57)
     navs: list[tuple[dt.date, Decimal]] = field(default_factory=list)  # every NAV struck, in order (R-61)
+    nav_marks: list[tuple[NavRow, int]] = field(default_factory=list)  # each with the journal length it was struck at
     movements: list[CashMovement] = field(default_factory=list)     # deposits, withdrawals, transfers (R-56)
     adjustments: dict[int, Adjustment] = field(default_factory=dict)   # adjustment id -> its state here (R-66)
     adjustment_entries: dict[int, JournalEntry] = field(default_factory=dict)   # the entry a cancel reverses
@@ -636,6 +642,8 @@ class Ledger:
         self._s = _State()
         self._listeners = []
         self._halted: str | None = None
+        self._v2: Ledger | None = None    # `_v2_positions`: the v2-rule copy and how many events it has read
+        self._v2_done = 0
 
     def subscribe(self, listener) -> None:
         """listener(ledger, seq, event, new_journal_entries) runs after each event is applied.
@@ -863,20 +871,30 @@ class Ledger:
     def cost_gaps(self) -> dict[str, int]:
         """R-32 v2 정정 대상: held symbols whose book cost differs from a replay that applies the v2 rule to
         every sell (corrections left out, since they only exist to close this gap). + = book cost too low."""
-        v2 = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, dt.date.min)
-        for ev in self._events:
-            if not isinstance(ev, CostCorrectionEvent):
-                v2._apply(ev)
+        v2 = self._v2_positions()
         return {sym: v2.position(sym).book_cost - pos.book_cost for sym, pos in sorted(self.positions().items())
                 if v2.position(sym).book_cost != pos.book_cost}
 
+    def _v2_positions(self) -> "Ledger":
+        """A ledger that has applied the v2 sell-cost rule to every sell, good for its positions only: the events
+        that move no holding (valuation, NAV, settlement, close) are left out, since they are most of the stream
+        and change neither a quantity nor a book cost. Cost corrections are left out on purpose (`cost_gaps`).
+        Kept and caught up with the events recorded since the last ask: a cost correction asks once per symbol,
+        and replaying the whole stream for each made a replay cost (corrections x events)."""
+        v2 = self._v2 or Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, dt.date.min)
+        try:
+            for ev in self._events[self._v2_done:]:
+                if not isinstance(ev, _NO_HOLDING_CHANGE):
+                    v2._apply(ev)
+        except Exception:
+            self._v2, self._v2_done = None, 0    # never keep a half-applied copy
+            raise
+        self._v2, self._v2_done = v2, len(self._events)
+        return v2
+
     def _v2_exact(self, symbol: str) -> Fraction:
         """원 미만까지의 취득원가를 모든 매도에 R-32 v2를 적용해 다시 계산한 값 (원가 정정은 빼고: `cost_gaps`와 같은 기준)."""
-        v2 = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, dt.date.min)
-        for ev in self._events:
-            if not isinstance(ev, CostCorrectionEvent):
-                v2._apply(ev)
-        return v2.position(symbol).exact_cost
+        return self._v2_positions().position(symbol).exact_cost
 
     def correct_costs(self, date: dt.date, note: str) -> dict[str, int]:
         """Book one CostCorrectionEvent per symbol `cost_gaps` finds. Returns what it booked."""
@@ -897,15 +915,27 @@ class Ledger:
         if last is not None and date < last:
             raise BehindBooksError(f"{what} dated {date} is behind the books: the last entry is dated {last}")
 
+    @staticmethod
+    def _check_closes(closes: dict[str, int]) -> None:
+        """R-55 (v1.95): a close is a whole number of won above zero. A zero from a broker that had no price to
+        give would value the holding at nothing, and the day would close on that NAV. Checked where a new
+        valuation or NAV is asked for, not on replay: stored events are taken as they are."""
+        bad = {s: p for s, p in closes.items() if not isinstance(p, int) or isinstance(p, bool) or p <= 0}
+        if bad:
+            raise ValueError("a close must be a positive whole number of won: "
+                             + ", ".join(f"{s}={p!r}" for s, p in sorted(bad.items())))
+
     def revalue(self, date: dt.date, closes: dict[str, int], bond_prices: dict | None = None) -> None:
         """R-55: reverse yesterday's valuation entry, book today's. Not behind the last entry.
         `bond_prices` (R-139): the price per 10,000원 of face of every bond held."""
         self.check_not_behind(date, "a valuation")
+        self._check_closes(closes)
         self._record(RevaluationEvent(date, tuple(sorted(closes.items())), _bond_prices(bond_prices)))
 
     def nav(self, date: dt.date, closes: dict[str, int], bond_prices: dict | None = None) -> NavRow:
         """R-60~63: strike the day's NAV (recorded, used for later unit issuance). Not behind the last entry."""
         self.check_not_behind(date, "a NAV")
+        self._check_closes(closes)
         prices = _bond_prices(bond_prices)
         self._record(NavEvent(date, tuple(sorted(closes.items())), prices))
         return self._nav_row(date, closes, prices)
@@ -1073,6 +1103,11 @@ class Ledger:
                                      self.settlement_cycle, self.sell_cost_v2_from)   # the same R-32 rule date
         return None
 
+    def closed_positions(self) -> dict[str, Position]:
+        """The holdings as the last close left them (R-79): what `abor().positions()` gives, kept when the
+        close is applied so that asking does not replay the events up to the close a second time."""
+        return {k: v for k, v in self._s.closed_positions.items() if v.qty}
+
     @property
     def journal(self) -> tuple[JournalEntry, ...]:
         return tuple(self._s.journal)
@@ -1181,14 +1216,11 @@ class Ledger:
     def nav_steps(self) -> list[tuple[NavRow, tuple[JournalEntry, ...]]]:
         """Every recorded NAV with the journal entries booked after the NAV before it, in recording
         order: what the books say moved net assets from one NAV to the next (STP-2210)."""
-        led = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, self.sell_cost_v2_from)
+        journal = self._s.journal      # each NAV row was kept when it was struck, with where the journal stood
         steps, since = [], 0
-        for ev in self._events:
-            led._record(ev)
-            if isinstance(ev, NavEvent):
-                journal = led.journal
-                steps.append((led._nav_row(ev.date, dict(ev.closes), ev.bond_prices), journal[since:]))
-                since = len(journal)
+        for row, upto in self._s.nav_marks:
+            steps.append((row, tuple(journal[since:upto])))
+            since = upto
         return steps
 
     @property
@@ -1196,13 +1228,10 @@ class Ledger:
         return self._s.units
 
     def nav_history(self) -> list[NavRow]:
-        """Every recorded NAV as it stood on its own day (replays the events in order)."""
-        led = Ledger(self.calendar, self.fees, self.instruments, self.settlement_cycle, self.sell_cost_v2_from)
+        """Every recorded NAV as it stood on its own day (the rows kept as each was struck)."""
         rows: dict[dt.date, NavRow] = {}
-        for ev in self._events:
-            led._record(ev)
-            if isinstance(ev, NavEvent):   # struck again before the close (R-75): the last one is the day's NAV
-                rows[ev.date] = led._nav_row(ev.date, dict(ev.closes), ev.bond_prices)
+        for row, _ in self._s.nav_marks:   # struck again before the close (R-75): the last one is the day's NAV
+            rows[row.date] = row
         return list(rows.values())
 
     @classmethod
@@ -1273,6 +1302,7 @@ class Ledger:
             case NavEvent():
                 self._s.last_nav_row = self._nav_row(ev.date, dict(ev.closes), ev.bond_prices)
                 self._s.navs.append((ev.date, self._s.last_nav_row.nav_per_1000))
+                self._s.nav_marks.append((self._s.last_nav_row, len(self._s.journal)))
             case DividendAccrualEvent():
                 self._s.dividends[ev.action_id] = Dividend(ev.action_id, ev.symbol, ev.qty, ev.gross, ev.date)
                 self._s.journal.append(entry(ev.date, "DIVIDEND_ACCRUAL", dividend_ref(ev.action_id),
@@ -1313,6 +1343,7 @@ class Ledger:
                 self._s.closed_through = ev.date
                 self._s.closed_days[ev.date] = self._s.last_nav_row
                 self._s.closed_at = len(self._events) + 1   # this event is appended right after it is applied
+                self._s.closed_positions = dict(self._s.positions)   # a Position is never changed in place
 
     def income_account(self, symbol: str) -> Account:
         """Chart v2: an ETF pays a distribution (분배금수익 4050), a share a dividend (배당금수익 4030)."""

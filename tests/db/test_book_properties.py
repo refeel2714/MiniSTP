@@ -267,7 +267,7 @@ def test_a_fix_that_would_leave_a_book_short_is_refused_in_words(three_books):
 
 
 def test_a_reverse_split_leaves_no_cost_in_a_book_without_shares(three_books):
-    """찾은 것 3 (R-126 v1.96, 12/11 사용자 결정 '남은 장부로 옮기기'): 계좌 15주(기본 장부 9주, 신사업부 6주)를
+    """찾은 것 3 (R-126 v1.97, 12/11 사용자 결정 '남은 장부로 옮기기'): 계좌 15주(기본 장부 9주, 신사업부 6주)를
     10주 → 1주로 병합하면 계좌는 1주가 되고, 장부는 보유 비율로 나눠 기본 장부 1주, 신사업부 0주가 돼요. 전에는
     신사업부에 주식 없이 장부금액 60,000원이 남았어요. 이제 그 금액이 주식이 남은 기본 장부로 옮겨 가고, 두 장부에
     전표 한 쌍(BOOK_COST_MOVE)이 남아요. 계좌 전표와 계좌 장부금액은 그대로예요."""

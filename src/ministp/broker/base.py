@@ -64,6 +64,17 @@ class BrokerBondFill:
     tax: int | None = None
 
 
+class BrokerError(RuntimeError):
+    """The broker did not give a usable answer to a query (no connection, a timeout, an error answer).
+    Nothing was changed at the broker, so asking again later is safe. `run` keeps going on these."""
+
+
+def unique_orders(orders) -> list:
+    """One row per order number, the last one seen (R-70). A paged order list can hand the same order out
+    twice when orders arrive between two pages; counted twice it would double the day's filled quantity."""
+    return list({o.order_no: o for o in orders}.values())
+
+
 class OrderRejected(Exception):
     """The broker answered and said no: nothing was placed. Safe to send again as a new order (by a person)."""
 

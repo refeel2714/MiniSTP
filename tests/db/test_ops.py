@@ -489,3 +489,36 @@ def test_daily_of_a_day_the_books_have_passed_strikes_no_nav(conn, broker):
     assert not any(isinstance(e, (NavEvent, RevaluationEvent)) for e in led.events[n:])
     assert rep.run_id and conn.execute("select count(*) from recon_results where run_id = %s",
                                        (rep.run_id,)).fetchone()[0] == len(rep.results)
+
+
+def test_the_screen_books_are_kept_while_the_events_stand_and_reread_when_they_move(conn, broker):
+    """BooksCache (화면 서버): the same ledger as load_books, replayed once per state of the account's events."""
+    from ministp import cash
+    from ministp.ledger import LedgerHaltedError
+    from ministp.ops import BooksCache
+    from ministp.queries import capacity_by_symbol
+    day = D("2026-11-20")
+    broker.set_day(day)
+    open_books(books(conn), broker, day)
+    cache = BooksCache()
+    first = cache.load(conn, CAL, FEES)
+    again = cache.load(conn, CAL, FEES)
+    assert (cache.loads, cache.hits) == (1, 1) and again.ledger is first.ledger
+    fresh = books(conn)
+    assert first.ledger.events == fresh.ledger.events and first.ledger.journal == fresh.ledger.journal
+    assert capacity_by_symbol(first, day) == capacity_by_symbol(fresh, day)
+
+    cash.deposit(books(conn), day, 1_000_000, "추가 입금", today=day)       # the writer records an event
+    moved = cache.load(conn, CAL, FEES)
+    assert cache.loads == 2 and moved.ledger is not first.ledger
+    assert moved.ledger.cash_balance() == books(conn).ledger.cash_balance() == first.ledger.cash_balance() + 1_000_000
+
+    add_instrument(conn, Instrument("005930", "삼성전자", Market.KOSPI, AssetType.STOCK))   # a new symbol, no event
+    assert "005930" in cache.load(conn, CAL, FEES).instruments and cache.loads == 3
+
+    kept = cache.load(conn, CAL, FEES)
+    with pytest.raises(LedgerHaltedError, match="조회용 원장"):     # read only: nothing is recorded through it
+        kept.ledger.deposit(day, 1)
+    assert conn.execute("select count(*) from ledger_events").fetchone()[0] == len(books(conn).ledger.events)
+    clean = cache.load(conn, CAL, FEES)                               # and the touched copy is not handed out again
+    assert clean.ledger is not kept.ledger and clean.ledger.events == books(conn).ledger.events

@@ -45,13 +45,13 @@ from .broker import KisClient, KisConfig, KisError, trading_env
 from .calendar import CalendarNotLoadedError
 from .cli import ask_missing, krx_calendar
 from .fees import FeeSchedule
-from .ledger import INITIAL_NAV, Side
+from .ledger import INITIAL_NAV, LedgerHaltedError, Side
 from .oms import OrderStatus
 from .accounts import (STATUSES, add_account, add_company, erp_code_on, list_accounts, profile_on, set_erp_code,
                        set_profile, set_status)
 from .ops import (IntradayRunner, OpsError, acquire_writer, cancel_order,
                   close_books, confirm_order, daily_close, gate_status, load_books, open_books,
-                  require_current_schema, resolve_break)
+                  refuse_sample_database, require_current_schema, resolve_break)
 from .recon import Cause, Status
 from . import rights
 from .session import failure_text
@@ -1990,6 +1990,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         with connect(url, autocommit=True) as conn, audit.refusals(
                 conn, lambda: audited(args, today), refused=(OpsError,),
                 failed=(KisError, CalendarNotLoadedError, SchemaError, psycopg.Error)):
+            require_current_schema(conn)    # v1.95: 모든 명령이 맨 먼저, 어느 DB인지와 함께 (resolve도 빠지지 않게)
             if args.cmd == "audit":
                 require_current_schema(conn)
                 return _audit(conn, args)
@@ -2149,6 +2150,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "cost-fix":
                 return _cost_fix(books, today, args)
 
+            refuse_sample_database(conn, args.cmd)      # v1.95: 증권사와 통신하는 명령은 샘플 DB에서 실행하지 않아요
             broker = _broker(environ, client_factory, acct, accounts)
 
             if args.cmd == "open":
@@ -2262,6 +2264,11 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     except (OpsError, KisError, CalendarNotLoadedError, SchemaError, mg.MigrationError) as e:
         print(f"오류: {e}")
         return 1
+    except LedgerHaltedError as e:
+        # v1.95: 저장하지 못한 이벤트가 생기면 원장은 더 쓰지 않고 멈춰요(R-04). DB에는 그 앞까지만 온전히 남아 있어요
+        print(f"오류: 원장 기록을 멈췄어요. DB에 저장하지 못한 기록이 생겨서 이 실행은 더 쓰지 않아요 ({e}).")
+        print("DB에는 그 앞까지만 남아 있고 반쪽 기록은 없어요. PostgreSQL이 떠 있는지 확인한 뒤 같은 명령을 다시 실행해 주세요.")
+        return 1
     except psycopg.OperationalError as e:
         print(db_error_hint(str(e)))
         return 1
@@ -2276,6 +2283,12 @@ def db_error_hint(message: str) -> str:
     if "refused" in message.lower() or "10061" in message:
         return ("DB 접속 실패: PostgreSQL 서버가 실행 중이 아니에요. Windows 서비스(services.msc)에서 "
                 "postgresql 서비스를 시작해 주세요.")
+    low = message.lower()
+    if any(k in low for k in ("server closed the connection", "terminating connection", "connection is lost",
+                              "the connection is closed", "connection was lost", "consuming input failed",
+                              "57p01", "57p02", "57p03")):
+        return ("DB 연결이 실행 도중 끊겼어요 (PostgreSQL 재시작이나 네트워크 끊김). 끊기기 전에 저장된 기록까지만 남아 있고 "
+                "반쪽 기록은 없어요. PostgreSQL이 떠 있는지 확인한 뒤 같은 명령을 다시 실행해 주세요.")
     return f"DB 접속 실패: {message}"
 
 

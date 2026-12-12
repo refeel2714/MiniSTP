@@ -218,10 +218,9 @@ def compare_closes(conn: psycopg.Connection, ledger: Ledger, account_id: str = D
     rows = [Compared("마감 행 수", len(stored), len(expected), REPLAY),
             Compared("한쪽에만 있는 마감 행 수", _unlike([r[:4] for r in stored], expected), 0, "하나도 없어야 함"),
             Compared("그날의 마감 이벤트를 가리키지 않는 마감 행 수", astray, 0, "하나도 없어야 함")]
-    abor = ledger.abor()
     view = {s: (int(q), int(c)) for s, q, c in conn.execute(
         "select symbol, qty, book_cost from abor_positions_v where account_id = %s", (account_id,))}
-    mem = {s: (p.qty, p.book_cost) for s, p in abor.positions().items()} if abor else {}
+    mem = {s: (p.qty, p.book_cost) for s, p in ledger.closed_positions().items()}   # = abor().positions()
     basis = "마지막 마감까지만 재생한 값"
     for s in sorted(set(view) | set(mem)):
         (q, c), (mq, mc) = view.get(s, (None, None)), mem.get(s, (None, None))

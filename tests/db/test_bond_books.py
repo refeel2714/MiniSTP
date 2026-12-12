@@ -53,7 +53,7 @@ def test_each_book_carries_the_same_bond_under_its_own_measurement(conn):  # noq
     assert buys[oci] == {"1320": clean + fee, "1050": accrued, "2010": -(97_000_000 + fee)}
     # 그날의 이자: 표면이자는 세 장부가 같고, AC·FVOCI는 할인 상각만큼 더 잡아요
     day_coupon = 8_880                                     # 1,625,000 × 181/183 − 1,598,360
-    # 계좌는 3억을 한 덩어리로 세어 장부 셋의 합보다 1원 많아요. 그 1원은 번호가 앞선 장부가 받아요 (v1.104)
+    # 계좌는 3억을 한 덩어리로 세어 장부 셋의 합보다 1원 많아요. 그 1원은 번호가 앞선 장부가 받아요 (v1.105)
     assert [balance(bl, k, "1050") for k in ("B0001", ac, oci)] == [accrued + day_coupon + 1, accrued + day_coupon,
                                                                     accrued + day_coupon]
     assert sum(balance(bl, k, "1050") for k in ("B0001", ac, oci)) == b.ledger.bond_position(KTB.isin).receivable
