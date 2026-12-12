@@ -498,11 +498,16 @@ def _allocation_blocker(books: Books, day: dt.date) -> str | None:
 
 
 def _nav_outdated(ledger: Ledger, day: dt.date) -> bool:
-    """R-75: the day has a NAV, and something was booked on that same day after it."""
+    """R-75: the day has a NAV, and something was booked after it on that day or on an earlier open day.
+
+    v1.98: 앞 날짜(아직 마감하지 않은 날)의 체결을 뒤늦게 기록해도 그날 보유와 예수금이 바뀌어요. 전에는 그날 날짜의
+    기록만 봐서, `daily --date 앞날`로 빠진 체결을 넣은 뒤에는 기준가를 다시 뽑지 않았고(틀린 값이 이력에 남고)
+    마감도 '기준가 바로 뒤에만'에 걸려 다음 영업일까지 못 했어요. 뒤 날짜의 기록이 섞여 있으면 여기가 아니라
+    `daily_close`의 '뒤 날짜 장부가 이미 시작됨' 쪽이 맡아요."""
     events = ledger.events
     last = max(i for i, e in enumerate(events) if isinstance(e, NavEvent) and e.date == day)
     after = events[last + 1:]
-    return bool(after) and all(book_date(e) == day for e in after)
+    return bool(after) and all(book_date(e) <= day for e in after)
 
 
 def close_books(books: Books, day: dt.date) -> NavRow:
@@ -551,6 +556,10 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
     ledger = books.ledger
     if not is_opened(books):
         raise OpsError("원장 시작값이 없어요. 먼저 open 명령을 실행해 주세요.")
+    if now is not None and day > now.date():
+        # v1.98: 오지 않은 날을 지금 현재가로 평가하고 마감하면 되돌릴 수 없어요(그 사이 체결은 모두 마감 후 체결이 돼요)
+        raise OpsError(f"{day}은 아직 오지 않은 날짜예요. 일 마감은 오늘이나 지난 영업일만 해요. "
+                       "아무것도 기록하지 않았어요. 날짜를 확인해 주세요 (--date).")
     notes = []
     given = dict(closes or {})
     stale = now is not None and price_is_past_close(ledger.calendar, day, now)

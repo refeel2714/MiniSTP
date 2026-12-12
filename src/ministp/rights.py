@@ -298,11 +298,14 @@ def _share_line(a: CorporateAction, base: int, delta: int) -> str:
 
 
 def record_payment(books: Books, action_id: int, day: dt.date, gross: int | None = None,
-                   tax: int | None = None) -> Dividend:
+                   tax: int | None = None, *, today: dt.date | None = None) -> Dividend:
     """`dividend pay`: book the payment with the numbers the broker actually paid, when they differ from
-    the expected ones or when the account never recognised the dividend (a holding from before the ledger)."""
+    the expected ones or when the account never recognised the dividend (a holding from before the ledger).
+    `today`: 주면 아직 오지 않은 날짜를 거부해요 (v1.98, 입출금 R-56과 같은 규칙)."""
     action = get_action(books.conn, action_id)
     ledger = books.ledger
+    if today is not None and day > today:
+        raise OpsError(f"{day}은 아직 오지 않은 날짜예요. 실제로 배당금이 들어온 날짜로 기록해 주세요 (--date).")
     if action.action_type != "CASH_DIVIDEND":
         raise OpsError(f"{action.ref}는 현금배당이 아니라 {SHARE_ACTION_NAMES.get(action.action_type, action.action_type)} "
                        "권리예요. 입금으로 기록할 수 없어요.")
