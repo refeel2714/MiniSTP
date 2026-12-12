@@ -427,12 +427,16 @@ def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime)
         c = etf_pdf.parse(sym, body)
         nav = f"{c.nav:,.2f}" if c.nav is not None else "-"
         print(f"  {sym}: 구성종목 {len(c.components)}개 (ETF 기본의 구성종목 수 {c.count if c.count is not None else '-'}),"
-              f" 비중 합 {c.weight_sum:.2f}%, NAV {nav}, 파일 {saved.path}" + ("" if saved.changed else " (오늘 받아 둔 것과 같아요)"))
+              f" 비중 합 {c.weight_sum:.2f}%, NAV {nav}, 응답 {len(body.get('ministp_tr_cont') or [1])}쪽"
+              f" (연속 표시 {'/'.join(x or '-' for x in body.get('ministp_tr_cont') or [])}), 파일 {saved.path}" + ("" if saved.changed else " (오늘 받아 둔 것과 같아요)"))
         for comp in sorted(c.components, key=lambda x: -(x.weight or 0))[:args.top]:
             print(f"      {comp.code:8} {comp.name[:20]:20} 비중 {comp.weight if comp.weight is not None else '-':>7}%"
                   f"  평가금액 {comp.value if comp.value is not None else '-'}")
         if c.missing:
             print(f"      응답에 없던 필드: {', '.join(c.missing)}")
+        if c.count is not None and len(c.components) < c.count:
+            print(f"      구성종목이 {c.count - len(c.components)}개 덜 왔어요: KIS는 비중 큰 순으로 일부만 줄 수 있어요."
+                  " 전체 구성은 KRX 정보데이터시스템 [13108] PDF 엑셀로 보완해요 (R-133).")
         if args.keys:
             head = body.get("output1") or {}
             rows = body.get("output2") or []

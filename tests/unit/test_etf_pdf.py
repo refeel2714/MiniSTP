@@ -95,3 +95,32 @@ def test_command_refuses_the_live_server(tmp_path, capsys):
     rc = _run(["etf-pdf", "fetch", "069500"], environ={**ENV, "MINISTP_KIS_ENV": "live", "MINISTP_ALLOW_LIVE": "1"},
               client_factory=lambda cfg: None, connect=None, now=lambda: NOW)
     assert rc == 2 and "모의투자" in capsys.readouterr().out
+
+
+class Paged(Fake):
+    """연속 표시 M이 오면 다음 쪽을 주는 가짜 서버."""
+
+    def __init__(self, pages):
+        super().__init__()
+        self.pages = list(pages)
+
+    def __call__(self, method, url, headers, body):
+        self.calls.append((method, url, headers))
+        if url.endswith("/oauth2/tokenP"):
+            return 200, {}, {"access_token": "tok", "access_token_token_expired": "2026-12-15 09:00:00"}
+        cont, rows = self.pages.pop(0)
+        return 200, {"tr_cont": cont}, {**BODY, "output2": rows}
+
+
+def test_client_follows_continuation_and_stops_on_a_repeated_page(tmp_path):
+    a, b, c = BODY["output2"]
+    fake = Paged([("M", [a]), ("M", [b, c]), ("M", [b, c])])
+    body = _client(tmp_path, fake).get_etf_components("069500")
+    assert [r["hts_kor_isnm"] for r in body["output2"]] == ["삼성전자", "SK하이닉스", "원화현금"]
+    assert body["ministp_tr_cont"] == ["M", "M", "M"]
+    assert [h["tr_cont"] for _, u, h in fake.calls if "tokenP" not in u] == ["", "N", "N"]
+
+
+def test_one_page_answer_is_kept_as_is(tmp_path):
+    body = _client(tmp_path, Paged([("D", BODY["output2"][:1])])).get_etf_components("069500")
+    assert len(body["output2"]) == 1 and body["ministp_tr_cont"] == ["D"]
