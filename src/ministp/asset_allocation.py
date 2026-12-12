@@ -14,6 +14,10 @@
   현금성은 다른 자산군을 사고판 결과로 맞춰져서 주문안에 넣지 않아요.
 - 리밸런싱 주문안: 범위 밖 자산군(또는 전부)의 목표까지 금액을 대표 종목 수량으로 바꿔요(1주 단위로 내림, 매도는
   가진 수량까지). 주문은 결재 요청(바스켓)으로만 나가요. 자동 전송은 없어요.
+- 종목 목표 (R-152): 목표 한 벌 안에서 자산군마다 종목별 비중(자산군 안 %, 합계 100)을 둘 수 있어요
+  (`allocation_symbol_targets`). 종목 목표가 있는 자산군은 대표 종목 대신 종목마다 주문안을 내요. 종목의 목표 금액 =
+  (자산군 목표 금액 − 목표 밖 종목 평가금액) × 종목 비중이에요. 목표에 없는 보유 종목은 팔지 않고 그대로 둬요.
+  현금성에는 두지 않아요.
 
 모두 고치지 않고 바꿀 때마다 새 행을 더해요. 정하는 일은 모든 계좌의 권한 관리자가 해요(결재 사용자가 없으면 누구나).
 """
@@ -225,9 +229,13 @@ class TargetSet:
     set_by: str
     created_at: dt.datetime | None
     targets: tuple[Target, ...] = ()
+    symbols: dict = field(default_factory=dict)   # 자산군 → ((종목, 자산군 안 %), …) (R-152)
 
     def of(self, class_code: str) -> Target | None:
         return next((t for t in self.targets if t.class_code == class_code), None)
+
+    def symbols_of(self, class_code: str | None) -> tuple[tuple[str, Decimal], ...]:
+        return self.symbols.get(class_code, ()) if class_code else ()
 
 
 def _pct(text, what: str) -> Decimal:
@@ -267,12 +275,24 @@ def _set_rows(conn, set_id: int) -> tuple[Target, ...]:
         " where a.set_id = %s order by c.sort_order nulls last, a.class_code", (set_id,)))
 
 
+def _symbol_rows(conn, set_id: int) -> dict:
+    out: dict[str, list] = {}
+    for c, s, w in conn.execute("select class_code, symbol, weight_pct from allocation_symbol_targets where set_id = %s"
+                                " order by class_code, weight_pct desc, symbol", (set_id,)):
+        out.setdefault(c, []).append((s, w))
+    return {c: tuple(v) for c, v in out.items()}
+
+
+def _target_set(conn, row) -> TargetSet:
+    return TargetSet(*row, _set_rows(conn, row[0]), _symbol_rows(conn, row[0]))
+
+
 def targets_on(conn, guide_id: str, day: dt.date) -> TargetSet | None:
     """지침에 `day`에 적용되는 목표 한 벌. 없으면 None."""
     row = conn.execute("select set_id, guide_id, effective_from, reason, set_by, created_at from allocation_target_sets"
                        " where guide_id = %s and effective_from <= %s order by effective_from desc, set_id desc"
                        " limit 1", (guide_id, day)).fetchone()
-    return TargetSet(*row, _set_rows(conn, row[0])) if row else None
+    return _target_set(conn, row) if row else None
 
 
 def class_caps(conn, guide, instruments: dict, day: dt.date):
@@ -295,15 +315,75 @@ def class_caps(conn, guide, instruments: dict, day: dt.date):
 
 def target_history(conn, guide_id: str) -> list[TargetSet]:
     """지침의 목표 변경, 늦은 것부터."""
-    return [TargetSet(*r, _set_rows(conn, r[0])) for r in conn.execute(
+    return [_target_set(conn, r) for r in conn.execute(
         "select set_id, guide_id, effective_from, reason, set_by, created_at from allocation_target_sets"
         " where guide_id = %s order by effective_from desc, set_id desc", (guide_id,))]
 
 
+def parse_weights(text: str) -> list[tuple[str, Decimal]]:
+    """종목 목표 `005930=50,000660=30,035420=20` (자산군 안 %, 합계 100). 비우면 종목 목표를 없애요."""
+    out = []
+    for part in (text or "").replace("\n", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        sym, eq, pct = part.partition("=")
+        sym = sym.strip().upper()
+        if not eq or not SYMBOL_RE.match(sym):
+            raise AssetAllocationError(f"종목코드=비중(%) 형식이에요: {part}")
+        w = _pct(pct, f"{sym} 비중")
+        if w <= 0:
+            raise AssetAllocationError(f"{sym} 비중은 0보다 커야 해요. 빼려면 줄을 지워요.")
+        out.append((sym, w))
+    return out
+
+
+def _check_symbols(conn, class_code: str, weights, day: dt.date) -> None:
+    if class_code == CASH:
+        raise AssetAllocationError("현금성은 예수금이 섞여 종목 목표를 두지 않아요.")
+    seen = [s for s, _ in weights]
+    if len(set(seen)) != len(seen):
+        raise AssetAllocationError(f"{class_code}에 같은 종목이 두 번 있어요.")
+    total = sum((w for _, w in weights), Decimal(0))
+    if total != HUNDRED:
+        raise AssetAllocationError(f"{class_code} 종목 비중 합계가 {total}%예요. 자산군 안에서 100%가 되게 넣어 주세요.")
+    for sym, _ in weights:
+        info = known_symbol(conn, sym)
+        if info is None:
+            raise AssetAllocationError(f"{class_code} 목표 종목 {sym}는 원장에도 종목 마스터에도 없어요.")
+        got = classify(conn, [(sym, info[1])], day)[sym]
+        if got.class_code != class_code:
+            raise AssetAllocationError(f"{class_code} 목표 종목 {sym} {info[0]}의 자산군이 {got.class_code or '미분류'}예요."
+                                       " 먼저 자산군 분류(STP-4310)에서 정해 주세요.")
+
+
+def set_symbol_targets(conn, guide_id: str, class_code: str, weights: list[tuple[str, Decimal]],
+                       effective_from: dt.date, reason: str, today: dt.date) -> TargetSet:
+    """자산군 하나의 종목 목표를 바꿔요 (R-152). 그날의 자산군 목표를 그대로 옮긴 새 한 벌을 쌓아요.
+    `weights`가 비면 그 자산군의 종목 목표를 없애요(대표 종목으로 돌아가요)."""
+    guide_id = (guide_id or "").strip().upper()
+    class_code = (class_code or "").strip().upper()
+    base = targets_on(conn, guide_id, max(effective_from, today))
+    if base is None:
+        raise AssetAllocationError(f"{guide_id}에 {effective_from}에 걸리는 목표 자산배분이 없어요. 투자 지침(STP-5300)의"
+                                   " '목표 자산배분' 탭에서 자산군 목표부터 정해 주세요.")
+    if base.of(class_code) is None:
+        raise AssetAllocationError(f"{guide_id} 목표에 {class_code} 자산군이 없어요.")
+    symbols = {c: list(v) for c, v in base.symbols.items()}
+    if weights:
+        symbols[class_code] = list(weights)
+    elif class_code in symbols:
+        del symbols[class_code]
+    else:
+        raise AssetAllocationError(f"{class_code}에는 지금 종목 목표가 없어요.")
+    return set_targets(conn, guide_id, list(base.targets), effective_from, reason, today, symbols=symbols)
+
+
 def set_targets(conn, guide_id: str, targets: list[Target], effective_from: dt.date, reason: str,
-                today: dt.date) -> TargetSet:
+                today: dt.date, *, symbols: dict | None = None) -> TargetSet:
     """지침의 목표를 한 벌로 정해요(새 행). 목표 합계 100, 하한 ≤ 목표 ≤ 상한, 대표 종목은 그날 그 자산군 종목이어야
-    해요. 이 지침이 매핑된 모든 계좌에 걸려서, 모든 계좌의 권한 관리자만 정해요."""
+    해요. 이 지침이 매핑된 모든 계좌에 걸려서, 모든 계좌의 권한 관리자만 정해요.
+    `symbols`(자산군 → [(종목, 자산군 안 %)])가 None이면 지금 한 벌의 종목 목표를 남은 자산군에 그대로 옮겨요."""
     from . import limits
     guide_id = (guide_id or "").strip().upper()
     if guide_id == limits.NONE_GUIDE:
@@ -338,10 +418,20 @@ def set_targets(conn, guide_id: str, targets: list[Target], effective_from: dt.d
                     raise AssetAllocationError(
                         f"{t.class_code} 대표 종목 {t.rep_symbol} {info[0]}의 자산군이 {got.class_code or '미분류'}예요."
                         " 먼저 자산군 분류(STP-4310)에서 정해 주세요.")
-        last = conn.execute("select effective_from from allocation_target_sets where guide_id = %s"
+        last = conn.execute("select effective_from, set_id from allocation_target_sets where guide_id = %s"
                             " order by effective_from desc, set_id desc limit 1", (guide_id,)).fetchone()
         if last and effective_from < last[0]:
             raise AssetAllocationError(f"적용 시작일이 지금 목표의 시작일({last[0]})보다 빨라요.")
+        if symbols is None:
+            kept = {t.class_code for t in targets}
+            symbols = {c: v for c, v in (_symbol_rows(conn, last[1]) if last else {}).items() if c in kept}
+            symbols = {c: v for c, v in symbols.items()
+                       if all(classify(conn, [(s, (known_symbol(conn, s) or ("", ""))[1])], effective_from)[s].class_code
+                              == c for s, _ in v)}      # 자산군이 바뀐 종목이 있으면 그 자산군 종목 목표는 옮기지 않아요
+        for c, weights in symbols.items():
+            if c not in {t.class_code for t in targets}:
+                raise AssetAllocationError(f"종목 목표의 자산군 {c}가 자산군 목표에 없어요.")
+            _check_symbols(conn, c, weights, effective_from)
         set_id = conn.execute("insert into allocation_target_sets (guide_id, effective_from, reason, set_by)"
                               " values (%s, %s, %s, %s) returning set_id",
                               (guide_id, effective_from, reason, by)).fetchone()[0]
@@ -349,8 +439,13 @@ def set_targets(conn, guide_id: str, targets: list[Target], effective_from: dt.d
             conn.execute("insert into allocation_targets (set_id, class_code, target_pct, lower_pct, upper_pct, over_buy,"
                          " rep_symbol) values (%s, %s, %s, %s, %s, %s, %s)",
                          (set_id, t.class_code, t.target, t.lower, t.upper, t.over_buy, t.rep_symbol))
+        for c, weights in symbols.items():
+            for sym, w in weights:
+                conn.execute("insert into allocation_symbol_targets (set_id, class_code, symbol, weight_pct)"
+                             " values (%s, %s, %s, %s)", (set_id, c, sym, w))
         audit.record(conn, "TARGET_SET", target=guide_id,
                      detail={"set_id": set_id, "effective_from": effective_from, "reason": reason,
+                             "symbols": {c: {s: str(w) for s, w in v} for c, v in symbols.items()},
                              "targets": [{"class": t.class_code, "target": str(t.target), "lower": str(t.lower),
                                           "upper": str(t.upper), "over_buy": t.over_buy, "rep": t.rep_symbol}
                                          for t in targets]})
@@ -499,6 +594,9 @@ def plan(st: Status, prices: dict[str, int], held: dict[str, int], *, all_classe
             continue
         if not all_classes and c.state == IN_RANGE:
             continue
+        if st.target_set.symbols_of(c.class_code):
+            lines += _symbol_lines(st, c, prices, held, instrument_names)
+            continue
         gap = st.to_target(c) or 0
         if gap == 0:
             continue
@@ -522,6 +620,81 @@ def plan(st: Status, prices: dict[str, int], held: dict[str, int], *, all_classe
             note = note or "1주 값보다 작아요"
         lines.append(PlanLine(c.class_code, c.name, rep, name, side, amount, price, qty, note))
     return sorted(lines, key=lambda ln: (ln.side != "SELL", ln.side is None))
+
+
+def symbol_targets(st: Status, c: ClassStatus) -> dict[str, tuple[Decimal, int]]:
+    """종목 목표가 있는 자산군의 종목마다 (총자산 대비 목표 %, 목표 금액). 목표 금액 = (자산군 목표 금액 − 목표 밖
+    종목 평가금액) × 자산군 안 비중. 목표 밖 종목이 자산군 목표 금액보다 크면 목표 종목의 목표 금액은 0이에요."""
+    weights = st.target_set.symbols_of(c.class_code) if st.target_set else ()
+    if not weights or c.target is None:
+        return {}
+    listed = {s for s, _ in weights}
+    outside = sum(x["market_value"] or 0 for x in c.symbols if x["symbol"] and x["symbol"] not in listed)
+    want = (c.target.target * st.total / HUNDRED).quantize(Decimal(1), ROUND_HALF_UP)
+    room = max(want - outside, Decimal(0))
+    out = {}
+    for sym, w in weights:
+        amount = int((room * w / HUNDRED).quantize(Decimal(1), ROUND_HALF_UP))
+        out[sym] = (_weight(amount, st.total) or Decimal(0), amount)
+    return out
+
+
+def _symbol_lines(st: Status, c: ClassStatus, prices: dict[str, int], held: dict[str, int],
+                  instrument_names: dict[str, str]) -> list[PlanLine]:
+    """종목 목표가 있는 자산군: 종목마다 목표 금액 − 평가금액을 수량으로 (R-152)."""
+    value = {x["symbol"]: x["market_value"] or 0 for x in c.symbols if x["symbol"]}
+    listed = {s for s, _ in st.target_set.symbols_of(c.class_code)}
+    kept = [s for s in value if s not in listed]
+    out = []
+    for sym, (_, amount) in symbol_targets(st, c).items():
+        gap = amount - value.get(sym, 0)
+        name = instrument_names.get(sym, "")
+        price = prices.get(sym)
+        if gap == 0:
+            continue
+        side = "BUY" if gap > 0 else "SELL"
+        if not price:
+            out.append(PlanLine(c.class_code, c.name, sym, name, None, abs(gap), None, 0, "가격이 없어요"))
+            continue
+        qty = abs(gap) // price
+        note = ""
+        if side == "SELL" and qty > held.get(sym, 0):
+            qty, note = held.get(sym, 0), f"보유 {held.get(sym, 0):,}주까지만"
+        if qty == 0:
+            note = note or "1주 값보다 작아요"
+        out.append(PlanLine(c.class_code, c.name, sym, name, side, abs(gap), price, qty, note))
+    if kept and out:
+        first = out[0]
+        out[0] = PlanLine(*[getattr(first, f) for f in ("class_code", "class_name", "symbol", "instrument_name", "side",
+                                                       "amount", "price", "qty")],
+                          "; ".join(x for x in (first.note, f"목표 밖 종목 {len(kept)}개는 그대로") if x))
+    return out
+
+
+def symbol_view(st: Status) -> list[dict]:
+    """종목별 보기 (R-152): 보유 종목과 목표 종목마다 자산군, 평가금액, 총자산 비중, 목표(총자산 대비 %·금액), 조정 금액,
+    역할(종목 목표 · 대표 종목 · 목표 밖 · 빈 값). 예수금은 현금성 줄 하나예요. 평가 가격이 없는 종목은 빠져요."""
+    out = []
+    for c in st.classes:
+        tg = symbol_targets(st, c)
+        rep = c.target.rep_symbol if c.target else None
+        rows = {x["symbol"] or "": dict(x) for x in c.symbols}
+        for sym in tg:
+            rows.setdefault(sym, {"symbol": sym, "instrument_name": "", "asset_type": "", "qty": 0, "price": None,
+                                  "market_value": 0, "subclass_name": "", "method": ""})
+        for sym, x in rows.items():
+            value = x["market_value"] or 0
+            pct, amount = tg.get(sym, (None, None))
+            role = ("종목 목표" if sym in tg else "목표 밖" if tg and sym else
+                    "대표 종목" if sym and sym == rep else "")
+            out.append({**x, "class_code": c.class_code, "class_name": c.name, "value": value,
+                        "weight": _weight(value, st.total), "target_pct": pct, "target_amount": amount,
+                        "gap": None if amount is None else amount - value, "role": role,
+                        "class_weight": (Decimal(value) * HUNDRED / c.value).quantize(Decimal("0.01"))
+                        if c.value else None,
+                        "symbol_target": next((w for s_, w in st.target_set.symbols_of(c.class_code) if s_ == sym), None)
+                        if st.target_set else None})
+    return out
 
 
 def after_weights(st: Status, lines: list[PlanLine]) -> dict[str | None, Decimal | None]:
@@ -553,8 +726,10 @@ def account_status(conn, books, pf, day: dt.date) -> Status:
 def plan_for(conn, books, pf, day: dt.date, *, all_classes: bool = False) -> tuple[Status, list[PlanLine]]:
     st = account_status(conn, books, pf, day)
     names_ = {s: i.name for s, i in pf.instruments.items()}
-    for t in (st.target_set.targets if st.target_set else ()):
-        if t.rep_symbol and t.rep_symbol not in names_:
-            info = known_symbol(conn, t.rep_symbol)
-            names_[t.rep_symbol] = info[0] if info else t.rep_symbol
+    wanted = [t.rep_symbol for t in (st.target_set.targets if st.target_set else ()) if t.rep_symbol]
+    wanted += [s for v in (st.target_set.symbols.values() if st.target_set else ()) for s, _ in v]
+    for sym in wanted:
+        if sym not in names_:
+            info = known_symbol(conn, sym)
+            names_[sym] = info[0] if info else sym
     return st, plan(st, pf.prices, pf.held_qty, all_classes=all_classes, instrument_names=names_)
