@@ -1094,7 +1094,7 @@ def _erp_mapping(url: str, connect, args, today: dt.date) -> int:
             if res else "(빈 줄)"
         asset = f" {ln.asset}" if ln.asset else ""
         print(f"  {ln.template}{asset} {ln.case[:16]:16} {cc.SIDES[ln.side]} {ln.ministp} → {where}")
-    print("평가 환입(JT-08)·조정 취소(JT-28)는 원 전표의 법인 계정을 차대만 바꿔 써요.")
+    print("평가 환입(JT-4001)·조정 취소(JT-7007)는 원 전표의 법인 계정을 차대만 바꿔 써요.")
     for msg in r.conflicts:
         print(f"  충돌: {msg}")
     if r.ok:

@@ -228,6 +228,12 @@ GROUPS = [
      "DART 접수번호를 적으면 닫혀요. 주문은 막지 않아요(막는 한도는 투자 지침).",
      ["disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
       "related_holdings", "disclosure_events", "disclosure_filings"]),
+    ("분개 모형 관리", "원장은 기본 계정과 코드의 분개 모형으로 분개하고(R-153), 분개 조회·ERP 전표에 보여 줄 계정만 여기서 "
+     "관리해요. 기본 계정 아래 세목(넷째 자리 1~9)을 만들고, 계정명·사용 여부는 바꿀 때마다 변경 이력에 쌓여요(현재 값은 뷰). "
+     "모형 코드는 JT- + 이벤트 성격·보유 목적·순번 네 자리예요. 기본 모형(순번 01~49)은 처음 고칠 때, 사용자 모형(순번 51~99, "
+     "기본 모형 + 자산 유형·시장 조건)은 만들 때 한 행이고, 적용시작일마다 "
+     "버전과 그 줄(차대·금액 산식은 기본 모형 그대로, 계정은 기본 계정이나 그 세목)을 쌓아요.",
+     ["accounts_chart_history", "journal_templates", "journal_template_versions", "journal_template_lines"]),
     ("전략 운용", "운용역의 전략(R-128, D11). 전략은 계좌 하나에 딸리고, 버전마다 원문(운용역 문장)과 검증한 명세(JSON), "
      "명세 해시를 쌓아요. 승인 이력의 마지막 행이 버전 상태이고, 승인·반려는 그 버전을 쓴 사람이 아닌 승인권자만 해요. "
      "승인된 최신 버전만 매일 신호를 계산하고, 신호는 결재 요청(바스켓)으로만 나가요. 전략 주문은 그 결재 요청이 어느 버전·명세 "
@@ -283,6 +289,8 @@ LAYOUT = [
     ("정기 리밸런싱", [["trading_accounts"], ["rebalance_schedules"], ["rebalance_runs"], ["order_requests"]]),
     ("공시 보고", [["disclosure_rules"], ["disclosure_rule_versions", "disclosure_dues"],
                 ["disclosure_events", "company_hold_purposes"], ["disclosure_filings", "related_holdings"]]),
+    ("분개 모형 관리", [["accounts_chart"], ["accounts_chart_history", "journal_templates"],
+                  ["journal_template_versions"], ["journal_template_lines"]]),
     ("전략 운용", [["trading_accounts"], ["strategies"], ["strategy_versions", "strategy_events"],
                 ["strategy_orders", "order_requests"]]),
     ("AI 작업", [["ai_jobs"], ["ai_job_events", "ai_job_reviews"], ["ai_calls"], ["ai_worker_events"]]),

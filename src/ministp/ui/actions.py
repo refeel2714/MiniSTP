@@ -948,6 +948,89 @@ def _schedule_off(c: ActionContext, p) -> str:
     return f"계좌 {s.account_id} 정기 리밸런싱을 껐어요 ({s.effective_from}부터). 수동 결재 요청은 그대로 돼요."
 
 
+# ---------- 분개 모형·계정과목 (STP-4500, R-153) ----------
+# 원장은 기본 계정과 코드의 모형으로 분개하고, 여기서 정한 모형·세목은 분개 조회와 ERP 전표에 쓰여요.
+
+def _jm_call(fn, *a, **kw):
+    from .. import journal_master as jm
+    try:
+        return fn(*a, **kw)
+    except jm.MasterError as e:
+        raise ActionError(str(e)) from None
+
+
+def _template_add(c: ActionContext, p) -> str:
+    from .. import journal_master as jm
+    from ..journal_templates import is_user_code
+    base = (p["base_code"] or "").strip().upper()
+    if is_user_code(base):              # 사용자 모형을 고르고 눌렀으면 그 바탕 모형으로
+        row = c.conn.execute("select base_code from journal_templates where code = %s", (base,)).fetchone()
+        base = row[0] if row else base
+    t = _jm_call(jm.add_template, c.conn, base, p["name"], c.today, asset=p.get("asset_type"), market=p.get("market"),
+                 note=p.get("note") or "", effective_from=p.get("effective_from"), reason=p.get("reason"))
+    gaps = jm.Book(c.conn).conflicts(t.effective_from)
+    warn = f" 확인 필요: {gaps[0]}." if gaps else ""
+    return (f"사용자 모형 {t.code} {t.name}을 만들었어요 ({base} + {jm._cond_text(t.asset, t.market)}, "
+            f"{t.effective_from}부터). 줄의 계정은 오른쪽 분개 모형의 '수정'으로 세목에 보내요.{warn}")
+
+
+def _template_set(c: ActionContext, p) -> str:
+    from .. import journal_master as jm
+    kw = {}
+    if p.get("asset_type") is not None:
+        kw["asset"] = p["asset_type"]
+    if p.get("market") is not None:
+        kw["market"] = p["market"]
+    t = _jm_call(jm.set_template, c.conn, p["code"], c.today, reason=p.get("reason"),
+                 effective_from=p.get("effective_from"), name=p.get("name") or None,
+                 note=p.get("note") if p.get("note") is not None else None, **kw)
+    return f"분개 모형 {t.code}을 바꿨어요: {t.name} ({t.effective_from}부터). 지난 날은 그때 버전 그대로예요."
+
+
+def _template_delete(c: ActionContext, p) -> str:
+    from .. import journal_master as jm
+    t = _jm_call(jm.set_template, c.conn, p["code"], c.today, reason=p.get("reason"),
+                 effective_from=p.get("effective_from"), in_use=False)
+    return f"사용자 모형 {t.code} {t.name}을 {t.effective_from}부터 쓰지 않아요. 그날부터 바탕 모형({t.base_code})의 계정으로 나가요."
+
+
+SIDE_WORDS = {"차변": "D", "대변": "C"}
+
+
+def _template_line(c: ActionContext, p) -> str:
+    from .. import journal_master as jm
+    side = SIDE_WORDS.get(p.get("side") or "")
+    if side is None:
+        raise ActionError("차변·대변 가운데 하나를 골라요.")
+    seq = p.get("d_seq") if side == "D" else p.get("c_seq")
+    if not seq:
+        raise ActionError(f"이 순번에는 {p['side']} 줄이 없어요.")
+    t = _jm_call(jm.set_line, c.conn, p["code"], int(seq), p["account_code"], c.today, reason=p.get("reason"),
+                 effective_from=p.get("effective_from"))
+    ln = next(ln for ln in t.lines if ln.seq == int(seq))
+    return (f"{t.code}의 {p['side']} {ln.base} 줄을 {ln.account}로 보여 줘요 ({t.effective_from}부터). "
+            "원장은 그대로 분개하고 분개 조회·ERP 전표에 이 계정이 나가요.")
+
+
+def _chart_add(c: ActionContext, p) -> str:
+    from .. import journal_master as jm
+    a = _jm_call(jm.add_account, c.conn, p["parent_code"], p["name"], c.today, p.get("reason"))
+    return (f"세목 계정 {a.code} {a.name}을 만들었어요 (상위 {a.parent}, 정상잔액 {'차변' if a.normal_side == 'D' else '대변'})."
+            " 분개 모형의 '수정'으로 이 계정에 보내야 전표에 나와요.")
+
+
+def _chart_set(c: ActionContext, p) -> str:
+    from .. import journal_master as jm
+    a = _jm_call(jm.set_account, c.conn, p["code"], c.today, reason=p.get("reason"), name=p.get("name") or None)
+    return f"계정 {a.code}의 이름을 {a.name}로 바꿨어요. 지난 전표에도 이 이름으로 보여요(코드의 뜻은 그대로)."
+
+
+def _chart_delete(c: ActionContext, p) -> str:
+    from .. import journal_master as jm
+    a = _jm_call(jm.set_account, c.conn, p["code"], c.today, reason=p.get("reason"), in_use=False)
+    return f"세목 계정 {a.code} {a.name}을 사용 안 함으로 바꿨어요. 이력은 남아요."
+
+
 # ---------- 공시 보고 일정 (STP-5400, R-123) ----------
 def _disclose_file(c: ActionContext, p) -> str:
     from .. import disclosures as ds
@@ -1383,6 +1466,26 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                        "description": "text"}, _kind_set,
            optional=("name", "breach_value", "breach_basis", "in_use", "sort_order", "description"),
            audit="LIMIT_KIND_SET", target=("kind_code",), writer=False),
+    Action("STP4500U01", "분개 모형 추가", {"base_code": "text", "name": "text", "asset_type": "text", "market": "text",
+                                       "note": "text", "effective_from": "date", "reason": "text"}, _template_add,
+           optional=("asset_type", "market", "note", "effective_from", "reason"), audit="TEMPLATE_ADD",
+           target=("base_code",), writer=False),
+    Action("STP4500U02", "분개 모형 수정", {"code": "text", "name": "text", "asset_type": "text", "market": "text",
+                                       "note": "text", "effective_from": "date", "reason": "text"}, _template_set,
+           optional=("name", "asset_type", "market", "note", "effective_from"), audit="TEMPLATE_SET",
+           target=("code",), writer=False),
+    Action("STP4500U03", "분개 모형 삭제", {"code": "text", "effective_from": "date", "reason": "text"}, _template_delete,
+           optional=("effective_from",), audit="TEMPLATE_SET", target=("code",), writer=False),
+    Action("STP4500U04", "분개 모형 줄 계정 수정", {"code": "text", "side": "text", "d_seq": "int", "c_seq": "int",
+                                         "account_code": "text", "effective_from": "date", "reason": "text"},
+           _template_line, optional=("d_seq", "c_seq", "effective_from"), audit="TEMPLATE_SET", target=("code",),
+           writer=False),
+    Action("STP4500U05", "세목 계정 추가", {"parent_code": "text", "name": "text", "reason": "text"}, _chart_add,
+           optional=("reason",), audit="CHART_ACCOUNT_ADD", target=("parent_code",), writer=False),
+    Action("STP4500U06", "계정 수정", {"code": "text", "name": "text", "reason": "text"}, _chart_set,
+           audit="CHART_ACCOUNT_SET", target=("code",), writer=False),
+    Action("STP4500U07", "계정 삭제", {"code": "text", "reason": "text"}, _chart_delete,
+           audit="CHART_ACCOUNT_SET", target=("code",), writer=False),
     Action("STP5400U01", "보고함 기록", {"event_no": "text", "filed_on": "date", "dart_no": "text", "note": "text"},
            _disclose_file, optional=("note",), audit="DISCLOSE_FILE", target=("event_no",), writer=False),
     Action("STP5400U02", "보고 불필요 기록", {"event_no": "text", "note": "text"}, _disclose_skip,

@@ -6,7 +6,10 @@ create table if not exists accounts_chart (
     code        text primary key check (code ~ '^[1-5][0-9]{3}$'),   -- 채번 규칙 (스펙 D4): 대분류, 중분류, 순번, 세목
     name        text not null,
     normal_side char(1) not null check (normal_side in ('D', 'C')),
-    in_use      boolean not null default true              -- v2.13: 사용 중지한 계정은 지난 전표만 가리킴
+    in_use      boolean not null default true,             -- v2.13: 사용 중지한 계정은 지난 전표만 가리킴
+    parent_code text references accounts_chart (code),     -- v2.46: 세목의 상위 계정 (기본 계정은 빈칸, R-153)
+    constraint accounts_chart_parent_check check (
+        parent_code is null or (left(code, 3) = left(parent_code, 3) and right(code, 1) <> '0' and right(parent_code, 1) = '0'))
 );
 
 -- v2.0 다계좌 (스펙 D7): 법인 -> 위탁계좌 (v2.14: 고객이 법인으로). 계좌번호와 인증키는 DB에 넣지 않는다.
@@ -1673,7 +1676,7 @@ create index if not exists company_account_maps_key_idx on company_account_maps 
 create table if not exists company_template_maps (
     id              bigserial primary key,
     company_id      text not null references companies (company_id),
-    template_code   text not null check (template_code ~ '^JT-[0-9]{2}$'),
+    template_code   text not null check (template_code ~ '^JT-[1-9][0-3][0-9]{2}$'),
     side            char(1) not null check (side in ('D', 'C')),
     ministp_account text not null references accounts_chart (code),
     asset_type      text check (asset_type in ('STOCK', 'ETF', 'BOND')),
@@ -3896,7 +3899,7 @@ comment on column company_account_maps.created_at is '기록 시각';
 comment on table company_template_maps is '분개 모형 줄 매핑 이력 (모형 + 차대 + MiniSTP 계정 [+ 자산유형] → 법인 계정, 계정 매핑보다 먼저)';
 comment on column company_template_maps.id is '행 번호';
 comment on column company_template_maps.company_id is '법인 ID';
-comment on column company_template_maps.template_code is '분개 모형 코드 (JT-01~)';
+comment on column company_template_maps.template_code is '분개 모형 코드 (JT- + 이벤트 성격·보유 목적·순번 네 자리)';
 comment on column company_template_maps.side is '차대 (D 차변 / C 대변)';
 comment on column company_template_maps.ministp_account is 'MiniSTP 계정코드';
 comment on column company_template_maps.asset_type is '자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두)';
@@ -5028,6 +5031,150 @@ comment on column rebalance_runs.note is '비고';
 comment on column rebalance_runs.inputs is '근거 (비중·주문안, JSON)';
 comment on column rebalance_runs.run_by is '실행자';
 comment on column rebalance_runs.created_at is '기록 시각';
+
+-- 분개 모형·계정과목 관리 (ERD v2.46, R-153): 세목 계정, 계정 변경 이력, 모형 변경 이력과 사용자 모형.
+-- 원장은 기본 계정·코드의 모형으로 분개하고, 분개 조회·ERP 전표가 이 표로 보여 줄 계정을 정한다.
+create table if not exists accounts_chart_history (
+    id         bigserial primary key,
+    code       text not null references accounts_chart (code),
+    name       text not null check (length(btrim(name)) between 1 and 40),
+    in_use     boolean not null,
+    reason     text not null check (length(btrim(reason)) > 0),
+    set_by     text not null check (set_by <> ''),
+    created_at timestamptz not null default now()
+);
+create index if not exists accounts_chart_history_code_idx on accounts_chart_history (code, id);
+
+create or replace view accounts_chart_v as
+select a.code, coalesce(h.name, a.name) as name, a.normal_side, coalesce(h.in_use, a.in_use) as in_use, a.parent_code,
+       h.created_at as changed_at
+  from accounts_chart a
+  left join lateral (select x.name, x.in_use, x.created_at from accounts_chart_history x where x.code = a.code
+                      order by x.id desc limit 1) h on true;
+
+-- 세목은 기본 계정(상위가 없는 계정) 바로 아래 하나 층이고, 정상잔액 방향은 상위 계정과 같다.
+create or replace function ministp_account_parent() returns trigger language plpgsql as $$
+declare p record;
+begin
+    if new.parent_code is null then
+        return new;
+    end if;
+    select parent_code, normal_side into p from accounts_chart where code = new.parent_code;
+    if p.parent_code is not null or p.normal_side <> new.normal_side then
+        raise exception 'accounts_chart %: a sub-account sits right under a base account and keeps its normal side',
+            new.code using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+create table if not exists journal_templates (
+    code       text primary key check (code ~ '^JT-[1-9][0-3][0-9]{2}$'),
+    base_code  text references journal_templates (code),
+    created_by text not null check (created_by <> ''),
+    created_at timestamptz not null default now(),
+    check ((base_code is null) = (right(code, 2) < '51')),
+    check (base_code is null or (left(base_code, 5) = left(code, 5) and right(base_code, 2) < '51'))
+);
+
+create table if not exists journal_template_versions (
+    id             bigserial primary key,
+    code           text not null references journal_templates (code),
+    effective_from date not null,
+    name           text not null check (length(btrim(name)) between 1 and 40),
+    asset_type     text check (asset_type in ('STOCK', 'ETF', 'BOND')),
+    market         text check (market in ('KOSPI', 'KOSDAQ')),
+    note           text not null default '',
+    in_use         boolean not null,
+    reason         text not null check (length(btrim(reason)) > 0),
+    set_by         text not null check (set_by <> ''),
+    created_at     timestamptz not null default now()
+);
+create index if not exists journal_template_versions_key_idx on journal_template_versions (code, effective_from, id);
+
+create table if not exists journal_template_lines (
+    version_id   bigint not null references journal_template_versions (id),
+    seq          integer not null check (seq > 0),
+    side         char(1) not null check (side in ('D', 'C')),
+    base_account text references accounts_chart (code),
+    account_code text references accounts_chart (code),
+    amount       text not null,
+    rule         text not null default '',
+    primary key (version_id, seq),
+    check ((base_account is null) = (account_code is null))
+);
+
+-- 모형 줄의 계정은 그 줄의 기본 계정이나 그 세목이다.
+create or replace function ministp_template_line_account() returns trigger language plpgsql as $$
+begin
+    if new.account_code is distinct from new.base_account
+       and not exists (select 1 from accounts_chart a where a.code = new.account_code and a.parent_code = new.base_account) then
+        raise exception 'journal_template_lines %/%: account % is neither % nor one of its sub-accounts',
+            new.version_id, new.seq, new.account_code, new.base_account using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+declare t text;
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'accounts_chart_parent') then
+        create trigger accounts_chart_parent before insert on accounts_chart
+            for each row execute function ministp_account_parent();
+        create trigger journal_template_lines_account before insert on journal_template_lines
+            for each row execute function ministp_template_line_account();
+    end if;
+    foreach t in array array['accounts_chart_history', 'journal_templates', 'journal_template_versions',
+                             'journal_template_lines'] loop
+        if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
+            execute format('create trigger %I before update or delete on %I
+                            for each row execute function ministp_forbid_change()', t || '_append_only', t);
+            execute format('create trigger %I before truncate on %I
+                            for each statement execute function ministp_forbid_change()', t || '_no_truncate', t);
+        end if;
+    end loop;
+end $$;
+
+comment on column accounts_chart.parent_code is '상위 계정 (세목만, 기본 계정은 빈칸)';
+comment on table accounts_chart_history is '계정과목 변경 이력 (계정명·사용 여부를 고칠 때마다 한 행, 마지막 행이 현재 값, 수정·삭제 불가)';
+comment on column accounts_chart_history.id is '행 번호';
+comment on column accounts_chart_history.code is '계정코드';
+comment on column accounts_chart_history.name is '계정명';
+comment on column accounts_chart_history.in_use is '사용 여부';
+comment on column accounts_chart_history.reason is '사유';
+comment on column accounts_chart_history.set_by is '바꾼 사람';
+comment on column accounts_chart_history.created_at is '기록 시각';
+comment on view accounts_chart_v is '계정과목 (현재 값: 변경 이력의 마지막 행)';
+comment on column accounts_chart_v.code is '계정코드';
+comment on column accounts_chart_v.name is '계정명';
+comment on column accounts_chart_v.normal_side is '정상잔액 방향 (D 차변 / C 대변)';
+comment on column accounts_chart_v.in_use is '사용 여부';
+comment on column accounts_chart_v.parent_code is '상위 계정';
+comment on column accounts_chart_v.changed_at is '마지막 변경 시각';
+comment on table journal_templates is '관리하는 분개 모형 (기본 모형은 처음 고칠 때, 사용자 모형은 만들 때 한 행, 수정·삭제 불가)';
+comment on column journal_templates.code is '모형 코드 (JT- + 이벤트 성격·보유 목적·순번, 사용자 모형은 순번 51~99)';
+comment on column journal_templates.base_code is '바탕 기본 모형 (사용자 모형만)';
+comment on column journal_templates.created_by is '만든 사람';
+comment on column journal_templates.created_at is '기록 시각';
+comment on table journal_template_versions is '분개 모형 이력 (적용시작일마다 이름·조건·참고·사용, 수정·삭제 불가)';
+comment on column journal_template_versions.id is '버전 번호';
+comment on column journal_template_versions.code is '모형 코드';
+comment on column journal_template_versions.effective_from is '적용시작일';
+comment on column journal_template_versions.name is '이벤트명';
+comment on column journal_template_versions.asset_type is '자산 유형 조건 (빈칸은 전체)';
+comment on column journal_template_versions.market is '시장 조건 (빈칸은 전체)';
+comment on column journal_template_versions.note is '참고';
+comment on column journal_template_versions.in_use is '사용 여부';
+comment on column journal_template_versions.reason is '사유';
+comment on column journal_template_versions.set_by is '바꾼 사람';
+comment on column journal_template_versions.created_at is '기록 시각';
+comment on table journal_template_lines is '분개 모형 버전의 줄 (차대·금액 산식은 기본 모형 그대로, 계정은 기본 계정이나 그 세목, 수정·삭제 불가)';
+comment on column journal_template_lines.version_id is '버전 번호';
+comment on column journal_template_lines.seq is '순번';
+comment on column journal_template_lines.side is '차대 (D 차변 / C 대변)';
+comment on column journal_template_lines.base_account is '기본 계정 (원장이 쓰는 계정, 빈칸은 원 전표를 따름)';
+comment on column journal_template_lines.account_code is '보여 줄 계정 (기본 계정이나 그 세목)';
+comment on column journal_template_lines.amount is '금액 산식';
+comment on column journal_template_lines.rule is '업무 규칙';
 
 -- 조회 전용 DB 역할(README의 ministp_reader)이 있으면 새 표를 읽고, MCP 호출 기록만 남길 수 있게 (그 밖의 쓰기는 없음)
 do $$

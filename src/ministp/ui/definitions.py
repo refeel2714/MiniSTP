@@ -338,6 +338,7 @@ class Grid:
     map: dict | None = None       # 구성 지도: {label, size[, tone]}. With view: grid it is a second view next to the table
     meta: dict[str, str] = field(default_factory=dict)   # tx meta key -> label
     drill: dict | None = None   # {screen: STP-xxxx, params: {cond: column}, account: column}
+                                # or {grid: id, params: {tx param: column}}: the same screen's grid read again with them
                                 # or {by: column, screens: [...], params}: the row names the screen it opens
                                 # account: open the target screen for the account in that column
     chart: dict | None = None   # {x: column, y: column}: a line over the rows · {kind: pie, label, value, target?}: 원형 그래프
@@ -496,6 +497,30 @@ def parent_id(screen_id: str) -> str | None:
     """The representative screen a 딸린 화면 (last digit 1~9) hangs from; None for a representative screen."""
     digits = screen_id.removeprefix("STP-")
     return None if digits.endswith("0") else f"STP-{digits[:3]}0"
+
+
+def _grid_drill_problems(g: Grid, s: Screen, gw: str) -> list[str]:
+    """같은 화면의 다른 그리드로 가는 이동 {grid, params} (12/12 사용자: 모형 이력을 두 번 누르면 위 분개 모형을 그 버전으로):
+    그 그리드를 지금 조건에 이 행의 값(params: 그 그리드 트랜잭션의 조건 → 이 그리드의 열)을 더해 다시 읽어요."""
+    errs = []
+    if set(g.drill) - {"grid", "params", "label"}:
+        errs.append(f"{gw}: 같은 화면 그리드로 가는 이동은 grid·params(·label 줄 메뉴 이름)만 적어요")
+    target = next((x for x in s.grids if x.id == g.drill["grid"]), None)
+    if target is None or target.id == g.id:
+        return errs + [f"{gw}: 이동할 그리드 {g.drill['grid']}가 이 화면의 다른 그리드가 아니에요"]
+    if target.tab != g.tab:
+        errs.append(f"{gw}: 이동할 그리드 {target.id}는 같은 탭에 있어야 해요")
+    params = g.drill.get("params") or {}
+    if not params:
+        errs.append(f"{gw}: 그리드 이동은 보낼 값(params)이 있어야 해요")
+    ttx = TRANSACTIONS.get(target.tx)
+    names = {c.name for c in g.columns}
+    for param, col in params.items():
+        if ttx is not None and param not in ttx.params:
+            errs.append(f"{gw}: {target.tx}에 없는 조회조건 {param}로 이동")
+        if col not in names:
+            errs.append(f"{gw}: 이동 값 {col}이 열에 없어요")
+    return errs
 
 
 def _drills_to(screen: Screen, target: str) -> bool:
@@ -1333,7 +1358,9 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
             for t in g.totals:
                 if t not in {c.name for c in g.columns}:
                     errs.append(f"{gw}: 합계 대상 {t}가 열에 없어요")
-            if g.drill:
+            if g.drill and "grid" in g.drill:
+                errs += _grid_drill_problems(g, s, gw)
+            elif g.drill:
                 # one screen for every row (screen), or the screen a column of the row names (by, one of screens)
                 by, names = g.drill.get("by"), {c.name for c in g.columns}
                 wanted = list(g.drill.get("screens") or []) if by else [g.drill.get("screen")]
