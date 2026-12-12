@@ -1,29 +1,28 @@
 id: STP-9500
 title: 개발 요청
 added: 2026-12-12
-purpose: 현업이 시스템 개발 요구를 쓰고, 내 요청이 여섯 단계 가운데 어디에 있는지 보는 화면이에요(R-154, 12/12 사용자). 새 제도로 계정과목·분개 모형을 더했더니 원장 로직이 새로 필요하거나 화면을 새로 만들어야 할 때처럼, AI가 바로 풀 수 없고 IT의 판단이 필요한 요구를 회의·메일 대신 여기에 남겨요. 맨 위 '새 개발 요청' 상자에 배경·근거(제도, 조문), 요구 내용, 바라는 결과를 줄글로 쓰고(4,000자까지) 아래 줄에서 제목·구분·관련(계정·모형·화면·규칙 번호를 빈칸으로)·희망 시행일을 넣어 '요청'을 눌러요. 요청번호는 DR- + 네 자리로 차례로 매겨요. 단계는 ① 요청 ② IT 확인(접수·보완 요청·반려) ③ AI 해석(IT가 맡기면 AI가 지금 소스·스펙·화면 정의를 읽고 해석서를 써요. IT가 사유를 남기고 건너뛸 수 있어요) ④ 설계·개발(IT. 구분이 제도 도입·원장·회계 로직이면 회의록 증적이 있어야 설계를 확정해요) ⑤ 테스트(요청한 사람이나 IT가 지정한 검수자만 통과·반려) ⑥ 배포(개발한 사람이 아닌 배포 승인권자가 승인하고 운영 PC의 `dev deploy`가 커밋·적용 마이그레이션·verify 결과를 남겨요)예요. 배포가 끝나면 요청자가 확인하고 '종료'해요. AI는 해석까지만 하고 코드를 고치거나 단계를 넘기지 않아요. 요청서는 IT가 접수하기 전(요청)이나 보완 요청을 받았을 때만 '수정'으로 고치고, 고칠 때마다 판이 쌓여 AI가 몇 판을 읽었는지 남아요. 접수 전에는 '삭제'로 거둬요(취소로 남아요). 회의록·의견·메일 원문·외부 링크는 진행·증적 탭의 '증적 추가'로 남기고, 첨부 파일은 `dev evidence --file` 명령으로 남겨요(sha256으로 묶여요). 모든 기록은 쌓기만 하고 고치거나 지우지 않아요. 진행·증적 탭의 '내보내기'로 Markdown 파일·인쇄(PDF)를 받으면 그대로 증적 문서예요. 개발 요청 권한(DEV_REQUEST)이 있어야 요청해요(사용자가 아무도 없으면 누구나). 같은 일을 `dev new`, `dev edit`, `dev cancel`, `dev pass`, `dev fail`, `dev close`, `dev evidence`, `dev list`, `dev show` 명령으로도 해요.
-summary: 현업이 개발 요구를 줄글로 요청하고 여섯 단계 진행과 증적을 봐요. 테스트 통과·반려와 종료도 여기서 해요.
+purpose: 시스템에 바라는 개발을 요청하고, 지금 어디까지 왔는지 보는 화면이에요(R-154). 새 제도로 계정과목·분개 모형을 더했더니 원장 계산이나 화면이 새로 필요할 때처럼, IT의 판단이 필요한 일을 회의·메일 대신 여기에 남겨요. 위 상자에 왜 필요한지(제도·조문)와 바라는 모습을 평소 말투로 쓰고 '요청'을 눌러요. 요청은 IT 확인, AI 해석, 개발, 테스트, 배포를 차례로 거쳐요. AI는 요청을 읽고 해석만 하고, 개발과 배포는 IT가 해요. '지금' 칸이 노란색이면 내 차례예요(보완해 주세요, 테스트해 주세요, 확인해 주세요). 회의록이나 의견은 진행·증적 탭의 '증적 추가'로 남기고 '내보내기'로 문서를 받아요. 기록은 고치거나 지우지 않고 쌓여요.
+summary: 개발이 필요한 일을 요청하고, 지금 누구 차례인지와 진행을 봐요.
 guide:
   - target: grid.requests.compose
     title: 새 개발 요청
-    text: 배경·근거(제도, 조문), 요구 내용, 바라는 결과를 줄글로 써요. 아래 줄에서 **제목**·**구분**·**관련**(계정·모형·화면·규칙 번호를 빈칸으로)·**희망 시행일**을 넣고 **요청**을 눌러요. **보기**를 누르면 예시 글이 채워져요.
+    text: 왜 필요한지(제도·조문), 바라는 모습을 평소 말투로 써요. 아래 줄에 **제목**·**구분**을 넣고, 아는 만큼 **관련**(계정·모형·화면 번호)과 **희망 시행일**을 넣은 뒤 **요청**을 눌러요. **보기**를 누르면 예시 글이 채워져요.
     rule: R-154
-  - target: conditions
-    title: 요청 고르기
-    text: 요청일 기간과 단계로 좁혀요. 끝나지 않은 요청은 기간과 상관없이 늘 보여요. **내 요청만**을 켜면 내가 쓴 요청만 봐요.
+  - target: grid.requests.col.now
+    title: 지금
+    text: 지금 누구 차례인지예요. 노란색은 내 차례예요. **보완해 주세요**는 IT가 돌려보낸 요청(고쳐서 다시 요청), **테스트해 주세요**는 검수자로 지정된 요청, **확인해 주세요**는 운영에 반영된 요청(확인하고 종료)이에요.
   - target: grid.requests.col.progress
     title: 진행
-    text: 여섯 칸이 ① 요청 ② IT 확인 ③ AI 해석 ④ 설계·개발 ⑤ 테스트 ⑥ 배포예요. 꽉 찬 점은 끝, 고리는 진행 중, ×는 멈춤(보완 요청·해석 실패·테스트 반려·반려·취소)이에요.
-    rule: R-154
+    text: 요청 · IT 확인 · AI 해석 · 개발 · 테스트 · 배포 여섯 칸이에요. 꽉 찬 점은 끝, 고리는 진행 중, ×는 멈춤이에요.
   - target: grid.requests.tools
     title: 내 차례
-    text: '버튼은 내 차례인 요청에서만 켜져요. 접수 전·보완 요청 때 **수정**·**삭제**, 검수자로 지정되면 **테스트 통과**·**테스트 반려**, 배포가 끝나면 **종료**예요.'
+    text: '버튼은 내 차례인 요청에서만 켜져요. 접수 전이나 보완 요청 때 **수정**·**삭제**, 검수자로 지정되면 **테스트 통과**·**테스트 반려**, 운영에 반영되면 **종료**예요.'
   - target: grid.request
     title: 요청서
-    text: 지금 판의 요청서와 지금 상태예요. 고친 적이 있으면 아래에 고치기 전 판이 차례로 나와요.
+    text: 지금 판의 요청서와 지금 누구 차례인지예요. 고친 적이 있으면 아래에 고치기 전 판이 나와요.
   - target: grid.trail
     title: 진행·증적
-    text: 단계 이력(누가·언제·의견), 증적(회의록·의견·메일·링크·첨부), 설계 확정·개발 PR·운영 배포 기록이 시간 순서로 쌓여요. **증적 추가**로 회의록·의견을 남기고 **내보내기**로 증적 문서를 받아요.
+    text: 누가 언제 무엇을 했는지와 남긴 회의록·의견이 시간 순서로 쌓여요. **증적 추가**로 남기고 **내보내기**로 문서를 받아요.
     rule: R-154
 layout: split
 left: 50
@@ -45,18 +44,19 @@ grids:
       - {name: request_no, source: dev_requests.request_no, hidden: true}
       - {name: request_text, label: 요청번호, format: code, help: "DR- + 네 자리. 처음부터 차례로 매겨요"}
       - {name: title, source: dev_request_texts.title}
-      - {name: status, label: 상태, display: pill, color: status, working: [AI 해석 중], help: "단계 이력의 마지막 행. AI 해석 중은 AI 색으로 반짝여요"}
-      - {name: progress, label: 진행, format: steps, display: steps, steps: [요청, 확인, 해석, 개발, 테스트, 배포], help: "요청 · IT 확인 · AI 해석 · 설계·개발 · 테스트 · 운영 배포"}
+      - {name: now, label: 지금, display: pill, color: status, working: [AI 해석 중], help: "누구 차례인지. 노란색은 내 차례예요"}
+      - {name: progress, label: 진행, format: steps, display: steps, steps: [요청, 확인, 해석, 개발, 테스트, 배포], help: "요청 · IT 확인 · AI 해석 · 개발 · 테스트 · 배포"}
       - {name: category_name, label: 구분}
       - {name: due_date, source: dev_request_texts.due_date, format: date}
       - {name: requested_by, source: dev_requests.requested_by}
       - {name: requested_on, source: dev_requests.requested_on, format: date}
       - {name: assignee, label: IT 담당}
-      - {name: tester, label: 검수자}
-      - {name: job_text, label: LLM 요청번호, format: code, hidden: true}
-      - {name: interpretations, label: 해석서, format: number, hidden: true, help: "AI 해석서 판 수. 내용은 개발 관리(STP-9510)의 ✦ AI 해석 탭에서 봐요"}
-      - {name: evidence, label: 증적, format: number}
       - {name: acted_at, label: 최근 처리, format: datetime}
+      - {name: status, label: 상태, hidden: true}
+      - {name: tester, label: 검수자, hidden: true}
+      - {name: job_text, label: LLM 요청번호, format: code, hidden: true}
+      - {name: interpretations, label: 해석서, format: number, hidden: true}
+      - {name: evidence, label: 증적, format: number, hidden: true}
       - {name: body, label: 요청 내용, hidden: true}
       - {name: related, label: 관련, hidden: true}
       - {name: can_edit, label: 수정 가능, hidden: true}
@@ -69,7 +69,7 @@ grids:
       title: 새 개발 요청
       rows: 7
       max: 4000
-      placeholder: "배경·근거(제도, 조문), 요구 내용, 바라는 결과를 평소 말투로 써요.\n지금 손으로 하는 일과 바라는 모습을 같이 적으면 IT와 AI가 빨리 알아들어요.\n\n예) 수입배당금 익금불산입(법인세법 제18조의2) 때문에 계정 4031~4033을 만들었어요. 배당 인식 때 지분율 구간에 맞는 세목으로 분개되게 해 주세요."
+      placeholder: "왜 필요한지(제도·조문)와 바라는 모습을 평소 말투로 써요.\n지금 손으로 하는 일을 같이 적으면 IT와 AI가 빨리 알아들어요.\n\n예) 수입배당금 익금불산입(법인세법 제18조의2) 때문에 계정 4031~4033을 만들었어요. 배당 인식 때 지분율 구간에 맞는 세목으로 분개되게 해 주세요."
       examples:
         - "법인세법 제18조의2(수입배당금 익금불산입)에 따라 피투자회사 지분율 구간별로 배당의 30%·80%·100%를 익금에 넣지 않아요. STP-4500에서 세목 4031~4033을 만들었는데 원장은 지금 4030 한 계정에만 잡아요. 배당 인식 때 지분율 구간에 맞는 세목으로 분개되게 하고, 연말에 종목별 익금불산입 금액 명세를 화면과 엑셀로 보고 싶어요."
         - "장부 간 자금 대체를 지금은 한 사람이 바로 처리해요. 주문처럼 결재 요청과 다른 사람의 승인을 거치게 해 주세요. 1회 한도는 법인이 정하고 넘으면 승인권자 둘이 필요했으면 해요."
@@ -80,7 +80,7 @@ grids:
         tx: STP9500U02
         needs_row: true
         when: {can_edit: [true]}
-        shows: [request_text, status]
+        shows: [request_text, now]
         note: 접수 전(요청)이나 보완 요청을 받았을 때만 고쳐요. 고치면 새 판이 쌓이고, 보완 요청을 받은 요청은 고친 판으로 다시 요청돼요.
         fields:
           - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
@@ -105,7 +105,7 @@ grids:
         needs_row: true
         when: {can_test: [true]}
         shows: [request_text, title]
-        note: 검수자로 지정된 사람만 해요. 통과하면 배포 승인권자(개발한 사람이 아닌)가 승인하고 운영에 배포해요.
+        note: 바라던 대로 되면 통과해요. 통과하면 IT가 운영에 반영해요.
         fields:
           - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
           - {name: message, label: 의견, type: textarea}
@@ -125,7 +125,7 @@ grids:
         needs_row: true
         when: {can_close: [true]}
         shows: [request_text, title]
-        note: 운영에 배포된 것을 확인하고 끝내요. 요청자나 IT 담당이 해요.
+        note: 운영에 반영된 것을 확인하고 끝내요.
         fields:
           - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
           - {name: message, label: 의견}
@@ -145,7 +145,7 @@ grids:
     load: master
     master: requests
     link: {request_no: request_no}
-    about: [request_text, status]
+    about: [request_text, now]
     view: doc
     doc: {who: who, head: head, text: text, title: title, sheets: sheets}
     columns:
@@ -158,7 +158,7 @@ grids:
     load: master
     master: requests
     link: {request_no: request_no}
-    about: [request_text, status]
+    about: [request_text, now]
     view: doc
     doc: {who: who, head: head, text: text, title: title, sheets: sheets}
     columns:
@@ -170,7 +170,7 @@ grids:
         label: 증적 추가
         tx: STP9500U07
         lock: evidence_lock
-        note: 회의록·의견·메일 원문·외부 링크를 남겨요. 고치거나 지울 수 없어요. 첨부 파일은 `dev evidence DR-0000 FILE --file 경로` 명령으로 남겨요.
+        note: 회의록·의견·메일 원문·외부 링크를 남겨요. 고치거나 지울 수 없어요. 파일은 IT 담당에게 보내면 IT가 남겨요.
         fields:
           - {name: request_no, source: dev_evidence.request_no, column: request_no, readonly: true}
           - {name: kind, label: 증적 종류, type: select, options: [회의록, 의견, 메일 원문, 외부 링크]}

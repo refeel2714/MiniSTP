@@ -4640,6 +4640,25 @@ def _dev_row(r) -> tuple:
             r.status_at)
 
 
+# 현업 화면(9500)의 '지금' 칸: 상태 열여덟 가지 대신 누구 차례인지 한 줄 (12/13 사용자 '직관적으로').
+# 내 차례인 세 가지(보완해 주세요·테스트해 주세요·확인해 주세요)만 눈에 띄는 색이에요
+DEV_NOW = {"SUBMITTED": "IT 확인 대기", "ACCEPTED": "IT 검토 중", "AI_REQUESTED": "AI 해석 중", "AI_DONE": "IT 검토 중",
+           "AI_QUESTION": "IT 검토 중", "AI_FAILED": "IT 검토 중", "AI_SKIPPED": "IT 검토 중", "DESIGNED": "개발 중",
+           "DEVELOPING": "개발 중", "TEST_FAILED": "개발 중", "TESTED": "배포 대기", "RELEASE_APPROVED": "배포 대기",
+           "REJECTED": "반려", "CLOSED": "완료", "CANCELED": "취소됨"}
+
+
+def dev_now(r, user: str, rights) -> str:
+    """현업이 보는 지금: 내 차례면 할 일, 아니면 누가 하고 있는지."""
+    if r.status == "RETURNED":
+        return "보완해 주세요" if r.requested_by == user else "요청자 보완 중"
+    if r.status == "TEST_REQUESTED":
+        return "테스트해 주세요" if r.tester == user else "테스트 중"
+    if r.status == "DEPLOYED":
+        return "확인해 주세요" if r.requested_by == user or "DEV_IT" in rights else "배포됨"
+    return DEV_NOW[r.status]
+
+
 def _dev_mine(c: TxContext, p) -> TxResult:
     """STP-9500 왼쪽: 개발 요청, 새 것부터. 끝나지 않은 요청은 기간과 상관없이 보여요. 버튼은 내 차례인 행에서만 켜져요."""
     from .. import approval, dev
@@ -4649,12 +4668,12 @@ def _dev_mine(c: TxContext, p) -> TxResult:
     for r in _dev_rows(c, p, mine=True):
         mine = r.requested_by == user
         rows.append(_dev_row(r) + (
-            r.body, " ".join(r.related),
+            dev_now(r, user, rights), r.body, " ".join(r.related),
             mine and r.status in ("SUBMITTED", "RETURNED"),
             mine and r.status in ("SUBMITTED", "RETURNED"),
             r.status == "TEST_REQUESTED" and r.tester == user,
             r.status == "DEPLOYED" and (mine or "DEV_IT" in rights)))
-    return TxResult({"main": Dataset(DEV_REQ_COLS + ("body", "related", "can_edit", "can_delete", "can_test",
+    return TxResult({"main": Dataset(DEV_REQ_COLS + ("now", "body", "related", "can_edit", "can_delete", "can_test",
                                                      "can_close"), tuple(rows))},
                     {"rights": " · ".join(approval.RIGHTS[x] for x in dev.RIGHTS if x in rights) or "없음 (STP-5200)",
                      "add_lock": "" if "DEV_REQUEST" in rights else f"{user}에게 개발 요청 권한이 없어요 (STP-5200)"})
@@ -4691,9 +4710,9 @@ def _dev_text_md(t) -> str:
     return "\n".join(head) + "\n\n" + body
 
 
-def _dev_request_doc(c: TxContext, p) -> TxResult:
-    """요청서: 지금 판, 그 아래 고치기 전 판들 (판마다 쓴 사람·시각)."""
-    from .. import dev
+def _dev_request_doc(c: TxContext, p, *, it: bool = False) -> TxResult:
+    """요청서: 지금 판, 그 아래 고치기 전 판들 (판마다 쓴 사람·시각). 현업 화면은 상태 대신 '지금' 한 줄."""
+    from .. import approval, dev
     r = _dev_of(c, p)
     rows = []
     if r:
@@ -4701,11 +4720,19 @@ def _dev_request_doc(c: TxContext, p) -> TxResult:
         for i, t in enumerate(reversed(found)):
             rows.append(("person", f"{r.label} 요청서 {t[0]}판" + (" (지금)" if i == 0 else " (고치기 전)")
                          + f" · {t[6]} · {_at(t[7])}", _dev_text_md(t), None))
-        rows.insert(1, ("system", "지금 상태", f"**{dev.STATUSES[r.status]}** ({dev.stage_text(r.status)})"
-                        + (f" · {' '.join(r.message.split())}" if r.message else "")
-                        + (f" · 담당 {r.assignee}" if r.assignee else ""), None))
+        if it:
+            state = f"**{dev.STATUSES[r.status]}** ({dev.stage_text(r.status)})"
+        else:
+            user = approval.actor()
+            state = f"**{dev_now(r, user, dev.rights(c.conn, user, c.today))}**"
+        rows.insert(1, ("system", "지금", state + (f" · {' '.join(r.message.split())}" if r.message else "")
+                        + (f" · IT 담당 {r.assignee}" if r.assignee else ""), None))
     return TxResult({"main": Dataset(DOC_COLS, tuple(rows))},
                     {"title": f"개발 요청 {r.label} {r.title}" if r else None})
+
+
+def _dev_request_doc_it(c: TxContext, p) -> TxResult:
+    return _dev_request_doc(c, p, it=True)
 
 
 def _dev_locks(c: TxContext, r, *steps: str) -> dict:
@@ -4763,14 +4790,17 @@ def _dev_interpretation_doc(c: TxContext, p) -> TxResult:
     return TxResult({"main": Dataset(DOC_COLS, tuple(rows))}, meta)
 
 
-def _dev_trail(c: TxContext, r) -> list[tuple]:
-    """진행·증적: 단계 이력, 증적, 개발 기록을 시간 순서로 (누가 · 언제 · 무엇)."""
+def _dev_trail(c: TxContext, r, *, it: bool = True) -> list[tuple]:
+    """진행·증적: 단계 이력, 증적, 개발 기록을 시간 순서로 (누가 · 언제 · 무엇).
+    현업 화면(it=False)은 IT 말(LLM 요청번호·PR·커밋·마이그레이션·해시)을 빼고 쉬운 말로만 보여요."""
     from .. import ai_ops, dev
     items = []
     for _, status, msg, assignee, tester, jd, jn, tv, same, by, at in dev.events(c.conn, r.no):
-        extra = [f"담당 {assignee}" if assignee else "", f"검수자 {tester}" if tester else "",
-                 f"LLM 요청번호 {jd:%Y%m%d}-{ai_ops.job_label(jn)}" if jn and status == "AI_REQUESTED" else "",
-                 f"요청서 {tv}판" if tv else "", "다른 배포 승인권자가 없어 개발자가 승인" if same and "개발자" not in msg else ""]
+        extra = [f"IT 담당 {assignee}" if assignee else "", f"검수자 {tester}" if tester else ""]
+        if it:
+            extra += [f"LLM 요청번호 {jd:%Y%m%d}-{ai_ops.job_label(jn)}" if jn and status == "AI_REQUESTED" else "",
+                      f"요청서 {tv}판" if tv else "",
+                      "다른 배포 승인권자가 없어 개발자가 승인" if same and "개발자" not in msg else ""]
         text = " · ".join(x for x in [" ".join(msg.split()), *extra] if x) or dev.STATUSES[status]
         who = "ai" if status in ("AI_DONE", "AI_QUESTION") else "person"
         items.append((at, who, f"{_at(at)} · {'AI' if who == 'ai' else by} · {dev.STAGES[dev.STAGE_OF.get(status, 1)]}"
@@ -4781,13 +4811,18 @@ def _dev_trail(c: TxContext, r) -> list[tuple]:
         if url:
             parts.append(f"링크 {url}")
         if fname:
-            parts.append(f"첨부 {fname} · {size:,}바이트 · sha256 {digest[:12]}… (dev show --save로 꺼내요)")
+            parts.append(f"첨부 {fname} · {size:,}바이트" + (f" · sha256 {digest[:12]}… (dev show --save로 꺼내요)"
+                                                           if it else ""))
         items.append((at, "person", f"{_at(at)} · {by} · 증적 · {dev.EVIDENCE[kind]}" + (f" · {title}" if title else ""),
                       "\n\n".join(x for x in parts if x) or dev.EVIDENCE[kind]))
     for _, kind, iv, opt, body, pr, branch, commit, migs, spec, erd, verify, by, at in dev.records(c.conn, r.no):
-        if kind == "TEST":
-            continue        # 테스트 결과는 단계 이력의 의견과 같아요
-        if kind == "DESIGN":
+        if kind == "TEST" or (kind == "PR" and not it):
+            continue        # 테스트 결과는 단계 이력의 의견과 같아요. PR은 IT 기록이라 현업에게는 '개발 중' 이력으로 충분해요
+        if kind == "DEPLOY" and not it:
+            ok = verify.get("ok")
+            text = "운영에 반영했어요" + (" · 반영 뒤 점검 이상 없음" if ok else " · 반영 뒤 점검에 문제가 있어요" if ok is False
+                                         else "") + (f"\n\n{body}" if body else "")
+        elif kind == "DESIGN":
             text = (f"해석서 {iv}판" + (f" 대안 {opt}" if opt else "") + " 채택\n\n" if iv else "") + body
         elif kind == "PR":
             text = " · ".join(x for x in (f"PR #{pr}" if pr else "", f"브랜치 `{branch}`" if branch else "",
@@ -4807,11 +4842,11 @@ def _dev_trail(c: TxContext, r) -> list[tuple]:
     return [(who, head, text, None) for _, who, head, text in items]
 
 
-def _dev_trail_doc(c: TxContext, p) -> TxResult:
-    """진행·증적 (9500): 이 요청에 쌓인 단계 이력·증적·개발 기록. 내보내기로 문서(증적 묶음)가 돼요."""
+def _dev_trail_doc(c: TxContext, p, *, it: bool = False) -> TxResult:
+    """진행·증적 (9500): 이 요청에 쌓인 단계 이력·증적·개발 기록을 쉬운 말로. 내보내기로 문서(증적 묶음)가 돼요."""
     from .. import approval, dev
     r = _dev_of(c, p)
-    rows = _dev_trail(c, r) if r else []
+    rows = _dev_trail(c, r, it=it) if r else []
     user = approval.actor()
     lock = ("목록에서 요청을 먼저 고르세요" if r is None else "" if r.requested_by == user
             or dev.rights(c.conn, user, c.today) else f"{user}에게 개발 요청 업무 권한이 없어요 (STP-5200)")
@@ -4822,7 +4857,7 @@ def _dev_trail_doc(c: TxContext, p) -> TxResult:
 def _dev_trail_it(c: TxContext, p) -> TxResult:
     """진행·증적 (9510): 9500과 같은 글에, IT 단계 버튼(개발 시작·테스트 요청·배포 승인)의 잠금."""
     r = _dev_of(c, p)
-    out = _dev_trail_doc(c, p)
+    out = _dev_trail_doc(c, p, it=True)
     return TxResult(out.datasets, out.meta | _dev_locks(c, r, "DEVELOPING", "TEST_REQUESTED", "RELEASE_APPROVED"))
 
 
@@ -5030,7 +5065,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP9500R02", "요청서", {"request_no": "int"}, _dev_request_doc),
     Tx("STP9500R03", "진행·증적", {"request_no": "int"}, _dev_trail_doc),
     Tx("STP9510R01", "개발 관리 요청 목록", {"date_from": "date", "date_to": "date", "stage": "text"}, _dev_queue),
-    Tx("STP9510R02", "요청서", {"request_no": "int"}, _dev_request_doc),
+    Tx("STP9510R02", "요청서", {"request_no": "int"}, _dev_request_doc_it),
     Tx("STP9510R03", "AI 해석서", {"request_no": "int"}, _dev_interpretation_doc),
     Tx("STP9510R04", "진행·증적", {"request_no": "int"}, _dev_trail_it),
     Tx("STP9200R02", "도구를 주는 작업", {"name": "text"}, _ai_tool_kinds),

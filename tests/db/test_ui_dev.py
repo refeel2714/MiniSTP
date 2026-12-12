@@ -98,6 +98,14 @@ def test_the_sample_shows_a_request_at_every_step(ctx):
     assert found["DR-0005"]["progress"] == ["now"] + ["wait"] * 5
     assert found["DR-0003"]["tester"] == "kim.trader" and found["DR-0004"]["interpretations"] == 1
     assert found["DR-0004"]["job_text"].endswith("J0010")
+    # 현업 화면은 상태 열여덟 가지 대신 '지금' 한 줄: 누구 차례인지 (이 PC 사용자는 IT)
+    assert {k: r["now"] for k, r in listed(ctx, "STP9500R01").items()} == {
+        "DR-0001": "완료", "DR-0002": "요청자 보완 중", "DR-0003": "테스트 중", "DR-0004": "IT 검토 중",
+        "DR-0005": "IT 확인 대기"}
+    with audit.acting_as("SYSTEM", "lee.fin"):
+        assert listed(ctx, "STP9500R01")["DR-0002"]["now"] == "보완해 주세요"             # 내 차례
+    with audit.acting_as("SYSTEM", "kim.trader"):
+        assert listed(ctx, "STP9500R01")["DR-0003"]["now"] == "테스트해 주세요"
     queue = run_tx("STP9510R01", ctx, {})
     assert queue.meta["waiting"] == "1건"
     can = {r["request_text"]: (r["can_accept"], r["can_return"], r["can_reject"], r["can_cancel"]) for r in rows(queue)}
@@ -117,15 +125,19 @@ def test_the_request_and_its_trail_read_as_documents(ctx):
     assert first["who"] == "person" and first["head"].startswith("DR-0004 요청서 1판 (지금) · lee.fin")
     assert "구분  제도 도입 · 희망 시행일 2027-01-01" in first["text"] and " · JT-6001 · " in first["text"]
     assert "**" not in first["text"]                                            # 사람이 쓴 글은 쓴 그대로
-    assert state["who"] == "system" and "**AI 해석 완료** (3 AI 해석)" in state["text"]
+    assert state["who"] == "system" and state["head"] == "지금" and state["text"].startswith("**IT 검토 중**")
+    assert "**AI 해석 완료** (3 AI 해석)" in rows(run_tx("STP9510R02", ctx, {"request_no": 4}))[1]["text"]   # IT는 상태 그대로
     trail = run_tx("STP9510R04", ctx, {"request_no": 4})
     heads = [r["head"].split(" · ", 2)[-1] for r in rows(trail)]
     assert heads == ["요청 · 요청", "증적 · 의견 · 참고 조문", "IT 확인 · 접수", "AI 해석 · AI 해석 중",
                      "AI 해석 · AI 해석 완료", "증적 · 회의록 · 익금불산입 구분 방향 회의"]
     assert not any("**" in r["text"] for r in rows(trail) if r["who"] == "person")   # 사람이 쓴 글은 쓴 그대로
     assert trail.meta["evidence_lock"] == "" and trail.meta["developing_lock"] == "DR-0004은 지금 AI 해석 완료이에요"
-    done = " ".join(r["text"] for r in rows(run_tx("STP9500R03", ctx, {"request_no": 1})))
+    done = " ".join(r["text"] for r in rows(run_tx("STP9510R04", ctx, {"request_no": 1})))
     assert "PR #150" in done and "운영 커밋 `3e0865e1`" in done and "verify 이상 없음 (18개 점검)" in done
+    plain = " ".join(r["head"] + " " + r["text"] for r in rows(run_tx("STP9500R03", ctx, {"request_no": 1})))
+    assert "운영에 반영했어요 · 반영 뒤 점검 이상 없음" in plain                        # 현업에게는 쉬운 말로
+    assert not any(x in plain for x in ("PR #", "커밋", "마이그레이션", "LLM 요청번호", "sha256", "verify"))
 
 
 def test_the_ai_tab_shows_the_interpretation_in_five_sections_with_real_references(ctx):
@@ -198,7 +210,7 @@ def test_a_request_is_written_edited_and_withdrawn_from_the_screen(ctx, conn, sa
     r = press(client, "STP9500U03", request_no=6, reason="공지 캘린더에서 하기로")
     assert r.status_code == 200
     got = listed(ctx, "STP9500R01")["DR-0006"]
-    assert got["status"] == "취소" and got["progress"] == ["stop"] + ["wait"] * 5
+    assert got["status"] == "취소" and got["now"] == "취소됨" and got["progress"] == ["stop"] + ["wait"] * 5
     assert got["can_edit"] is False and got["evidence"] == 1
 
 
