@@ -2948,7 +2948,8 @@
         return [tr, more].filter(Boolean);
       });
     }
-    const hasInlineAdd = (g.actions || []).some(b => !b.needs_row && /(^| )추가$/.test(b.label) && b.fields.length);
+    // 문서 보기(view: doc)에는 새 행이 없어요: '증적 추가' 같은 추가는 입력 창으로 열려서 저장·초기화를 붙이지 않아요
+    const hasInlineAdd = g.view !== "doc" && (g.actions || []).some(b => !b.needs_row && /(^| )추가$/.test(b.label) && b.fields.length);
     const saveBtn = hasInlineAdd ? h("button", { type: "button", class: "act save", title: "새 행을 저장해요 (Enter)", onclick: () => saveFresh() }, "저장") : null;
     // 새 행을 쓰는 처리 그리드의 초기화: 저장하지 않은 새 행을 모두 비워요 (쓴 줄·바스켓은 제 초기화가 있어요)
     const freshReset = hasInlineAdd && !dr && !ed ? h("button", { type: "button", class: "act", title: "저장하지 않은 새 행을 모두 비워요",

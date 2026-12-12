@@ -1135,6 +1135,15 @@ def _ai_kill(active: bool):
     return run
 
 
+def _ai_source(allowed: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import ai_ops
+        ai_ops.set_source_export(c.conn, allowed, p["reason"], c.today)
+        return ("소스 반출을 켰어요. 개발 해석이 소스·스펙(.env·키·거래 원장 빼고)을 외부 LLM에 보내요." if allowed
+                else "소스 반출을 껐어요. 개발 해석은 외부 LLM으로 보내지 않고 '해석 실패'로 남아요.")
+    return run
+
+
 def _mandate_request(c: ActionContext, p) -> str:
     from .. import mandates
     m = mandates.request(c.conn, p["strategy_id"], c.today, daily_value=p["daily_value"],
@@ -1198,6 +1207,93 @@ def _lab_run(c: ActionContext, p) -> str:
     r = lab.get(c.conn, rid)[7]
     return (f"실험 {rid}: {r['days']}일, 수익률 {r['return_pct']}%, 최대 낙폭 {r['max_drawdown_pct']}%, 체결 {r['trades']}건"
             f" ({r['fill']}). 원장 종가로 돌린 것이라 실제 주문과 다를 수 있어요.")
+
+
+# ---------- 개발 요청 (R-154): STP-9500 현업 · STP-9510 IT. 명령 `dev`와 같은 함수예요 ----------
+
+def _dev_add(c: ActionContext, p) -> str:
+    from .. import dev
+    from .transactions import coded
+    r = dev.add(c.conn, p["title"], coded(dev.CATEGORIES, p["category"]) or "", p["body"], c.today,
+                related=p.get("related") or "", due_date=p.get("due_date"))
+    return (f"{r.label}로 요청했어요. IT가 확인해 접수하면 요청서는 잠기고, AI 해석·설계·개발·테스트·배포가 진행·증적에"
+            " 차례로 쌓여요.")
+
+
+def _dev_edit(c: ActionContext, p) -> str:
+    from .. import dev
+    from .transactions import coded
+    was = dev.get(c.conn, p["request_no"]).status
+    r = dev.edit(c.conn, p["request_no"], p["title"], coded(dev.CATEGORIES, p["category"]) or "", p["body"], c.today,
+                 related=p.get("related") or "", due_date=p.get("due_date"))
+    return f"{r.label} 요청서를 {r.version}판으로 고쳤어요." + (" 보완한 판으로 다시 요청했어요." if was == "RETURNED" else "")
+
+
+def _dev_step(fn_name: str, done: str):
+    """사유·의견 하나를 받는 단계 (보완 요청·반려·취소·해석 생략·배포 승인·종료)."""
+    def run(c: ActionContext, p) -> str:
+        from .. import dev
+        fn = getattr(dev, fn_name)
+        text = p.get("reason") or p.get("message") or ""
+        if fn_name in ("ret", "reject", "skip_ai", "cancel"):
+            r = fn(c.conn, p["request_no"], text, c.today)
+        else:
+            r = fn(c.conn, p["request_no"], c.today, message=text)
+        return f"{r.label}: {done}"
+    return run
+
+
+def _dev_accept(c: ActionContext, p) -> str:
+    from .. import dev
+    r = dev.accept(c.conn, p["request_no"], c.today, assignee=p.get("assignee"), message=p.get("message") or "")
+    return f"{r.label}을 접수했어요 (담당 {r.assignee}). 요청서는 잠겨요. 다음은 'AI 해석'이나 '해석 생략'이에요."
+
+
+def _dev_ai(c: ActionContext, p) -> str:
+    from .. import ai_ops, dev
+    r = dev.request_ai(c.conn, p["request_no"], c.today, note=p.get("note") or "")
+    return (f"{r.label} 해석을 {r.job_date:%Y%m%d}-{ai_ops.job_label(r.job_no)}로 맡겼어요. AI 작업자가 소스·스펙을 읽고"
+            " 해석서를 쓰면 ✦ AI 해석 탭에 나와요 (코드는 고치지 않아요).")
+
+
+def _dev_design(c: ActionContext, p) -> str:
+    from .. import dev
+    r = dev.design(c.conn, p["request_no"], p["body"], c.today, interpretation=p.get("interpretation"),
+                   option=p.get("option_no"))
+    return f"{r.label} 설계를 확정했어요. 다음은 '개발 시작'이에요."
+
+
+def _dev_develop(c: ActionContext, p) -> str:
+    from .. import dev
+    r = dev.develop(c.conn, p["request_no"], c.today, pr_no=p.get("pr_no"), branch=p.get("branch") or "",
+                    message=p.get("message") or "")
+    return f"{r.label} 개발을 시작했어요. 끝나면 '테스트 요청'으로 검수자에게 맡겨요."
+
+
+def _dev_test_request(c: ActionContext, p) -> str:
+    from .. import dev
+    r = dev.request_test(c.conn, p["request_no"], c.today, tester=p.get("tester"), message=p.get("message") or "")
+    return f"{r.label} 테스트를 {r.tester}에게 요청했어요. 통과·반려는 검수자가 개발 요청(STP-9500)에서 해요."
+
+
+def _dev_test(passed: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import dev
+        r = dev.test_result(c.conn, p["request_no"], passed, p.get("message") or "", c.today)
+        return (f"{r.label} 테스트를 통과시켰어요. 배포 승인권자가 승인하면 운영에 배포해요." if passed
+                else f"{r.label} 테스트를 반려했어요. IT가 고쳐서 다시 테스트를 요청해요.")
+    return run
+
+
+def _dev_evidence(c: ActionContext, p) -> str:
+    from .. import dev
+    from .transactions import coded
+    kind = coded(dev.EVIDENCE, p["kind"]) or ""
+    if kind == "FILE":
+        raise ActionError("첨부 파일은 명령으로 남겨요: dev evidence DR-0000 FILE --file 경로 (sha256으로 묶여요)")
+    dev.add_evidence(c.conn, p["request_no"], kind, c.today, title=p.get("title") or "", body=p.get("body") or "",
+                     url=p.get("url") or "")
+    return f"{dev.label(p['request_no'])}에 {dev.EVIDENCE[kind]}을 남겼어요 (고치거나 지울 수 없어요)."
 
 
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
@@ -1476,6 +1572,53 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP9300U08", "위임 주문 사후 확인", {"trade_date": "date", "request_no": "int", "note": "text"},
            _mandate_confirm, optional=("note",), audit="MANDATE_CONFIRM", target=("trade_date", "request_no"),
            writer=False),
+    Action("STP9500U01", "개발 요청", {"title": "text", "category": "text", "body": "text", "related": "text",
+                                    "due_date": "date"}, _dev_add, optional=("related", "due_date"),
+           audit="DEV_REQUEST", target=("title",), writer=False),
+    Action("STP9500U02", "요청서 수정", {"request_no": "int", "title": "text", "category": "text", "body": "text",
+                                     "related": "text", "due_date": "date"}, _dev_edit,
+           optional=("related", "due_date"), audit="DEV_EDIT", target=("request_no",), writer=False),
+    Action("STP9500U03", "요청 삭제", {"request_no": "int", "reason": "text"}, _dev_step("cancel", "요청을 거뒀어요 (취소)."),
+           audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9500U04", "테스트 통과", {"request_no": "int", "message": "text"}, _dev_test(True),
+           optional=("message",), audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9500U05", "테스트 반려", {"request_no": "int", "message": "text"}, _dev_test(False),
+           audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9500U06", "종료", {"request_no": "int", "message": "text"}, _dev_step("close", "끝냈어요 (종료)."),
+           optional=("message",), audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9500U07", "증적 추가", {"request_no": "int", "kind": "text", "title": "text", "body": "text",
+                                   "url": "text"}, _dev_evidence, optional=("title", "body", "url"),
+           audit="DEV_EVIDENCE", target=("request_no",), writer=False),
+    Action("STP9510U01", "접수", {"request_no": "int", "assignee": "text", "message": "text"}, _dev_accept,
+           optional=("assignee", "message"), audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9510U02", "보완 요청", {"request_no": "int", "reason": "text"},
+           _dev_step("ret", "요청자에게 보완을 요청했어요. 요청자가 고치면 다시 요청돼요."), audit="DEV_STEP",
+           target=("request_no",), writer=False),
+    Action("STP9510U03", "반려", {"request_no": "int", "reason": "text"}, _dev_step("reject", "반려했어요."),
+           audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9510U04", "요청 취소", {"request_no": "int", "reason": "text"}, _dev_step("cancel", "취소했어요."),
+           audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9510U05", "AI 해석 맡기기", {"request_no": "int", "note": "text"}, _dev_ai, optional=("note",),
+           audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9510U06", "해석 생략", {"request_no": "int", "reason": "text"},
+           _dev_step("skip_ai", "AI 해석을 건너뛰었어요. 다음은 '설계 확정'이에요."), audit="DEV_STEP",
+           target=("request_no",), writer=False),
+    Action("STP9510U07", "설계 확정", {"request_no": "int", "interpretation": "int", "option_no": "int", "body": "text"},
+           _dev_design, optional=("interpretation", "option_no"), audit="DEV_STEP", target=("request_no",),
+           writer=False),
+    Action("STP9510U08", "증적 추가", {"request_no": "int", "kind": "text", "title": "text", "body": "text",
+                                   "url": "text"}, _dev_evidence, optional=("title", "body", "url"),
+           audit="DEV_EVIDENCE", target=("request_no",), writer=False),
+    Action("STP9510U09", "개발 시작", {"request_no": "int", "pr_no": "int", "branch": "text", "message": "text"},
+           _dev_develop, optional=("pr_no", "branch", "message"), audit="DEV_STEP", target=("request_no",),
+           writer=False),
+    Action("STP9510U10", "테스트 요청", {"request_no": "int", "tester": "text", "message": "text"}, _dev_test_request,
+           optional=("tester", "message"), audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9510U11", "배포 승인", {"request_no": "int", "message": "text"},
+           _dev_step("approve_release", "배포를 승인했어요. 운영 폴더에서 dev deploy로 배포를 남겨요."),
+           optional=("message",), audit="DEV_STEP", target=("request_no",), writer=False),
+    Action("STP9300U09", "소스 반출 켜기", {"reason": "text"}, _ai_source(True), audit="AI_SOURCE", writer=False),
+    Action("STP9300U10", "소스 반출 끄기", {"reason": "text"}, _ai_source(False), audit="AI_SOURCE", writer=False),
     Action("STP9400U01", "모델 변경", {"kind": "text", "model": "text", "effort": "text", "max_tokens": "int",
                                    "reason": "text"}, _ai_model, audit="AI_MODEL", target=("kind",), writer=False),
     Action("STP9400U02", "회귀 시험 맡기기", {"prompt": "text"}, _ai_submit("CHECK", "STP-9400"),

@@ -1,8 +1,8 @@
 id: STP-9300
 title: AI 통제
 added: 2026-12-10
-purpose: AI를 업무에 쓸지와 그 범위를 정하는 업무 통제예요(R-130, R-132, D11). 모델·비용 같은 운영은 AI 운영(STP-9400)에서 AI 운영 권한자가 하고, 여기는 권한 관리 권한자가 해요(직무 분리). 법인 설정 탭은 법인마다 AI 사용, 외부 반출(Claude API로 내보내기, MCP 클라이언트에 넘기기도 같아요), 계좌번호·사업자번호 가림, 이름 가림(법인·사용자·계좌 별칭을 ID로), 첨부 허용(MCP 서버의 엑셀 장표 읽기도 이것을 따라요), 자동 실행 위임 허용이에요. 행이 없으면 AI는 꺼져 있고 가림은 켜져 있어요. AI를 끈 법인은 외부 반출도 꺼야 해요. 바꿀 때마다 사유와 함께 새 행이 쌓여요. 킬 스위치 탭의 '중지'를 누르면 모든 AI 호출(AI 작업자와 MCP 서버의 도구 호출)과 위임 자동 실행이 바로 멈춰요(사람의 업무는 그대로). '재개'로 다시 켜요. 위임 탭은 운용 중인 전략 버전마다 자동 실행 위임이에요. 운용역이 하루 금액·주문 수 한도와 기간을 붙여 '추가'하면, 요청자도 그 버전 작성자도 아닌 이 계좌의 주문 승인 권한자가 '승인'해요(1건 승인 한도 안, DB도 막아요). 위임 중이면 장 마감 뒤 신호가 승인자 이름으로 결재까지 가고 run이 보내요. 지침·묶음 검증은 그대로 돌아요. 위임으로 나간 주문지는 다음 영업일에 사람이 '사후 확인'하고, 확인 안 한 것이 3건 쌓이면 위임이 '정지'돼요. 버전이 바뀌면 위임은 풀리고(버전 바뀜) 새 버전은 다시 위임받아요. 기간이 지나면 만료, '해제'로 언제든 거둬요. 위임 탭은 위쪽에서 고른 계좌의 위임이에요. 같은 일을 `ai setting`, `ai kill`, `mandate request`, `mandate approve`, `mandate reject`, `mandate revoke`, `mandate confirm` 명령으로도 해요.
-summary: 법인별 AI 사용·반출·가림, 킬 스위치, 전략 버전의 자동 실행 위임을 정해요.
+purpose: AI를 업무에 쓸지와 그 범위를 정하는 업무 통제예요(R-130, R-132, D11). 모델·비용 같은 운영은 AI 운영(STP-9400)에서 AI 운영 권한자가 하고, 여기는 권한 관리 권한자가 해요(직무 분리). 법인 설정 탭은 법인마다 AI 사용, 외부 반출(Claude API로 내보내기, MCP 클라이언트에 넘기기도 같아요), 계좌번호·사업자번호 가림, 이름 가림(법인·사용자·계좌 별칭을 ID로), 첨부 허용(MCP 서버의 엑셀 장표 읽기도 이것을 따라요), 자동 실행 위임 허용이에요. 행이 없으면 AI는 꺼져 있고 가림은 켜져 있어요. AI를 끈 법인은 외부 반출도 꺼야 해요. 바꿀 때마다 사유와 함께 새 행이 쌓여요. 킬 스위치 탭의 '중지'를 누르면 모든 AI 호출(AI 작업자와 MCP 서버의 도구 호출)과 위임 자동 실행이 바로 멈춰요(사람의 업무는 그대로). '재개'로 다시 켜요. 소스 반출 탭은 개발 해석(R-154, STP-9510)이 시스템 소스·스펙·화면 정의를 외부 LLM에 보내도 되는지예요(12/12 사용자 결정으로 법인 설정과 따로). 행이 없으면 꺼져 있고, 꺼져 있으면 개발 해석은 밖으로 나가지 않고 '해석 실패'로 남아요. 켜도 .env·키·인증서와 거래 원장은 보내지 않아요(읽기 도구가 읽지 않아요). 위임 탭은 운용 중인 전략 버전마다 자동 실행 위임이에요. 운용역이 하루 금액·주문 수 한도와 기간을 붙여 '추가'하면, 요청자도 그 버전 작성자도 아닌 이 계좌의 주문 승인 권한자가 '승인'해요(1건 승인 한도 안, DB도 막아요). 위임 중이면 장 마감 뒤 신호가 승인자 이름으로 결재까지 가고 run이 보내요. 지침·묶음 검증은 그대로 돌아요. 위임으로 나간 주문지는 다음 영업일에 사람이 '사후 확인'하고, 확인 안 한 것이 3건 쌓이면 위임이 '정지'돼요. 버전이 바뀌면 위임은 풀리고(버전 바뀜) 새 버전은 다시 위임받아요. 기간이 지나면 만료, '해제'로 언제든 거둬요. 위임 탭은 위쪽에서 고른 계좌의 위임이에요. 같은 일을 `ai setting`, `ai kill`, `ai source`, `mandate request`, `mandate approve`, `mandate reject`, `mandate revoke`, `mandate confirm` 명령으로도 해요.
+summary: 법인별 AI 사용·반출·가림, 킬 스위치, 개발 해석의 소스 반출, 전략 버전의 자동 실행 위임을 정해요.
 guide:
   - target: grid.settings
     title: 법인 설정
@@ -12,6 +12,10 @@ guide:
     title: 킬 스위치
     text: '**중지**를 누르면 모든 AI 호출(AI 작업자·MCP 서버)과 위임 자동 실행이 바로 멈춰요. 사람의 업무는 그대로예요.'
     rule: R-130
+  - target: grid.source
+    title: 소스 반출
+    text: 개발 해석(STP-9510)이 시스템 소스·스펙을 외부 LLM에 보내도 되는지예요. 행이 없으면 꺼져 있어요. 권한 관리 권한자가 사유와 함께 **허용**·**차단**해요.
+    rule: R-154
   - target: grid.mandates
     title: 자동 실행 위임
     text: 운용 중인 전략 버전에 한도·기간을 붙여 위임해요. 요청자·버전 작성자가 아닌 승인권자가 **승인**해요. 버전이 바뀌면 풀리고, 사후 확인을 안 한 주문이 쌓이면 정지돼요.
@@ -25,6 +29,7 @@ left: 58
 tabs:
   - {id: settings, title: 법인 설정}
   - {id: kill, title: 킬 스위치, layout: stack}
+  - {id: source, title: 소스 반출, layout: stack}
   - {id: mandates, title: 위임}
 grids:
   - id: settings
@@ -112,6 +117,32 @@ grids:
         note: AI 호출과 위임 자동 실행을 다시 켜요. 정지된 위임은 상태를 다시 계산해요.
         fields:
           - {name: reason, source: ai_kill_switch.reason}
+  - id: source
+    tab: source
+    title: 소스 반출
+    tx: STP9300R07
+    load: open
+    meta: {now: 지금}
+    columns:
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: reason, source: ai_source_settings.reason}
+      - {name: set_by, source: ai_source_settings.set_by}
+      - {name: set_at, source: ai_source_settings.set_at, format: datetime}
+    actions:
+      - id: allow
+        label: 허용
+        tx: STP9300U09
+        lock: on_lock
+        note: 개발 해석이 소스·스펙·화면 정의를 외부 LLM에 보내요. .env·키·인증서와 거래 원장은 보내지 않아요.
+        fields:
+          - {name: reason, source: ai_source_settings.reason}
+      - id: block
+        label: 차단
+        tx: STP9300U10
+        lock: off_lock
+        note: 다음 개발 해석부터 밖으로 보내지 않고 '해석 실패'로 남겨요. 사람의 개발 요청 처리는 그대로예요.
+        fields:
+          - {name: reason, source: ai_source_settings.reason}
   - id: mandates
     tab: mandates
     title: 자동 실행 위임

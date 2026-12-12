@@ -31,7 +31,9 @@ from .ops import Books, OpsError, refuse_halted, register_from_master
 from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
 from .risk import RiskLimits
 
-RIGHTS = {"ORDER_WRITE": "주문 작성", "ORDER_APPROVE": "주문 승인", "RIGHTS_ADMIN": "권한 관리", "AI_ADMIN": "AI 운영"}
+RIGHTS = {"ORDER_WRITE": "주문 작성", "ORDER_APPROVE": "주문 승인", "RIGHTS_ADMIN": "권한 관리", "AI_ADMIN": "AI 운영",
+          "DEV_REQUEST": "개발 요청", "DEV_IT": "개발 담당", "DEV_RELEASE": "배포 승인"}
+NO_ACCOUNT = ("DEV_REQUEST", "DEV_IT", "DEV_RELEASE")   # 개발 요청 업무 권한(R-154)은 계좌와 상관없어요
 ACTIONS = {"REQUEST": "결재 요청", "APPROVE": "승인", "REJECT": "반려", "CANCEL": "요청 취소", "EXPIRE": "만료"}
 STATUSES = {"PENDING": "결재 대기", "APPROVED": "승인", "REJECTED": "반려", "CANCELED": "취소",
             "SENT": "전송", "SEND_FAILED": "전송 실패", "EXPIRED": "만료", "SEND_UNKNOWN": "결과 미확인"}
@@ -96,6 +98,8 @@ def grant(conn: psycopg.Connection, user_id: str, right_code: str, today: dt.dat
         raise ApprovalError("1건 한도와 셀프 승인 허용은 주문 승인 권한에만 붙어요")
     if revoke and (max_order_value is not None or self_approve):
         raise ApprovalError("회수할 때는 한도와 셀프 승인을 넣지 않아요")
+    if right_code in NO_ACCOUNT and account_id:
+        raise ApprovalError(f"{RIGHTS[right_code]} 권한은 계좌 없이 줘요 (모든 계좌)")
     by = actor()
     with conn.transaction():
         conn.execute("select pg_advisory_xact_lock(hashtext('ministp.rights'))")

@@ -386,6 +386,22 @@ R-129~R-132, D11. 열일곱 다 수정·삭제 금지(이력으로만 쌓음). �
 | mandate_confirmations | trade_date, request_no, note, confirmed_by, confirmed_at | 위임 주문 사후 확인(주문지 하나에 한 번) |
 | strategy_backtests | run_id, strategy_id, version, spec_hash, date_from, date_to, capital, result, run_by, run_at | 실험(R-131). ID L + 4자리, 해시 = 그 버전 해시(트리거), 결과 JSON |
 
+## 개발 요청 (v1.112, ERD v2.47, 초안)
+
+R-154. 일곱 다 수정·삭제 금지(이력으로만 쌓음). 요청의 상태는 저장하지 않고 단계 이력의 마지막 행이다.
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| dev_requests | request_no, requested_on, requested_by, requested_at | 개발 요청. 번호는 1부터 차례로(DR- + 네 자리, 9999까지) |
+| dev_request_texts | id, request_no, version, title, category, body, related, due_date, written_by, written_at | 요청서 판(1부터 차례로, 트리거). 구분 DEV_CATEGORY. 고치는 사람은 요청자, 2판부터는 요청·보완 요청 상태에서만(트리거) |
+| dev_request_events | id, request_no, status, message, assignee, tester, job_date, job_no, text_version, same_person, acted_by, acted_at | 단계 이력(DEV_STATUS). 순서·사유·요청자·검수자·배포 승인자 ≠ 개발자·회의록 필수는 트리거. AI 해석을 맡기면 작업(ai_jobs)과 요청서 판 |
+| dev_interpretations | id, request_no, version, job_date, job_no, text_version, status, summary, body, result, source_commit, spec_version, erd_version, created_at | AI 해석서(판은 요청마다 1부터, 트리거). 상태 DEV_INTERPRETATION(DRAFT · QUESTIONS), 본문은 다섯 절 마크다운, result는 근거·대안·영향·질문 JSON, 읽은 소스 커밋·스펙·ERD 판 |
+| dev_evidence | id, request_no, kind, title, body, url, file_name, file_size, file_sha256, file_data, written_by, written_at | 증적(DEV_EVIDENCE: MEETING · COMMENT · MAIL · LINK · FILE). 링크는 http(s), 파일은 10MB까지와 sha256(CHECK) |
+| dev_records | id, request_no, kind, interpretation_version, option_no, body, pr_no, branch, commit_sha, migrations, spec_version, erd_version, verify, written_by, written_at | 개발 기록(DEV_RECORD: DESIGN · PR · TEST · DEPLOY). 설계는 요지, PR은 번호나 브랜치, 배포는 커밋이 있어야 함(CHECK). 채택한 해석서 판은 그 요청의 해석서(FK) |
+| ai_source_settings | id, allowed, reason, set_by, set_at | 소스 반출 이력(R-154 (5)). 행이 없으면 꺼짐 |
+
+바뀐 것: `user_rights.right_code`에 DEV_REQUEST · DEV_IT · DEV_RELEASE(계좌 없이), `ai_jobs.kind`·`ai_model_settings.job_kind`에 DEV, `ai_jobs`의 계좌 없는 작업에 DEV(CHECK).
+
 ## 원장 무결성 점검 (v1.11)
 
 `python -m ministp verify`는 저장된 원장이 이벤트를 처음부터 다시 계산한 결과와 같은지 읽기 전용으로 확인한다. 쓰기 잠금을 잡지 않으므로 `run`이 떠 있어도 실행할 수 있다. 하나라도 어긋나면 종료 코드 1을 돌려준다.

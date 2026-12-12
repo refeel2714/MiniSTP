@@ -76,8 +76,10 @@ HEAD_SQL = """select (select coalesce(max(seq), 0) from ledger_events),
                      + (select count(*) from investment_guides)
                          + (select count(*) from code_groups),
                      (select count(*) from ai_jobs) || ':' || (select coalesce(max(id), 0) from ai_job_events)
-                         || ':' || (select count(*) from ai_job_reviews)"""
-# ai: AI 작업이 맡겨지고·집히고·끝나고·검토되면 움직여요 (작업자는 화면과 따로 돌아서, 답이 오면 STP-9100이 저절로 다시 읽어요)
+                         || ':' || (select count(*) from ai_job_reviews)
+                         || ':' || (select coalesce(max(id), 0) from dev_request_events)"""
+# ai: AI 작업이 맡겨지고·집히고·끝나고·검토되면 움직여요 (작업자는 화면과 따로 돌아서, 답이 오면 STP-9100이 저절로 다시 읽어요).
+# 개발 요청의 단계가 넘어가도 움직여요 (IT가 접수하면 현업의 STP-9500이, AI 해석서가 오면 STP-9510이 저절로 다시 읽어요)
 HEAD_NAMES = ("ledger_seq", "orders", "acks", "snapshot", "recon", "codes", "registry", "ai")
 
 

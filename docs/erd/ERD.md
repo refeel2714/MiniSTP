@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.46 · 스키마 해시: `10f1d8b15451`
+ERD 버전: v2.47 · 스키마 해시: `4f1f1d229be3`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -451,7 +451,7 @@ erDiagram
         bigint right_row_id PK "권한 행 번호"
         text user_id FK "사용자 ID"
         text account_id FK "계좌 ID (비어 있으면 모든 계좌)"
-        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영)"
+        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / DEV_REQUEST 개발 요청 / DEV_IT 개발 담당 / DEV_RELEASE 배포 승인)"
         boolean granted "부여 여부 (거짓이면 회수 행)"
         bigint max_order_value "1건 승인 한도 (원, 비어 있으면 한도 없음)"
         boolean self_approve "셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)"
@@ -1118,7 +1118,7 @@ erDiagram
     ai_jobs {
         date job_date PK "요청일"
         integer job_no PK "LLM 요청번호"
-        text kind "작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청)"
+        text kind "작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청 / DEV 개발 해석)"
         text screen_id "출발 화면"
         text account_id FK "계좌 ID"
         text strategy_id FK "전략 ID"
@@ -1388,6 +1388,92 @@ erDiagram
         text amount "금액 산식"
         text rule "업무 규칙"
     }
+    dev_requests {
+        integer request_no PK "요청번호 (DR- + 네 자리)"
+        date requested_on "요청일"
+        text requested_by "요청자"
+        timestamptz requested_at "요청 시각"
+    }
+    dev_request_texts {
+        bigint id PK "행 번호"
+        integer request_no FK "요청번호"
+        integer version "판"
+        text title "제목"
+        text category "구분 (POLICY 제도 도입 / LEDGER 원장·회계 로직 / NEW_SCREEN 화면 신설 / SCREEN 화면 개선 / CONTROL 통제·권한 / INTERFACE 외부 연동 / OTHER 기타)"
+        text body "요청 내용 (배경·근거, 요구 내용, 바라는 결과)"
+        text[] related "관련 (계정·모형·화면·규칙 번호)"
+        date due_date "희망 시행일"
+        text written_by "쓴 사람"
+        timestamptz written_at "쓴 시각"
+    }
+    dev_request_events {
+        bigint id PK "행 번호"
+        integer request_no FK "요청번호"
+        text status "상태"
+        text message "의견·사유"
+        text assignee "IT 담당 (접수 때)"
+        text tester "검수자 (테스트 요청 때)"
+        date job_date FK "AI 요청일"
+        integer job_no FK "LLM 요청번호"
+        integer text_version "요청서 판"
+        boolean same_person "개발자 배포 승인 여부 (다른 배포 승인권자가 없을 때만)"
+        text acted_by "한 사람"
+        timestamptz acted_at "한 시각"
+    }
+    dev_interpretations {
+        bigint id PK "행 번호"
+        integer request_no FK "요청번호"
+        integer version "해석서 판"
+        date job_date FK "AI 요청일"
+        integer job_no FK "LLM 요청번호"
+        integer text_version "읽은 요청서 판"
+        text status "해석 상태 (DRAFT 해석안 / QUESTIONS 질문만)"
+        text summary "요구 요약"
+        text body "해석서 (요약·근거·대안·영향·질문)"
+        jsonb result "해석 결과 (근거·대안·영향·질문 구조)"
+        text source_commit "읽은 소스 커밋"
+        text spec_version "스펙 판"
+        text erd_version "ERD 판"
+        timestamptz created_at "기록 시각"
+    }
+    dev_evidence {
+        bigint id PK "행 번호"
+        integer request_no FK "요청번호"
+        text kind "증적 종류 (MEETING 회의록 / COMMENT 의견 / MAIL 메일 원문 / LINK 외부 링크 / FILE 첨부 파일)"
+        text title "제목"
+        text body "내용"
+        text url "링크"
+        text file_name "파일 이름"
+        integer file_size "파일 크기 (바이트)"
+        text file_sha256 "파일 sha256"
+        bytea file_data "파일 내용"
+        text written_by "남긴 사람"
+        timestamptz written_at "남긴 시각"
+    }
+    dev_records {
+        bigint id PK "행 번호"
+        integer request_no FK "요청번호"
+        text kind "기록 종류 (DESIGN 설계 확정 / PR 개발 PR / TEST 테스트 결과 / DEPLOY 운영 배포)"
+        integer interpretation_version FK "채택한 해석서 판"
+        integer option_no "채택한 대안"
+        text body "내용"
+        integer pr_no "PR 번호"
+        text branch "브랜치"
+        text commit_sha "커밋"
+        text[] migrations "적용 마이그레이션"
+        text spec_version "스펙 판"
+        text erd_version "ERD 판"
+        jsonb verify "verify 결과"
+        text written_by "남긴 사람"
+        timestamptz written_at "남긴 시각"
+    }
+    ai_source_settings {
+        bigint id PK "행 번호"
+        boolean allowed "반출 허용"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz set_at "바꾼 시각"
+    }
     accounts_chart ||--o{ accounts_chart : "parent_code"
     companies ||--o{ trading_accounts : "company_id"
     trading_accounts ||--o{ account_status_history : "account_id"
@@ -1573,6 +1659,14 @@ erDiagram
     journal_template_versions ||--o{ journal_template_lines : "version_id"
     accounts_chart ||--o{ journal_template_lines : "base_account"
     accounts_chart ||--o{ journal_template_lines : "account_code"
+    dev_requests ||--o{ dev_request_texts : "request_no"
+    dev_requests ||--o{ dev_request_events : "request_no"
+    ai_jobs ||--o{ dev_request_events : "job_date, job_no"
+    dev_requests ||--o{ dev_interpretations : "request_no"
+    ai_jobs ||--o{ dev_interpretations : "job_date, job_no"
+    dev_requests ||--o{ dev_evidence : "request_no"
+    dev_requests ||--o{ dev_records : "request_no"
+    dev_interpretations ||--o{ dev_records : "request_no, interpretation_version"
 ```
 
 ## 데이터 사전
@@ -2140,7 +2234,7 @@ erDiagram
 | `right_row_id` | 권한 행 번호 | bigint | Y | PK |
 | `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
 | `account_id` | 계좌 ID (비어 있으면 모든 계좌) | text |  | FK → trading_accounts.account_id |
-| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영) | text | Y |  |
+| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / DEV_REQUEST 개발 요청 / DEV_IT 개발 담당 / DEV_RELEASE 배포 승인) | text | Y |  |
 | `granted` | 부여 여부 (거짓이면 회수 행) | boolean | Y |  |
 | `max_order_value` | 1건 승인 한도 (원, 비어 있으면 한도 없음) | bigint |  |  |
 | `self_approve` | 셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음) | boolean | Y |  |
@@ -3008,7 +3102,7 @@ erDiagram
 |---|---|---|---|---|
 | `job_date` | 요청일 | date | Y | PK |
 | `job_no` | LLM 요청번호 | integer | Y | PK |
-| `kind` | 작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청) | text | Y |  |
+| `kind` | 작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청 / DEV 개발 해석) | text | Y |  |
 | `screen_id` | 출발 화면 | text | Y |  |
 | `account_id` | 계좌 ID | text |  | FK → trading_accounts.account_id |
 | `strategy_id` | 전략 ID | text |  | FK → strategies.strategy_id |
@@ -3352,6 +3446,113 @@ erDiagram
 | `account_code` | 보여 줄 계정 (기본 계정이나 그 세목) | text |  | FK → accounts_chart.code |
 | `amount` | 금액 산식 | text | Y |  |
 | `rule` | 업무 규칙 | text | Y |  |
+
+### dev_requests — 개발 요청 (현업이 올린 시스템 개발 요구 한 건, 번호 DR- + 네 자리, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `request_no` | 요청번호 (DR- + 네 자리) | integer | Y | PK |
+| `requested_on` | 요청일 | date | Y |  |
+| `requested_by` | 요청자 | text | Y |  |
+| `requested_at` | 요청 시각 | timestamp with time zone | Y |  |
+
+### dev_request_texts — 요청서 판 (고칠 때마다 한 판, IT 접수 뒤엔 보완 요청 때만, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `request_no` | 요청번호 | integer | Y | FK → dev_requests.request_no |
+| `version` | 판 | integer | Y |  |
+| `title` | 제목 | text | Y |  |
+| `category` | 구분 (POLICY 제도 도입 / LEDGER 원장·회계 로직 / NEW_SCREEN 화면 신설 / SCREEN 화면 개선 / CONTROL 통제·권한 / INTERFACE 외부 연동 / OTHER 기타) | text | Y |  |
+| `body` | 요청 내용 (배경·근거, 요구 내용, 바라는 결과) | text | Y |  |
+| `related` | 관련 (계정·모형·화면·규칙 번호) | text[] | Y |  |
+| `due_date` | 희망 시행일 | date |  |  |
+| `written_by` | 쓴 사람 | text | Y |  |
+| `written_at` | 쓴 시각 | timestamp with time zone | Y |  |
+
+### dev_request_events — 개발 요청 단계 이력 (마지막 행이 지금 상태, 순서·요청자·검수자·배포 승인 분리·회의록은 트리거가 지킴, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `request_no` | 요청번호 | integer | Y | FK → dev_requests.request_no |
+| `status` | 상태 | text | Y |  |
+| `message` | 의견·사유 | text | Y |  |
+| `assignee` | IT 담당 (접수 때) | text |  |  |
+| `tester` | 검수자 (테스트 요청 때) | text |  |  |
+| `job_date` | AI 요청일 | date |  | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer |  | FK → ai_jobs.job_no |
+| `text_version` | 요청서 판 | integer |  |  |
+| `same_person` | 개발자 배포 승인 여부 (다른 배포 승인권자가 없을 때만) | boolean | Y |  |
+| `acted_by` | 한 사람 | text | Y |  |
+| `acted_at` | 한 시각 | timestamp with time zone | Y |  |
+
+### dev_interpretations — AI 해석서 (AI가 소스·스펙을 읽고 쓴 판, 코드는 고치지 않음, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `request_no` | 요청번호 | integer | Y | FK → dev_requests.request_no |
+| `version` | 해석서 판 | integer | Y |  |
+| `job_date` | AI 요청일 | date | Y | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
+| `text_version` | 읽은 요청서 판 | integer | Y |  |
+| `status` | 해석 상태 (DRAFT 해석안 / QUESTIONS 질문만) | text | Y |  |
+| `summary` | 요구 요약 | text | Y |  |
+| `body` | 해석서 (요약·근거·대안·영향·질문) | text | Y |  |
+| `result` | 해석 결과 (근거·대안·영향·질문 구조) | jsonb | Y |  |
+| `source_commit` | 읽은 소스 커밋 | text | Y |  |
+| `spec_version` | 스펙 판 | text | Y |  |
+| `erd_version` | ERD 판 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### dev_evidence — 개발 요청 증적 (회의록·의견·메일 원문·링크·첨부, 첨부는 sha256으로 묶음, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `request_no` | 요청번호 | integer | Y | FK → dev_requests.request_no |
+| `kind` | 증적 종류 (MEETING 회의록 / COMMENT 의견 / MAIL 메일 원문 / LINK 외부 링크 / FILE 첨부 파일) | text | Y |  |
+| `title` | 제목 | text | Y |  |
+| `body` | 내용 | text | Y |  |
+| `url` | 링크 | text | Y |  |
+| `file_name` | 파일 이름 | text |  |  |
+| `file_size` | 파일 크기 (바이트) | integer |  |  |
+| `file_sha256` | 파일 sha256 | text |  |  |
+| `file_data` | 파일 내용 | bytea |  |  |
+| `written_by` | 남긴 사람 | text | Y |  |
+| `written_at` | 남긴 시각 | timestamp with time zone | Y |  |
+
+### dev_records — 개발 기록 (설계 확정·PR·테스트 결과·운영 배포, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `request_no` | 요청번호 | integer | Y | FK → dev_requests.request_no |
+| `kind` | 기록 종류 (DESIGN 설계 확정 / PR 개발 PR / TEST 테스트 결과 / DEPLOY 운영 배포) | text | Y |  |
+| `interpretation_version` | 채택한 해석서 판 | integer |  | FK → dev_interpretations.version |
+| `option_no` | 채택한 대안 | integer |  |  |
+| `body` | 내용 | text | Y |  |
+| `pr_no` | PR 번호 | integer |  |  |
+| `branch` | 브랜치 | text | Y |  |
+| `commit_sha` | 커밋 | text | Y |  |
+| `migrations` | 적용 마이그레이션 | text[] | Y |  |
+| `spec_version` | 스펙 판 | text | Y |  |
+| `erd_version` | ERD 판 | text | Y |  |
+| `verify` | verify 결과 | jsonb | Y |  |
+| `written_by` | 남긴 사람 | text | Y |  |
+| `written_at` | 남긴 시각 | timestamp with time zone | Y |  |
+
+### ai_source_settings — AI 소스 반출 허용 (개발 해석이 소스·스펙을 외부 LLM에 보내도 되는지, 마지막 행이 지금 값, 행이 없으면 꺼짐, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `allowed` | 반출 허용 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `set_at` | 바꾼 시각 | timestamp with time zone | Y |  |
 
 ### book_cash_move_requests_v — 장부 간 자금 대체 요청의 지금 상태 (결정이 없으면 요청) (뷰)
 
@@ -3902,3 +4103,4 @@ erDiagram
 | v2.42 | 2026-12-11 | 채권 장부(스펙 R-144~R-146 v1.104, 마이그레이션 `0042_bond_books`, 채권 원장의 넷째 단계, 초안). 배분 장부의 보유 목적에 상각후원가 `AC` 추가(`ledger_books.purpose`), 채권 주문에 받을 장부 `bond_orders.book_id`(비우면 기본 장부). 계정과목 1320 FVOCI 채무증권, 1330 FVOCI 채무증권 평가조정, 1340 상각후원가 채무증권, 3130 FVOCI 채무증권 평가손익. 공통코드 보유 목적 `AC`, 전표 유형 `BOND_AMORTIZATION`(채권 상각). 기존 행은 바뀌지 않아요. |
 | v2.45 | 2026-12-12 | 포트폴리오 관리와 정기 리밸런싱(스펙 R-152 v1.109, 마이그레이션 `0045_portfolio_rebalance`, 12/12 사용자 '자산별/종목별 포트폴리오 관리화면, 지정한 날마다 목표값 리밸런싱', 초안). 종목 목표 `allocation_symbol_targets`(목표 한 벌 안에서 자산군마다 종목별 비중, 자산군 안 합계 100은 트랜잭션 끝 트리거, 현금성 제외), 리밸런싱 일정 `rebalance_schedules`(계좌마다 주기 월말·분기말·반기말·연말·매월 N일·끔과 대상 범위 밖만·전부, 적용 시작일 이력), 리밸런싱 실행 `rebalance_runs`(정기·수동 한 번의 결과 결재 요청·범위 안·낼 줄 없음·못 함, 주문지와 근거 JSON, 정기는 계좌·기준일마다 한 번)를 만들고(셋 다 수정·삭제 금지), 공통코드 그룹 넷(주기·대상·구분·결과)과 감사 행위 둘을 더한다. 기존 행은 그대로이고 적용 직후 동작은 전과 같다. 처음엔 0039·v2.39였는데 채권 원장(#187)이 먼저 머지돼 옮겼다. 테이블 128개, 추가 전용 121개. |
 | v2.46 | 2026-12-12 | 분개 모형·계정과목 관리(스펙 R-153 v1.111, 마이그레이션 `0046_journal_masters`, 12/12 사용자 '5400 분개모형 CRUD, 계정코드 마스터 관리', 결정 '출력에 반영, 원장 계산은 기본 계정', 초안). 원장 엔진은 그대로 기본 계정·코드의 모형으로 분개·저장하고, 분개 조회·ERP 전표에 보여 줄 계정만 관리한다. `accounts_chart`에 상위 계정 `parent_code`(세목만, 같은 중분류·넷째 자리 1~9, 상위는 기본 계정, 정상잔액 방향 같음: 트리거 `ministp_account_parent`), 계정 변경 이력 `accounts_chart_history`(계정명·사용 여부, 마지막 행이 현재 값)와 뷰 `accounts_chart_v`, 관리하는 분개 모형 `journal_templates`(기본 모형 JT-는 처음 고칠 때, 사용자 모형 JU-는 바탕 기본 모형과 함께), 모형 이력 `journal_template_versions`(적용시작일, 이벤트명, 자산 유형·시장 조건, 참고, 사용), 버전의 줄 `journal_template_lines`(차대·금액 산식은 기본 모형 그대로, 보여 줄 계정은 기본 계정이나 그 세목: 트리거 `ministp_template_line_account`) 신설, 넷 다 수정·삭제·비우기 금지. 감사 행위 넷. 기존 행은 그대로이고 적용 직후에는 행이 없어 화면·ERP 전표는 전과 같다. 분개 모형 코드 다시 채번(12/12 사용자): 이벤트 성격·보유 목적·순번 네 자리(JT-04 → JT-2102), `company_template_maps.template_code` CHECK `^JT-[1-9][0-3][0-9]{2}$`와 옛 코드 행 변환, `journal_templates`는 사용자 모형 = 순번 51~99·바탕과 앞 두 자리 같음(CHECK), `journal_template_versions.asset_type`에 BOND. |
+| v2.47 | 2026-12-12 | 개발 요청(스펙 R-154 v1.112, 마이그레이션 `0047_dev_requests`, 12/12 사용자 '현업 개발 요구 → IT 확인 → AI 해석 → 설계·개발 → 테스트 → 운영 배포를 회의·메일 대신 시스템에서', 결정 '추천안 그대로', 초안). 개발 요청 `dev_requests`(DR- + 네 자리, 요청일·요청자), 요청서 판 `dev_request_texts`(제목·구분·내용·관련·희망 시행일, 판은 차례로, IT 접수 뒤엔 보완 요청 때만 요청자가: 트리거 `ministp_dev_request_text`), 단계 이력 `dev_request_events`(상태 18개, 마지막 행이 지금 상태, 순서·요청은 요청자만·AI 결과는 마지막 해석 요청에·테스트 결과는 검수자만·배포 승인은 개발자 아닌 사람(다른 승인권자가 없으면 `same_person` 표시)·제도 도입·원장 로직은 회의록이 있어야 설계 확정: 트리거 `ministp_dev_request_event`), AI 해석서 `dev_interpretations`(LLM 요청번호, 읽은 요청서 판, 해석안·질문만, 요약·해석서·구조, 소스 커밋·스펙·ERD 판, 판은 차례로: 트리거 `ministp_dev_interpretation`), 증적 `dev_evidence`(회의록·의견·메일 원문·링크·첨부 파일과 sha256), 개발 기록 `dev_records`(설계 확정·PR·테스트 결과·운영 배포의 커밋·적용 마이그레이션·verify), 소스 반출 설정 `ai_source_settings`(마지막 행이 지금 값, 없으면 꺼짐) 신설, 일곱 다 수정·삭제·비우기 금지. `user_rights.right_code`에 DEV_REQUEST·DEV_IT·DEV_RELEASE, `ai_jobs.kind`·`ai_model_settings.job_kind`에 DEV(개발 해석), `ai_jobs` 계좌 조건을 CHECK·DEV로. 공통코드 그룹 다섯(구분·상태·해석서 상태·증적·기록)과 감사 행위 여섯. 기존 행은 그대로다. 테이블 139개. |

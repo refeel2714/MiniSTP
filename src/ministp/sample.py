@@ -371,10 +371,154 @@ AI_SCRIPT = (   # (첫 메시지에 든 말, 차례로 줄 답)
 def _sample_reply(system, messages, tools):
     first = messages[0]["content"]
     rounds = sum(1 for m in messages if m["role"] == "assistant")
+    if "익금불산입" in first:
+        return _dev_reply(messages, rounds)
     for key, steps in AI_SCRIPT:
         if key in first:
             return steps[min(rounds, len(steps) - 1)]
     return {"content": [_text("샘플에 녹화한 답이 없어요.")]}
+
+
+# 개발 요청 (R-154): 현업 둘(이자금·김운용)이 요청하고, 이 PC 사용자가 IT(개발 담당), 최재무가 배포 승인권자예요.
+# DR-0001 끝까지(종료) · DR-0002 보완 요청 · DR-0003 테스트 요청(검수자 김운용) · DR-0004 제도 도입(AI 해석서를 녹화 답으로 받고
+# 회의록까지, 설계 확정을 눌러 볼 수 있음) · DR-0005 접수 대기. 개발은 시스템 밖이라 PR 번호·커밋은 꾸민 값이에요.
+DEV_TRIAL = ("시산표(STP-3300)를 월말마다 엑셀로 받아 결산 파일에 붙여요. 지금은 화면을 복사해 붙이고 숫자 서식을 손으로 고쳐요.\n"
+             "월말 기준일 시산표를 엑셀로 내보내기 해 주세요. 분류 합계 줄도 같이요.")
+DEV_ERP = ("ERP 전표 내보내기에 부서코드 열을 더해 주세요. 사업부마다 회계 시스템의 부서코드가 달라서 지금은 내려받은 뒤 "
+           "엑셀에서 손으로 채워요. 장부의 사업부로 부서코드가 정해지면 돼요.")
+DEV_WHT = "배당 입금 화면에서 원천징수세를 직접 고칠 수 있게 해 주세요."
+DEV_DIVIDEND = (
+    "법인세법 제18조의2(내국법인 수입배당금 익금불산입)에 따라 피투자회사 지분율 구간별로 배당금의 30%·80%·100%를 익금에 "
+    "넣지 않아요. 지금은 배당금수익(4030) 한 계정에 모두 잡혀서 연말 세무조정 때 재무팀이 엑셀로 종목마다 지분율을 다시 찾아 "
+    "나눠요.\n\n"
+    "1) 계정과목 4030 아래 세목 4031(익금불산입 30%), 4032(80%), 4033(100%)은 STP-4500에서 이미 만들었어요.\n"
+    "2) 배당 인식 때 종목의 배당기준일 지분율 구간에 맞는 세목으로 분개되게 해 주세요(사용자 모형 조건에 지분율이 없어요).\n"
+    "3) 3개월 이상 계속 보유 요건을 못 채운 배당은 익금불산입 대상에서 빼야 해요.\n"
+    "4) 연말에 종목별 익금불산입 금액 명세를 화면·엑셀로 보고 싶어요.\n\n"
+    "바라는 결과: 세무조정 명세 엑셀을 손으로 만들지 않기, ERP 전표에 세목 계정.")
+DEV_TRANSFER = ("장부 간 자금 대체를 지금은 한 사람이 바로 처리해요. 주문처럼 결재 요청과 다른 사람의 승인을 거치게 해 주세요. "
+                "1회 한도는 법인이 정하고 넘으면 승인권자 둘이 필요했으면 해요.")
+DEV_MEETING = ("12/12 재무·IT 회의 (이자금, 최재무, IT)\n"
+               "- 대안 1(지분율 구간 기준정보 + 사용자 모형 조건)로 가요. 원장 계산은 4030 그대로, 출력만 세목.\n"
+               "- 지분율은 법인 전체(모든 계좌 합) 기준, 배당기준일 현재. 재무팀이 분기마다 넣어요.\n"
+               "- 3개월 보유 요건은 원장 매수일(이동평균이라 가장 늦은 매수일)로 보수적으로 판단해요.\n"
+               "- 지급이자 차감(제18조의2 ②)은 이번 범위에서 빼요.")
+
+
+def _dev_reply(messages, rounds):
+    """개발 해석의 녹화 답: 처음엔 소스·스펙을 찾고, 찾은 결과(파일:줄)로 해석서를 내요. 줄 번호는 그때 소스에서 찾은 그대로라
+    소스가 바뀌어도 맞아요."""
+    import json
+    if rounds == 0:
+        return {"content": [_text("요청서의 배당 인식 분개와 사용자 모형 조건이 지금 어떻게 돼 있는지부터 찾아볼게요."),
+                            _tool("source_search", {"pattern": "JT-6001", "path": "src/ministp/journal_templates.py"}),
+                            _tool("source_search", {"pattern": "DIVIDEND_INCOME =", "path": "src/ministp/accounting.py"}, 2),
+                            _tool("spec_rule", {"rule": "R-153"}, 3)]}
+    if rounds > 2:      # 해석서가 두 번 거절되면 멈춰요 (샘플이 끝없이 돌지 않게)
+        return {"content": [_text("근거를 확인하지 못해 해석서를 내지 못했어요.")]}
+    found = {}
+    for m in messages:
+        if m["role"] != "user" or isinstance(m["content"], str):
+            continue
+        for part in m["content"]:
+            try:
+                out = json.loads(part.get("content") or "{}")
+            except (TypeError, ValueError):
+                continue
+            if out.get("hits"):
+                found[out["pattern"]] = out["hits"][0]["ref"]
+            elif out.get("rule"):
+                found["rule"] = out["rule"]
+    jt = found.get("JT-6001", "STP-4500")
+    acct = found.get("DIVIDEND_INCOME =", "STP-4500")
+    it = {
+        "status": "draft",
+        "summary": "수입배당금 익금불산입(법인세법 제18조의2): 배당 인식 때 피투자회사 지분율 구간(30%·80%·100%)에 맞는 세목 "
+                   "4031~4033으로 나눠 분개하고, 3개월 보유 요건을 못 채운 배당은 빼고, 연말에 종목별 명세를 보고 싶어요.",
+        "facts": [
+            {"text": "배당 인식 분개 모형 JT-6001은 미수배당금 / 배당금수익 한 줄로 잡아요. 종목·지분율에 따라 줄이 갈리지 않아요.",
+             "ref": jt},
+            {"text": "배당금수익은 기본 계정 4030 하나예요. 원장·시산표·verify는 기본 계정으로만 계산해요.", "ref": acct},
+            {"text": "세목 계정·사용자 모형은 분개 조회·ERP 전표에만 나가고 원장 계산은 기본 계정이에요(12/12 결정). 사용자 모형 "
+                     "조건은 자산 유형·시장뿐이라 지분율로 모형을 고를 수 없어요.", "ref": found.get("rule", "R-153")},
+            {"text": "세목 4031~4033은 분개 모형·계정과목 화면에서 만들 수 있어요.", "ref": "STP-4500"},
+        ],
+        "options": [
+            {"title": "지분율 구간 기준정보 + 사용자 모형 조건", "approach":
+                "피투자회사(종목)마다 지분율을 적용 시작일과 함께 쌓는 기준정보를 두고, 사용자 모형 조건에 '익금불산입 구간'을 더해 "
+                "배당 인식(JT-6001)·입금(JT-6002) 때 세목 4031~4033 모형이 골라지게 해요. 원장 계산은 4030 그대로이고 분개 조회·"
+                "ERP 전표만 세목이에요. 연말 명세는 배당 이벤트 × 그날 구간으로 계산하는 조회 화면 하나.",
+             "ledger_change": False, "schema_change": True, "size": "M",
+             "risks": "지분율을 사람이 넣어야 해요(공시 연동은 다음). 3개월 보유 판단의 기준(매수일)을 정해야 해요.",
+             "recommended": True},
+            {"title": "원장 계정을 세목으로 분리", "approach":
+                "원장 엔진이 배당수익을 4031~4033으로 직접 나눠 분개해요. 시산표·순자산도 세목으로.",
+             "ledger_change": True, "schema_change": True, "size": "L",
+             "risks": "원장 계정 체계가 바뀌어 대사·시산표·속성 시험·운영 DB 이행을 모두 다시 봐야 해요. R-153 결정과 어긋나요.",
+             "recommended": False},
+            {"title": "연말 명세 보고서만", "approach": "분개는 그대로 두고 연말에 배당 이력과 지분율로 명세 엑셀만 만들어요.",
+             "ledger_change": False, "schema_change": False, "size": "S",
+             "risks": "ERP 전표에는 세목이 안 나가 회계 시스템에서 손으로 나눠야 해요.", "recommended": False},
+        ],
+        "impact": {"tables": ["피투자회사 지분율 이력 표(새로, append-only)", "journal_template_versions 조건 열"],
+                   "logic": ["journal_master.Book.pick: 구간 조건", "배당 인식 때 3개월 보유 판단"],
+                   "screens": ["STP-4500 사용자 모형 조건", "지분율 입력 화면(기준정보)", "연말 익금불산입 명세 조회"],
+                   "rules": ["R-153 (4) 고르기에 구간 조건 추가", "새 규칙: 지분율 이력·3개월 보유"],
+                   "tests": ["구간별 세목 분개", "3개월 미달 배당 제외", "원장 합계는 4030 그대로"]},
+        "questions": ["지분율은 법인 전체(모든 계좌 합) 기준인가요, 계좌별인가요?",
+                      "3개월 계속 보유 요건은 원장 매수일로 판단해도 되나요? 이동평균이라 일부 매도 뒤 다시 산 경우가 애매해요.",
+                      "지급이자 차감(제18조의2 ②)도 이번 범위에 넣을까요?"],
+    }
+    return {"content": [_text("해석서를 냈어요. 대안 1을 추천하고, 정할 것 세 가지를 확인 질문으로 남겼어요."),
+                        _tool("submit_interpretation", it, 9)], "output_tokens": 900}
+
+
+def _sample_dev(conn, day: dt.date) -> int:
+    """개발 요청 샘플 다섯 건. DR-0004는 AI 해석을 맡겨 둬서(대기) 뒤의 작업자가 해석서를 써요. 그 요청번호를 돌려줘요."""
+    from . import approval, dev
+    me = audit.os_user()
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        for uid, right in (("lee.fin", "DEV_REQUEST"), ("kim.trader", "DEV_REQUEST"), (me, "DEV_IT"),
+                           ("choi.cfo", "DEV_RELEASE")):
+            approval.grant(conn, uid, right, day, reason="샘플: 개발 요청 흐름 (R-154)")
+    with audit.acting_as("SYSTEM", "lee.fin"):
+        r1 = dev.add(conn, "시산표 월말 잔액 엑셀", "SCREEN", DEV_TRIAL, day, related="STP-3300")
+    with audit.acting_as("SYSTEM", me):
+        dev.accept(conn, r1.no, day)
+        dev.skip_ai(conn, r1.no, "샘플: 화면에 내보내기 하나를 붙이는 일이라 해석 없이 진행", day)
+        dev.design(conn, r1.no, "STP-3300 그리드 머리에 엑셀 내보내기를 붙여요. 분류 합계 줄 포함, 스키마 변경 없음.", day)
+        dev.develop(conn, r1.no, day, pr_no=150, branch="claude/trial-balance-excel")
+        dev.request_test(conn, r1.no, day, message="11월 말 기준일로 받아서 합계를 맞춰 봐 주세요")
+    with audit.acting_as("SYSTEM", "lee.fin"):
+        dev.test_result(conn, r1.no, True, "샘플: 11월 말 시산표와 합계가 같아요", day)
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        dev.approve_release(conn, r1.no, day, message="샘플: 화면만 바뀌어 바로 배포")
+    with audit.acting_as("SYSTEM", me):
+        dev.deploy(conn, r1.no, day, commit="3e0865e1", migrations=["0001_initial"], spec_version="1.22",
+                   erd_version="2.26", verify={"ok": True, "checks": 18, "bad": 0}, note="샘플: 장 마감 뒤 배포")
+    with audit.acting_as("SYSTEM", "lee.fin"):
+        dev.close(conn, r1.no, day, message="샘플: 운영에서 받아 봤어요")
+        r2 = dev.add(conn, "배당 입금 원천징수 직접 수정", "SCREEN", DEV_WHT, day, related="R-57")
+    with audit.acting_as("SYSTEM", "kim.trader"):
+        r3 = dev.add(conn, "ERP 전표에 부서코드 열", "INTERFACE", DEV_ERP, day, related="R-109 STP-4420")
+    with audit.acting_as("SYSTEM", me):
+        dev.accept(conn, r3.no, day)
+        dev.skip_ai(conn, r3.no, "샘플: 법인 매핑(R-109)에 열 하나를 더하는 일", day)
+        dev.design(conn, r3.no, "사업부 공통코드에 ERP 부서코드를 붙이고 erp export에 열을 더해요.", day)
+        dev.develop(conn, r3.no, day, pr_no=151, branch="claude/erp-dept-code")
+        dev.request_test(conn, r3.no, day, message="이번 달 전표를 내려받아 부서코드가 맞는지 봐 주세요")
+        dev.ret(conn, r2.no, "샘플: 어떤 경우에 고치는지(증권사 오류, 세율 변경)와 누가 확인하는지 적어 주세요", day)
+    with audit.acting_as("SYSTEM", "lee.fin"):
+        r4 = dev.add(conn, "수입배당금 익금불산입 구분", "POLICY", DEV_DIVIDEND, day,
+                     related="4030 4031 4032 4033 JT-6001 STP-4500 R-153", due_date=dt.date(day.year + 1, 1, 1))
+        dev.add_evidence(conn, r4.no, "COMMENT", day, title="참고 조문",
+                         body="법인세법 제18조의2 ① 지분율 50% 이상 100%, 20% 이상 50% 미만 80%, 20% 미만 30%")
+    with audit.acting_as("SYSTEM", me):
+        dev.accept(conn, r4.no, day, message="샘플: 세무조정과 원장이 걸려 AI 해석부터 받아요")
+        dev.request_ai(conn, r4.no, day, note="원장 계산을 바꾸지 않는 대안이 있는지 먼저 봐 주세요")
+    with audit.acting_as("SYSTEM", "kim.trader"):
+        dev.add(conn, "장부 간 자금 대체 결재 추가", "CONTROL", DEV_TRANSFER, day)
+    return r4.no
 
 
 def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
@@ -405,10 +549,14 @@ def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
         ai_ops.submit(conn, "CHECK", "claude-sonnet-5-5", day, screen_id="STP-9400")
         ai_ops.submit(conn, "ACTION", AI_ACTION, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
         ai_ops.submit(conn, "ASK", AI_EXCEL, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
+    dev_no = _sample_dev(conn, day)
     tools = ReadTools(make_conninfo(conn.info.dsn, password=conn.info.password or None), calendar, fees,
                       today=lambda: day)
     ai_worker.serve(conn, ai_worker.ReplayProvider(_sample_reply), read_tools=tools, once=True, wid="sample-worker",
                     today=lambda: day, log=lambda *_: None)
+    with audit.acting_as("SYSTEM", me):     # 해석서의 확인 질문을 회의로 정하고 회의록을 남겨요 (설계 확정은 화면에서 눌러 봐요)
+        from . import dev
+        dev.add_evidence(conn, dev_no, "MEETING", day, title="익금불산입 구분 방향 회의", body=DEV_MEETING)
     with audit.acting_as("SYSTEM", "choi.cfo"):
         ai_ops.review(conn, o2.job_date, o2.job_no, "HOLD", "샘플: 다음 주 변동성 보고 다시 봐요", day)
     with audit.acting_as("SYSTEM", me):

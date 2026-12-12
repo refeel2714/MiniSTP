@@ -1,0 +1,213 @@
+id: STP-9510
+title: 개발 관리
+added: 2026-12-12
+purpose: IT가 현업의 개발 요청을 받아 AI 해석·설계·개발·테스트·배포로 넘기는 화면이에요(R-154, 12/12 사용자). 왼쪽은 요청 목록이에요. 끝나지 않은 요청은 기간과 상관없이 늘 보이고, 머리줄의 **접수 대기**가 아직 확인하지 않은 요청 수예요. 요청을 골라 '접수'(IT 담당을 정해요. 비우면 나)하면 요청서가 잠기고, 고칠 것이 있으면 사유와 함께 '보완 요청'으로 돌려주고, 하지 않을 일은 '반려'해요. 오른쪽 ✦ AI 해석 탭에서 'AI 해석'을 누르면 AI 작업(종류 개발 해석)이 맡겨지고, 따로 떠 있는 AI 작업자가 운영 커밋의 소스·스펙 규칙·화면 정의·계정과목·분개 모형·지난 개발 요청을 읽기 도구로 찾아 읽고 해석서를 써요. 해석서는 다섯 절이에요. ① 요구 요약 ② 지금 시스템이 하는 것(근거 파일:줄, 규칙 R-번호, 화면 번호) ③ 방향 설계(대안 둘 이상, 추천 하나) ④ 영향 범위(표·마이그레이션·화면·스펙·시험·운영) ⑤ 확인 질문이에요. AI는 해석까지만 하고 코드를 고치거나 단계를 넘기지 않아요. 확인 질문은 회의·메일로 정한 뒤 진행·증적 탭에 남기고 다시 'AI 해석'을 누르면 앞 해석서와 증적을 이어 읽어요. 해석이 필요 없는 작은 요청은 사유를 남기고 '해석 생략'해요. 대안을 고르면 '설계 확정'(비우면 가장 새 해석서의 추천 대안)으로 설계를 남기는데, 구분이 제도 도입·원장·회계 로직이면 회의록 증적이 있어야 해요(DB도 막아요). 개발은 시스템 밖(브랜치·PR)에서 하고 '개발 시작'에 PR 번호·브랜치를 남겨요. 끝나면 '테스트 요청'으로 검수자(비우면 요청자, 개발한 사람은 안 돼요)에게 맡기고, 검수자가 개발 요청(STP-9500)에서 통과·반려해요. 통과하면 개발한 사람이 아닌 배포 승인권자(DEV_RELEASE)가 '배포 승인'하고(다른 승인권자가 없을 때만 개발자가 승인하고 그렇게 남아요), 운영 PC에서 `dev deploy DR-0000`을 돌리면 지금 커밋·적용된 마이그레이션·스펙·ERD 판·무결성 점검(verify) 결과를 배포 기록으로 남기고 '배포 완료'가 돼요(verify에 문제가 있으면 남기지 않아요). 모든 기록은 쌓기만 하고 고치거나 지우지 않아요. 개발 담당 권한(DEV_IT)이 있어야 처리해요. 소스를 외부 LLM에 보내는 것은 AI 통제(STP-9300)의 소스 반출이 허용돼 있을 때만이에요. 같은 일을 `dev accept`, `dev return`, `dev reject`, `dev cancel`, `dev ai`, `dev skip`, `dev design`, `dev develop`, `dev pr`, `dev test-request`, `dev approve`, `dev deploy`, `dev evidence` 명령으로도 해요.
+summary: IT가 개발 요청을 접수하고, AI에게 지금 소스를 기준으로 해석을 맡기고, 설계·개발·테스트 요청·배포 승인까지 단계마다 근거를 남겨요.
+guide:
+  - target: conditions
+    title: 요청 고르기
+    text: 요청일 기간과 단계로 좁혀요. 끝나지 않은 요청은 기간과 상관없이 늘 보여요.
+  - target: grid.requests
+    title: 요청 목록
+    text: 머리줄의 **접수 대기**가 아직 확인하지 않은 요청 수예요. 진행 여섯 칸은 요청·IT 확인·AI 해석·설계·개발·테스트·배포예요.
+    rule: R-154
+  - target: grid.requests.tools
+    title: IT 확인
+    text: '**접수**하면 요청서가 잠기고 담당이 정해져요. 고칠 것이 있으면 **보완 요청**, 하지 않을 일은 **반려**, 더 할 수 없게 된 일은 **요청 취소**예요. 사유는 진행·증적에 남아요.'
+  - target: grid.interpretation
+    title: ✦ AI 해석
+    text: AI가 지금 소스·스펙·화면 정의를 읽고 쓴 해석서예요. 요구 요약, 근거(파일:줄·규칙·화면), 대안과 추천, 영향 범위, 확인 질문의 다섯 절이에요. AI는 해석까지만 해요.
+    rule: R-154
+  - target: grid.interpretation.tools
+    title: 해석에서 설계로
+    text: '**AI 해석**으로 맡기고(답한 증적을 이어 읽어요), 필요 없으면 사유를 남겨 **해석 생략**, 대안을 골라 **설계 확정**해요. 제도 도입·원장·회계 로직은 회의록이 있어야 확정돼요.'
+  - target: grid.trail
+    title: 진행·증적
+    text: 단계 이력·증적·설계·PR·배포 기록이 시간 순서로 쌓여요. **내보내기**로 증적 문서(Markdown·PDF)를 받아요.
+    rule: R-154
+  - target: grid.trail.tools
+    title: 개발·테스트·배포
+    text: '**개발 시작**에 PR·브랜치를 남기고, 끝나면 **테스트 요청**으로 검수자에게 맡겨요. 통과하면 개발하지 않은 사람이 **배포 승인**하고, 운영 PC의 `dev deploy`가 배포를 기록해요.'
+layout: split
+left: 46
+right: tabs
+conditions:
+  - {name: date_from, type: date, label: 시작일, default: today}
+  - {name: date_to, type: date, label: 종료일, default: today}
+  - {name: stage, type: select, label: 단계, options: [요청, IT 확인, AI 해석, 설계·개발, 테스트, 배포]}
+grids:
+  - id: requests
+    title: 요청 목록
+    tx: STP9510R01
+    load: open
+    key: request_text
+    live: true
+    meta: {waiting: 접수 대기}
+    columns:
+      - {name: request_no, source: dev_requests.request_no, hidden: true}
+      - {name: request_text, label: 요청번호, format: code, help: "DR- + 네 자리. 처음부터 차례로 매겨요"}
+      - {name: title, source: dev_request_texts.title}
+      - {name: status, label: 상태, display: pill, color: status, working: [AI 해석 중], help: "단계 이력의 마지막 행. AI 해석 중은 AI 색으로 반짝여요"}
+      - {name: progress, label: 진행, format: steps, display: steps, steps: [요청, 확인, 해석, 개발, 테스트, 배포], help: "요청 · IT 확인 · AI 해석 · 설계·개발 · 테스트 · 운영 배포"}
+      - {name: category_name, label: 구분}
+      - {name: requested_by, source: dev_requests.requested_by}
+      - {name: requested_on, source: dev_requests.requested_on, format: date}
+      - {name: due_date, source: dev_request_texts.due_date, format: date}
+      - {name: assignee, label: IT 담당}
+      - {name: tester, label: 검수자}
+      - {name: job_text, label: LLM 요청번호, format: code, help: "마지막으로 맡긴 AI 해석의 요청번호. AI 작업함(STP-9100)·호출 기록(STP-9310)에서 같은 번호로 찾아요"}
+      - {name: interpretations, label: 해석서, format: number}
+      - {name: evidence, label: 증적, format: number}
+      - {name: acted_at, label: 최근 처리, format: datetime}
+      - {name: can_accept, label: 접수 가능, hidden: true}
+      - {name: can_return, label: 보완 요청 가능, hidden: true}
+      - {name: can_reject, label: 반려 가능, hidden: true}
+      - {name: can_cancel, label: 취소 가능, hidden: true}
+    actions:
+      - id: accept
+        label: 접수
+        tx: STP9510U01
+        needs_row: true
+        when: {can_accept: [true]}
+        shows: [request_text, title, requested_by]
+        note: 요청서가 잠겨요. IT 담당은 개발 담당 권한이 있는 사람이고, 비우면 나예요.
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: assignee, label: IT 담당}
+          - {name: message, label: 의견}
+      - id: return
+        label: 보완 요청
+        tx: STP9510U02
+        needs_row: true
+        when: {can_return: [true]}
+        shows: [request_text, title, requested_by]
+        note: 요청자에게 돌려줘요. 요청자가 요청서를 고치면 새 판으로 다시 요청돼요.
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: reason, label: 보완할 것, type: textarea}
+      - id: reject
+        label: 반려
+        tx: STP9510U03
+        needs_row: true
+        when: {can_reject: [true]}
+        shows: [request_text, title, requested_by]
+        note: 하지 않을 일로 끝내요. 사유는 요청자에게 보여요.
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: reason, label: 사유, type: textarea}
+      - id: cancel
+        label: 요청 취소
+        tx: STP9510U04
+        needs_row: true
+        when: {can_cancel: [true]}
+        shows: [request_text, title, status]
+        note: 진행 중인 요청을 거둬요(테스트 요청 중·배포 승인 뒤에는 안 돼요). 사유가 남아요.
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: reason, label: 사유}
+  - id: request
+    title: 요청서
+    tx: STP9510R02
+    load: master
+    master: requests
+    link: {request_no: request_no}
+    about: [request_text, status]
+    view: doc
+    doc: {who: who, head: head, text: text, title: title, sheets: sheets}
+    columns:
+      - {name: who, label: 누가}
+      - {name: head, label: 머리}
+      - {name: text, label: 글}
+  - id: interpretation
+    title: ✦ AI 해석
+    tx: STP9510R03
+    load: master
+    master: requests
+    link: {request_no: request_no}
+    about: [request_text, status]
+    view: doc
+    doc: {who: who, head: head, text: text, title: title, sheets: sheets}
+    meta: {latest: 가장 새 판}
+    columns:
+      - {name: who, label: 누가}
+      - {name: head, label: 머리}
+      - {name: text, label: 글}
+    actions:
+      - id: ai
+        label: AI 해석
+        tx: STP9510U05
+        lock: ai_requested_lock
+        note: AI 작업자가 운영 커밋의 소스·스펙·화면 정의를 읽고 해석서를 써요(코드는 고치지 않아요). 앞 해석서와 회의록·의견·메일 증적을 이어 읽어요. 소스 반출(STP-9300)이 꺼져 있으면 외부 LLM으로 보내지 않고 해석 실패로 남아요.
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: note, label: AI에게 덧붙일 말, type: textarea}
+      - id: skip
+        label: 해석 생략
+        tx: STP9510U06
+        lock: ai_skipped_lock
+        note: 해석이 필요 없는 작은 요청이면 사유를 남기고 건너뛰어요. 다음은 설계 확정이에요.
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: reason, label: 사유}
+      - id: design
+        label: 설계 확정
+        tx: STP9510U07
+        lock: designed_lock
+        note: 해석서 판과 대안을 비우면 가장 새 해석서의 추천 대안이에요. 구분이 제도 도입·원장·회계 로직이면 회의록 증적이 있어야 해요.
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: interpretation, source: dev_records.interpretation_version}
+          - {name: option_no, source: dev_records.option_no}
+          - {name: body, label: 설계 내용, type: textarea}
+  - id: trail
+    title: 진행·증적
+    tx: STP9510R04
+    load: master
+    master: requests
+    link: {request_no: request_no}
+    about: [request_text, status]
+    view: doc
+    doc: {who: who, head: head, text: text, title: title, sheets: sheets}
+    columns:
+      - {name: who, label: 누가}
+      - {name: head, label: 머리}
+      - {name: text, label: 글}
+    actions:
+      - id: evidence
+        label: 증적 추가
+        tx: STP9510U08
+        lock: evidence_lock
+        note: 회의록·의견·메일 원문·외부 링크를 남겨요. 고치거나 지울 수 없어요. 첨부 파일은 `dev evidence DR-0000 FILE --file 경로` 명령으로 남겨요.
+        fields:
+          - {name: request_no, source: dev_evidence.request_no, column: request_no, readonly: true}
+          - {name: kind, label: 증적 종류, type: select, options: [회의록, 의견, 메일 원문, 외부 링크]}
+          - {name: title, source: dev_evidence.title}
+          - {name: body, source: dev_evidence.body, type: textarea}
+          - {name: url, source: dev_evidence.url}
+      - id: develop
+        label: 개발 시작
+        tx: STP9510U09
+        lock: developing_lock
+        note: 개발은 시스템 밖(브랜치·PR)에서 해요. PR 번호·브랜치를 남기면 진행·증적에 이어져요(나중에 `dev pr`로 더 남겨도 돼요).
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: pr_no, source: dev_records.pr_no}
+          - {name: branch, source: dev_records.branch}
+          - {name: message, label: 의견}
+      - id: test
+        label: 테스트 요청
+        tx: STP9510U10
+        lock: test_requested_lock
+        note: 검수자를 비우면 요청자예요. 개발한 사람은 검수자가 될 수 없어요. 검수자가 개발 요청(STP-9500)에서 통과·반려해요.
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: tester, label: 검수자}
+          - {name: message, label: 테스트할 것, type: textarea}
+      - id: release
+        label: 배포 승인
+        tx: STP9510U11
+        lock: release_approved_lock
+        note: 개발한 사람이 아닌 배포 승인권자가 승인해요. 승인 뒤 운영 PC에서 `dev deploy DR-0000`을 돌리면 커밋·마이그레이션·verify 결과가 배포 기록으로 남아요.
+        fields:
+          - {name: request_no, source: dev_requests.request_no, column: request_no, readonly: true}
+          - {name: message, label: 의견}

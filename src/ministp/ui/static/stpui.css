@@ -700,8 +700,12 @@ dialog.dlg.wide { width: min(640px, calc(100vw - 32px)); }   /* 여러 줄 글(t
 .cexbtn { all: unset; flex: 0 1 auto; min-width: 0; max-width: 32%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
   font-size: 12px; color: var(--accent); background: var(--sel); border: 1px solid var(--sel-line); border-radius: 999px; padding: 1px 10px; }
 .cexbtn:hover, .cexbtn:focus-visible { background: var(--panel); }
-.cfoot { display: flex; align-items: center; gap: 8px 14px; flex-wrap: nowrap; min-width: 0; }
+.cfoot { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; min-width: 0; }
 .cfield { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* 항목이 많은 상자(개발 요청: 제목·구분·희망 시행일·관련)는 칸을 짜부라뜨리지 않고 다음 줄로 넘겨요 */
+.cfield > select { min-width: 112px; }
+.cfield > input[type=text] { min-width: 104px; }
+.cfield > input[type=text]:not(.dateinput) { width: 180px; }
 .cfield select, .cfield input[type=text] { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong);
   border-radius: 4px; padding: 3px 7px; height: 28px; min-width: 0; }
 .cfield .lk input { width: 90px; }

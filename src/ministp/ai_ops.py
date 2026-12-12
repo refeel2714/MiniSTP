@@ -16,7 +16,8 @@ from . import approval, audit
 from .ops import OpsError
 
 # 12/10 사용자: 사람이 바라는 것은 둘(시킨 일을 해 주길 = 실행 요청 / 판단을 돕길 = 질문). 사실을 묻든 의견을 묻든 질문 하나예요
-KINDS = {"TRANSLATE": "전략 번역", "ASK": "질문", "CHECK": "회귀 시험", "ACTION": "실행 요청"}
+# 12/12 사용자: 개발 요청(R-154)의 1차 해석은 IT가 맡기는 일이라 따로(개발 해석, 계좌 없음, STP-9510에서만)
+KINDS = {"TRANSLATE": "전략 번역", "ASK": "질문", "CHECK": "회귀 시험", "ACTION": "실행 요청", "DEV": "개발 해석"}
 EVENTS = {"RUNNING": "처리 중", "DONE": "완료", "QUESTION": "질문 있음", "FAILED": "실패", "CANCELED": "취소"}
 STATUSES = {"QUEUED": "대기", **EVENTS}
 EFFORTS = {"low": "낮음", "medium": "보통", "high": "높음", "xhigh": "매우 높음", "max": "최대"}
@@ -48,7 +49,7 @@ USD_KRW = Decimal(1400)         # 비용 원화 환산 (추정 환율). 청구�
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULTS = {"TRANSLATE": (DEFAULT_MODEL, "high", 16000), "ASK": (DEFAULT_MODEL, "medium", 16000),
             "CHECK": (DEFAULT_MODEL, "high", 16000),
-            "ACTION": (DEFAULT_MODEL, "high", 16000)}
+            "ACTION": (DEFAULT_MODEL, "high", 16000), "DEV": (DEFAULT_MODEL, "high", 32000)}
 REVIEWABLE = ("ASK", "ACTION")   # 끝나면 사람이 채택·보류·기각을 남기는 일 (실행 요청은 주문 줄로 넘긴 뒤 채택)
 CHECK_DAYS = 30                 # 번역 모델을 바꾸려면 이 안에 그 모델로 회귀 시험을 끝내야 해요
 BEAT_SECONDS = 60               # 작업자가 살아 있다고 남기는 간격
@@ -330,10 +331,12 @@ def over_limit(conn, job: "Job") -> str | None:
 
 
 def gate(conn, job: "Job", *, external: bool) -> str | None:
-    """보내기 전에 막을 까닭(없으면 None): 킬 스위치, 법인 AI 사용·외부 반출, 하루 한도."""
+    """보내기 전에 막을 까닭(없으면 None): 킬 스위치, 법인 AI 사용·외부 반출, 소스 반출(개발 해석), 하루 한도."""
     kill = kill_switch(conn)
     if kill.active:
         return f"킬 스위치가 켜져 있어요 ({kill.reason})"
+    if job.kind == "DEV" and external and not source_export(conn).allowed:
+        return "소스 반출이 꺼져 있어 시스템 소스를 외부 LLM에 보내지 않아요 (STP-9300 소스 반출)"
     if job.account_id:
         s = company_setting(conn, company_of(conn, job.account_id))
         if not s.ai_enabled:
@@ -341,6 +344,39 @@ def gate(conn, job: "Job", *, external: bool) -> str | None:
         if external and not s.external_llm:
             return f"법인 {s.company_id}은 외부 LLM 반출을 막았어요 (STP-9300 AI 통제)"
     return over_limit(conn, job)
+
+
+# ---------- 소스 반출 (R-154) ----------
+
+@dataclass(frozen=True)
+class SourceExport:
+    allowed: bool
+    reason: str
+    set_by: str | None
+    set_at: dt.datetime | None
+
+
+def source_export(conn) -> SourceExport:
+    """개발 해석이 시스템 소스·스펙을 외부 LLM에 보내도 되는지 (12/12 사용자 결정: 법인 AI 설정과 따로). 행이 없으면 꺼짐."""
+    row = conn.execute("select allowed, reason, set_by, set_at from ai_source_settings order by id desc limit 1").fetchone()
+    return SourceExport(*row) if row else SourceExport(False, "아직 정하지 않음 (꺼짐)", None, None)
+
+
+def source_history(conn) -> list[tuple]:
+    return conn.execute("select allowed, reason, set_by, set_at from ai_source_settings order by id desc").fetchall()
+
+
+def set_source_export(conn, allowed: bool, reason: str, today: dt.date) -> SourceExport:
+    """소스 반출을 켜거나 꺼요 (권한 관리). 켜도 .env·키·운영 DB 거래 원장은 보내지 않아요(읽기 도구가 읽지 않음)."""
+    reason = _reason(reason, "소스 반출")
+    user = approval.actor()
+    with conn.transaction():
+        if approval.has_users(conn):
+            approval.require(conn, user, "RIGHTS_ADMIN", None, today)
+        conn.execute("insert into ai_source_settings (allowed, reason, set_by) values (%s, %s, %s)",
+                     (bool(allowed), reason, user))
+        audit.record(conn, "AI_SOURCE", target="ON" if allowed else "OFF", detail={"reason": reason})
+    return source_export(conn)
 
 
 # ---------- 마스킹 ----------
@@ -496,10 +532,12 @@ def _can_use(conn, user: str, account_id: str, today: dt.date, need: str | None 
 
 
 def submit(conn, kind: str, prompt: str, today: dt.date, *, account_id: str | None = None,
-           strategy_id: str | None = None, screen_id: str = "", parent: tuple[dt.date, int] | None = None) -> Job:
+           strategy_id: str | None = None, screen_id: str = "", parent: tuple[dt.date, int] | None = None,
+           dev: bool = False) -> Job:
     """AI에게 일을 맡겨요. 처리는 작업자가 따로 해요(화면은 기다리지 않아요).
     전략 번역은 전략 ID가 있어야 하고(그 계좌의 주문 작성 권한), 회귀 시험은 시험할 모델 ID를 적어요(AI 운영 권한).
-    실행 요청(12/10 사용자: 일회성 주문·편입비 조정)도 주문안이 나오는 일이라 그 계좌의 주문 작성 권한이 있어야 해요."""
+    실행 요청(12/10 사용자: 일회성 주문·편입비 조정)도 주문안이 나오는 일이라 그 계좌의 주문 작성 권한이 있어야 해요.
+    개발 해석은 개발 요청(`dev.request_ai`, STP-9510)이 맡기고(`dev=True`) 권한도 거기서 봐요. 계좌가 없어요."""
     kind = (kind or "").strip().upper()
     if kind not in KINDS:
         raise AiError(f"작업 종류는 {', '.join(KINDS)} 가운데 하나예요: {kind}")
@@ -519,10 +557,16 @@ def submit(conn, kind: str, prompt: str, today: dt.date, *, account_id: str | No
                 raise AiError(f"{p.label}은 질문이 있는 작업이 아니에요")
             if p.requested_by != user:
                 raise AiError(f"{p.label}을 맡긴 사람({p.requested_by})만 답해요")
+            if p.kind == "DEV":
+                raise AiError(f"{p.label}은 개발 해석이라 개발 관리(STP-9510)에서 답을 넣어 다시 맡겨요")
             if conn.execute("select 1 from ai_jobs where parent_date = %s and parent_no = %s", parent).fetchone():
                 raise AiError(f"{p.label}에는 이미 답을 달았어요")
             kind, account_id, strategy_id = p.kind, p.account_id, p.strategy_id
-        if kind == "CHECK" and not parent:
+        if kind == "DEV":
+            if not dev:
+                raise AiError("개발 해석은 개발 관리(STP-9510)에서 요청을 접수한 뒤 맡겨요")
+            account_id = strategy_id = None
+        elif kind == "CHECK" and not parent:
             if prompt not in MODELS:
                 raise AiError(f"회귀 시험에는 시험할 모델 ID를 적어요 ({', '.join(MODELS)})")
             approval.require(conn, user, "AI_ADMIN", None, today)
@@ -577,8 +621,12 @@ def cancel(conn, job_date: dt.date, job_no: int, today: dt.date) -> Job:
             raise AiError(f"{j.label}은 {STATUSES[j.status]}이라 취소하지 않아요 (대기 중에만)")
         if j.requested_by != user:
             approval.require(conn, user, "RIGHTS_ADMIN", None, today)
+        why = "맡긴 사람이 거둠" if j.requested_by == user else "관리자가 거둠"
         conn.execute("insert into ai_job_events (job_date, job_no, status, message, acted_by) values (%s, %s, 'CANCELED',"
-                     " %s, %s)", (job_date, job_no, "맡긴 사람이 거둠" if j.requested_by == user else "관리자가 거둠", user))
+                     " %s, %s)", (job_date, job_no, why, user))
+        if j.kind == "DEV":     # 그 개발 요청은 'AI 해석 실패'로 넘어가 다시 맡기거나 건너뛸 수 있어요
+            from . import dev
+            dev.ai_finished(conn, j, "FAILED", f"AI 작업을 거둠 ({why})", {}, user)
         audit.record(conn, "AI_CANCEL", account_id=j.account_id, target=f"{job_date:%Y%m%d}-{j.label}")
     return get_job(conn, job_date, job_no)
 
