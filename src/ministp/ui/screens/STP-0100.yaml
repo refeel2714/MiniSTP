@@ -1,0 +1,97 @@
+id: STP-0100
+title: 화면 안내
+added: 2026-12-12
+purpose: 시스템을 처음 쓰는 사람이나 새로 생긴 화면을 설명할 때 함께 보는 화면이에요. 왼쪽 메뉴와 같은 순서로 대분류 → 중분류 → 화면을 한 줄씩 늘어놓고, 화면마다 화면코드·화면명·한 줄 요약·설명 단계 수·처음 연 날을 보여 줘요. 딸린 화면은 대표 화면 바로 아래 └ 표시로 나와요. 화면코드를 누르면 그 화면이 열리고, 오른쪽 개요의 '설명 보기'를 누르면 그 화면을 열면서 설명 단계(말풍선)를 바로 시작해요. 줄을 고르면 오른쪽 탭에 개요(분류 경로, 대표 화면, 한 줄 요약, 설명 전문), 설명 단계(화면에서 '설명 보기'를 누르면 뜨는 말풍선을 순서대로 글로), 구성·연결(조회조건, 목록, 처리 버튼, 딸린 화면, 이 화면에서 가는 화면과 이 화면으로 들어오는 화면)이 나와요. 검색어는 화면코드·이름·요약·설명·설명 단계 글을 함께 찾고(띄어 쓴 낱말은 모두 들어 있어야 해요), '새 화면만'은 최근 14일 안에 처음 연 화면만 보여 줘요. 여기 나오는 글은 따로 적지 않아요. 분류는 메뉴 정의(menu.yaml), 화면코드·이름·요약·설명·설명 단계는 각 화면의 정의(YAML)에서 그대로 읽어서 화면을 더하거나 고치면 이 안내도 함께 바뀌어요. 볼 권한이 없는 화면은 코드가 흐리게 나오고 눌러도 열리지 않아요.
+summary: 모든 화면을 메뉴 순서로 코드·이름·요약과 설명 단계로 보여 줘요. 화면코드를 누르면 그 화면이 열려요.
+guide:
+  - target: grid.screens
+    title: 메뉴 순서 그대로
+    text: 왼쪽 메뉴와 같은 순서예요. 굵은 줄이 **대분류**, 그 아래 옅은 줄이 **중분류**, 그 아래가 화면이에요. 딸린 화면은 대표 화면 바로 아래 └ 로 나와요.
+  - target: grid.screens.col.screen_id
+    title: 화면코드
+    text: 누르면 그 화면이 열려요. 볼 권한이 없는 화면은 흐리게 나오고 열리지 않아요.
+  - target: grid.screens.col.fresh
+    title: 새 화면
+    text: 최근 14일 안에 처음 연 화면이에요. 조회조건의 **새 화면만**을 켜면 이것만 보여요.
+  - target: conditions
+    title: 찾기
+    text: 검색어는 화면코드·이름·요약·설명·설명 단계 글을 함께 찾아요. 낱말을 띄어 쓰면 모두 들어 있는 화면만 나와요(예 `장부 배분`).
+  - target: grid.about
+    title: 개요
+    text: 고른 화면의 분류 경로, 대표 화면, 한 줄 요약, 설명 전문이에요. **설명 보기**를 누르면 그 화면을 열면서 말풍선 설명을 바로 시작해요.
+  - target: grid.steps
+    title: 설명 단계
+    text: 그 화면에서 '설명 보기'를 누르면 뜨는 말풍선을 순서대로 글로 읽어요. 위치는 말풍선이 가리키는 곳이에요.
+  - target: grid.parts
+    title: 구성·연결
+    text: 조회조건, 목록, 처리 버튼, 딸린 화면, 그리고 이 화면에서 **가는 화면**과 이 화면으로 **들어오는 화면**이에요. 화면코드를 누르면 그 화면으로 가요.
+layout: split
+left: 58
+right: tabs
+conditions:
+  - {name: keyword, label: 검색어}
+  - {name: only_new, type: bool, label: 새 화면만}
+grids:
+  - id: screens
+    title: 화면 목록
+    tx: STP0100R01
+    load: open
+    key: node
+    emphasis: level
+    meta: {screens: 화면 수, fresh: 새 화면}
+    columns:
+      - {name: node, label: 줄 키, hidden: true}
+      - {name: level, label: 줄 종류, hidden: true}
+      - {name: menu, label: 분류}
+      - {name: screen_id, label: 화면코드, format: code, display: screen, help: "누르면 그 화면이 열려요"}
+      - {name: title, label: 화면명}
+      - {name: fresh, label: 새 화면, display: pill, color: status, help: "최근 14일 안에 처음 연 화면"}
+      - {name: steps, label: 설명 단계, format: number, help: "그 화면 '설명 보기'의 말풍선 수"}
+      - {name: subs, label: 딸린 화면, format: number, help: "대표 화면에서 들어가는 딸린 화면 수"}
+      - {name: added, label: 처음 연 날, format: date, help: "화면 정의의 added. 저장소 기록이 11/26에 시작해 그 전 화면은 11/26"}
+      - {name: summary, label: 요약, help: "화면 정의의 한 줄 요약(제목 아래 나오는 글). 분류 설명은 그 줄을 고르면 오른쪽 개요에"}
+      - {name: path, label: 분류 경로, hidden: true}
+  - id: about
+    title: 개요
+    tx: STP0100R02
+    load: master
+    master: screens
+    link: {node: node}
+    about: [screen_id, title]
+    view: cards
+    columns:
+      - {name: screen_id, label: 화면코드, format: code, display: screen}
+      - {name: title, label: 화면명}
+      - {name: path, label: 분류}
+      - {name: parent, label: 대표 화면}
+      - {name: added, label: 처음 연 날, format: date}
+      - {name: steps, label: 설명 단계, format: number}
+      - {name: tour, label: 설명 보기, format: code, display: tour}
+      - {name: summary, label: 한 줄 요약}
+      - {name: purpose, label: 설명}
+  - id: steps
+    title: 설명 단계
+    tx: STP0100R03
+    load: master
+    master: screens
+    link: {node: node}
+    about: [screen_id, title]
+    key: step_no
+    columns:
+      - {name: step_no, label: 순서, format: number}
+      - {name: place, label: 위치}
+      - {name: step_title, label: 제목}
+      - {name: text, label: 내용}
+      - {name: rule, label: 근거, format: code}
+  - id: parts
+    title: 구성·연결
+    tx: STP0100R04
+    load: master
+    master: screens
+    link: {node: node}
+    about: [screen_id, title]
+    columns:
+      - {name: kind, label: 구분}
+      - {name: name, label: 이름}
+      - {name: detail, label: 내용}
+      - {name: screen_id, label: 화면코드, format: code, display: screen}

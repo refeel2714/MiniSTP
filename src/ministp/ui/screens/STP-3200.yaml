@@ -1,5 +1,6 @@
 id: STP-3200
 title: 분개 조회
+added: 2026-11-26
 layout: split
 left: 42
 purpose: 왼쪽에서 이벤트 하나를 고르면 그 이벤트가 만든 분개 전체를 오른쪽에 ERP 전표처럼 차변(계정·과목·금액)과 대변(계정·과목·금액)을 나란히 보여줘요. T계정이나 표로도 바꿔 볼 수 있어요. 전표 번호·회계일·전표 유형·원천은 전표마다 맨 왼쪽 칸에 따로 적고, 전표 사이는 점선으로 나누고, 차변 합계와 대변 합계가 맞는지를 합계 줄에 보여줘요. 법인이 매핑 표를 올렸으면(R-109) 줄마다 ERP로 낼 법인 계정도 보여요. 이벤트를 두 번 누르면 그 이벤트의 보유·예수금 변동을 원장 조회(STP-3100)에서 열어요.
@@ -64,6 +65,8 @@ grids:
       - {name: source_id, label: 원천, format: code}
       - {name: account_code, source: journal_lines.account_code, format: code}
       - {name: account_name, source: accounts_chart.name}
+      - {name: sub_account, label: 세목 계정, format: code, help: "분개 모형(STP-4500)에서 이 줄을 세목 계정으로 보여 주게 정했을 때만 나와요. 원장은 왼쪽 계정으로 분개하고, ERP 전표에는 세목으로 나가요."}
+      - {name: sub_account_name, label: 세목 계정명}
       - {name: debit, source: journal_lines.debit, format: money}
       - {name: credit, source: journal_lines.credit, format: money}
       - {name: reverses_entry_id, source: journal_entries.reverses_entry_id, format: number}

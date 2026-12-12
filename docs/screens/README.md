@@ -8,6 +8,7 @@
 
 | 대분류 | 중분류 | 화면 |
 |---|---|---|
+| **0 시작하기**<br>처음 쓰는 사람과 새 화면을 위한 안내. 모든 화면을 메뉴 순서로 코드·이름·한 줄 요약과 설명 단계로 보여 주고, 화면코드를 누르면 그 화면으로 가요 | 01 화면 안내 | [STP-0100](STP-0100.md) 화면 안내 |
 | **1 주문·잔고**<br>주문에서 체결까지, 그리고 지금 들고 있는 것 (IBOR) | 11 잔고 | [STP-1100](STP-1100.md) 실시간 잔고, [STP-1120](STP-1120.md) 포트폴리오 관리 |
 |  | 13 주문 준비 | [STP-1300](STP-1300.md) 주문가능 조회, [STP-1310](STP-1310.md) 바스켓 주문 시뮬레이션, [STP-1320](STP-1320.md) 그룹 공동 매수 |
 |  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1230](STP-1230.md) 장부 배분 주문, [STP-1200](STP-1200.md) 주문·체결 블로터, [STP-1220](STP-1220.md) 체결 배분, [STP-1240](STP-1240.md) 채권 주문 |
@@ -28,7 +29,7 @@
 |  | 45 회계 기준 | [STP-4500](STP-4500.md) 분개 모형 |
 |  | 46 공통코드 | [STP-4600](STP-4600.md) 코드 관리, [STP-4610](STP-4610.md) 용어 사전 |
 |  | 47 기관 | [STP-4700](STP-4700.md) 기관 정보 (딸린 화면 [STP-4701](STP-4701.md) 기관 외부 적재) |
-| **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력, [STP-7102](STP-7102.md) 채권 현금흐름) |
+| **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력, [STP-7102](STP-7102.md) 채권 현금흐름), [STP-7110](STP-7110.md) ETF 구성종목 |
 |  | 72 공시·기업 | [STP-7200](STP-7200.md) 공시·기업 |
 |  | 73 시세·지수 | [STP-7300](STP-7300.md) 시세·지수 |
 | **5 운용 통제**<br>주문이 나가기 전의 결재와 그 권한, 주문 전 검증이 읽는 투자 지침 한도, 지분 공시 보고 일정. 승인 없는 주문은 나가지 않아요 (D9, R-99~101, R-107, R-123) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 주문지의 줄) |
@@ -45,6 +46,7 @@
 
 | 화면번호 | 화면명 | 그리드 | 트랜잭션 |
 |---|---|---|---|
+| [STP-0100](STP-0100.md) | 화면 안내 | 4 | `STP0100R01`, `STP0100R02`, `STP0100R03`, `STP0100R04` |
 | [STP-1100](STP-1100.md) | 실시간 잔고 | 3 | `STP1100R02`, `STP1100R01` |
 | [STP-1120](STP-1120.md) | 포트폴리오 관리 | 7 | `STP1120R01`, `STP1120R02`, `STP1120R04`, `STP1120R05`, `STP1120R03`, `STP1120R06`, `STP1120R07`, `STP1120U02`, `STP1120U01`, `STP1120U03`, `STP1120U04` |
 | [STP-1200](STP-1200.md) | 주문·체결 블로터 | 4 | `STP1200R01`, `STP1200R02` |
@@ -64,7 +66,7 @@
 | [STP-2210](STP-2210.md) | 순자산 이력 | 2 | `STP2210R01`, `STP2210R02` |
 | [STP-2300](STP-2300.md) | 시세 추이 | 2 | `STP2300R01`, `STP2300R02` |
 | [STP-2310](STP-2310.md) | 평가가격 | 1 | `STP2310R01`, `STP2310U01`, `STP2310U02`, `STP2310U03`, `STP2310U04` |
-| [STP-2400](STP-2400.md) | 마감 점검 | 2 | `STP2400R01`, `STP2400R02` |
+| [STP-2400](STP-2400.md) | 마감 점검 | 2 | `STP2400R01`, `STP2400R02`, `STP2400U01`, `STP2400U02` |
 | [STP-3100](STP-3100.md) | 원장 조회 | 3 | `STP3100R01`, `STP3100R02` |
 | [STP-3200](STP-3200.md) | 분개 조회 | 2 | `STP3200R01`, `STP3200R02` |
 | [STP-3300](STP-3300.md) | 시산표 | 1 | `STP3300R01` |
@@ -76,7 +78,7 @@
 | [STP-4410](STP-4410.md) | 장부 관리 | 2 | `STP4410R01`, `STP4410R02`, `STP4410U01`, `STP4410U02`, `STP4410U05`, `STP4410U03`, `STP4410U04` |
 | [STP-4420](STP-4420.md) | 매핑 관리 | 6 | `STP4420R01`, `STP4420R02`, `STP4420R03`, `STP4420R04`, `STP4420R05`, `STP4420R06`, `STP4420U01`, `STP4420U03`, `STP4420U02`, `STP4420U06`, `STP4420U04`, `STP4420U05`, `STP4420U07`, `STP4420U08` |
 | [STP-4421](STP-4421.md) | 법인 정보 이력 | 1 | `STP4421R01` |
-| [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
+| [STP-4500](STP-4500.md) | 분개 모형 | 6 | `STP4500R01`, `STP4500R02`, `STP4500R03`, `STP4500R04`, `STP4500R06`, `STP4500R05`, `STP4500U01`, `STP4500U02`, `STP4500U03`, `STP4500U04`, `STP4500U05`, `STP4500U06`, `STP4500U07` |
 | [STP-4600](STP-4600.md) | 코드 관리 | 2 | `STP4600R01`, `STP4600R02`, `STP4600U01`, `STP4600U02`, `STP4600U03`, `STP4600U04` |
 | [STP-4610](STP-4610.md) | 용어 사전 | 2 | `STP4610R01`, `STP4610R02`, `STP4610U01`, `STP4610U02` |
 | [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U04`, `STP4700U02`, `STP4700U03`, `STP4700U06`, `STP4700U07`, `STP4700U05` |
@@ -90,6 +92,7 @@
 | [STP-7100](STP-7100.md) | 종목정보 | 12 | `STP7100R03`, `STP7100R06`, `STP7100R07`, `STP7100R08` |
 | [STP-7101](STP-7101.md) | 마스터 적재 이력 | 2 | `STP7101R01`, `STP7101R02` |
 | [STP-7102](STP-7102.md) | 채권 현금흐름 | 2 | `STP7102R01`, `STP7102R02` |
+| [STP-7110](STP-7110.md) | ETF 구성종목 | 2 | `STP7110R01`, `STP7110R02` |
 | [STP-7200](STP-7200.md) | 공시·기업 | 4 | `STP7200R01`, `STP7200R03`, `STP7200R02`, `STP7200R04` |
 | [STP-7300](STP-7300.md) | 시세·지수 | 2 | `STP7300R01`, `STP7300R02` |
 | [STP-8100](STP-8100.md) | 전략 | 4 | `STP8100R01`, `STP8100R02`, `STP8100R03`, `STP8100R04`, `STP8100U01`, `STP8100U02`, `STP8100U07`, `STP8100U03`, `STP8100U04`, `STP8100U05`, `STP8100U06` |
@@ -107,7 +110,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 55개 모두 |
+| 화면 | - | 화면 57개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -132,6 +135,18 @@
 | `account_status_v.status` | 현재 상태 | STP-3400 account, STP-4400 accounts, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts |
 | `accounts_chart.code` | 계정코드 | STP-2210 bridge, STP-3300 trial |
 | `accounts_chart.name` | 계정명 | STP-1420 book_entries, STP-2210 bridge, STP-3200 journal, STP-3300 trial |
+| `accounts_chart_history.created_at` | 기록 시각 | STP-4500 chart_history |
+| `accounts_chart_history.id` | 행 번호 | STP-4500 chart_history |
+| `accounts_chart_history.in_use` | 사용 여부 | STP-4500 chart_history |
+| `accounts_chart_history.name` | 계정명 | STP-4500 chart 버튼 add, STP-4500 chart 버튼 edit, STP-4500 chart_history |
+| `accounts_chart_history.reason` | 사유 | STP-4500 chart 버튼 add, STP-4500 chart 버튼 edit, STP-4500 chart 버튼 delete, STP-4500 chart_history |
+| `accounts_chart_history.set_by` | 바꾼 사람 | STP-4500 chart_history |
+| `accounts_chart_v.changed_at` | 마지막 변경 시각 | STP-4500 chart |
+| `accounts_chart_v.code` | 계정코드 | STP-4500 chart, STP-4500 chart 버튼 edit, STP-4500 chart 버튼 delete |
+| `accounts_chart_v.in_use` | 사용 여부 | STP-4500 chart |
+| `accounts_chart_v.name` | 계정명 | STP-4500 chart |
+| `accounts_chart_v.normal_side` | 정상잔액 방향 | STP-4500 chart |
+| `accounts_chart_v.parent_code` | 상위 계정 | STP-4500 chart, STP-4500 chart 버튼 add |
 | `ai_calls.cache_read_tokens` | 캐시 읽기 토큰 | STP-9310 calls |
 | `ai_calls.called_at` | 호출 시각 | STP-9310 calls |
 | `ai_calls.cost_usd` | 비용 | STP-9310 calls, STP-9400 usage |
@@ -350,6 +365,19 @@
 | `disclosure_rule_versions.threshold_pct` | 기준선 | STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit |
 | `disclosure_rules.method` | 계산 방식 | STP-5400 rules, STP-5400 rules 버튼 add |
 | `disclosure_rules.rule_code` | 기준선 코드 | STP-5400 rules, STP-5400 rules 버튼 add, STP-5400 rules 버튼 edit, STP-5400 rules 버튼 delete |
+| `etf_pdf_items.comp_code` | 구성종목 코드 | STP-7110 items |
+| `etf_pdf_items.comp_name` | 구성종목명 | STP-7110 items |
+| `etf_pdf_items.is_other` | 기타 묶음 여부 | STP-7110 items |
+| `etf_pdf_items.line_no` | 줄 번호 | STP-7110 items |
+| `etf_pdf_items.shares` | CU당 수량 | STP-7110 items |
+| `etf_pdf_items.value` | CU당 평가금액 | STP-7110 items |
+| `etf_pdf_items.weight` | 비중 | STP-7110 items |
+| `etf_pdf_loads.base_date` | 기준일 | STP-7110 etfs |
+| `etf_pdf_loads.etf_symbol` | ETF 종목코드 | STP-7110 etfs |
+| `etf_pdf_loads.load_id` | 적재 번호 | STP-7110 etfs |
+| `etf_pdf_loads.nav` | NAV | STP-7110 etfs |
+| `etf_pdf_loads.reported_count` | ETF 기본의 구성종목 수 | STP-7110 etfs |
+| `etf_pdf_loads.source` | 출처 | STP-7110 etfs |
 | `execution_allocations.assigned_by` | 장부를 지정한 사람 | STP-1220 req_fills |
 | `execution_allocations.commission` | 배분 수수료 | STP-1220 fills |
 | `execution_allocations.exec_id` | 체결 ID | STP-1220 fills |
@@ -449,6 +477,19 @@
 | `journal_lines.account_code` | 계정코드 | STP-3200 journal |
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
+| `journal_template_lines.account_code` | 보여 줄 계정 | STP-4500 lines 버튼 line |
+| `journal_template_versions.asset_type` | 자산 유형 조건 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit |
+| `journal_template_versions.code` | 모형 코드 | STP-4500 templates 버튼 edit, STP-4500 templates 버튼 delete |
+| `journal_template_versions.created_at` | 기록 시각 | STP-4500 history |
+| `journal_template_versions.effective_from` | 적용시작일 | STP-4500 templates, STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit, STP-4500 templates 버튼 delete, STP-4500 lines 버튼 line, STP-4500 history |
+| `journal_template_versions.id` | 버전 번호 | STP-4500 history |
+| `journal_template_versions.in_use` | 사용 여부 | STP-4500 history |
+| `journal_template_versions.market` | 시장 조건 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit |
+| `journal_template_versions.name` | 이벤트명 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit, STP-4500 history |
+| `journal_template_versions.note` | 참고 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit |
+| `journal_template_versions.reason` | 사유 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit, STP-4500 templates 버튼 delete, STP-4500 lines 버튼 line, STP-4500 history |
+| `journal_template_versions.set_by` | 바꾼 사람 | STP-4500 history |
+| `journal_templates.base_code` | 바탕 기본 모형 | STP-4500 templates |
 | `ledger_books.book_id` | 장부 ID | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1400 units, STP-1420 book_holdings, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves, STP-3400 book_cash, STP-4410 books, STP-4420 all_books, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.fund_source` | 자금 출처·사업부 | STP-1220 progress, STP-1220 fills, STP-1230 books, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.is_default` | 기본 장부 여부 | STP-4410 books, STP-4420 all_books, STP-4420 mapped_books |

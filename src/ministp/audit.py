@@ -141,6 +141,11 @@ ACTIONS = {
     "PRICE_DECIDE": "평가가격 판정",
     "REBALANCE_SCHEDULE": "리밸런싱 일정 지정",
     "REBALANCE_RUN": "리밸런싱 실행",
+    "CHART_ACCOUNT_ADD": "세목 계정 추가",
+    "CHART_ACCOUNT_SET": "계정과목 변경",
+    "TEMPLATE_ADD": "사용자 분개 모형 추가",
+    "TEMPLATE_SET": "분개 모형 변경",
+    "ETF_PDF_LOAD": "ETF 구성종목 적재",
 }
 MESSAGE_MAX = 500
 

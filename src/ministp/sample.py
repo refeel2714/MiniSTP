@@ -192,6 +192,7 @@ def _build_sample(conn, calendar, fees, start, days, seed, accounts, market=None
     _sample_disclosures(conn, calendar, summary.first_day, summary.last_day)
     _sample_strategies(conn, summary.last_day)
     _sample_ai(conn, calendar, fees, summary.first_day, summary.last_day)
+    _sample_etf_pdf(conn, summary.last_day)
     summary.streak = clean_streak(conn, calendar, summary.last_day)
     for x in others:
         x.summary.streak = clean_streak(conn, calendar, summary.last_day, x.spec.account_id)
@@ -563,6 +564,28 @@ def _bond_trade(books: Books, broker: SimBroker, day: dt.date, isin: str, side: 
     broker.fill_bond(order_no)      # 그날 마감(daily)이 체결을 원장에 반영해요
 
 
+# ETF 구성종목 (ERD v2.47, R-154): 마지막 날 KIS에서 받은 모양(상위 줄 + 기타)과, 069500은 같은 날 KRX 엑셀(전체)도.
+# 비중과 금액은 지어낸 값이에요.
+def _sample_etf_pdf(conn, day: dt.date) -> None:
+    import hashlib
+
+    from . import etf_pdf
+    from .etf_pdf import Item
+    tops = {"069500": ([("005930", "삼성전자", 31.45, 1_306_991_700), ("000660", "SK하이닉스", 24.65, 1_044_832_000),
+                        ("402340", "SK스퀘어", 2.41, 102_672_000)], 201),
+            "360750": ([("US0378331005", "APPLE INC", 7.1, 0), ("US5949181045", "MICROSOFT CORP", 6.5, 0)], 503)}
+    with audit.acting_as("SYSTEM", "choi.cfo"):
+        for sym, (rows, count) in tops.items():
+            items = [Item(c[:6] if len(c) == 6 else None, n, None, v or None, w) for c, n, w, v in rows]
+            items.append(Item(None, f"기타 ({count - len(rows)}종목)", None, None,
+                              round(100 - sum(w for *_, w, _v in rows), 4), True))
+            etf_pdf._insert(conn, sym, day, "KIS", hashlib.sha256(f"sample-kis-{sym}".encode()).hexdigest(), items,
+                            reported=count)
+        full = [Item("005930", "삼성전자", 18_407, 1_306_897_000, 31.40), Item("000660", "SK하이닉스", 5_804, 1_044_720_000, 24.60),
+                Item(None, "원화예금", None, 1_000_000, 0.02)]
+        etf_pdf._insert(conn, "069500", day, "KRX", hashlib.sha256(b"sample-krx-069500").hexdigest(), full, reported=3)
+
+
 # 기관 정보 (ERD v2.23, R-113·109): 증권사·운용사·평가사·신평사를 손으로 등록하고 ETF를 운용사에 연결해요. 첫날
 # 받은 DART 파일(삼성전자 한 줄)은 적용해 두고, 마지막 날 받은 금융위 목록은 차이 확인 중으로 남겨 STP-4701에서
 # 적용·버리기를 해 볼 수 있게 해요. 번호는 모두 지어낸 값이에요.
@@ -815,3 +838,58 @@ def _unfilled_then_canceled(books: Books, broker: SimBroker, day: dt.date, summa
         session.cancel(cid)  # nobody sold that low; canceled before the close
         summary.orders += 1
         summary.canceled += 1
+
+
+
+def practice_broker(books: Books, fees: FeeSchedule, day: dt.date) -> SimBroker:
+    """샘플 화면(ui --sample)의 '일 마감 실행'이 쓰는 연습용 증권사 (v1.110). 진짜 증권사가 아니고 키도 없어요.
+
+    지금 장부를 그대로 비춰요: 예수금·결제 예정·보유 수량과 매입금액은 원장 값, 종가는 마지막 기준가에 쓴 종가, 그날
+    주문은 원장에 남은 그날 주문과 그 체결의 합이에요. 그래서 대사는 일치로 나오고 새 체결은 없어요. 샘플 DB의 마지막
+    날은 이미 마감돼 있어 그날은 대사만 다시 돌고, 마감하지 않은 날이 있으면 결제·평가·대사·마감이 명령 창과 같은
+    함수로 돌아요."""
+    from .broker.base import BrokerOrder
+    from .ledger import NavEvent
+    from .ops import _stored_orders
+    from .session import day_executions, exec_prefix
+    led = books.ledger
+    closes: dict[str, int] = {}
+    past: dict[tuple[str, dt.date], int] = {}
+    for e in led.events:
+        if isinstance(e, NavEvent):
+            closes.update(dict(e.closes))
+            past.update({(s, e.date): p for s, p in e.closes})
+    held = led.positions()
+    broker = SimBroker(led.calendar, fees, books.instruments, led.cash_balance(),
+                       {s: closes.get(s, 0) for s in held}, day)
+    broker.pending = [(st.settle_date, st.signed) for st in led.pending_settlements()]
+    broker.set_day(day)        # 그날까지 결제일이 온 것은 증권사 예수금에 들어가 있어요 (원장은 daily가 결제해요)
+    broker.positions = {s: [p.qty, p.book_cost] for s, p in held.items() if p.qty}
+    broker.closes = past       # 일자별 시세: 기준가에 쓴 그날 종가
+    _practice_bonds(books, broker, day)
+    fills = day_executions(led, day)
+    orders = {}
+    for _cid, sym, side, qty, _limit, outcome, order_no, org_no in _stored_orders(books.conn, day, books.account_id):
+        if outcome != "ACCEPTED":
+            continue
+        mine = [e for e in fills if e.exec_id.startswith(exec_prefix(day, order_no))]
+        filled = sum(e.qty for e in mine)
+        orders[order_no] = BrokerOrder(order_no, sym, side, qty, filled, sum(e.qty * e.price for e in mine),
+                                       0, 0, org_no or "")
+    broker.orders[day] = orders
+    return broker
+
+
+def _practice_bonds(books: Books, broker: SimBroker, day: dt.date) -> None:
+    """연습용 증권사의 채권 (R-151): 원장의 보유 액면을 그대로 비추고, 채권 시세는 평가가격 원장에서 그날(없으면 그 앞
+    가장 가까운 날) 채택된 가격이에요. 그래서 채권 대사는 일치로 나오고 일 마감이 채권 가격 때문에 멈추지 않아요."""
+    from . import valuation_prices
+    for symbol, p in books.ledger.bond_positions().items():
+        if not p.face:
+            continue
+        broker.bonds[symbol] = bond_issues.load(books.conn, symbol)
+        broker.bond_book[symbol] = [p.face, p.bought, p.period_end]
+        price = (valuation_prices.chosen(books.conn, [symbol], day).get(symbol)
+                 or valuation_prices.last_before(books.conn, symbol, day))
+        if price is not None:
+            broker.bond_prices[symbol] = str(price.price.normalize())

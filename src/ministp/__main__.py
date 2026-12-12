@@ -20,6 +20,8 @@
     python -m ministp master fetch                # 시장 전체 종목정보(KIS 마스터 파일) 받아 두기, 키 필요 없음
     python -m ministp master check                # 받은 종목정보 점검: 전일 대비, 등록 종목, 기준가 대조 (읽기 전용)
     python -m ministp master load                 # 받은 종목정보를 DB 이력에 넣기: 바뀐 종목만 (ERD v2.7)
+    python -m ministp etf-pdf fetch 069500        # ETF 구성종목(KIS 구성종목시세, 상위 30)을 날짜별 폴더에 그대로 받아 두기 (DB 안 씀)
+    python -m ministp etf-pdf load                # 받은 구성종목을 원장에 넣기 (상위 30 + 기타), import는 KRX PDF 엑셀 (전체)
     python -m ministp erp export --from 2026-11-18  # 분개를 ERP 일반전표 업로드 CSV와 통제 파일로 (전송 이력)
     python -m ministp close-check                 # 마감 점검: 오늘 단계별 결과를 보고 이력에 남기기 (단계 기준은 close-step list)
     python -m ministp basket simulate --amount 10000000  # 바스켓 주문 시뮬레이션 (계산만, 주문 안 함)
@@ -50,7 +52,8 @@ from .oms import OrderStatus
 from .accounts import (STATUSES, add_account, add_company, erp_code_on, list_accounts, profile_on, set_erp_code,
                        set_profile, set_status)
 from .ops import (IntradayRunner, OpsError, acquire_writer, cancel_order,
-                  close_books, confirm_order, daily_close, gate_status, load_books, open_books,
+                  close_books, confirm_order, daily_close, daily_refusal, gate_status, load_books, open_books,
+                  parse_closes,
                   refuse_sample_database, require_current_schema, resolve_break)
 from .recon import Cause, Status
 from . import rights
@@ -59,7 +62,7 @@ from .store import DEFAULT_ACCOUNT, PostgresLedgerStore, SchemaError
 from .store import migrate as mg
 
 DB_NAME = "ministp"
-MARKET_OPEN, MARKET_CLOSE, DAILY_FROM = dt.time(9, 0), dt.time(15, 20), dt.time(15, 40)
+MARKET_OPEN, MARKET_CLOSE = dt.time(9, 0), dt.time(15, 20)
 
 
 def _cost_fix(books, today: dt.date, args) -> int:
@@ -249,6 +252,8 @@ def audited(args, today: dt.date):
     if cmd == "adjust" and what == "cancel":
         return "ADJUSTMENT_CANCEL", args.account, f"ADJ-{args.adjustment_id}", {"date": args.date or today,
                                                                                 "why": args.reason}
+    if cmd == "etf-pdf" and what in ("load", "import"):
+        return "ETF_PDF_LOAD", None, getattr(args, "etf", None), None
     if cmd == "master" and args.action == "load":
         return "MASTER_LOAD", None, args.date.isoformat() if args.date else None, None
     if cmd == "user" and what == "add":
@@ -408,6 +413,90 @@ def _inst_fetch(args, environ, started: dt.datetime, download=None, connect=None
     print(f"{inst.SOURCE_NAMES[source]}: {r.rows:,}건, {r.folder}"
           + ("" if r.changed else " (오늘 받아 둔 것과 같아요)"))
     print(f"다음: inst stage {args.source} 로 DB와의 차이를 만들어요.")
+    return 0
+
+
+def _etf_pdf_fetch(args, environ, client_factory, connect, started: dt.datetime) -> int:
+    """`etf-pdf fetch`: 이 PC에서만 (KIS 키가 필요해요). 종목을 적지 않으면 등록 종목 중 ETF 전부. DB에는 쓰지 않아요 (R-154)."""
+    from . import etf_pdf
+    symbols = list(dict.fromkeys(args.symbols))
+    if not symbols:
+        with connect(database_url(environ)) as conn:
+            symbols = [s for (s,) in conn.execute("select symbol from instruments where asset_type = 'ETF' order by symbol")]
+        if not symbols:
+            print("등록 종목에 ETF가 없어요. 종목코드를 적어 주세요 (예: etf-pdf fetch 069500).")
+            return 2
+    env = ask_missing(environ)
+    cfg = KisConfig.from_env(env)
+    if cfg.env != "paper":
+        print("Phase 4 전까지는 모의투자 서버에서만 실행해요.")
+        return 2
+    client = client_factory(cfg)
+    root = etf_pdf.default_dir(environ)
+    failed = 0
+    for sym in symbols:
+        try:
+            body = client.get_etf_components(sym)
+        except KisError as exc:
+            print(f"  {sym}: 받지 못했어요 ({exc})")
+            failed += 1
+            continue
+        saved = etf_pdf.save(root, started.date(), sym, body, started)
+        c = etf_pdf.parse(sym, body)
+        nav = f"{c.nav:,.2f}" if c.nav is not None else "-"
+        print(f"  {sym}: 구성종목 {len(c.components)}개 (ETF 기본의 구성종목 수 {c.count if c.count is not None else '-'}),"
+              f" 비중 합 {c.weight_sum:.2f}%, NAV {nav}, 응답 {len(body.get('ministp_tr_cont') or [1])}쪽"
+              f" (연속 표시 {'/'.join(x or '-' for x in body.get('ministp_tr_cont') or [])}), 파일 {saved.path}" + ("" if saved.changed else " (오늘 받아 둔 것과 같아요)"))
+        for comp in sorted(c.components, key=lambda x: -(x.weight or 0))[:args.top]:
+            print(f"      {comp.code:8} {comp.name[:20]:20} 비중 {comp.weight if comp.weight is not None else '-':>7}%"
+                  f"  평가금액 {comp.value if comp.value is not None else '-'}")
+        if c.missing:
+            print(f"      응답에 없던 필드: {', '.join(c.missing)}")
+        if c.count is not None and len(c.components) < c.count:
+            print(f"      구성종목이 {c.count - len(c.components)}개 덜 왔어요: KIS는 비중 큰 순으로 일부만 줄 수 있어요."
+                  " 전체 구성은 KRX 정보데이터시스템 [13108] PDF 엑셀로 보완해요 (R-154).")
+        if args.keys:
+            head = body.get("output1") or {}
+            rows = body.get("output2") or []
+            print(f"      output1 키: {', '.join(sorted(head if isinstance(head, dict) else (head[0] if head else {})))}")
+            print(f"      output2 키: {', '.join(sorted(rows[0])) if rows else '(빈 목록)'}")
+    return 1 if failed == len(symbols) else 0
+
+
+def _etf_pdf(conn, args, today: dt.date, environ) -> int:
+    """`etf-pdf load | import | list` (R-154, ERD v2.47)."""
+    from pathlib import Path
+
+    from . import etf_pdf
+    try:
+        if args.what == "load":
+            for r in etf_pdf.load_saved(conn, etf_pdf.default_dir(environ), args.date or today, set(args.symbols)):
+                print(f"  {r.etf} {r.base_date} {r.source}: 적재 {r.load_id}, {r.items}줄"
+                      + ("" if r.new else " (같은 파일을 이미 넣어 뒀어요)"))
+            return 0
+        if args.what == "import":
+            r = etf_pdf.import_krx(conn, Path(args.file), args.etf, args.date)
+            print(f"  {r.etf} {r.base_date} KRX: 적재 {r.load_id}, {r.items}줄"
+                  + ("" if r.new else " (같은 파일을 이미 넣어 뒀어요)") + ". 이 날은 KIS 대신 이 구성을 써요.")
+            return 0
+    except (etf_pdf.EtfPdfError, OSError) as exc:
+        print(f"넣지 않았어요: {exc}")
+        return 2
+    day = args.date or today
+    symbols = args.symbols or [s for (s,) in conn.execute(
+        "select distinct etf_symbol from etf_pdf_loads where base_date <= %s order by 1", (day,))]
+    if not symbols:
+        print("넣어 둔 구성종목이 없어요. etf-pdf fetch 뒤 etf-pdf load를 실행해 주세요.")
+        return 0
+    for sym in symbols:
+        head, rows = etf_pdf.current(conn, sym, day)
+        if head is None:
+            print(f"  {sym}: {day} 또는 그 전 구성종목이 없어요.")
+            continue
+        load_id, base, source, count, _ = head
+        print(f"  {sym} 기준일 {base} 출처 {source} (적재 {load_id}, 구성종목 수 {count if count is not None else '-'})")
+        for code, name, _sh, _val, weight, other in rows[:args.top] + [r for r in rows[args.top:] if r[5]]:
+            print(f"      {code or '':8} {name[:24]:24} {float(weight) if weight is not None else 0:7.2f}%" + (" 기타" if other else ""))
     return 0
 
 
@@ -1071,7 +1160,7 @@ def _erp_mapping(url: str, connect, args, today: dt.date) -> int:
             if res else "(빈 줄)"
         asset = f" {ln.asset}" if ln.asset else ""
         print(f"  {ln.template}{asset} {ln.case[:16]:16} {cc.SIDES[ln.side]} {ln.ministp} → {where}")
-    print("평가 환입(JT-08)·조정 취소(JT-28)는 원 전표의 법인 계정을 차대만 바꿔 써요.")
+    print("평가 환입(JT-4001)·조정 취소(JT-7007)는 원 전표의 법인 계정을 차대만 바꿔 써요.")
     for msg in r.conflicts:
         print(f"  충돌: {msg}")
     if r.ok:
@@ -1919,6 +2008,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p = sub.add_parser("ui", help="업무화면(STP-UI)을 이 PC에서만 열기 (기본은 조회 전용)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로 열기. 연습용이라 처리 버튼도 켜져요")
     p.add_argument("--write", action="store_true", help="운영 DB에서 화면의 처리 버튼을 켜기 (없으면 조회 전용)")
+    p.add_argument("--broker", nargs="*", metavar="계좌", default=None,
+                   help="--write와 함께: 마감 점검(STP-2400)의 '일 마감 실행'이 쓸 증권사 키를 이 계좌들 것으로 받아 두기 "
+                        "(계좌를 안 적으면 A0001). 키는 이 창의 메모리에만 있고 저장하지 않아요")
     p.add_argument("--port", type=int, default=8765)
     p = sub.add_parser("dart", help="보유 종목 발행회사 공시(DART)를 권리 사건으로 나눠 보기 (읽기 전용, DB에 안 씀)")
     p.add_argument("action", choices=["watch"])
@@ -1926,6 +2018,23 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--symbol", help="이 종목만 (보유하지 않은 종목도 됨)")
     p.add_argument("--all", action="store_true", help="임원·주요주주·대량보유자의 지분 보고도 보이기 (기본은 건수만)")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)의 보유 종목으로")
+    p = sub.add_parser("etf-pdf", help="ETF 구성종목(PDF): KIS 구성종목시세를 날짜별 폴더에 그대로 받아 두기 (DB 안 씀, R-154)")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("fetch", help="지금 시점의 구성종목을 받아 data/etf-pdf/날짜/종목코드.json으로")
+    q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만 (기본: 등록 종목 중 ETF 전부)")
+    q.add_argument("--top", type=int, default=5, metavar="N", help="비중 큰 구성종목 N개를 보여요 (기본 5)")
+    q.add_argument("--keys", action="store_true", help="응답의 필드 이름도 보여요 (첫 실응답 확인용)")
+    q = what.add_parser("load", help="받아 둔 KIS 응답을 구성종목 원장에 넣어요: 상위 30 + 남은 비중 '기타' 한 줄 (ERD v2.47)")
+    q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만 (기본: 그날 받은 파일 전부)")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="받은 날 (기본 오늘)")
+    q = what.add_parser("import", help="KRX 정보데이터시스템 [13108] PDF에서 내려받은 엑셀·CSV를 그날의 전체 구성으로 넣어요")
+    q.add_argument("file", metavar="파일", help="내려받은 .xlsx 또는 .csv")
+    q.add_argument("--etf", required=True, metavar="종목코드", help="그 파일의 ETF (예: 069500)")
+    q.add_argument("--date", required=True, type=dt.date.fromisoformat, help="KRX 화면에서 고른 조회일 (YYYY-MM-DD)")
+    q = what.add_parser("list", help="ETF·기준일마다 쓰는 구성종목 (같은 날 KRX가 있으면 KRX)")
+    q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 ETF만")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="이 날 또는 그 전 가장 가까운 기준일 (기본 오늘)")
+    q.add_argument("--top", type=int, default=10, metavar="N", help="구성종목 N줄 (기본 10)")
     p = sub.add_parser("mcp", help="AI 에이전트(Claude 등)용 읽기 전용 MCP 서버 (stdio). 주문·결재·마감 도구 없음")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
     p.add_argument("--mapping", help="ERP 계정 매핑 파일 (erp_preview에 씀, 없으면 MiniSTP 계정 그대로)")
@@ -1948,6 +2057,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         return _upload(None, args, today)
     if args.cmd == "inst" and args.what == "fetch":
         return _inst_fetch(args, environ, started, inst_download, connect)
+    if args.cmd == "etf-pdf" and args.what == "fetch":
+        return _etf_pdf_fetch(args, environ, client_factory, connect, started)
     url = database_url(environ, args.cmd)
 
     try:
@@ -1968,7 +2079,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             return _sample_db(url, environ, connect, calendar, args.days, args.accounts)
 
         if args.cmd == "ui":
-            return _ui(url, environ, calendar, fees, args.sample, args.port, write=args.write)
+            return _ui(url, environ, calendar, fees, args.sample, args.port, write=args.write,
+                       broker_accounts=args.broker, client_factory=client_factory, connect=connect)
 
         if args.cmd == "db-migrate":
             target = url
@@ -2036,6 +2148,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "price":
                 require_current_schema(conn)    # 평가가격은 원장에 쓰지 않아요: 마감이 읽어 가요
                 return _price(conn, args, today)
+            if args.cmd == "etf-pdf":
+                require_current_schema(conn)    # 구성종목은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _etf_pdf(conn, args, today, environ)
             if args.cmd == "inst":
                 require_current_schema(conn)    # 기관은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _institutions(conn, args, today, environ)
@@ -2269,19 +2384,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "daily":
                 day = args.date or today
-                if not calendar.is_business_day(day):
-                    return _not_now(conn, args, today, f"{day}는 영업일이 아니에요.")
-                if day > today:       # v1.98: --date는 지난 영업일을 다시 돌릴 때만이에요
-                    return _not_now(conn, args, today, f"{day}은 아직 오지 않은 날짜예요. 일 마감은 오늘이나 지난 영업일만 "
-                                    "해요. 아무것도 기록하지 않았어요. 날짜를 확인해 주세요 (--date).")
-                if day == today and started.time() < DAILY_FROM:   # --date로 오늘을 적어도 같아요 (v1.98)
-                    return _not_now(conn, args, today, "장 마감 후(15:40 이후)에 실행해 주세요.")
-                given = {}
-                for part in args.closes:
-                    sym, _, price = part.partition("=")
-                    if not sym.strip() or not price.strip().replace(",", "").isdigit():
-                        raise OpsError(f"--close는 종목=종가 형식이에요 (예: 069500=80540): {part}")
-                    given[sym.strip()] = int(price.strip().replace(",", ""))
+                refusal = daily_refusal(calendar, day, started)   # 화면의 '일 마감 실행'과 같은 규칙 (v1.98, v1.110)
+                if refusal:
+                    return _not_now(conn, args, today, refusal)
+                given = parse_closes(args.closes)
                 report = daily_close(books, broker, day, now=started, closes=given)
                 print(f"[{day}] 결제 {len(report.settled)}건, 신규 체결 {len(report.booked)}건")
                 if report.nav:
@@ -3599,7 +3705,32 @@ def ui_database_url(url: str, environ, sample: bool) -> str:
     return environ.get("MINISTP_UI_DATABASE_URL") or url
 
 
-def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, write: bool = False) -> int:
+def _ui_brokers(url: str, environ, connect, client_factory, wanted: list[str]):
+    """v1.110 `ui --write --broker [계좌...]`: the broker clients STP-2400 '일 마감 실행' calls, made once here the way
+    every command makes them (`_broker`: the account's own environment variables, asked for when missing, never saved).
+    A screen request for another account is refused in plain words."""
+    with connect(url, autocommit=True) as conn:
+        require_current_schema(conn)
+        refuse_sample_database(conn, "ui --broker")
+        accounts = list_accounts(conn)
+    known = {a.account_id: a for a in accounts}
+    clients = {}
+    for account_id in wanted or [DEFAULT_ACCOUNT]:
+        if account_id not in known:
+            raise OpsError(f"없는 계좌예요: {account_id}")
+        clients[account_id] = _broker(environ, client_factory, known[account_id], accounts)
+
+    def broker(books, day):
+        if books.account_id not in clients:
+            raise OpsError(f"계좌 {books.account_id}의 증권사 키는 화면을 열 때 받지 않았어요. 화면을 "
+                           f"`ui --write --broker {' '.join([*clients, books.account_id])}`로 다시 열거나 명령 창에서 "
+                           f"`daily --account {books.account_id}`를 실행해 주세요. 아무것도 기록하지 않았어요.")
+        return clients[books.account_id]
+    return broker, sorted(clients)
+
+
+def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, write: bool = False,
+        broker_accounts: list[str] | None = None, client_factory=KisClient, connect=psycopg.connect) -> int:
     """Screens read on `dsn` (read-only session). 처리 buttons write only on the sample DB or with --write,
     and then through the normal DB URL, the one the CLI writes with."""
     from .institutions import logo_dir
@@ -3607,6 +3738,19 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
     from .ui.definitions import DefinitionError
     dsn = ui_database_url(url, environ, sample)
     write_dsn = dsn if sample else url if write else None
+    broker, linked = None, []
+    if sample:      # 연습용 증권사: 장부를 그대로 비춰요 (v1.110). 진짜 증권사는 샘플 DB에서 부르지 않아요
+        from .sample import practice_broker
+        broker = lambda books, day: practice_broker(books, fees, day)  # noqa: E731
+    elif broker_accounts is not None:
+        if not write:
+            print("오류: --broker는 처리 버튼을 켜는 --write와 함께 써요 (ui --write --broker).")
+            return 1
+        try:
+            broker, linked = _ui_brokers(url, environ, connect, client_factory, broker_accounts)
+        except (OpsError, KisError, SchemaError) as e:
+            print(f"오류: {e}")
+            return 1
     try:
         # 실전 테두리: the sample DB is never a broker's; otherwise the screens follow the same
         # environment variable the commands read, so a shell set up for 실전 opens 실전 screens.
@@ -3615,7 +3759,8 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
                          label="샘플" if sample else "", write_dsn=write_dsn, env=env,
                          logo_dir=logo_dir(environ),
                          master_dir=None if sample else _master_dir(environ),
-                         dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ))
+                         dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ),
+                         broker=broker)
     except KisError:
         print("오류: MINISTP_KIS_ENV는 paper(모의)나 live(실전)여야 해요.")
         return 1
@@ -3623,6 +3768,10 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
         print(f"오류: {e}")
         return 1
     mode = "처리 버튼 켜짐" if write_dsn else "조회 전용, 처리 버튼은 ui --write"
+    if linked:
+        mode += f", 일 마감 실행 증권사 연결: {', '.join(linked)}"
+    elif sample:
+        mode += ", 일 마감 실행은 연습용 증권사"
     if env == "live":
         print("주의: 실전 환경(MINISTP_KIS_ENV=live)으로 열어요. 모든 화면에 실전 테두리가 보여요.")
     print(f"STP-UI: http://127.0.0.1:{port}  ({mode}. 이 PC에서만 열려요. 끝낼 때 Ctrl+C)")

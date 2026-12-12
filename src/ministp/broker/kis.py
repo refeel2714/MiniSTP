@@ -34,8 +34,13 @@ DAILY_PATH = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
 TR_DAILY = {"paper": "VTTC0081R", "live": "TTTC0081R"}
 PRICE_PATH = "/uapi/domestic-stock/v1/quotations/inquire-price"
 TR_PRICE = "FHKST01010100"
+# 국내주식기간별시세(일봉): 지난 영업일 종가 (v1.110, `daily --date`로 그 뒤 장이 다시 열린 날을 평가할 때). 원주가(수정주가 아님)
+CHART_PATH = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice"
+TR_CHART = "FHKST03010100"
 INDEX_PATH = "/uapi/domestic-stock/v1/quotations/inquire-index-price"   # 국내업종 현재지수 (R-119)
 TR_INDEX = "FHPUP02100000"
+ETF_COMPONENTS_PATH = "/uapi/etfetn/v1/quotations/inquire-component-stock-price"   # ETF 구성종목시세 (R-154)
+TR_ETF_COMPONENTS = "FHKST121600C0"
 MAX_PAGES = 20
 # Client-side pacing. KIS answers EGW00201 ("초당 거래건수를 초과") when calls come
 # too fast; paper accounts allow far fewer calls per second than live ones.
@@ -355,6 +360,20 @@ class KisClient:
         except (KeyError, TypeError, ValueError) as exc:   # an answer without a price is no price (v1.95)
             raise KisError(f"{TR_PRICE}: {symbol} 현재가가 없는 응답이에요 ({type(exc).__name__})") from exc
 
+    def get_close(self, symbol: str, day: dt.date) -> int | None:
+        """그날 종가 (일봉, 원주가). 그날 시세가 없으면(거래정지 등) None. 조회만 해요."""
+        ymd = f"{day:%Y%m%d}"
+        _, body = self._get(CHART_PATH, TR_CHART, {
+            "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": symbol, "FID_INPUT_DATE_1": ymd,
+            "FID_INPUT_DATE_2": ymd, "FID_PERIOD_DIV_CODE": "D", "FID_ORG_ADJ_PRC": "1"})
+        for r in body.get("output2") or ():
+            if isinstance(r, dict) and r.get("stck_bsop_date") == ymd:
+                try:
+                    return _int(r["stck_clpr"]) or None
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise KisError(f"{TR_CHART}: {symbol} {day} 종가가 없는 응답이에요 ({type(exc).__name__})") from exc
+        return None
+
     def get_index(self, code: str) -> IndexQuote:
         """업종 현재지수: 0001 코스피, 1001 코스닥, 2001 코스피200. 조회만 해요."""
         _, body = self._get(INDEX_PATH, TR_INDEX, {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": code})
@@ -366,6 +385,26 @@ class KisClient:
             return v if v.startswith("-") or not sign else sign + v
         return IndexQuote(code, str(out.get("bstp_nmix_prpr", "")).strip(), signed(out.get("bstp_nmix_prdy_vrss")),
                           signed(out.get("bstp_nmix_prdy_ctrt")))
+
+    def get_etf_components(self, symbol: str) -> dict:
+        """ETF 구성종목시세 (HTS [0245]): 그 시점의 ETF 기본(output1)과 구성종목(output2) 응답 그대로. 조회만 해요.
+        날짜를 고를 수 없어 지금 값만 와요 (R-154)."""
+        params = {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": symbol, "FID_COND_SCR_DIV_CODE": "11216"}
+        headers, body = self._get(ETF_COMPONENTS_PATH, TR_ETF_COMPONENTS, params)
+        rows = list(body.get("output2") or [])
+        conts = [headers.get("tr_cont", "")]
+        # 12/12 첫 실응답: 구성종목 201개 중 30개만 왔다. 연속 조회 표시(M/F)가 오면 다음 쪽을 이어 받는다.
+        # 같은 쪽이 되풀이되면(새 종목이 없으면) 멈춘다. 쪽마다 받은 연속 표시는 응답에 `ministp_tr_cont`로 남긴다.
+        while conts[-1] in ("M", "F") and len(conts) < MAX_PAGES:
+            self._sleep(0.5)
+            headers, more = self._get(ETF_COMPONENTS_PATH, TR_ETF_COMPONENTS, params, "N")
+            conts.append(headers.get("tr_cont", ""))
+            seen = {(r.get("stck_shrn_iscd"), r.get("hts_kor_isnm")) for r in rows}
+            new = [r for r in more.get("output2") or [] if (r.get("stck_shrn_iscd"), r.get("hts_kor_isnm")) not in seen]
+            if not new:
+                break
+            rows += new
+        return {**body, "output2": rows, "ministp_tr_cont": conts}
 
     def place_order(self, symbol: str, side: str, qty: int, limit_price: int | None) -> OrderAck:
         """현금 주문. limit_price=None means a market order (시장가)."""

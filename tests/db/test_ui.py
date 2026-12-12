@@ -552,12 +552,13 @@ def test_reference_data_is_read_from_what_the_ledger_uses(client):
 
 def test_journal_templates_show_each_event_types_entry_and_its_lines(client):
     templates, _ = _rows(client, "STP4500R01")
-    assert [t["code"] for t in templates][:3] == ["JT-01", "JT-02", "JT-03"]
+    codes = [t["code"] for t in templates]
+    assert codes[:3] == ["JT-1001", "JT-1002", "JT-1003"] and codes == sorted(codes)   # 코드 순서 (12/12 다시 채번)
     buy = next(t for t in templates if t["case"] == "매수 체결")
     assert buy["event_type"] == "ExecutionEvent" and buy["kind_name"] == "체결" and buy["line_count"] == 3
     assert buy["event_name"] == "매수 체결" and len({t["event_name"] for t in templates}) == len(templates)
     lines, meta = _rows(client, "STP4500R02", {"code": buy["code"]})
-    assert meta["case"] == "매수 체결" and meta["name"] == "매수 체결" and "JT-06" in meta["note"]
+    assert meta["case"] == "매수 체결" and meta["name"] == "매수 체결" and "JT-3001" in meta["note"]
     # 순번마다 차변 한 줄 | 대변 한 줄 (12/4 사용자): 대변이 모자란 순번은 오른쪽이 비어요
     assert [(r["seq"], r["d_code"], r["c_code"]) for r in lines] == [(1, "1100", "2010"), (2, "5030", None)]
     assert lines[0]["c_rule"] == "R-51" and lines[1]["c_amount"] is None
@@ -565,11 +566,11 @@ def test_journal_templates_show_each_event_types_entry_and_its_lines(client):
     assert (sell["asset_name"], sell["market_name"], sell["purpose"]) == ("전체", "전체", "FVPL")
     _, meta = _rows(client, "STP4500R02", {"code": sell["code"]})
     assert "코스닥 주식 거래세 0.2%" in meta["tax"] and "ETF" in meta["tax"]
-    etf = next(t for t in templates if t["code"] == "JT-37")
+    etf = next(t for t in templates if t["code"] == "JT-6005")
     assert etf["asset_name"] == "ETF"
-    lines, _ = _rows(client, "STP4500R02", {"code": "JT-37"})
+    lines, _ = _rows(client, "STP4500R02", {"code": "JT-6005"})
     assert "4050" in {r["c_code"] for r in lines}
-    body = client.post("/api/tx/STP4500R02", json={"params": {"code": "JT-99"}})
+    body = client.post("/api/tx/STP4500R02", json={"params": {"code": "JT-9999"}})
     assert "없는 분개 모형" in body.text
 
 
