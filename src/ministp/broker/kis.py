@@ -34,6 +34,9 @@ DAILY_PATH = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
 TR_DAILY = {"paper": "VTTC0081R", "live": "TTTC0081R"}
 PRICE_PATH = "/uapi/domestic-stock/v1/quotations/inquire-price"
 TR_PRICE = "FHKST01010100"
+# 국내주식기간별시세(일봉): 지난 영업일 종가 (v1.110, `daily --date`로 그 뒤 장이 다시 열린 날을 평가할 때). 원주가(수정주가 아님)
+CHART_PATH = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice"
+TR_CHART = "FHKST03010100"
 INDEX_PATH = "/uapi/domestic-stock/v1/quotations/inquire-index-price"   # 국내업종 현재지수 (R-119)
 TR_INDEX = "FHPUP02100000"
 ETF_COMPONENTS_PATH = "/uapi/etfetn/v1/quotations/inquire-component-stock-price"   # ETF 구성종목시세 (R-153)
@@ -356,6 +359,20 @@ class KisClient:
             return _int(body["output"]["stck_prpr"])
         except (KeyError, TypeError, ValueError) as exc:   # an answer without a price is no price (v1.95)
             raise KisError(f"{TR_PRICE}: {symbol} 현재가가 없는 응답이에요 ({type(exc).__name__})") from exc
+
+    def get_close(self, symbol: str, day: dt.date) -> int | None:
+        """그날 종가 (일봉, 원주가). 그날 시세가 없으면(거래정지 등) None. 조회만 해요."""
+        ymd = f"{day:%Y%m%d}"
+        _, body = self._get(CHART_PATH, TR_CHART, {
+            "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": symbol, "FID_INPUT_DATE_1": ymd,
+            "FID_INPUT_DATE_2": ymd, "FID_PERIOD_DIV_CODE": "D", "FID_ORG_ADJ_PRC": "1"})
+        for r in body.get("output2") or ():
+            if isinstance(r, dict) and r.get("stck_bsop_date") == ymd:
+                try:
+                    return _int(r["stck_clpr"]) or None
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise KisError(f"{TR_CHART}: {symbol} {day} 종가가 없는 응답이에요 ({type(exc).__name__})") from exc
+        return None
 
     def get_index(self, code: str) -> IndexQuote:
         """업종 현재지수: 0001 코스피, 1001 코스닥, 2001 코스피200. 조회만 해요."""
