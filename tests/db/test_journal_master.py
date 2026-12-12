@@ -199,7 +199,7 @@ def test_the_migration_renumbers_old_codes_in_company_template_maps():
         c.execute("insert into company_template_maps (company_id, template_code, side, ministp_account, company_account,"
                   " effective_from, created_by) values (%s, 'JT-04', 'C', '4010', '4110', '2026-09-01', 't'),"
                   " (%s, 'JT-49', 'D', '1020', '1120', '2026-09-01', 't')", (cid, cid))
-        [report] = mg.migrate(c, every)
+        [report] = mg.migrate(c, [m for m in every if m.version <= 46])
         assert report.migration.version == 46
         assert sorted(r[0] for r in c.execute("select template_code from company_template_maps")) == ["JT-2102", "JT-2122"]
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):

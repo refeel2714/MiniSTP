@@ -4,7 +4,8 @@
 설정·하루 한도를 보고, 보내는 글은 법인 설정대로 가려요. 모델은 읽기 도구만 부르고, 쓰는 일은 전략 번역의
 `submit_translation` 하나예요: 명세를 검증해 맡긴 사람 이름의 '작성 중' 버전으로 저장하고, 승인은 다른 사람이 해요.
 실행 요청의 `submit_order_plan`은 주문안을 검증해 작업 결과에만 남겨요(주문·결재 요청을 만들지 않아요). 사람이
-주문 화면(STP-1210)으로 넘겨 결재 요청해요.
+주문 화면(STP-1210)으로 넘겨 결재 요청해요. 개발 해석(R-154)은 소스·스펙 읽기 도구(`dev_tools`)로 개발 요청을 해석하고
+`submit_interpretation`으로 해석서만 남겨요(코드를 고치거나 단계를 넘기지 않아요).
 
 호출은 Anthropic Python SDK로 직접 해요(Managed Agents가 아님): 도구가 이 PC의 DB를 읽어야 하고, 호출마다 보낸
 내용·마스킹·비용을 우리 표에 남기고, 도구마다 읽기 전용 관문을 둬야 해서 직접 도구 루프를 돌려요.
@@ -24,6 +25,7 @@ from . import strategy_ops as so
 from .ai_ops import CallRecord, Job, Masker
 
 MAX_ROUNDS = 8              # 도구 왕복 상한 (넘으면 실패로 끝내요)
+ROUNDS = {"DEV": 20}        # 개발 해석은 소스를 여러 번 찾아 읽어요
 RESULT_CHARS = 6000         # 도구 결과 하나를 보낼 때 자르는 길이
 SENT_CHARS = 60000          # 호출 기록에 남기는 보낸 내용 상한
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -75,7 +77,24 @@ ACTION = """지금 할 일: 사람이 시킨 일회성 실행(주문, 편입비 
   reason에 까닭과 사람이 할 일(화면 번호)을 적어.
 지침 한도를 넘기는 주문안은 내지 마. 도구가 오류를 돌려주면 그 내용을 읽고 고쳐서 다시 불러."""
 
-PROMPTS = {"TRANSLATE": "translate_v1", "ASK": "ask_v3", "CHECK": "translate_v1", "ACTION": "action_v2"}
+DEV = """지금 할 일: 현업이 쓴 시스템 개발 요청서를 IT 담당자를 도와 1차로 해석하기. 너는 코드를 고치지 않고 단계를 넘기지 않아.
+해석서만 써. 설계 확정·개발·테스트·배포는 사람이 해.
+1. 요청서를 읽고 요구를 한두 문장으로 요약해.
+2. 지금 시스템이 그 부분을 어떻게 하는지 도구로 찾아 읽어: source_search로 찾고 source_read로 읽어. 규칙은 spec_rule,
+   화면은 screen_def, 계정·분개 모형은 chart_accounts·journal_templates, 비슷한 요청은 dev_requests.
+   사실마다 근거(ref)를 'src/ministp/파일.py:줄'(줄 범위 '12-30'도 돼), 'R-153', 'STP-4500' 가운데 하나로 달아.
+   읽지 않은 것은 근거로 쓰지 마. 근거가 틀리면 submit_interpretation이 오류를 돌려줘.
+3. 방향 설계: 대안을 2~3개 내고 하나만 추천해. 대안마다 원장 로직(원장 계산·분개·verify·시산표)을 바꾸는지, 스키마를 바꾸는지,
+   규모(S·M·L), 위험을 적어. 원장 로직을 바꾸지 않고 요구를 채우는 대안이 있으면 그것부터 봐.
+   이 시스템의 원칙: 원장·기준정보 표는 쌓기만 함(수정·삭제 금지, 이력 행), 스키마를 바꾸면 다음 마이그레이션 번호와
+   ERD 판을 올림, 사용자가 정하는 값은 공통코드, 화면은 YAML 정의 + 조회·처리 트랜잭션, 같은 일은 명령으로도.
+4. 영향 범위(추천 대안): 표·스키마, 로직(파일), 화면, 스펙 규칙, 시험.
+5. 확인 질문: 업무·제도 해석처럼 사람(현업·IT·세무·회계)이 정해야 할 것. 추측해서 정하지 마.
+요청이 모호해 대안을 낼 수 없으면 status "questions"로 요약·근거·질문만 내.
+끝낼 때 submit_interpretation을 한 번 불러. 글 답은 짧게 써(해석서가 본문이야)."""
+
+PROMPTS = {"TRANSLATE": "translate_v1", "ASK": "ask_v3", "CHECK": "translate_v1", "ACTION": "action_v2",
+           "DEV": "dev_v1"}
 
 READ_FOR = {   # 작업 종류마다 모델에게 주는 읽기 도구 (agent_tools.ReadTools의 메서드)
     "TRANSLATE": ("find_instrument", "guide_limits", "holdings", "strategies"),
@@ -84,6 +103,39 @@ READ_FOR = {   # 작업 종류마다 모델에게 주는 읽기 도구 (agent_to
             "recon_status", "close_check", "nav_change", "price_alerts", "find_instrument", "guide_limits",
             "strategies", "price_history", "pair_spread"),
     "ACTION": ("holdings", "account_overview", "find_instrument", "guide_limits", "order_blotter", "price_history"),
+    # 개발 해석은 dev_tools.SourceTools의 메서드 (소스·스펙·화면 정의·기준정보, 거래 원장은 읽지 않아요)
+    "DEV": ("list_files", "source_search", "source_read", "spec_rule", "screen_def", "chart_accounts",
+            "journal_templates", "dev_requests"),
+}
+IMPACT = ("tables", "logic", "screens", "rules", "tests")
+
+INTERPRET_TOOL = {
+    "name": "submit_interpretation",
+    "description": "개발 요청 해석서를 낸다. 근거(ref)가 실제 파일:줄·규칙·화면인지 확인해서 틀리면 오류로 돌려준다(고쳐서 다시 "
+                   "부른다). 해석서는 요청에 판으로 쌓이고, IT가 읽고 설계를 정한다. 코드는 아무도 바꾸지 않는다.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string", "enum": ["draft", "questions"]},
+            "summary": {"type": "string", "description": "요구 요약 (한두 문장)"},
+            "facts": {"type": "array", "description": "지금 시스템이 하는 것과 그 근거", "items": {
+                "type": "object", "properties": {
+                    "text": {"type": "string"},
+                    "ref": {"type": "string", "description": "src/ministp/x.py:120, src/ministp/x.py:120-140, R-153, STP-4500"}},
+                "required": ["text", "ref"]}},
+            "options": {"type": "array", "description": "대안 2~3개, 추천은 하나", "items": {
+                "type": "object", "properties": {
+                    "title": {"type": "string"}, "approach": {"type": "string"},
+                    "ledger_change": {"type": "boolean"}, "schema_change": {"type": "boolean"},
+                    "size": {"type": "string", "enum": ["S", "M", "L"]}, "risks": {"type": "string"},
+                    "recommended": {"type": "boolean"}},
+                "required": ["title", "approach", "ledger_change", "schema_change", "recommended"]}},
+            "impact": {"type": "object", "description": "추천 대안의 영향 범위", "properties": {
+                k: {"type": "array", "items": {"type": "string"}} for k in IMPACT}},
+            "questions": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["status", "summary"],
+    },
 }
 
 SUBMIT_TOOL = {
@@ -298,6 +350,8 @@ class Session:
             defs.append(PLAN_TOOL)
         if self.job.kind == "ASK" and self.read_tools is not None:
             defs.append(TABLE_TOOL)
+        if self.job.kind == "DEV":
+            defs.append(INTERPRET_TOOL)
         return defs
 
     def call(self, name: str, args: dict) -> tuple[object, bool]:
@@ -313,6 +367,11 @@ class Session:
             try:
                 return self.submit_plan(args or {}), False
             except (so.StrategyError, ValueError) as e:
+                return {"error": str(e)}, True
+        if name == "submit_interpretation" and self.job.kind == "DEV":
+            try:
+                return self.interpret(args or {}), False
+            except (ValueError, ToolFailure) as e:
                 return {"error": str(e)}, True
         if name == "attach_table" and self.job.kind == "ASK":
             try:
@@ -376,6 +435,48 @@ class Session:
                         for (k, label), a in zip(pairs, shown)],
             "rows": [[r.get(k) for k, _ in pairs] for r in tab["rows"]]})
         return {"ok": True, "attached": title, "rows": len(tab["rows"]), "columns": [label for _, label in pairs]}
+
+    def interpret(self, args: dict) -> dict:
+        """개발 해석서: 근거가 실제로 있는지 확인하고 작업 결과에 남겨요. 요청의 해석서 판은 작업이 끝날 때 저장돼요."""
+        status = args.get("status")
+        if status not in ("draft", "questions"):
+            raise ValueError("status는 draft, questions 가운데 하나예요")
+        summary = " ".join(str(args.get("summary") or "").split())
+        if not summary:
+            raise ValueError("summary에 요구 요약을 적어 주세요")
+        facts = [{"text": " ".join(str(f.get("text") or "").split())[:400], "ref": str(f.get("ref") or "").strip()[:120]}
+                 for f in args.get("facts") or [] if isinstance(f, dict) and str(f.get("text") or "").strip()]
+        bad = [why for f in facts for why in [self.read_tools.check_ref(f["ref"])] if why]
+        if bad:
+            raise ValueError("근거를 확인해 주세요: " + "; ".join(bad[:5]))
+        options = [{"title": " ".join(str(o.get("title") or "").split())[:120],
+                    "approach": str(o.get("approach") or "").strip()[:2000],
+                    "ledger_change": bool(o.get("ledger_change")), "schema_change": bool(o.get("schema_change")),
+                    "size": str(o.get("size") or "")[:1], "risks": str(o.get("risks") or "").strip()[:600],
+                    "recommended": bool(o.get("recommended"))}
+                   for o in args.get("options") or [] if isinstance(o, dict) and str(o.get("title") or "").strip()]
+        questions = [" ".join(str(q).split())[:400] for q in args.get("questions") or [] if str(q).strip()]
+        if status == "draft":
+            if not facts:
+                raise ValueError("facts에 지금 시스템의 근거를 하나 이상 적어 주세요")
+            if not options:
+                raise ValueError("options에 대안을 하나 이상 적어 주세요")
+            if sum(o["recommended"] for o in options) != 1:
+                raise ValueError("추천(recommended) 대안은 하나여야 해요")
+        elif not questions:
+            raise ValueError("questions에 확인할 것을 적어 주세요")
+        impact = {k: [" ".join(str(x).split())[:200] for x in ((args.get("impact") or {}).get(k) or [])][:20]
+                  for k in IMPACT}
+        it = {"status": status, "summary": summary[:1000], "facts": facts[:30], "options": options[:4],
+              "impact": impact, "questions": questions[:10]}
+        if status == "draft":
+            best = next(o for o in options if o["recommended"])
+            message = _clip(f"해석안: 대안 {len(options)}개, 추천 '{best['title']}'"
+                            + (f", 확인 질문 {len(questions)}개" if questions else ""), 200)
+        else:
+            message = _clip(f"확인 질문 {len(questions)}개: {questions[0]}", 200)
+        self.outcome = ("DONE" if status == "draft" else "QUESTION", message, {"interpretation": it})
+        return {"ok": True, "saved": "해석서를 요청에 남겨요. 설계·개발은 IT가 정해요"}
 
     def ask_back(self, args: dict) -> dict:
         qs = [str(q).strip() for q in args.get("questions") or [] if str(q).strip()]
@@ -468,8 +569,40 @@ def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[:n - 1] + "…"
 
 
+def _dev_messages(conn, job: Job, masker: Masker) -> tuple[list, str]:
+    """개발 해석: 요청서(맡긴 때의 판), 앞 해석서의 요약·질문, 회의록·의견·메일 증적, IT의 요청."""
+    from . import dev
+    no = dev.job_request(conn, job.job_date, job.job_no)
+    if no is None:
+        raise RuntimeError("이 작업이 해석할 개발 요청을 찾지 못했어요")
+    r = dev.get(conn, no)
+    version = next((e[7] for e in reversed(dev.events(conn, no)) if e[5] == job.job_date and e[6] == job.job_no),
+                   r.version)
+    t = next((x for x in dev.texts(conn, no) if x[0] == version), None)
+    if t is not None:
+        from dataclasses import replace
+        r = replace(r, version=t[0], title=t[1], category=t[2], body=t[3], related=list(t[4] or []), due_date=t[5])
+    parts = [dev.request_text(r)]
+    found = dev.interpretations(conn, no)
+    if found:
+        last = found[-1]
+        qs = last.result.get("questions") or []
+        parts.append(f"[앞 해석서 {last.version}판 요약] {last.summary}"
+                     + ("".join(f"\n- 확인 질문: {q}" for q in qs) if qs else ""))
+    for _, kind, title, body, url, fname, *_rest, by, at in dev.evidence(conn, no)[-6:]:
+        if kind in ("MEETING", "COMMENT", "MAIL"):
+            parts.append(f"[증적 · {dev.EVIDENCE[kind]} · {by} · {at:%m-%d}]" + (f" {title}" if title else "")
+                         + f"\n{_clip(body, 1500)}")
+    note = job.prompt.split("\n\n", 1)[1].strip() if "\n\n" in job.prompt else ""
+    parts.append(f"[IT 요청] {note}" if note else "[IT 요청] 요청서를 읽고 해석서를 써 주세요.")
+    text = "\n\n".join(parts)
+    return [{"role": "user", "content": masker.text(text)}], r.body
+
+
 def _messages(conn, job: Job, masker: Masker) -> tuple[list, str]:
     """(보낼 대화, 원문). 질문에 답을 달아 이어진 작업은 앞 작업의 요청·질문·답을 차례로 넣어요."""
+    if job.kind == "DEV":
+        return _dev_messages(conn, job, masker)
     msgs, source = [], ""
     for j in ai_ops.chain(conn, job):
         if msgs:
@@ -487,7 +620,7 @@ def _messages(conn, job: Job, masker: Masker) -> tuple[list, str]:
 
 def _system(kind: str) -> str:
     task = {"TRANSLATE": TRANSLATE.format(catalog=blocks.describe()), "CHECK": TRANSLATE.format(
-        catalog=blocks.describe()), "ASK": ASK, "ACTION": ACTION}[kind]
+        catalog=blocks.describe()), "ASK": ASK, "ACTION": ACTION, "DEV": DEV}[kind]
     return SYSTEM_BASE + "\n\n" + task
 
 
@@ -499,8 +632,9 @@ def converse(provider, session: Session, call: CallRecord, system: str, messages
         sent.append({"role": m["role"], "text": m["content"] if isinstance(m["content"], str) else ""})
     text = ""
     started = time.monotonic()
+    rounds = ROUNDS.get(session.job.kind, MAX_ROUNDS)
     try:
-        for _ in range(MAX_ROUNDS):
+        for _ in range(rounds):
             reply = provider.create(model=call.model, system=system, messages=messages, tools=tools,
                                     max_tokens=call.sent["max_tokens"], effort=call.effort)
             call.rounds += 1
@@ -532,7 +666,7 @@ def converse(provider, session: Session, call: CallRecord, system: str, messages
             messages.append({"role": "user", "content": results})
             if session.outcome:
                 return text
-        raise RuntimeError(f"도구 왕복 {MAX_ROUNDS}번 안에 끝내지 못했어요")
+        raise RuntimeError(f"도구 왕복 {rounds}번 안에 끝내지 못했어요")
     finally:
         call.elapsed_ms += int((time.monotonic() - started) * 1000)
         call.masked = session.masker.count
@@ -546,9 +680,19 @@ def _new_call(job: Job, model: str, setting: ai_ops.ModelSetting, provider) -> C
                       sent={"provider": provider.name, "system": PROMPTS[job.kind], "max_tokens": setting.max_tokens})
 
 
+def _finish(conn, job: Job, status: str, message: str, result: dict, worker_id: str) -> Job:
+    """작업을 끝내요. 개발 해석이면 같은 트랜잭션에서 그 개발 요청에 해석서를 남기고 단계를 넘겨요."""
+    done = ai_ops.finish(conn, job, status, message, result, worker_id)
+    if job.kind == "DEV":
+        from . import dev
+        dev.ai_finished(conn, job, status, message, result, worker_id)
+    return done
+
+
 def run_job(conn, job: Job, provider, *, read_tools=None, worker_id: str = "worker", today: dt.date | None = None,
-            environ=None) -> Job:
-    """작업 하나를 처리하고 끝난 작업을 돌려줘요. 예외를 밖으로 내지 않고 '실패'로 남겨요."""
+            environ=None, source_tools=None) -> Job:
+    """작업 하나를 처리하고 끝난 작업을 돌려줘요. 예외를 밖으로 내지 않고 '실패'로 남겨요.
+    개발 해석은 `source_tools`(없으면 이 저장소를 읽는 dev_tools.SourceTools)를 읽기 도구로 써요."""
     import os
     environ = os.environ if environ is None else environ
     today = today or job.job_date
@@ -559,14 +703,23 @@ def run_job(conn, job: Job, provider, *, read_tools=None, worker_id: str = "work
         with conn.transaction():
             ai_ops.record_call(conn, job, CallRecord(model, PROMPTS[job.kind], ms.effort, sent={}, outcome="BLOCKED",
                                                      error=blocked), worker_id)
-            return ai_ops.finish(conn, job, "FAILED", blocked, {"blocked": True}, worker_id)
+            return _finish(conn, job, "FAILED", blocked, {"blocked": True}, worker_id)
     if job.kind == "CHECK":
         return _run_check(conn, job, provider, ms, read_tools, worker_id, today, environ)
-    setting = ai_ops.company_setting(conn, ai_ops.company_of(conn, job.account_id))
-    masker = Masker.for_setting(conn, setting, environ)
-    if read_tools is not None:
-        read_tools = _scoped(read_tools, job.account_id)
-    messages, source = _messages(conn, job, masker)
+    if job.kind == "DEV":       # 계좌 없는 일: 법인 이름·사람 이름·계좌는 모두 가려요
+        from .dev_tools import SourceTools
+        masker = Masker.for_setting(conn, None, environ)
+        read_tools = source_tools if source_tools is not None else SourceTools.open(conn, environ)
+    else:
+        setting = ai_ops.company_setting(conn, ai_ops.company_of(conn, job.account_id))
+        masker = Masker.for_setting(conn, setting, environ)
+        if read_tools is not None:
+            read_tools = _scoped(read_tools, job.account_id)
+    try:
+        messages, source = _messages(conn, job, masker)
+    except RuntimeError as e:
+        with conn.transaction():
+            return _finish(conn, job, "FAILED", str(e), {}, worker_id)
     session = Session(conn, job, read_tools, masker, today, source_text=source[:2000])
     call = _new_call(job, model, ms, provider)
     try:
@@ -577,12 +730,14 @@ def run_job(conn, job: Job, provider, *, read_tools=None, worker_id: str = "work
         call.tools = session.used
         with conn.transaction():
             ai_ops.record_call(conn, job, call, worker_id)
-            return ai_ops.finish(conn, job, "FAILED", str(e), {}, worker_id)
+            return _finish(conn, job, "FAILED", str(e), {}, worker_id)
     call.tools = session.used
     if job.kind == "TRANSLATE" and session.outcome is None:
         status, message, result = "FAILED", "번역 결과(submit_translation)를 내지 않았어요", {"text": text}
     elif job.kind == "ACTION" and session.outcome is None:
         status, message, result = "FAILED", "주문안(submit_order_plan)을 내지 않았어요", {"text": text}
+    elif job.kind == "DEV" and session.outcome is None:
+        status, message, result = "FAILED", "해석서(submit_interpretation)를 내지 않았어요", {"text": text}
     elif session.outcome:
         status, message, result = session.outcome
         if text:
@@ -591,9 +746,11 @@ def run_job(conn, job: Job, provider, *, read_tools=None, worker_id: str = "work
         status, message, result = "DONE", _clip(" ".join(text.split()), 200), {"text": text}
     if session.tables:      # 질문에 붙인 표 (엑셀 시트): 도구 결과 행 그대로
         result = result | {"tables": session.tables}
+    if job.kind == "DEV" and session.outcome:   # 해석서 머리: 읽은 소스 커밋·스펙·ERD 판·읽은 파일 수
+        result = result | {"source": read_tools.versions()}
     with conn.transaction():
         ai_ops.record_call(conn, job, call, worker_id)
-        return ai_ops.finish(conn, job, status, message, result, worker_id)
+        return _finish(conn, job, status, message, result, worker_id)
 
 
 def _scoped(read_tools, account_id: str | None):

@@ -224,7 +224,10 @@ SEED: tuple[CodeGroup, ...] = (
         ("ORDER_WRITE", "주문 작성", "주문 요청을 쓰고 결재를 요청함"),
         ("ORDER_APPROVE", "주문 승인", "요청을 승인·반려함. 1건 한도와 셀프 승인 허용을 함께 둠"),
         ("RIGHTS_ADMIN", "권한 관리", "사용자를 등록하고 권한을 주거나 거둠"),
-        ("AI_ADMIN", "AI 운영", "AI 모델·노력 수준·호출·비용 한도를 정함 (R-130). 업무 통제(위임·반출·킬 스위치)는 권한 관리가 해요"))),
+        ("AI_ADMIN", "AI 운영", "AI 모델·노력 수준·호출·비용 한도를 정함 (R-130). 업무 통제(위임·반출·킬 스위치)는 권한 관리가 해요"),
+        ("DEV_REQUEST", "개발 요청", "현업이 시스템 개발 요청을 쓰고 고침 (R-154, 계좌 없이)"),
+        ("DEV_IT", "개발 담당", "IT가 개발 요청을 접수·보완 요청·반려하고 AI 해석을 맡기고 설계·개발·테스트 요청을 남김 (R-154)"),
+        ("DEV_RELEASE", "배포 승인", "운영 배포를 승인함. 개발한 사람은 못 해요 (R-154)"))),
     CodeGroup("APPROVAL_ACTION", "결재 행위", "주문 요청에 일어난 일. 순서는 DB가 지켜요 (R-100).",
               "order_approvals.action", (
                   ("REQUEST", "결재 요청", "작성자가 요청을 올림"),
@@ -582,7 +585,13 @@ SEED: tuple[CodeGroup, ...] = (
         ("CHART_ACCOUNT_ADD", "세목 계정 추가", "기본 계정 아래 세목 계정을 만듦 (코드는 상위 계정의 다음 세목)"),
         ("CHART_ACCOUNT_SET", "계정과목 변경", "계정명이나 사용 여부를 바꿈 (이력 한 행)"),
         ("TEMPLATE_ADD", "사용자 분개 모형 추가", "기본 모형 하나에 조건(자산 유형·시장)을 더한 모형을 만듦"),
-        ("TEMPLATE_SET", "분개 모형 변경", "모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음"))),
+        ("TEMPLATE_SET", "분개 모형 변경", "모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음"),
+        ("DEV_REQUEST", "개발 요청", "현업이 개발 요청서 1판을 올림 (요청번호 DR- + 네 자리)"),
+        ("DEV_EDIT", "개발 요청 수정", "요청자가 요청서를 고쳐 새 판을 쌓음 (IT 접수 전이나 보완 요청 때)"),
+        ("DEV_STEP", "개발 요청 단계", "접수·보완 요청·AI 해석·설계 확정·테스트·배포 승인 같은 단계 이력 한 행"),
+        ("DEV_EVIDENCE", "개발 증적", "회의록·의견·메일 원문·링크·첨부 파일이나 PR을 요청에 남김"),
+        ("DEV_DEPLOY", "운영 배포 기록", "운영 폴더의 dev deploy가 커밋·적용 마이그레이션·verify 결과를 남김"),
+        ("AI_SOURCE", "AI 소스 반출 설정", "개발 해석이 소스·스펙을 외부 LLM에 보내도 되는지 켜거나 끔 (권한 관리)"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -653,7 +662,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("TRANSLATE", "전략 번역", "운용역 문장을 전략 명세 초안으로 옮김. 모르는 말은 질문으로 돌려주고, 없는 블록은 요청서로 모아요"),
         ("ASK", "질문", "원장·대사·보유·지침을 읽기 도구로 찾아 답함. 사실도 판단(의견)도 묻고, 주문은 만들지 않아요. 사람이 채택·보류·기각해요"),
         ("CHECK", "회귀 시험", "모델을 바꾸기 전 승인된 원문을 다시 번역해 명세가 같은지 봄"),
-        ("ACTION", "실행 요청", "일회성 주문·편입비 조정을 주문안으로 옮김. 수량·지침 검사는 시스템이 하고, 사람이 주문 화면으로 넘겨 결재 요청해요"))),
+        ("ACTION", "실행 요청", "일회성 주문·편입비 조정을 주문안으로 옮김. 수량·지침 검사는 시스템이 하고, 사람이 주문 화면으로 넘겨 결재 요청해요"),
+        ("DEV", "개발 해석", "IT가 맡긴 개발 요청을 지금 소스·스펙·화면 정의로 읽고 해석서를 씀 (R-154). 코드는 고치지 않고 계좌가 없어요"))),
     CodeGroup("AI_JOB_STATUS", "AI 작업 상태", "AI 작업의 지금 상태 (R-129). 작업 이력의 마지막 행이고, 행이 없으면 대기예요.",
               None, (
         ("QUEUED", "대기", "작업자가 아직 집지 않음"),
@@ -716,6 +726,49 @@ SEED: tuple[CodeGroup, ...] = (
         ("EXPIRED", "만료", "끝일이 지남"),
         ("REVOKED", "해제", "승인권자가 거둠"),
         ("REJECTED", "반려", "승인하지 않음"))),
+    CodeGroup("DEV_CATEGORY", "개발 요청 구분", "현업 개발 요청의 갈래 (R-154). 제도 도입·원장·회계 로직은 설계 확정 때 회의록이 있어야 해요.",
+              "dev_request_texts.category", (
+        ("POLICY", "제도 도입", "법령·회계기준·세법 같은 제도가 바뀌어 처리 방식이 달라짐 (회의록 필수)"),
+        ("LEDGER", "원장·회계 로직", "원장 계산·분개·평가·마감 로직을 바꿈 (회의록 필수)"),
+        ("NEW_SCREEN", "화면 신설", "없던 화면을 만듦"),
+        ("SCREEN", "화면 개선", "있는 화면의 칸·버튼·조회를 고침"),
+        ("CONTROL", "통제·권한", "결재·권한·지침 같은 통제를 더하거나 바꿈"),
+        ("INTERFACE", "외부 연동", "증권사·ERP·공공 데이터와 주고받는 것"),
+        ("OTHER", "기타", "위에 없는 요청"))),
+    CodeGroup("DEV_STATUS", "개발 요청 상태", "개발 요청의 지금 상태 (R-154). 단계 이력의 마지막 행이고 순서는 DB가 지켜요.",
+              "dev_request_events.status", (
+        ("SUBMITTED", "요청", "① 현업이 요청서를 올림 (IT 접수 전엔 고칠 수 있어요)"),
+        ("RETURNED", "보완 요청", "① IT가 사유와 함께 돌려보냄. 요청자가 고쳐 다시 요청해요"),
+        ("REJECTED", "반려", "② IT가 하지 않기로 함 (사유)"),
+        ("ACCEPTED", "접수", "② IT가 확인하고 담당을 정함. 요청서는 잠겨요"),
+        ("AI_REQUESTED", "AI 해석 중", "③ IT가 AI에게 해석을 맡김 (LLM 요청번호)"),
+        ("AI_DONE", "AI 해석 완료", "③ AI가 해석서를 씀 (요약·근거·대안·영향·질문)"),
+        ("AI_QUESTION", "AI 질문", "③ AI가 대안을 쓰기 전에 확인할 것을 물음"),
+        ("AI_FAILED", "AI 해석 실패", "③ 호출 오류·킬 스위치·소스 반출 꺼짐·취소로 해석서가 없음"),
+        ("AI_SKIPPED", "해석 생략", "③ IT가 사유를 남기고 AI 해석을 건너뜀"),
+        ("DESIGNED", "설계 확정", "④ IT가 채택한 대안과 설계 요지를 남김"),
+        ("DEVELOPING", "개발 중", "④ IT가 개발함 (PR·브랜치)"),
+        ("TEST_REQUESTED", "테스트 요청", "⑤ IT가 검수자(기본 요청자)에게 테스트를 맡김"),
+        ("TEST_FAILED", "테스트 반려", "⑤ 검수자가 사유와 함께 돌려보냄"),
+        ("TESTED", "테스트 완료", "⑤ 검수자가 통과시킴"),
+        ("RELEASE_APPROVED", "배포 승인", "⑥ 개발한 사람이 아닌 배포 승인권자가 승인함"),
+        ("DEPLOYED", "배포 완료", "⑥ 운영 폴더의 dev deploy가 커밋·마이그레이션·verify를 남김"),
+        ("CLOSED", "종료", "요청자가 운영에서 확인하고 끝냄"),
+        ("CANCELED", "취소", "요청자(접수 전)나 IT가 거둠 (사유)"))),
+    CodeGroup("DEV_INTERPRETATION", "AI 해석서 상태", "AI 해석서 한 판의 모양 (R-154).", "dev_interpretations.status", (
+        ("DRAFT", "해석안", "요구 요약·근거·대안과 추천·영향 범위·확인 질문을 모두 씀"),
+        ("QUESTIONS", "질문만", "확인할 것이 있어 대안을 쓰기 전에 물음. 답을 넣어 다시 맡겨요"))),
+    CodeGroup("DEV_EVIDENCE", "개발 증적 종류", "개발 요청에 쌓는 판단 근거 (R-154). 고치거나 지울 수 없어요.", "dev_evidence.kind", (
+        ("MEETING", "회의록", "회의 참석자·결정 사항 (제도 도입·원장 로직은 설계 확정 전에 꼭)"),
+        ("COMMENT", "의견", "요청자·IT·검수자의 의견 한 줄"),
+        ("MAIL", "메일 원문", "주고받은 메일·협업 툴 글을 그대로 붙임"),
+        ("LINK", "외부 링크", "협업 툴·문서의 주소"),
+        ("FILE", "첨부 파일", "파일 내용과 sha256 (10MB까지, 명령 dev evidence --file)"))),
+    CodeGroup("DEV_RECORD", "개발 기록 종류", "단계마다 남는 개발 기록 (R-154).", "dev_records.kind", (
+        ("DESIGN", "설계 확정", "채택한 해석서 판·대안과 설계 요지"),
+        ("PR", "개발 PR", "PR 번호·브랜치·커밋"),
+        ("TEST", "테스트 결과", "검수자의 통과·반려와 의견"),
+        ("DEPLOY", "운영 배포", "운영 커밋·적용 마이그레이션·스펙·ERD 판·verify 결과"))),
     CodeGroup("BOND_CLASS", "채권 분류", "채권 종목의 종류 (R-134). 지금은 국고채만 받아요.", "bond_issues.bond_class", (
         ("KTB", "국고채권", "정부가 발행한 국채. 신용손실을 0으로 봐요"),)),
     CodeGroup("BOND_INTEREST_TYPE", "채권 이자 유형", "이자를 주는 방식 (R-134).", "bond_issues.interest_type", (
@@ -801,7 +854,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, mandates, rebalance, strategy_ops, upload
+    from . import ai_ops, allocation, asset_allocation, blocks, bonds, dev, disclosures, mandates, rebalance, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -869,6 +922,11 @@ def program_codes() -> dict[str, set[str]]:
         "BLOCK_REQUEST_STATUS": set(blocks.STATUSES),
         "MANDATE_EVENT": set(mandates.EVENTS),
         "MANDATE_STATUS": set(mandates.STATUSES),
+        "DEV_CATEGORY": set(dev.CATEGORIES),
+        "DEV_STATUS": set(dev.STATUSES),
+        "DEV_INTERPRETATION": set(dev.INTERPRETATION_STATUSES),
+        "DEV_EVIDENCE": set(dev.EVIDENCE),
+        "DEV_RECORD": set(dev.RECORDS),
     }
 
 
