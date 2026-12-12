@@ -1,0 +1,93 @@
+id: STP-2310
+title: 평가가격
+purpose: 평가와 기준가에 쓰는 가격을 출처와 함께 남기는 평가가격 원장이에요. 지금은 채권 가격(액면 1만원당 원, 경과이자 포함)만 받아요. 받은 가격은 고치지 않고 한 줄씩 남고, 같은 종목·기준일에 여러 출처의 가격이 있으면 채택된 가격 가운데 출처가 가장 앞선 것(손 입력, 금융위 채권시세, 파일, 증권사 순), 같은 출처면 가장 나중에 받은 것을 평가에 써요. 직전 채택 가격에서 3%보다 많이 움직인 가격은 사람이 사유와 함께 채택하거나 버릴 때까지 승인 대기예요. 그날 채택 가격이 없는 채권이 있으면 마감(daily)은 평가하지 않고 장부도 닫지 않아요. 거래가 없어 가격이 없는 날은 전일 가격 이월로 남겨요.
+summary: 채권 평가가격을 넣고, 승인 대기 가격을 채택하거나 버리고, 평가에 쓰는 가격을 확인해요.
+guide:
+  - target: conditions
+    title: 기준일과 상태
+    text: 기준일 범위와 종목, 상태로 걸러요. 상태를 승인 대기로 두면 판정할 가격만 나와요.
+  - target: grid.prices
+    title: 받은 가격
+    text: 받은 가격마다 한 줄이에요. 평가에 쓰는 가격은 사용 칸이 Y예요.
+    rule: R-149
+  - target: grid.prices.col.status
+    title: 상태
+    text: 채택, 버림, 승인 대기예요. 검증을 통과한 가격은 받을 때 자동으로 채택돼요. 판정은 가격마다 한 번이고, 바로잡으려면 손 입력으로 새 가격을 넣어요.
+    rule: R-150
+  - target: grid.prices.col.fv_level
+    title: 공정가치 서열
+    text: 1은 시장에서 관측한 가격(종가·현재가), 2는 관측 가능한 값으로 계산하거나 이월한 가격, 3은 관측할 수 없는 값이에요.
+    rule: R-149
+  - target: grid.prices.tools
+    title: 입력과 판정
+    text: 추가로 가격을 넣고, 승인 대기 줄을 골라 승인(채택)하거나 반려(버림)해요. 그날 가격이 없으면 전일 가격 이월로 직전 채택 가격을 그대로 쓴다고 남겨요.
+    rule: R-151
+conditions:
+  - {name: date_from, type: date, label: 기준일(부터), default: today}
+  - {name: date_to, type: date, label: 기준일(까지), default: today}
+  - {name: symbol, type: text, source: valuation_prices.symbol, lookup: bond}
+  - {name: status, type: select, source: valuation_prices_v.status, options: [ACCEPTED, HOLD, REJECTED]}
+grids:
+  - id: prices
+    title: 받은 가격
+    tx: STP2310R01
+    load: open
+    key: price_id
+    meta: {prices: 받은 가격, used: 평가에 쓰는 가격, hold: 승인 대기}
+    columns:
+      - {name: price_id, source: valuation_prices.price_id, format: number}
+      - {name: base_date, source: valuation_prices.base_date, format: date}
+      - {name: symbol, source: valuation_prices.symbol, format: code}
+      - {name: name, source: bond_issues.name}
+      - {name: price, source: valuation_prices.price, format: rate}
+      - {name: price_type, source: valuation_prices.price_type, format: code}
+      - {name: source, source: valuation_prices.source, format: code}
+      - {name: fv_level, source: valuation_prices.fv_level, format: number}
+      - {name: status, source: valuation_prices_v.status, format: code, color: status, display: pill}
+      - {name: used, label: 사용, format: code, help: "그 종목·기준일에 평가가 쓰는 가격이면 Y"}
+      - {name: prev_price, label: 직전 채택 가격, format: rate}
+      - {name: change_pct, label: 직전 대비(%), format: rate, color: sign}
+      - {name: note, source: valuation_prices.note}
+      - {name: received_by, source: valuation_prices.received_by, sub: received_at}
+      - {name: received_at, source: valuation_prices.received_at, format: datetime}
+      - {name: decided_by, source: valuation_price_decisions.decided_by, sub: reason}
+      - {name: reason, source: valuation_price_decisions.reason}
+    actions:
+      - id: add
+        label: 추가
+        tx: STP2310U01
+        note: 평가가격을 손 입력으로 넣어요. 같은 날 다른 출처의 가격보다 앞서요. 직전 채택 가격에서 3%보다 많이 움직이면 승인 대기로 남아요.
+        fields:
+          - {name: symbol, source: valuation_prices.symbol, lookup: bond}
+          - {name: base_date, source: valuation_prices.base_date, type: date, default: today}
+          - {name: price, source: valuation_prices.price}
+          - {name: price_type, source: valuation_prices.price_type, type: select, options: [CLOSE, QUOTE, MODEL], default: CLOSE}
+          - {name: note, source: valuation_prices.note}
+      - id: accept
+        label: 승인
+        tx: STP2310U02
+        needs_row: true
+        when: {status: [HOLD]}
+        shows: [name, base_date, price, prev_price, change_pct, source]
+        note: 승인 대기 가격을 평가에 쓰기로 해요. 사유가 남아요.
+        fields:
+          - {name: price_id, source: valuation_prices.price_id, type: number, column: price_id, readonly: true}
+          - {name: reason, source: valuation_price_decisions.reason}
+      - id: reject
+        label: 반려
+        tx: STP2310U03
+        needs_row: true
+        when: {status: [HOLD]}
+        shows: [name, base_date, price, prev_price, change_pct, source]
+        note: 승인 대기 가격을 쓰지 않기로 해요. 맞는 값은 추가로 새로 넣어요.
+        fields:
+          - {name: price_id, source: valuation_prices.price_id, type: number, column: price_id, readonly: true}
+          - {name: reason, source: valuation_price_decisions.reason}
+      - id: carry
+        label: 전일 가격 이월
+        tx: STP2310U04
+        note: 그날 거래가 없어 가격이 없을 때 직전 채택 가격을 그대로 써요. 직전 가격이 10일 안에 있어야 해요.
+        fields:
+          - {name: symbol, source: valuation_prices.symbol, lookup: bond}
+          - {name: base_date, source: valuation_prices.base_date, type: date, default: today}
+          - {name: reason, label: 이월 사유}

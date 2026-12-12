@@ -11,10 +11,11 @@ from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
 
+from . import asset_rules
 from .accounting import Account, Cr, Dr, JournalEntry, entry
 from .calendar import BusinessCalendar, SettlementCycle
 from .fees import FeeSchedule, dividend_withholding
-from .instruments import Instrument
+from .instruments import AssetType, Instrument
 from .money import round2, truncate_won
 
 INITIAL_NAV = Decimal("1000.00")
@@ -78,6 +79,10 @@ class AdjustmentError(ValueError):
 class BehindBooksError(ValueError):
     """R-55, R-57 (v1.93): a valuation, a NAV or a dividend dated before the last entry of the books. The books
     have moved on: what is held now is not what was held that day, and the NAVs struck since did not know it."""
+
+
+class BondLedgerError(ValueError):
+    """R-135~R-139: a bond event the books cannot take (not held, a paid period, interest still to settle)."""
 
 
 class LedgerHaltedError(RuntimeError):
@@ -166,14 +171,18 @@ class CostCorrectionEvent:
 
 @dataclass(frozen=True)
 class RevaluationEvent:
+    """`bond_prices` (R-139): (종목, 액면 1만원당 가격) of every bond held, the price as text so a decimal
+    stays what it was. Empty for an account without bonds, and then left out of the stored payload."""
     date: dt.date
     closes: tuple[tuple[str, int], ...]
+    bond_prices: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
 class NavEvent:
     date: dt.date
     closes: tuple[tuple[str, int], ...]
+    bond_prices: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -289,10 +298,82 @@ class AdjustmentCancelEvent:
     memo: str
 
 
+@dataclass(frozen=True)
+class BondExecutionEvent:
+    """R-135: a bond fill. The quantity is face value (액면), the price is per 10,000원 of face and includes
+    accrued interest, so the event carries how much of the amount is accrued interest (`accrued`) and the
+    coupon date that interest belongs to (`period_end`): the ledger holds no cashflow table. The commission
+    and, on a sell, the tax withheld on the holding-period interest are the numbers of the fill (D10).
+
+    `booked_on`: set for a fill of a closed day (R-78), the open day its entry is dated."""
+    exec_id: str
+    trade_date: dt.date
+    symbol: str
+    side: Side
+    face: int
+    price: str
+    accrued: int
+    period_end: dt.date
+    commission: int
+    tax: int = 0
+    booked_on: dt.date | None = None
+
+
+@dataclass(frozen=True)
+class BondAccrualEvent:
+    """R-136: interest earned since the last accrual (차 미수수익 / 대 이자수익). `amount` is the day's target
+    for the coupon period ending `period_end` less what is already carried, so it can be negative."""
+    date: dt.date
+    symbol: str
+    period_end: dt.date
+    amount: int
+
+
+@dataclass(frozen=True)
+class BondCouponEvent:
+    """R-137: the coupon of the period ending `period_end` arrives, less the tax withheld."""
+    date: dt.date
+    symbol: str
+    period_end: dt.date
+    gross: int
+    tax: int = 0
+
+
+@dataclass(frozen=True)
+class BondRedemptionEvent:
+    """R-138: the principal comes back at maturity and the holding ends. `face` is the face value redeemed:
+    all that is held."""
+    date: dt.date
+    symbol: str
+    face: int
+    principal: int
+
+
 Event = (DepositEvent | OpeningPositionEvent | ExecutionEvent | SettlementEvent | CostCorrectionEvent | RevaluationEvent | NavEvent
          | LateExecutionEvent | DayClosedEvent | DividendAccrualEvent | DividendPaymentEvent | DividendCancelEvent
          | WithdrawalEvent | TransferOutEvent | TransferInEvent | AdjustmentEvent | AdjustmentCancelEvent
-         | ShareChangeEvent | BookCashMoveEvent)
+         | ShareChangeEvent | BookCashMoveEvent
+         | BondExecutionEvent | BondAccrualEvent | BondCouponEvent | BondRedemptionEvent)
+
+
+BOND_EVENTS = (BondExecutionEvent, BondAccrualEvent, BondCouponEvent, BondRedemptionEvent)
+BOND_VALUATION_KINDS = ("BOND_VALUATION", "BOND_VALUATION_REVERSAL")
+
+
+def bond_coupon_ref(symbol: str, period_end: dt.date) -> str:
+    """The `source_id` of a coupon's journal entry: one per bond and coupon date."""
+    return f"{symbol}-{period_end:%Y%m%d}"
+
+
+def _bond_prices(prices: dict | None) -> tuple[tuple[str, str], ...]:
+    """Bond prices as an event stores them: sorted, each price as plain decimal text."""
+    out = []
+    for sym, p in sorted((prices or {}).items()):
+        p = Decimal(str(p))
+        if p <= 0:
+            raise ValueError(f"{sym}: bond price must be positive")
+        out.append((sym, format(p, "f")))
+    return tuple(out)
 
 
 def adjustment_ref(adjustment_id: int) -> str:
@@ -316,6 +397,8 @@ def book_date(ev) -> dt.date:
         return ev.booked_on
     if isinstance(ev, ExecutionEvent):
         return ev.trade_date
+    if isinstance(ev, BondExecutionEvent):
+        return ev.booked_on or ev.trade_date
     return ev.date
 
 
@@ -339,6 +422,62 @@ class Position:
     def avg_price(self) -> Decimal | None:
         """Display only (R-30)."""
         return round2(Decimal(self.book_cost) / self.qty) if self.qty else None
+
+
+@dataclass(frozen=True)
+class BondPosition:
+    """A bond holding of the account (R-135). `book_cost` is the cost without accrued interest (1300);
+    the interest sits in 미수수익 (1050) in two parts: `accrued` for the coupon period ending `period_end`,
+    and `coupon_due` for a period that has ended and whose coupon has not arrived yet."""
+    face: int = 0
+    book_cost: int = 0
+    exact: Fraction | None = field(default=None, compare=False)
+    accrued: int = 0
+    period_end: dt.date | None = None
+    coupon_due: int = 0
+    paid_through: dt.date | None = None    # the last coupon date paid (R-137): nothing more is booked into it
+    # 미수수익 가운데 살 때 치른 경과이자 (보유기간 이자가 아닌 부분, 원천징수 추정에 써요 R-137): 이번 기간분과 받을 이표분
+    bought: int = 0
+    due_bought: int = 0
+
+    @property
+    def exact_cost(self) -> Fraction:
+        return Fraction(self.book_cost) if self.exact is None else self.exact
+
+    @property
+    def receivable(self) -> int:
+        """미수수익 (1050) this holding carries."""
+        return self.accrued + self.coupon_due
+
+    def rolled(self, period_end: dt.date, symbol: str = "") -> "BondPosition":
+        """The holding as an event of the coupon period ending `period_end` finds it: interest of an earlier
+        period stops accruing and waits for its coupon."""
+        if self.paid_through is not None and period_end <= self.paid_through:
+            raise BondLedgerError(f"{symbol}: {period_end} 지급분 이자는 이미 받았어요")
+        if self.period_end is None or period_end == self.period_end:
+            return replace(self, period_end=period_end)
+        if period_end < self.period_end:
+            raise BondLedgerError(f"{symbol}: 이자 기간이 거꾸로예요 ({period_end} < {self.period_end})")
+        return replace(self, coupon_due=self.coupon_due + self.accrued, accrued=0, period_end=period_end,
+                       due_bought=self.due_bought + self.bought, bought=0)
+
+
+BOND_MOVE_KINDS = ("BUY", "SELL", "ACCRUAL", "COUPON", "REDEMPTION")   # 공통코드 BOND_MOVE_KIND
+
+
+@dataclass(frozen=True)
+class BondMove:
+    """What one bond event did to a holding: a row of the bond position ledger (채권 보유 원장, ERD v2.40)."""
+    date: dt.date             # 체결은 매매일, 그 밖에는 이벤트 날짜
+    symbol: str
+    kind: str                 # BOND_MOVE_KINDS
+    ref_id: str               # 체결번호, 이표는 종목-지급일
+    face_delta: int
+    cost_delta: int           # 1300 장부금액 변동 (경과이자 제외)
+    accrued_delta: int        # 1050 미수수익 변동
+    realized_pnl: int | None  # 매도·상환의 처분손익
+    interest: int = 0         # 이 이벤트가 잡은 이자수익 (4040)
+    tax: int = 0              # 원천징수세액 (1040)
 
 
 @dataclass(frozen=True)
@@ -463,6 +602,8 @@ class _State:
     results: dict[str, ExecutionResult] = field(default_factory=dict)
     units: int = 0
     last_valuation: JournalEntry | None = None
+    bonds: dict[str, BondPosition] = field(default_factory=dict)    # R-135: 채권 보유 (주식 positions와 따로)
+    last_bond_valuation: JournalEntry | None = None
     last_nav_row: NavRow | None = None
     closed_through: dt.date | None = None                           # R-77: the last closed date
     closed_days: dict[dt.date, NavRow] = field(default_factory=dict)  # closed date -> the NAV it was closed at
@@ -474,6 +615,9 @@ class _State:
     movements: list[CashMovement] = field(default_factory=list)     # deposits, withdrawals, transfers (R-56)
     adjustments: dict[int, Adjustment] = field(default_factory=dict)   # adjustment id -> its state here (R-66)
     adjustment_entries: dict[int, JournalEntry] = field(default_factory=dict)   # the entry a cancel reverses
+    bond_execs: dict[str, list[str]] = field(default_factory=dict)             # bond symbol -> its exec ids
+    bond_moves: list[BondMove] = field(default_factory=list)                   # one per bond event, in order
+    bond_entries: dict[int, tuple[JournalEntry, ...]] = field(default_factory=dict)   # event position -> its bond entries
     share_changes: dict[int, ShareChangeEvent] = field(default_factory=dict)    # corporate action id -> R-126
     book_cash_moves: dict[int, BookCashMoveEvent] = field(default_factory=dict) # move id -> R-120 v1.85
     # Running debit/credit per account over journal[:summed] (the journal only grows), so a balance
@@ -589,6 +733,8 @@ class Ledger:
             raise ValueError(f"duplicate execution {exec_id}")
         if qty <= 0 or price <= 0:
             raise ValueError("qty and price must be positive")
+        if self._is_bond(symbol):
+            raise BondLedgerError(f"{symbol}: 채권 체결은 execute_bond로 기록해요 (액면·경과이자, R-135)")
         if side is Side.SELL and qty > self.position(symbol).qty:
             raise ShortSellError(f"{symbol}: sell {qty} > held {self.position(symbol).qty}")
         if self.is_closed(trade_date):   # R-78: the day is closed, so this is a correction on the open day
@@ -596,6 +742,115 @@ class Ledger:
         else:
             self._record(ExecutionEvent(exec_id, trade_date, symbol, side, qty, price))
         return self._s.results[exec_id]
+
+    # ----- bonds (R-135~R-139) -----
+
+    def _is_bond(self, symbol: str) -> bool:
+        inst = self.instruments.get(symbol)
+        return inst is not None and inst.asset_type.value == "BOND"
+
+    def _bond(self, symbol: str) -> None:
+        if symbol not in self.instruments:
+            raise ValueError(f"unknown instrument {symbol}")
+        if not self._is_bond(symbol):
+            raise BondLedgerError(f"{symbol}: 채권 종목이 아니에요")
+
+    def execute_bond(self, exec_id: str, trade_date: dt.date, symbol: str, side: Side, face: int,
+                     price: Decimal | int | str, accrued: int, period_end: dt.date, commission: int = 0,
+                     tax: int = 0) -> ExecutionResult:
+        """R-135: book a bond fill. `price` is per 10,000원 of face with accrued interest in it; `accrued` is
+        the interest part of the amount and `period_end` the coupon date it belongs to."""
+        if exec_id in self._s.results:
+            raise ValueError(f"duplicate execution {exec_id}")
+        self._bond(symbol)
+        price = Decimal(str(price))
+        rule = asset_rules.rule_for(AssetType.BOND, trade_date)
+        rule.check_qty(face)
+        if price <= 0:
+            raise ValueError("price must be positive")
+        amount = rule.amount(face, price)
+        if accrued < 0 or commission < 0 or tax < 0:
+            raise ValueError("accrued interest, commission and tax cannot be negative")
+        if accrued >= amount:
+            raise BondLedgerError(f"{symbol}: 경과이자 {accrued:,}가 체결금액 {amount:,}보다 작아야 해요")
+        if period_end <= trade_date:
+            raise BondLedgerError(f"{symbol}: 이자 기간의 지급일 {period_end}는 매매일 {trade_date} 뒤여야 해요")
+        pos = self.bond_position(symbol).rolled(period_end, symbol)
+        if side is Side.SELL:
+            if face > pos.face:
+                raise ShortSellError(f"{symbol}: sell {face:,} > held {pos.face:,}")
+            if commission + tax >= amount:
+                raise ValueError("commission and tax must be less than the amount")
+        elif tax:
+            raise ValueError("a buy has no tax withheld")
+        booked_on = self.open_day() if self.is_closed(trade_date) else None   # R-78
+        self._record(BondExecutionEvent(exec_id, trade_date, symbol, side, face, format(price, "f"), accrued,
+                                        period_end, commission, tax, booked_on))
+        return self._s.results[exec_id]
+
+    def accrue_bond(self, date: dt.date, symbol: str, period_end: dt.date, target: int) -> int:
+        """R-136: bring the 미수수익 of the coupon period ending `period_end` to `target`, the interest earned
+        from the period's start through `date`. Books the difference and returns it (0: nothing to book)."""
+        self._bond(symbol)
+        if target < 0:
+            raise ValueError("the accrual target cannot be negative")
+        pos = self.bond_position(symbol).rolled(period_end, symbol)
+        if not pos.face:
+            raise BondLedgerError(f"{symbol}: 보유하지 않은 채권에는 이자가 발생하지 않아요")
+        self.check_not_behind(date, "a bond accrual")
+        amount = target - pos.accrued
+        if amount:
+            self._record(BondAccrualEvent(date, symbol, period_end, amount))
+        return amount
+
+    def pay_bond_coupon(self, date: dt.date, symbol: str, period_end: dt.date, gross: int, tax: int = 0) -> None:
+        """R-137: the coupon of the period ending `period_end` arrives (차 증권예치금·선납세금 / 대 미수수익)."""
+        self._bond(symbol)
+        if gross <= 0 or not 0 <= tax < gross:
+            raise ValueError("gross must be positive and the tax less than it")
+        if date < period_end:
+            raise BondLedgerError(f"{symbol}: 이자지급일 {period_end} 전에는 이자를 받을 수 없어요")
+        pos = self.bond_position(symbol)
+        if pos.paid_through is not None and period_end <= pos.paid_through:
+            raise BondLedgerError(f"{symbol}: {period_end} 지급분 이자는 이미 받았어요")
+        if pos.period_end is None or period_end > pos.period_end:
+            raise BondLedgerError(f"{symbol}: {period_end} 지급분으로 잡은 이자가 없어요")
+        self.check_not_behind(date, "a bond coupon")
+        self._record(BondCouponEvent(date, symbol, period_end, gross, tax))
+
+    def redeem_bond(self, date: dt.date, symbol: str, principal: int) -> int:
+        """R-138: the principal comes back at maturity. Returns the gain or loss against the book cost."""
+        self._bond(symbol)
+        pos = self.bond_position(symbol)
+        if not pos.face:
+            raise BondLedgerError(f"{symbol}: 보유하지 않은 채권은 상환할 수 없어요")
+        if principal <= 0:
+            raise ValueError("principal must be positive")
+        if pos.receivable:
+            raise BondLedgerError(f"{symbol}: 미수수익 {pos.receivable:,}원이 남아 있어요. 마지막 이자 지급을 먼저 기록해 주세요")
+        if any(not s.settled for s in self._s.settlements.values() if s.exec_id in self._s.bond_execs.get(symbol, ())):
+            raise BondLedgerError(f"{symbol}: 결제하지 않은 체결이 있어요")
+        self.check_not_behind(date, "a bond redemption")
+        self._record(BondRedemptionEvent(date, symbol, pos.face, principal))
+        return principal - pos.book_cost
+
+    def bond_position(self, symbol: str) -> BondPosition:
+        return self._s.bonds.get(symbol, BondPosition())
+
+    def bond_moves(self) -> list[BondMove]:
+        """Every bond event's effect on its holding, in booking order (the bond position ledger)."""
+        return list(self._s.bond_moves)
+
+    def bond_entries(self, n: int) -> tuple[JournalEntry, ...]:
+        """The bond journal entries the event at position `n` of `events` made (none for most events)."""
+        return self._s.bond_entries.get(n, ())
+
+    def last_bond_move(self) -> BondMove:
+        return self._s.bond_moves[-1]
+
+    def bond_positions(self) -> dict[str, BondPosition]:
+        """Bonds held, and bonds sold whose last coupon is still to come."""
+        return {k: v for k, v in self._s.bonds.items() if v.face or v.receivable}
 
     def next_settlement_date(self, up_to: dt.date) -> dt.date | None:
         """Earliest unsettled settlement date on or before `up_to`."""
@@ -670,18 +925,20 @@ class Ledger:
             raise ValueError("a close must be a positive whole number of won: "
                              + ", ".join(f"{s}={p!r}" for s, p in sorted(bad.items())))
 
-    def revalue(self, date: dt.date, closes: dict[str, int]) -> None:
-        """R-55: reverse yesterday's valuation entry, book today's. Not behind the last entry."""
+    def revalue(self, date: dt.date, closes: dict[str, int], bond_prices: dict | None = None) -> None:
+        """R-55: reverse yesterday's valuation entry, book today's. Not behind the last entry.
+        `bond_prices` (R-139): the price per 10,000원 of face of every bond held."""
         self.check_not_behind(date, "a valuation")
         self._check_closes(closes)
-        self._record(RevaluationEvent(date, tuple(sorted(closes.items()))))
+        self._record(RevaluationEvent(date, tuple(sorted(closes.items())), _bond_prices(bond_prices)))
 
-    def nav(self, date: dt.date, closes: dict[str, int]) -> NavRow:
+    def nav(self, date: dt.date, closes: dict[str, int], bond_prices: dict | None = None) -> NavRow:
         """R-60~63: strike the day's NAV (recorded, used for later unit issuance). Not behind the last entry."""
         self.check_not_behind(date, "a NAV")
         self._check_closes(closes)
-        self._record(NavEvent(date, tuple(sorted(closes.items()))))
-        return self._nav_row(date, closes)
+        prices = _bond_prices(bond_prices)
+        self._record(NavEvent(date, tuple(sorted(closes.items())), prices))
+        return self._nav_row(date, closes, prices)
 
     def accrue_dividend(self, date: dt.date, action_id: int, symbol: str, qty: int, gross: int) -> None:
         """R-57: recognise a dividend this account is entitled to (차 미수배당금 / 대 배당수익)."""
@@ -1005,6 +1262,9 @@ class Ledger:
                 self._halted = f"{type(ev).__name__} was applied in part: {exc!r}"
                 raise LedgerHaltedError(self._halted) from exc
             raise
+        made = tuple(e for e in self._s.journal[n:] if isinstance(ev, BOND_EVENTS) or e.kind in BOND_VALUATION_KINDS)
+        if made:   # the book ledger carries these to the default book as they are (R-135)
+            self._s.bond_entries[len(self._events)] = made
         self._events.append(ev)
         if self._s.last_entry is None or book_date(ev) > self._s.last_entry:
             self._s.last_entry = book_date(ev)
@@ -1040,7 +1300,7 @@ class Ledger:
             case RevaluationEvent():
                 self._apply_revaluation(ev)
             case NavEvent():
-                self._s.last_nav_row = self._nav_row(ev.date, dict(ev.closes))
+                self._s.last_nav_row = self._nav_row(ev.date, dict(ev.closes), ev.bond_prices)
                 self._s.navs.append((ev.date, self._s.last_nav_row.nav_per_1000))
                 self._s.nav_marks.append((self._s.last_nav_row, len(self._s.journal)))
             case DividendAccrualEvent():
@@ -1071,6 +1331,14 @@ class Ledger:
                 self._s.share_changes[ev.action_id] = ev
             case BookCashMoveEvent():   # R-120 v1.85: the books move, the account does not
                 self._s.book_cash_moves[ev.move_id] = ev
+            case BondExecutionEvent():
+                self._apply_bond_execution(ev)
+            case BondAccrualEvent():
+                self._apply_bond_accrual(ev)
+            case BondCouponEvent():
+                self._apply_bond_coupon(ev)
+            case BondRedemptionEvent():
+                self._apply_bond_redemption(ev)
             case DayClosedEvent():
                 self._s.closed_through = ev.date
                 self._s.closed_days[ev.date] = self._s.last_nav_row
@@ -1140,9 +1408,9 @@ class Ledger:
 
     def _is_empty(self) -> bool:
         """No cash, no holding, nothing to receive or to pay."""
-        return not self.positions() and not any(
+        return not self.positions() and not self.bond_positions() and not any(
             self.account_balance(a) for a in (Account.CASH, Account.SELL_RECEIVABLE, Account.BUY_PAYABLE,
-                                              Account.DIVIDEND_RECEIVABLE))
+                                              Account.DIVIDEND_RECEIVABLE, Account.ACCRUED_INTEREST))
 
     def _apply_opening(self, ev: OpeningPositionEvent) -> None:
         self._s.positions[ev.symbol] = Position(ev.qty, ev.book_cost)
@@ -1226,7 +1494,9 @@ class Ledger:
     def _apply_revaluation(self, ev: RevaluationEvent) -> None:
         closes = dict(ev.closes)
         held = self.positions()
-        missing = sorted(set(held) - set(closes))
+        bonds = {sym: p for sym, p in self._s.bonds.items() if p.face}
+        prices = {sym: Decimal(p) for sym, p in ev.bond_prices}
+        missing = sorted(set(held) - set(closes)) + sorted(set(bonds) - set(prices))
         if missing:   # before the reversal below: a refused revaluation must leave the last one standing
             raise ValueError(f"no close for {', '.join(missing)}: every holding is valued or none is (R-55)")
         prev = self._s.last_valuation
@@ -1245,12 +1515,130 @@ class Ledger:
             e = entry(ev.date, "VALUATION", ev.date.isoformat(), *lines)
             self._s.journal.append(e)
             self._s.last_valuation = e
+        # R-139: bonds the same way in their own entry. The price carries accrued interest, which the books
+        # hold as 미수수익, so the fair value set against the book cost is the amount at the price less it.
+        prev = self._s.last_bond_valuation
+        if prev is not None:
+            swapped = tuple(Dr(ln.account, ln.credit) if ln.credit else Cr(ln.account, ln.debit)
+                            for ln in prev.lines)
+            self._s.journal.append(entry(ev.date, "BOND_VALUATION_REVERSAL", prev.source_id, *swapped,
+                                         reverses=prev))
+            self._s.last_bond_valuation = None
+        rule = asset_rules.rule_for(AssetType.BOND, ev.date)
+        diff = sum(rule.amount(p.face, prices[sym]) - p.accrued - p.book_cost for sym, p in bonds.items())
+        if diff:
+            if diff > 0:
+                lines = (Dr(Account.FVPL_BOND_VALUATION, diff), Cr(Account.VALUATION_GAIN, diff))
+            else:
+                lines = (Dr(Account.VALUATION_LOSS, -diff), Cr(Account.FVPL_BOND_VALUATION, -diff))
+            e = entry(ev.date, "BOND_VALUATION", ev.date.isoformat(), *lines)
+            self._s.journal.append(e)
+            self._s.last_bond_valuation = e
 
-    def _nav_row(self, date: dt.date, closes: dict[str, int]) -> NavRow:
+    def _apply_bond_execution(self, ev: BondExecutionEvent) -> None:
+        rule = asset_rules.rule_for(AssetType.BOND, ev.trade_date)
+        amount = rule.amount(ev.face, Decimal(ev.price))
+        settle_date = self.calendar.add_business_days(ev.trade_date, rule.settle_days)   # R-133: 당일 결제
+        pos = self.bond_position(ev.symbol).rolled(ev.period_end, ev.symbol)
+        clean = amount - ev.accrued          # the price without the interest in it
+        if ev.side is Side.BUY:
+            net = amount + ev.commission
+            cost_of_sale = pnl = None
+            new = replace(pos, face=pos.face + ev.face, book_cost=pos.book_cost + clean,
+                          exact=pos.exact_cost + clean, accrued=pos.accrued + ev.accrued,
+                          bought=pos.bought + ev.accrued)
+            lines = [Dr(Account.FVPL_BOND, clean), Dr(Account.ACCRUED_INTEREST, ev.accrued),
+                     Dr(Account.COMMISSION, ev.commission), Cr(Account.BUY_PAYABLE, net)]
+        else:
+            if ev.face > pos.face:
+                raise ShortSellError(f"{ev.symbol}: sell {ev.face:,} > held {pos.face:,}")
+            net = amount - ev.commission - ev.tax
+            left = pos.face - ev.face
+            if left == 0:
+                cost_of_sale, exact, carried = pos.book_cost, Fraction(0), pos.accrued
+            else:   # 이동평균 (R-32 v2와 같은 방식): 평균단가는 그대로, 남은 장부금액을 절사
+                exact = pos.exact_cost * left / pos.face
+                cost_of_sale = pos.book_cost - math.floor(exact)
+                carried = pos.accrued - pos.accrued * left // pos.face   # 남는 쪽을 절사: 누적 목표를 넘지 않게
+            pnl = clean - cost_of_sale
+            more = ev.accrued - carried      # interest earned and not accrued yet (or accrued a day ahead)
+            new = replace(pos, face=left, book_cost=pos.book_cost - cost_of_sale, exact=exact,
+                          accrued=pos.accrued - carried, bought=pos.bought * left // pos.face)
+            lines = [Dr(Account.SELL_RECEIVABLE, net), Dr(Account.COMMISSION, ev.commission),
+                     Dr(Account.PREPAID_TAX, ev.tax), Cr(Account.FVPL_BOND, cost_of_sale),
+                     Cr(Account.ACCRUED_INTEREST, carried),
+                     Cr(Account.INTEREST_INCOME, max(more, 0)), Dr(Account.INTEREST_INCOME, max(-more, 0)),
+                     Cr(Account.BOND_GAIN, max(pnl, 0)), Dr(Account.BOND_LOSS, max(-pnl, 0))]
+        late = ev.booked_on is not None
+        e = entry(book_date(ev), "LATE_EXECUTION" if late else "EXECUTION", ev.exec_id, *lines)
+        self._s.journal.append(e)
+        self._s.bonds[ev.symbol] = new
+        buy = ev.side is Side.BUY
+        self._s.bond_moves.append(BondMove(
+            ev.trade_date, ev.symbol, ev.side.value, ev.exec_id, ev.face if buy else -ev.face,
+            clean if buy else -cost_of_sale, ev.accrued if buy else -carried, pnl, 0 if buy else more, ev.tax))
+        self._s.bond_execs.setdefault(ev.symbol, []).append(ev.exec_id)
+        self._s.settlements[ev.exec_id] = Settlement(ev.exec_id, ev.trade_date, settle_date, ev.side, net)
+        self._s.results[ev.exec_id] = ExecutionResult(ev.exec_id, amount, ev.commission, 0, 0, net, settle_date,
+                                                      cost_of_sale, pnl)
+
+    def _apply_bond_accrual(self, ev: BondAccrualEvent) -> None:
+        pos = self.bond_position(ev.symbol).rolled(ev.period_end, ev.symbol)
+        if not pos.face or not ev.amount or pos.accrued + ev.amount < 0:
+            raise BondLedgerError(f"{ev.symbol}: 이자 발생 {ev.amount:+,}원을 기록할 수 없어요")
+        if ev.amount > 0:
+            lines = (Dr(Account.ACCRUED_INTEREST, ev.amount), Cr(Account.INTEREST_INCOME, ev.amount))
+        else:
+            lines = (Dr(Account.INTEREST_INCOME, -ev.amount), Cr(Account.ACCRUED_INTEREST, -ev.amount))
+        self._s.journal.append(entry(ev.date, "INTEREST_ACCRUAL", ev.symbol, *lines))
+        self._s.bonds[ev.symbol] = replace(pos, accrued=pos.accrued + ev.amount)
+        self._s.bond_moves.append(BondMove(ev.date, ev.symbol, "ACCRUAL", f"{ev.symbol}-{ev.period_end:%Y%m%d}",
+                                           0, 0, ev.amount, None, ev.amount))
+
+    def _apply_bond_coupon(self, ev: BondCouponEvent) -> None:
+        pos = self.bond_position(ev.symbol)
+        if pos.period_end is None or ev.period_end > pos.period_end or (
+                pos.paid_through is not None and ev.period_end <= pos.paid_through):
+            raise BondLedgerError(f"{ev.symbol}: {ev.period_end} 지급분 이자를 받을 수 없어요")
+        if ev.period_end == pos.period_end:   # paid before anything of the next period was booked
+            pos = replace(pos, coupon_due=pos.coupon_due + pos.accrued, accrued=0,
+                          due_bought=pos.due_bought + pos.bought, bought=0)
+        more = ev.gross - pos.coupon_due      # paid more (or less) than accrued: the income follows the payment
+        self._s.journal.append(entry(ev.date, "COUPON", bond_coupon_ref(ev.symbol, ev.period_end),
+                                     Dr(Account.CASH, ev.gross - ev.tax), Dr(Account.PREPAID_TAX, ev.tax),
+                                     Cr(Account.ACCRUED_INTEREST, pos.coupon_due),
+                                     Cr(Account.INTEREST_INCOME, max(more, 0)),
+                                     Dr(Account.INTEREST_INCOME, max(-more, 0))))
+        self._s.bonds[ev.symbol] = replace(pos, coupon_due=0, due_bought=0, paid_through=ev.period_end)
+        self._s.bond_moves.append(BondMove(ev.date, ev.symbol, "COUPON", bond_coupon_ref(ev.symbol, ev.period_end),
+                                           0, 0, -pos.coupon_due, None, more, ev.tax))
+
+    def _apply_bond_redemption(self, ev: BondRedemptionEvent) -> None:
+        pos = self.bond_position(ev.symbol)
+        if not pos.face or pos.receivable or ev.face != pos.face:
+            raise BondLedgerError(f"{ev.symbol}: 상환할 수 없어요 (액면 {pos.face:,}, 미수수익 {pos.receivable:,})")
+        pnl = ev.principal - pos.book_cost
+        self._s.journal.append(entry(ev.date, "REDEMPTION", ev.symbol,
+                                     Dr(Account.CASH, ev.principal), Cr(Account.FVPL_BOND, pos.book_cost),
+                                     Cr(Account.BOND_GAIN, max(pnl, 0)), Dr(Account.BOND_LOSS, max(-pnl, 0))))
+        self._s.bonds[ev.symbol] = replace(pos, face=0, book_cost=0, exact=Fraction(0))
+        self._s.bond_moves.append(BondMove(ev.date, ev.symbol, "REDEMPTION", f"REDEEM-{ev.symbol}", -ev.face,
+                                           -pos.book_cost, 0, pnl))
+
+    def _nav_row(self, date: dt.date, closes: dict[str, int], bond_prices=()) -> NavRow:
         cash = self.cash_balance()
         recv = self.account_balance(Account.SELL_RECEIVABLE) + self.account_balance(Account.DIVIDEND_RECEIVABLE)
         pay = self.account_balance(Account.BUY_PAYABLE)
         mv = sum(p.qty * closes[sym] for sym, p in self.positions().items())
+        bonds = {sym: p for sym, p in self._s.bonds.items() if p.face or p.coupon_due}
+        if bonds:   # R-139: 채권은 가격에 경과이자가 들어 있어 미수수익을 따로 더하지 않아요. 받을 이표만 더해요.
+            prices = {sym: Decimal(p) for sym, p in bond_prices}
+            missing = sorted(sym for sym, p in bonds.items() if p.face and sym not in prices)
+            if missing:
+                raise ValueError(f"no bond price for {', '.join(missing)}: every holding is valued (R-139)")
+            rule = asset_rules.rule_for(AssetType.BOND, date)
+            mv += sum(rule.amount(p.face, prices[sym]) for sym, p in bonds.items() if p.face)
+            recv += sum(p.coupon_due for p in bonds.values())
         net = cash + recv - pay + mv  # R-60
         units = self._s.units
         per1000 = round2(Decimal(net) / units * 1000) if units else INITIAL_NAV  # R-62

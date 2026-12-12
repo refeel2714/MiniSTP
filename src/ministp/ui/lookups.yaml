@@ -201,3 +201,17 @@ strategy:
     - {name: state, label: 상태}
     - {name: active_version, label: 운용 버전}
     - {name: kind_name, label: 종류}
+bond:
+  # 채권 주문(STP-1240)의 종목 칸: 등록한 채권 종목 (R-134)
+  title: 채권 종목 찾기
+  jump: false
+  tx: STP7100R07
+  value: symbol
+  shows: name
+  columns:
+    - {name: symbol, source: bond_issues.isin, format: code}
+    - {name: name, source: bond_issues.name}
+    - {name: coupon_rate, source: bond_issues.coupon_rate, format: rate}
+    - {name: maturity_date, source: bond_issues.maturity_date, format: date}
+    - {name: remaining, label: 잔존만기(년), format: rate}
+    - {name: tick, label: 호가단위, format: rate}

@@ -125,7 +125,7 @@ def test_every_page_carries_the_menu_tree_and_a_screen_its_place_in_it(client, c
     assert "DATA.tree" in script and 'class: "tree"' in script
     assert "| **3 원장·회계**" in index["README.md"] and "| 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |" in index["README.md"]
     assert "분류: 원장·회계 > 분개" in index["STP-3200.md"]
-    assert "[STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력)" in index["README.md"]
+    assert "[STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력, [STP-7102](STP-7102.md) 채권 현금흐름)" in index["README.md"]
     assert "딸린 화면: [STP-7100](STP-7100.md)에서 들어와요" in index["STP-7101.md"]
 
 
@@ -165,7 +165,7 @@ def test_the_journal_list_counts_what_each_event_wrote_and_both_screens_open_on_
     want = conn.execute("select j.event_seq, count(distinct j.entry_id), count(*), sum(l.debit) from journal_entries j"
                         " join journal_lines l using (entry_id) group by 1 order by 1 desc").fetchall()
     assert [(r["seq"], r["entries"], r["lines"], r["amount"]) for r in rows] == [tuple(w) for w in want]
-    assert max(r["entries"] for r in rows) == 2 and max(r["lines"] for r in rows) >= 5   # 평가는 전표 둘, 매도는 다섯 줄
+    assert max(r["entries"] for r in rows) == 4 and max(r["lines"] for r in rows) >= 5   # 평가는 주식 전표 둘 + 채권 전표 둘, 매도는 다섯 줄
     silent = conn.execute("select count(*) from ledger_events e where not exists"
                           " (select 1 from journal_entries j where j.event_seq = e.seq)").fetchone()[0]
     assert silent > 0 and len(rows) + silent == conn.execute("select count(*) from ledger_events").fetchone()[0]

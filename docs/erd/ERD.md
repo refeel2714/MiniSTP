@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.38 · 스키마 해시: `9fe72929556a`
+ERD 버전: v2.44 · 스키마 해시: `62fb6a0207fc`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -125,8 +125,59 @@ erDiagram
     instruments {
         text symbol PK "종목코드"
         text name "종목명"
-        text market "시장 (KOSPI / KOSDAQ)"
-        text asset_type "자산 유형 (STOCK / ETF)"
+        text market "시장 (KOSPI / KOSDAQ / KRX_BOND 일반채권시장)"
+        text asset_type "자산 유형 (STOCK / ETF / BOND)"
+    }
+    asset_rules {
+        text asset_type PK "자산 유형 (STOCK / ETF / BOND)"
+        date effective_from PK "적용시작일 (매매일 기준, 1900-01-01은 처음부터)"
+        integer qty_unit "수량 단위 (주식 1주, 채권 액면 1,000원)"
+        integer price_base "가격 기준 수량 (주식 1주당, 채권 액면 10,000원당)"
+        integer settle_days "결제 주기 (매매일 + n영업일)"
+        text qty_name "수량 이름"
+        text note "설명"
+        timestamptz created_at "기록 시각"
+    }
+    bond_issues {
+        text isin PK,FK "종목번호 (ISIN 12자리, 종목 테이블의 종목코드)"
+        integer version PK "버전 (1부터, 가장 나중 버전을 씀)"
+        text name "종목명"
+        text bond_class "채권 분류 (KTB 국고채권)"
+        date issue_date "발행일"
+        date maturity_date "만기일"
+        numeric(7,4) coupon_rate "표면이율 (연 %)"
+        integer interest_months "이자 지급 주기 (개월)"
+        text interest_type "이자 유형 (COUPON 이표채)"
+        text day_count "일수 계산 기준 (ACT_ACT 실제일수 ÷ 이자 기간 실제일수)"
+        boolean inflation_linked "물가연동 여부"
+        text source "출처"
+        text reason "버전을 더한 사유 (첫 버전은 비움)"
+        text created_by "등록한 사람"
+        timestamptz created_at "기록 시각"
+    }
+    bond_cashflows {
+        text isin PK,FK "종목번호"
+        integer version PK,FK "종목 버전"
+        integer seq PK "회차"
+        date period_start "이자 기간 시작일 (포함)"
+        date period_end "이자 기간 끝일 (약정 지급일, 불포함)"
+        numeric(18,10) interest "이자 (액면 10,000원당 원)"
+        numeric(18,10) principal "원금 (액면 10,000원당 원, 마지막 회차만)"
+    }
+    bond_position_ledger {
+        bigint id PK "행 번호"
+        bigint event_seq FK,UK "원장 이벤트 순번"
+        text account_id FK "계좌 ID"
+        date date "일자 (체결은 매매일)"
+        text symbol FK "종목번호"
+        text kind "변동 유형 (공통코드 BOND_MOVE_KIND)"
+        text ref_id "참조 번호 (체결 ID, 이표는 종목-지급일)"
+        bigint face_delta "액면 증감"
+        bigint cost_delta "장부금액 증감 (경과이자 제외)"
+        bigint accrued_delta "미수수익 증감"
+        bigint realized_pnl "처분손익 (매도·상환)"
+        bigint interest "이자수익"
+        bigint tax "원천징수세액"
     }
     corporate_actions {
         bigint action_id PK "권리 번호"
@@ -506,6 +557,80 @@ erDiagram
         text created_by "만든 사람"
         timestamptz created_at "기록 시각"
     }
+    valuation_prices {
+        bigint price_id PK "가격 번호"
+        date base_date "기준일"
+        text symbol FK "종목번호"
+        numeric(12,4) price "가격 (채권: 액면 10,000원당 원, 경과이자 포함)"
+        text price_type "가격 유형 (공통코드 PRICE_TYPE)"
+        text source "출처 (공통코드 PRICE_SOURCE)"
+        smallint fv_level "공정가치 서열 (1 시장 가격 / 2 관측 가능한 투입변수 / 3 관측 불가)"
+        text note "비고 (이월·정정 사유 등)"
+        text received_by "받은 사람 (자동 수신은 프로그램 이름)"
+        timestamptz received_at "받은 시각"
+    }
+    valuation_price_decisions {
+        bigint price_id PK,FK "가격 번호"
+        text decision "판정 (공통코드 PRICE_DECISION)"
+        boolean auto "자동 채택 (검증을 통과해 받을 때 채택)"
+        text decided_by "판정한 사람"
+        text reason "사유 (사람의 판정은 필수)"
+        timestamptz decided_at "판정 시각"
+    }
+    bond_order_requests {
+        date trade_date PK "주문일"
+        integer request_no PK "요청 번호 (주문일마다 1부터, 주식 요청 번호와 따로 셈)"
+        text account_id FK "계좌 ID"
+        text symbol FK "종목번호"
+        text side "매매구분 (공통코드 ORDER_SIDE)"
+        bigint face "주문 액면 (1,000원 단위)"
+        numeric(9,2) limit_price "지정가 (액면 10,000원당 원, 경과이자 포함)"
+        text book_id FK "받을 장부 (비우면 기본 장부)"
+        text created_by FK "작성자"
+        timestamptz created_at "작성 시각"
+    }
+    bond_order_approvals {
+        bigint id PK "이력 번호"
+        date trade_date FK "주문일"
+        integer request_no FK "요청 번호"
+        text action "결재 행위 (공통코드 APPROVAL_ACTION)"
+        text actor FK "처리한 사람 (만료는 비어 있음)"
+        boolean self_approved "셀프 승인 (작성자가 승인, DB가 채움)"
+        text reason "사유 (반려는 필수)"
+        timestamptz at "처리 시각"
+    }
+    bond_order_send_fails {
+        date trade_date PK,FK "주문일"
+        integer request_no PK,FK "요청 번호"
+        text reason "사유"
+        timestamptz at "기록 시각"
+    }
+    bond_orders {
+        text client_id PK "내부 주문번호 (B + 매매일 + 순번)"
+        date trade_date "매매일"
+        text symbol FK "종목번호"
+        text side "매매구분 (공통코드 ORDER_SIDE)"
+        bigint face "주문 액면 (1,000원 단위)"
+        numeric(9,2) limit_price "지정가 (액면 10,000원당 원, 경과이자 포함)"
+        timestamptz created_at "기록 시각"
+        text account_id FK "계좌 ID"
+        text book_id FK "받을 장부 (비우면 기본 장부, 보유 목적이 회계처리를 정함)"
+        date request_date FK "이 주문을 낸 결재 요청의 주문일 (요청 없이 나간 주문은 비어 있음)"
+        integer request_no FK "이 주문을 낸 결재 요청의 번호"
+    }
+    bond_order_acks {
+        text client_id PK,FK "내부 주문번호"
+        text outcome "결과 (공통코드 ORDER_ACK)"
+        text order_no "증권사 주문번호"
+        text org_no "주문조직번호 (취소 시 필요)"
+        text detail "거부 사유"
+        timestamptz created_at "기록 시각"
+    }
+    bond_order_cancels {
+        text client_id PK,FK "내부 주문번호"
+        bigint canceled_face "취소한 액면"
+        timestamptz created_at "기록 시각"
+    }
     account_company_history {
         bigint id PK "이력 순번"
         text account_id FK "계좌 ID"
@@ -813,7 +938,7 @@ erDiagram
         text template_code "분개 모형 코드 (JT-01~)"
         char1 side "차대 (D 차변 / C 대변)"
         text ministp_account FK "MiniSTP 계정코드"
-        text asset_type "자산 유형 조건 (STOCK / ETF, 비어 있으면 모두)"
+        text asset_type "자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두)"
         text company_account "법인 계정코드 (비어 있으면 이 예외를 끔)"
         text memo "적요 (비어 있으면 MiniSTP 적요)"
         date effective_from "적용 시작일"
@@ -1201,6 +1326,10 @@ erDiagram
     ledger_events ||--o{ cash_ledger : "event_seq, account_id"
     ledger_events ||--o{ day_closes : "event_seq, account_id"
     trading_accounts ||--o{ audit_log : "account_id"
+    instruments ||--o{ bond_issues : "isin"
+    bond_issues ||--o{ bond_cashflows : "isin, version"
+    ledger_events ||--o{ bond_position_ledger : "event_seq, account_id"
+    instruments ||--o{ bond_position_ledger : "symbol"
     instruments ||--o{ corporate_actions : "symbol"
     corporate_actions ||--o{ corporate_actions : "cancels_id"
     master_loads ||--o{ instrument_master : "load_id"
@@ -1244,6 +1373,21 @@ erDiagram
     trading_accounts ||--o{ account_allocation_history : "account_id"
     companies ||--o{ ledger_books : "company_id"
     trading_accounts ||--o{ ledger_books : "account_id"
+    instruments ||--o{ valuation_prices : "symbol"
+    valuation_prices ||--o{ valuation_price_decisions : "price_id"
+    trading_accounts ||--o{ bond_order_requests : "account_id"
+    instruments ||--o{ bond_order_requests : "symbol"
+    ledger_books ||--o{ bond_order_requests : "book_id"
+    app_users ||--o{ bond_order_requests : "created_by"
+    bond_order_requests ||--o{ bond_order_approvals : "trade_date, request_no"
+    app_users ||--o{ bond_order_approvals : "actor"
+    bond_order_requests ||--o{ bond_order_send_fails : "trade_date, request_no"
+    instruments ||--o{ bond_orders : "symbol"
+    trading_accounts ||--o{ bond_orders : "account_id"
+    ledger_books ||--o{ bond_orders : "book_id"
+    bond_order_requests ||--o{ bond_orders : "request_date, request_no"
+    bond_orders ||--o{ bond_order_acks : "client_id"
+    bond_orders ||--o{ bond_order_cancels : "client_id"
     trading_accounts ||--o{ account_company_history : "account_id"
     companies ||--o{ account_company_history : "company_id"
     trading_accounts ||--o{ account_book_maps : "account_id"
@@ -1504,8 +1648,71 @@ erDiagram
 |---|---|---|---|---|
 | `symbol` | 종목코드 | text | Y | PK |
 | `name` | 종목명 | text | Y |  |
-| `market` | 시장 (KOSPI / KOSDAQ) | text | Y |  |
-| `asset_type` | 자산 유형 (STOCK / ETF) | text | Y |  |
+| `market` | 시장 (KOSPI / KOSDAQ / KRX_BOND 일반채권시장) | text | Y |  |
+| `asset_type` | 자산 유형 (STOCK / ETF / BOND) | text | Y |  |
+
+### asset_rules — 자산별 거래 규칙 (자산 유형마다 수량 단위·가격 기준 수량·결제 주기, 매매일에 적용 중인 행으로 계산) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `asset_type` | 자산 유형 (STOCK / ETF / BOND) | text | Y | PK |
+| `effective_from` | 적용시작일 (매매일 기준, 1900-01-01은 처음부터) | date | Y | PK |
+| `qty_unit` | 수량 단위 (주식 1주, 채권 액면 1,000원) | integer | Y |  |
+| `price_base` | 가격 기준 수량 (주식 1주당, 채권 액면 10,000원당) | integer | Y |  |
+| `settle_days` | 결제 주기 (매매일 + n영업일) | integer | Y |  |
+| `qty_name` | 수량 이름 | text | Y |  |
+| `note` | 설명 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### bond_issues — 채권 종목 (발행 조건 한 벌이 한 행, 고치지 않고 다음 버전을 더함) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `isin` | 종목번호 (ISIN 12자리, 종목 테이블의 종목코드) | text | Y | PK, FK → instruments.symbol |
+| `version` | 버전 (1부터, 가장 나중 버전을 씀) | integer | Y | PK |
+| `name` | 종목명 | text | Y |  |
+| `bond_class` | 채권 분류 (KTB 국고채권) | text | Y |  |
+| `issue_date` | 발행일 | date | Y |  |
+| `maturity_date` | 만기일 | date | Y |  |
+| `coupon_rate` | 표면이율 (연 %) | numeric(7,4) | Y |  |
+| `interest_months` | 이자 지급 주기 (개월) | integer | Y |  |
+| `interest_type` | 이자 유형 (COUPON 이표채) | text | Y |  |
+| `day_count` | 일수 계산 기준 (ACT_ACT 실제일수 ÷ 이자 기간 실제일수) | text | Y |  |
+| `inflation_linked` | 물가연동 여부 | boolean | Y |  |
+| `source` | 출처 | text | Y |  |
+| `reason` | 버전을 더한 사유 (첫 버전은 비움) | text | Y |  |
+| `created_by` | 등록한 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### bond_cashflows — 채권 현금흐름표 (종목 버전의 회차별 이자 기간과 액면 10,000원당 이자·원금) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `isin` | 종목번호 | text | Y | PK, FK → bond_issues.isin |
+| `version` | 종목 버전 | integer | Y | PK, FK → bond_issues.version |
+| `seq` | 회차 | integer | Y | PK |
+| `period_start` | 이자 기간 시작일 (포함) | date | Y |  |
+| `period_end` | 이자 기간 끝일 (약정 지급일, 불포함) | date | Y |  |
+| `interest` | 이자 (액면 10,000원당 원) | numeric(18,10) | Y |  |
+| `principal` | 원금 (액면 10,000원당 원, 마지막 회차만) | numeric(18,10) | Y |  |
+
+### bond_position_ledger — 채권 보유 원장 (채권 이벤트마다 한 줄, 합계가 보유) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `event_seq` | 원장 이벤트 순번 | bigint | Y | UK, FK → ledger_events.seq |
+| `account_id` | 계좌 ID | text | Y | FK → ledger_events.account_id |
+| `date` | 일자 (체결은 매매일) | date | Y |  |
+| `symbol` | 종목번호 | text | Y | FK → instruments.symbol |
+| `kind` | 변동 유형 (공통코드 BOND_MOVE_KIND) | text | Y |  |
+| `ref_id` | 참조 번호 (체결 ID, 이표는 종목-지급일) | text | Y |  |
+| `face_delta` | 액면 증감 | bigint | Y |  |
+| `cost_delta` | 장부금액 증감 (경과이자 제외) | bigint | Y |  |
+| `accrued_delta` | 미수수익 증감 | bigint | Y |  |
+| `realized_pnl` | 처분손익 (매도·상환) | bigint |  |  |
+| `interest` | 이자수익 | bigint | Y |  |
+| `tax` | 원천징수세액 | bigint | Y |  |
 
 ### corporate_actions — 권리 원장 (종목에 생긴 현금배당, 수량이 바뀌는 권리, 그 취소. 수정·삭제 불가) (테이블)
 
@@ -1981,6 +2188,104 @@ erDiagram
 | `created_by` | 만든 사람 | text | Y |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
 
+### valuation_prices — 평가가격 원장 (받은 가격마다 한 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `price_id` | 가격 번호 | bigint | Y | PK |
+| `base_date` | 기준일 | date | Y |  |
+| `symbol` | 종목번호 | text | Y | FK → instruments.symbol |
+| `price` | 가격 (채권: 액면 10,000원당 원, 경과이자 포함) | numeric(12,4) | Y |  |
+| `price_type` | 가격 유형 (공통코드 PRICE_TYPE) | text | Y |  |
+| `source` | 출처 (공통코드 PRICE_SOURCE) | text | Y |  |
+| `fv_level` | 공정가치 서열 (1 시장 가격 / 2 관측 가능한 투입변수 / 3 관측 불가) | smallint | Y |  |
+| `note` | 비고 (이월·정정 사유 등) | text |  |  |
+| `received_by` | 받은 사람 (자동 수신은 프로그램 이름) | text | Y |  |
+| `received_at` | 받은 시각 | timestamp with time zone | Y |  |
+
+### valuation_price_decisions — 평가가격 판정 (가격마다 한 번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `price_id` | 가격 번호 | bigint | Y | PK, FK → valuation_prices.price_id |
+| `decision` | 판정 (공통코드 PRICE_DECISION) | text | Y |  |
+| `auto` | 자동 채택 (검증을 통과해 받을 때 채택) | boolean | Y |  |
+| `decided_by` | 판정한 사람 | text | Y |  |
+| `reason` | 사유 (사람의 판정은 필수) | text |  |  |
+| `decided_at` | 판정 시각 | timestamp with time zone | Y |  |
+
+### bond_order_requests — 채권 주문 결재 요청 (요청 한 건 = 채권 주문 한 건) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK |
+| `request_no` | 요청 번호 (주문일마다 1부터, 주식 요청 번호와 따로 셈) | integer | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `symbol` | 종목번호 | text | Y | FK → instruments.symbol |
+| `side` | 매매구분 (공통코드 ORDER_SIDE) | text | Y |  |
+| `face` | 주문 액면 (1,000원 단위) | bigint | Y |  |
+| `limit_price` | 지정가 (액면 10,000원당 원, 경과이자 포함) | numeric(9,2) | Y |  |
+| `book_id` | 받을 장부 (비우면 기본 장부) | text |  | FK → ledger_books.book_id |
+| `created_by` | 작성자 | text | Y | FK → app_users.user_id |
+| `created_at` | 작성 시각 | timestamp with time zone | Y |  |
+
+### bond_order_approvals — 채권 주문 결재 이력 (요청·승인·반려·취소·만료마다 한 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `trade_date` | 주문일 | date | Y | FK → bond_order_requests.trade_date |
+| `request_no` | 요청 번호 | integer | Y | FK → bond_order_requests.request_no |
+| `action` | 결재 행위 (공통코드 APPROVAL_ACTION) | text | Y |  |
+| `actor` | 처리한 사람 (만료는 비어 있음) | text |  | FK → app_users.user_id |
+| `self_approved` | 셀프 승인 (작성자가 승인, DB가 채움) | boolean | Y |  |
+| `reason` | 사유 (반려는 필수) | text |  |  |
+| `at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### bond_order_send_fails — 채권 주문 전송 실패 (승인된 요청이 보내기 직전 확인에서 걸림) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK, FK → bond_order_requests.trade_date |
+| `request_no` | 요청 번호 | integer | Y | PK, FK → bond_order_requests.request_no |
+| `reason` | 사유 | text | Y |  |
+| `at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### bond_orders — 채권 주문 의도 (증권사 전송 전 기록) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `client_id` | 내부 주문번호 (B + 매매일 + 순번) | text | Y | PK |
+| `trade_date` | 매매일 | date | Y |  |
+| `symbol` | 종목번호 | text | Y | FK → instruments.symbol |
+| `side` | 매매구분 (공통코드 ORDER_SIDE) | text | Y |  |
+| `face` | 주문 액면 (1,000원 단위) | bigint | Y |  |
+| `limit_price` | 지정가 (액면 10,000원당 원, 경과이자 포함) | numeric(9,2) | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `book_id` | 받을 장부 (비우면 기본 장부, 보유 목적이 회계처리를 정함) | text |  | FK → ledger_books.book_id |
+| `request_date` | 이 주문을 낸 결재 요청의 주문일 (요청 없이 나간 주문은 비어 있음) | date |  | FK → bond_order_requests.trade_date |
+| `request_no` | 이 주문을 낸 결재 요청의 번호 | integer |  | FK → bond_order_requests.request_no |
+
+### bond_order_acks — 채권 주문 접수 결과 (증권사 응답) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `client_id` | 내부 주문번호 | text | Y | PK, FK → bond_orders.client_id |
+| `outcome` | 결과 (공통코드 ORDER_ACK) | text | Y |  |
+| `order_no` | 증권사 주문번호 | text |  |  |
+| `org_no` | 주문조직번호 (취소 시 필요) | text |  |  |
+| `detail` | 거부 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### bond_order_cancels — 채권 주문 취소 (미체결 잔량) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `client_id` | 내부 주문번호 | text | Y | PK, FK → bond_orders.client_id |
+| `canceled_face` | 취소한 액면 | bigint | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
 ### account_company_history — 계좌 법인 매핑 이력 (마지막 행이 지금 법인, 거래 전까지만 바뀜, 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -2384,7 +2689,7 @@ erDiagram
 | `template_code` | 분개 모형 코드 (JT-01~) | text | Y |  |
 | `side` | 차대 (D 차변 / C 대변) | character(1) | Y |  |
 | `ministp_account` | MiniSTP 계정코드 | text | Y | FK → accounts_chart.code |
-| `asset_type` | 자산 유형 조건 (STOCK / ETF, 비어 있으면 모두) | text |  |  |
+| `asset_type` | 자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두) | text |  |  |
 | `company_account` | 법인 계정코드 (비어 있으면 이 예외를 끔) | text |  |  |
 | `memo` | 적요 (비어 있으면 MiniSTP 적요) | text |  |  |
 | `effective_from` | 적용 시작일 | date | Y |  |
@@ -2922,6 +3227,19 @@ erDiagram
 | `qty` | 보유수량 | numeric |  |  |
 | `book_cost` | 장부금액 (매입금액) | numeric |  |  |
 
+### bond_positions_v — 채권 보유 (채권 보유 원장의 합) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `account_id` | 계좌 ID | text |  |  |
+| `symbol` | 종목번호 | text |  |  |
+| `face` | 보유 액면 | numeric |  |  |
+| `book_cost` | 장부금액 (경과이자 제외) | numeric |  |  |
+| `accrued` | 미수수익 | numeric |  |  |
+| `realized_pnl` | 처분손익 누계 | numeric |  |  |
+| `interest` | 이자수익 누계 | numeric |  |  |
+| `tax` | 원천징수세액 누계 | numeric |  |  |
+
 ### cash_balance_v — 계좌별 예수금 잔액 (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3148,6 +3466,47 @@ erDiagram
 | `rejected_lines` | 증권사가 거부한 줄 수 | bigint |  |  |
 | `unknown_lines` | 보냈지만 접수 결과를 모르는 줄 수 (R-103) | bigint |  |  |
 
+### valuation_prices_v — 평가가격 현황 (가격마다 한 행과 지금 상태) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `price_id` | 가격 번호 | bigint |  |  |
+| `base_date` | 기준일 | date |  |  |
+| `symbol` | 종목번호 | text |  |  |
+| `price` | 가격 | numeric(12,4) |  |  |
+| `price_type` | 가격 유형 | text |  |  |
+| `source` | 출처 | text |  |  |
+| `fv_level` | 공정가치 서열 | smallint |  |  |
+| `note` | 비고 | text |  |  |
+| `received_by` | 받은 사람 | text |  |  |
+| `received_at` | 받은 시각 | timestamp with time zone |  |  |
+| `status` | 상태 (공통코드 PRICE_STATUS) | text |  |  |
+| `auto_accepted` | 자동 채택 | boolean |  |  |
+| `decided_by` | 판정한 사람 | text |  |  |
+| `reason` | 판정 사유 | text |  |  |
+| `decided_at` | 판정 시각 | timestamp with time zone |  |  |
+
+### bond_order_requests_v — 채권 주문 요청 현황 (요청마다 한 행, 상태는 결재 이력의 마지막 행과 주문 접수 결과) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date |  |  |
+| `request_no` | 요청 번호 | integer |  |  |
+| `account_id` | 계좌 ID | text |  |  |
+| `symbol` | 종목번호 | text |  |  |
+| `side` | 매매구분 | text |  |  |
+| `face` | 주문 액면 | bigint |  |  |
+| `limit_price` | 지정가 | numeric(9,2) |  |  |
+| `book_id` | 받을 장부 | text |  |  |
+| `created_by` | 작성자 | text |  |  |
+| `created_at` | 작성 시각 | timestamp with time zone |  |  |
+| `status` | 상태 (공통코드 REQUEST_STATUS) | text |  |  |
+| `approved_by` | 승인자 | text |  |  |
+| `self_approved` | 셀프 승인 | boolean |  |  |
+| `approved_at` | 승인 시각 | timestamp with time zone |  |  |
+| `last_reason` | 마지막 사유 (반려·취소·만료·전송 실패·증권사 거부) | text |  |  |
+| `client_id` | 이 요청으로 나간 채권 주문 | text |  |  |
+
 ### order_request_lines_v — 주문 요청 줄 현황 (줄마다 한 행, 전송 결과와 주문 ID) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3340,3 +3699,9 @@ erDiagram
 | v2.36 | 2026-12-10 | AI 지원(스펙 R-129~R-132 v1.92, 마이그레이션 `0036_ai_support`, 12/12 통합 때 v2.28에서 번호를 옮김, D11 S2·S3·S6, 12/10 사용자 '9천번대까지 이어서 쭉 진행', 초안). LLM은 매매 루프 밖에 둔다. AI 작업 `ai_jobs`(요청일 + 작업 번호 J0001, 종류 전략 번역·질문(사실·의견, 12/10 사용자: 추천 의견을 합침)·회귀 시험·실행 요청(12/10 사용자: 일회성 주문안, 주문은 사람이), 출발 화면, 계좌·전략, 요청 원문, 질문에 답을 달아 이어진 앞 작업)와 작업 이력 `ai_job_events`(처리 중 → 끝남·질문 있음·실패 한 번, 시작 전에만 취소: 트리거 `ministp_ai_job_event_order`), 호출 기록 `ai_calls`(모델 ID, 프롬프트 이름, 노력 수준, 도구 왕복, 부른 도구, 보낸 내용(마스킹 뒤), 마스킹 수, 토큰, 달러·원 비용, 걸린 시간, 결과 정상·오류·거절·막음), 결과 검토 `ai_job_reviews`(채택·보류·기각) 신설, MCP 도구 호출 기록 `mcp_calls`(12/10 사용자 'MCP 추가 개발 시작': 세션, 클라이언트, 부른 사람, 계좌, 도구, 입력, 내보낸 행 수, 마스킹 수, 반출 내용(마스킹 뒤), 걸린 시간, 결과 정상·오류·막음) 신설. MCP 서버도 AI 작업자와 같은 통제(계좌 권한, 킬 스위치, 법인 AI 사용·외부 반출)를 지나고 호출마다 기록을 남기며, 기록을 못 남기면 결과를 내보내지 않는다. 읽기 역할 `ministp_reader`가 있으면 `mcp_calls` 기록 권한을 준다. 통제는 법인 설정 `ai_company_settings`(AI 사용, 외부 반출, 계좌·이름 마스킹, 파일 첨부, 자동 실행 위임 허용, 사유)와 킬 스위치 `ai_kill_switch`, 운영은 작업 종류별 모델 `ai_model_settings`(정확한 모델 ID, 노력 수준, 출력 한도)·하루 한도 `ai_limits`(전체·법인·사용자·작업 종류별 호출 수·원)·작업자 기록 `ai_worker_events`. 블록 요청서 `block_requests`(K001, 블록 코드 유일, 블록 종류)·`block_request_links`(기다리는 전략·작업과 근거 문장)·`block_request_events`(처리 상태). 자동 실행 위임 `strategy_mandates`(M001, 전략 버전, 하루 금액·주문 수 한도, 기간 366일까지)와 `strategy_mandate_events`(승인·반려는 요청자·버전 작성자가 아닌 사람, 승인 뒤에만 해제: 트리거 `ministp_mandate_event_order`), 위임 주문 `mandate_orders`(승인자 = 위임 승인자, 계좌 일치: `ministp_mandate_order_match`)와 사후 확인 `mandate_confirmations`. 전략 실험 `strategy_backtests`(L0001, 버전·명세 해시·기간·시작 금액·결과). 열여덟 테이블 모두 수정·삭제·비우기 금지(테이블 103개). `user_rights.right_code`에 AI 운영 `AI_ADMIN`을 더함(모델·한도는 AI 운영, 위임·반출·킬 스위치는 권한 관리). 공통코드 그룹 열하나(AI 작업 종류·상태, 노력 수준, 호출 결과, 결과 검토, 한도 범위, 작업자 기록, 블록 종류, 블록 요청 상태, 위임 처리·상태)와 감사 행위 열여섯. 마이그레이션 `0028_ai_support`. 적용 직후에는 행이 없어 AI 작업자도 MCP 서버도 꺼져 있다(법인 설정 행이 생겨야 켜짐, MCP 서버는 그 전까지 막음으로 답함). |
 | v2.37 | 2026-12-11 | 결제·배당 이벤트는 계좌마다 한 번(스펙 R-04 v1.94, 마이그레이션 `0037_event_once`, 12/11 코어 로직 점검, 초안). `ledger_events`에 부분 유일 인덱스 둘: 체결 하나에 결제 이벤트 하나(`ledger_events_settlement_key`), 권리 하나에 배당 인식·입금·취소 이벤트 하나씩(`ledger_events_dividend_key`). 테이블·컬럼은 그대로다. 메모리 원장만 지키던 규칙을 DB도 지킨다. |
 | v2.38 | 2026-12-11 | 병합 장부금액 대체(스펙 R-126 v1.97, 마이그레이션 `0038_book_cost_move`, 12/11 속성 기반 시험이 찾은 것, 사용자 결정 '남은 장부로 옮기기', 초안). 공통코드 JOURNAL_KIND에 `BOOK_COST_MOVE` 하나를 더한다. 테이블·컬럼·기존 행은 그대로. |
+| v2.39 | 2026-12-11 | 채권 종목과 자산별 거래 규칙(스펙 R-133·R-134 v1.99, 마이그레이션 `0039_bonds`, 12/11 사용자 결정 '다음 자산은 장내 국고채, 보유 목적 FVPL·FVOCI·AC 모두', 채권 원장의 첫 단계, 초안). 종목 `instruments`의 자산 유형에 `BOND`, 시장에 `KRX_BOND`(KRX 일반채권시장)를 더하고 채권이면 채권시장이어야 한다는 제약을 건다. 채권 종목 `bond_issues`(종목번호(ISIN)·버전마다 한 행: 종목명, 채권 분류, 발행일, 만기일, 표면이율, 이자 지급 주기, 이자 유형, 일수 계산 기준, 물가연동 여부, 출처, 사유, 등록한 사람. 고치지 않고 다음 버전을 더하며 2번째 버전부터 사유 필수), 채권 현금흐름표 `bond_cashflows`(종목 버전의 회차마다 이자 기간 시작·끝과 액면 10,000원당 이자·원금), 자산별 거래 규칙 `asset_rules`(자산 유형·적용시작일마다 수량 단위, 가격 기준 수량, 결제 주기, 수량 이름: 주식·ETF 1주·1주당·T+2, 채권 액면 1,000원·액면 10,000원당·당일) 신설. 셋 다 수정·삭제·비우기 금지. 법인 분개 매핑 `company_template_maps`의 자산 유형 조건에 `BOND`. 공통코드 그룹 셋(채권 분류, 채권 이자 유형, 채권 일수 계산)과 코드 여섯(시장 하나, 자산 유형 하나, 감사 행위 `BOND_ISSUE` 하나 포함). 기존 행은 바뀌지 않고 주식·ETF의 계산은 그대로다. 테이블 116개 |
+| v2.40 | 2026-12-11 | 채권 원장 FVPL(스펙 R-135~R-139 v1.100, 마이그레이션 `0040_bond_ledger`, 채권 원장의 둘째 단계, 초안). 채권 보유 원장 `bond_position_ledger`(채권 체결·이자 발생·이자 지급·만기 상환 이벤트마다 한 줄: 액면·장부금액(경과이자 제외)·미수수익의 증감, 처분손익, 이자수익, 원천징수세액. 수정·삭제 금지, 이벤트 하나에 한 줄)와 합계 뷰 `bond_positions_v`(채권 보유)를 만든다. 주식의 `position_ledger`와 따로 둔 까닭: 수량이 액면 금액이고 미수수익이 함께 움직인다. 계정과목 1050 미수수익, 1300 FVPL 채무증권, 1310 FVPL 채무증권 평가조정, 4060 채무증권 처분이익, 5060 채무증권 처분손실과 공통코드(BOND_MOVE_KIND 그룹, 이벤트 유형 4개, 전표 유형 5개, 예수금 변동 사유 2개)를 더한다. 평가·순자산 이벤트의 저장 형식에 채권 가격(`bond_prices`)이 붙을 수 있다(채권이 없으면 예전 그대로). 기존 행은 바뀌지 않는다. |
+| v2.41 | 2026-12-11 | 채권 주문(스펙 R-140~R-142 v1.102, 마이그레이션 `0041_bond_orders`, 채권 원장의 셋째 단계, 초안). 채권 주문 의도 `bond_orders`(액면·지정가는 소수), 접수 결과 `bond_order_acks`, 미체결 취소 `bond_order_cancels`를 주식 주문과 따로 둬요(모두 수정·삭제 금지). 체결은 원장의 채권 체결 이벤트이고 체결 ID가 '주문번호-순번'이에요. 대사 항목 `BOND_FACE`(채권 보유 액면)·`BOND_EXEC_FACE`(채권 체결 액면) 추가. 기존 행은 바뀌지 않아요. |
+| v2.43 | 2026-12-11 | 채권 주문 결재(스펙 R-147~R-148 v1.105, 마이그레이션 `0043_bond_order_requests`, 초안). 채권 결재 요청 `bond_order_requests`(요청 한 건 = 채권 주문 한 건), 결재 이력 `bond_order_approvals`, 전송 실패 `bond_order_send_fails`(셋 다 수정·삭제 금지), 요청 현황 뷰 `bond_order_requests_v`. `bond_orders.request_date`·`request_no`로 주문과 요청을 잇고, 결재 순서(요청 → 승인·반려·취소·만료)와 "승인된 요청마다 주문 한 건, 요청과 같은 내용"을 DB 트리거가 지킨다. 테이블 123개, 추가 전용 116개. 기존 행은 그대로다. |
+| v2.44 | 2026-12-12 | 평가가격 원장(스펙 R-149~R-151 v1.108, 마이그레이션 `0044_valuation_prices`, 채권 원장의 다섯째 단계, 초안). 받은 평가가격 `valuation_prices`(기준일·종목·가격·가격 유형·출처·공정가치 서열·받은 사람), 가격마다 한 번인 판정 `valuation_price_decisions`(채택·버림, 자동 채택 여부, 사유), 둘 다 수정·삭제 금지. 상태를 붙여 보는 뷰 `valuation_prices_v`(채택·버림·승인 대기). 공통코드 그룹 `PRICE_TYPE`·`PRICE_SOURCE`·`PRICE_DECISION`·`PRICE_STATUS`, 감사 로그 유형 `PRICE_ADD`·`PRICE_DECIDE`. 테이블 125개, 추가 전용 118개. 기존 행은 그대로다. |
+| v2.42 | 2026-12-11 | 채권 장부(스펙 R-144~R-146 v1.104, 마이그레이션 `0042_bond_books`, 채권 원장의 넷째 단계, 초안). 배분 장부의 보유 목적에 상각후원가 `AC` 추가(`ledger_books.purpose`), 채권 주문에 받을 장부 `bond_orders.book_id`(비우면 기본 장부). 계정과목 1320 FVOCI 채무증권, 1330 FVOCI 채무증권 평가조정, 1340 상각후원가 채무증권, 3130 FVOCI 채무증권 평가손익. 공통코드 보유 목적 `AC`, 전표 유형 `BOND_AMORTIZATION`(채권 상각). 기존 행은 바뀌지 않아요. |

@@ -8,8 +8,9 @@ tabs:
   - {id: etf, title: ETF}
   - {id: etn, title: ETN}
   - {id: other, title: 기타 증권}
-purpose: 시장에 상장된 전 종목과 원장에 등록한 종목을 자산별 탭으로 보여줘요. 탭은 전체, 주식(주권·외국주권·주식예탁증서), ETF(국내·해외 ETF), ETN, 기타 증권(리츠·인프라·수익증권·상장 공모펀드·신주인수권·ELW 등)이고, 채권·펀드처럼 다른 자산이 들어오면 탭을 더해요. 조건은 모든 탭에 같이 걸리고, 증권그룹 구분은 전체 탭에만 있어요. 다른 화면에서 종목을 눌러 열면 전체 탭에서 그 종목을 찾아요. 종목은 사람이 정하는 값이 아니라 시장(종목 마스터)에서 받아 오는 값이라 시장 데이터(7)에 있어요. 시장 종목은 KIS 마스터 파일을 master load로 적재한 이력에서 기준일 시점의 값을 꺼내요(가격은 담지 않아요. 종가는 시세 STP-2300). 등록 종목은 원장이 거래하는 종목이라 맨 위에 오고, 대조 결과는 등록한 이름·시장·자산 유형이 기준일의 마스터와 같은지예요. 왼쪽에서 종목을 고르면 그날의 속성이 오른쪽에 한 줄에 항목 하나씩(구분 · 항목 · 값 · 이 값이 된 날) 나와요. 주요 항목(종목명, 시장, 증권그룹, 거래 상태, 상장일)이 먼저 오고, 그 아래로 마스터 파일의 나머지 항목이 묶음별로 와요(기준가·시가총액·전일 거래량·락구분·증거금률을 담은 적재일 값, 업종·규모, 지수 편입, KRX 섹터지수, 시장 조치, 거래 조건, 자본·재무). 그 시장에 없는 항목은 빠져요. 예/아니오 항목(지수 편입, KRX 섹터지수, 시장 조치, 거래 조건, 제조업·벤처)은 구분마다 한 줄로 모아 해당하는 것만 적어요(예 삼성전자의 편입 지수는 KOSPI, KOSPI100, KRX300). 하나도 없으면 없음이에요. 거래정지·정리매매·관리종목·시장경고·상장 여부는 '거래 상태' 한 줄로 모았어요. 언제 무엇이 바뀌었는지는 속성을 두 번 눌러 이 종목을 마지막으로 바꾼 적재 이력(STP-7101)에서 보고, 거래할 때 적용되는 기준(수수료, 매도 세금, 결제주기, 호가단위)은 거래 기준(STP-4300)에서 봐요. 등록 종목을 두 번 누르면 주문가능 조회로 가요. 목록은 한 번에 500행까지라 조회조건으로 좁혀요. 원장 종목은 손으로 등록하지 않고, 원장에 없는 종목을 주문하면 종목 마스터에서 읽어 넣어요(R-115). 발행회사의 공시와 기업개황은 공시·기업(STP-7200)에 있어요.
-summary: 시장 전 종목과 원장 종목을 자산별 탭(전체·주식·ETF·ETN·기타)으로 보고, 기준일의 종목 속성을 봐요.
+  - {id: bond, title: 채권}
+purpose: 시장에 상장된 전 종목과 원장에 등록한 종목을 자산별 탭으로 보여줘요. 탭은 전체, 주식(주권·외국주권·주식예탁증서), ETF(국내·해외 ETF), ETN, 기타 증권(리츠·인프라·수익증권·상장 공모펀드·신주인수권·ELW 등)이고, 채권 탭은 종목 마스터가 아니라 등록한 채권 종목(bond add, 발행 조건과 현금흐름표)을 보여 주고, 두 번 누르면 채권 현금흐름(STP-7102)으로 가요. 펀드처럼 다른 자산이 들어오면 탭을 더해요. 조건은 모든 탭에 같이 걸리고, 증권그룹 구분은 전체 탭에만 있어요. 다른 화면에서 종목을 눌러 열면 전체 탭에서 그 종목을 찾아요. 종목은 사람이 정하는 값이 아니라 시장(종목 마스터)에서 받아 오는 값이라 시장 데이터(7)에 있어요. 시장 종목은 KIS 마스터 파일을 master load로 적재한 이력에서 기준일 시점의 값을 꺼내요(가격은 담지 않아요. 종가는 시세 STP-2300). 등록 종목은 원장이 거래하는 종목이라 맨 위에 오고, 대조 결과는 등록한 이름·시장·자산 유형이 기준일의 마스터와 같은지예요. 왼쪽에서 종목을 고르면 그날의 속성이 오른쪽에 한 줄에 항목 하나씩(구분 · 항목 · 값 · 이 값이 된 날) 나와요. 주요 항목(종목명, 시장, 증권그룹, 거래 상태, 상장일)이 먼저 오고, 그 아래로 마스터 파일의 나머지 항목이 묶음별로 와요(기준가·시가총액·전일 거래량·락구분·증거금률을 담은 적재일 값, 업종·규모, 지수 편입, KRX 섹터지수, 시장 조치, 거래 조건, 자본·재무). 그 시장에 없는 항목은 빠져요. 예/아니오 항목(지수 편입, KRX 섹터지수, 시장 조치, 거래 조건, 제조업·벤처)은 구분마다 한 줄로 모아 해당하는 것만 적어요(예 삼성전자의 편입 지수는 KOSPI, KOSPI100, KRX300). 하나도 없으면 없음이에요. 거래정지·정리매매·관리종목·시장경고·상장 여부는 '거래 상태' 한 줄로 모았어요. 언제 무엇이 바뀌었는지는 속성을 두 번 눌러 이 종목을 마지막으로 바꾼 적재 이력(STP-7101)에서 보고, 거래할 때 적용되는 기준(수수료, 매도 세금, 결제주기, 호가단위)은 거래 기준(STP-4300)에서 봐요. 등록 종목을 두 번 누르면 주문가능 조회로 가요. 목록은 한 번에 500행까지라 조회조건으로 좁혀요. 원장 종목은 손으로 등록하지 않고, 원장에 없는 종목을 주문하면 종목 마스터에서 읽어 넣어요(R-115). 발행회사의 공시와 기업개황은 공시·기업(STP-7200)에 있어요.
+summary: 시장 전 종목과 원장 종목을 자산별 탭(전체·주식·ETF·ETN·기타·채권)으로 보고, 기준일의 종목 속성을 봐요.
 guide:
   - target: conditions
     title: 기준일과 조건
@@ -147,3 +148,36 @@ grids:
     key: item
     drill: {screen: STP-7101, params: {load_id: load_id}}
     columns: *attr_cols
+  - id: bond
+    title: 채권
+    tab: bond
+    tx: STP7100R07
+    load: open
+    key: symbol
+    meta: {base_date: 기준일, shown: 표시}
+    drill: {screen: STP-7102, params: {symbol: symbol, date: as_of}}
+    columns:
+      - {name: symbol, source: bond_issues.isin, format: code, hidden: true}
+      - {name: as_of, label: 기준일, format: date, hidden: true}
+      - {name: name, source: bond_issues.name, display: badge, code: symbol}
+      - {name: bond_class, source: bond_issues.bond_class, format: code}
+      - {name: coupon_rate, source: bond_issues.coupon_rate, format: rate}
+      - {name: interest_months, source: bond_issues.interest_months, format: number}
+      - {name: issue_date, source: bond_issues.issue_date, format: date}
+      - {name: maturity_date, source: bond_issues.maturity_date, format: date}
+      - {name: remaining, label: 잔존만기}
+      - {name: tick, label: 호가단위, format: rate, help: "잔존만기로 정해요: 2년 미만 0.1원, 10년 미만 0.5원, 그 이상 1원"}
+      - {name: next_coupon, label: 다음 이자지급일, format: date}
+      - {name: version, source: bond_issues.version, format: number}
+  - id: bond_terms
+    title: 발행 조건
+    tab: bond
+    tx: STP7100R08
+    load: master
+    master: bond
+    link: {symbol: symbol, date: as_of}
+    key: item
+    columns:
+      - {name: section, label: 구분}
+      - {name: item, label: 항목}
+      - {name: value, label: 값}

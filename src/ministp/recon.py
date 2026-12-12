@@ -20,7 +20,7 @@ class Cause(StrEnum):
 
 
 AMOUNT_ITEMS = {"BOOK_COST", "CASH_D0", "CASH_PROJECTED"}
-COUNT_ITEMS = {"EXEC_COUNT", "EXEC_QTY"}
+COUNT_ITEMS = {"EXEC_COUNT", "EXEC_QTY", "BOND_EXEC_FACE"}
 CASH_ITEMS = {"CASH_D0", "CASH_PROJECTED"}
 FEE_UNIT_DIFF = 9  # 수수료 절사 단위(10원) 차이로 생길 수 있는 최대 금액
 
