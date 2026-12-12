@@ -2914,6 +2914,17 @@ BOOK_ENTRY_KINDS = {"OPENING": "기초 보유", "EXECUTION": "체결", "LATE_EXE
 BOOK_ASSETS = {"FVPL": ("1100", "1110"), "FVOCI": ("1120", "1130")}   # 보유 목적별 금융자산·평가조정 계정
 
 
+def _book_account_names(c: TxContext) -> dict[str, str]:
+    """장부 보기의 계정 이름: 장부 분개 전용 이름이 먼저고, 거기 없는 계정(채권 계정 등)은 계정과목표의 이름이에요."""
+    from ..allocation import ACCOUNTS
+    return dict(c.conn.execute("select code, name from accounts_chart")) | ACCOUNTS
+
+
+def _book_kind_name(kind: str) -> str:
+    from ..journal_templates import KIND_NAMES
+    return BOOK_ENTRY_KINDS.get(kind) or KIND_NAMES.get(kind, kind)
+
+
 def _book_view(c: TxContext, p, *, upto: dt.date | None = None, one: bool = False):
     """조건 '장부'를 읽어요: (None, None)이면 계좌 공식 전표, 아니면 (장부별 원장, 장부 ID 또는 None=모든 장부)."""
     want = (p.get("book") or "").strip()
@@ -3007,7 +3018,7 @@ JOURNAL_VIEW_COLUMNS = ("entry_id", "date", "kind_name", "book_name", "trade_dat
 
 def _book_event_journal(c: TxContext, p, bl, want) -> TxResult:
     """STP-3200 장부 보기의 오른쪽: 이벤트 하나가 만든 장부 전표들 (장부마다 한 장). 전표 번호는 계좌의 장부 전표 순번."""
-    from ..allocation import ACCOUNTS
+    names = _book_account_names(c)
     seqs = _event_seqs(c) or []
     if p["seq"] not in seqs:
         raise TxError(f"이 계좌의 원장 이벤트가 아니에요: {p['seq']}")
@@ -3017,8 +3028,8 @@ def _book_event_journal(c: TxContext, p, bl, want) -> TxResult:
         if e.event != n or (want and e.book_id != want):
             continue
         for ln in e.lines:
-            rows.append((no, e.date, BOOK_ENTRY_KINDS.get(e.kind, e.kind), f"{e.book_id} {bl.books[e.book_id].name}",
-                         None, e.source_id, ln.code, ACCOUNTS.get(ln.code, ln.code), ln.debit, ln.credit, None, None, None))
+            rows.append((no, e.date, _book_kind_name(e.kind), f"{e.book_id} {bl.books[e.book_id].name}",
+                         None, e.source_id, ln.code, names.get(ln.code, ln.code), ln.debit, ln.credit, None, None, None))
     ok = sum(r[8] for r in rows) == sum(r[9] for r in rows)
     return TxResult({"journal": _numbered(Dataset(JOURNAL_VIEW_COLUMNS, tuple(rows)), _exec_labels(c))},
                     {"balanced": ok, "view": _view_label(bl, want)})
@@ -3027,7 +3038,7 @@ def _book_event_journal(c: TxContext, p, bl, want) -> TxResult:
 def _book_trial(c: TxContext, day: dt.date, bl, want) -> TxResult:
     """STP-3300 장부 보기: 시산표와 같은 합계잔액시산표 모양으로 장부 분개를 더해요(고른 장부, 또는 모든 장부 합).
     FVOCI 장부의 3110 대변 잔액이 그날 보유의 기타포괄손익 누계예요. 금융자산·평가조정 줄은 장부 보기 보조원장으로 열려요."""
-    from ..allocation import ACCOUNTS
+    ACCOUNTS = _book_account_names(c)
     from ..queries import ACCOUNT_CLASSES
     sums: dict[str, list[int]] = {}           # 계정 -> [전일잔액(차−대), 당일 차변, 당일 대변]
     for e in bl.entries:

@@ -68,13 +68,13 @@ grids:
     columns:
       - {name: date, source: bond_position_ledger.date, format: date}
       - {name: kind, source: bond_position_ledger.kind, format: code}
-      - {name: ref_id, source: bond_position_ledger.ref_id, format: code}
       - {name: face_delta, source: bond_position_ledger.face_delta, format: money}
       - {name: cost_delta, source: bond_position_ledger.cost_delta, format: money}
       - {name: accrued_delta, source: bond_position_ledger.accrued_delta, format: money}
       - {name: realized_pnl, source: bond_position_ledger.realized_pnl, format: money}
       - {name: interest, source: bond_position_ledger.interest, format: money}
       - {name: tax, source: bond_position_ledger.tax, format: money}
+      - {name: ref_id, source: bond_position_ledger.ref_id, format: code}
       - {name: face, label: 액면 누계, format: money}
       - {name: book_cost, label: 장부금액 누계, format: money}
       - {name: accrued, label: 미수수익 누계, format: money}
@@ -113,8 +113,8 @@ grids:
       - {name: date, label: 전표일, format: date}
       - {name: kind, label: 전표 유형 코드, format: code, hidden: true}
       - {name: kind_name, label: 전표 유형}
-      - {name: ref_id, label: 참조, format: code}
       - {name: account_code, label: 계정코드, format: code}
       - {name: account_name, source: accounts_chart.name}
       - {name: debit, label: 차변, format: money}
       - {name: credit, label: 대변, format: money}
+      - {name: ref_id, label: 참조, format: code}

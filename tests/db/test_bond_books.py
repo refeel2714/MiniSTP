@@ -150,3 +150,10 @@ def test_the_bond_holdings_screen_shows_each_book_and_its_entries(conn):  # noqa
     assert {ln["account_code"] for ln in lines if ln["kind"] == "BOND_AMORTIZATION"} == {"1340", "4040"}
     assert all(ln["account_name"] for ln in lines)
     assert output_problems({"STP-1420": load_screens()["STP-1420"]}, ctx) == []
+    # 분개 조회(STP-3200) 장부 보기: 채권 계정과 전표 유형이 코드가 아니라 이름으로 나와요
+    seen = set()
+    for ev in run_tx("STP3200R01", ctx, {"book": oci}).datasets["main"].records():
+        for ln in run_tx("STP3200R02", ctx, {"seq": ev["seq"], "book": oci}).datasets["journal"].records():
+            assert ln["account_name"] != ln["account_code"] and not ln["kind_name"].isascii(), ln
+            seen.add(ln["account_code"])
+    assert {"1320", "1330", "3130", "4040"} <= seen
