@@ -136,6 +136,10 @@ ACTIONS = {
     "MANDATE_ORDER": "위임 결재",
     "MANDATE_CONFIRM": "위임 주문 사후 확인",
     "STRATEGY_BACKTEST": "전략 실험",
+    "CHART_ACCOUNT_ADD": "세목 계정 추가",
+    "CHART_ACCOUNT_SET": "계정과목 변경",
+    "TEMPLATE_ADD": "사용자 분개 모형 추가",
+    "TEMPLATE_SET": "분개 모형 변경",
 }
 MESSAGE_MAX = 500
 

@@ -535,7 +535,11 @@ SEED: tuple[CodeGroup, ...] = (
         ("MANDATE_REVOKE", "자동 실행 위임 해제", "위임을 거둠 (사유)"),
         ("MANDATE_ORDER", "위임 결재", "위임된 전략 신호를 위임 승인자 이름으로 결재까지 올림"),
         ("MANDATE_CONFIRM", "위임 주문 사후 확인", "위임으로 나간 주문을 다음 영업일에 사람이 확인함"),
-        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"))),
+        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"),
+        ("CHART_ACCOUNT_ADD", "세목 계정 추가", "기본 계정 아래 세목 계정을 만듦 (코드는 상위 계정의 다음 세목)"),
+        ("CHART_ACCOUNT_SET", "계정과목 변경", "계정명이나 사용 여부를 바꿈 (이력 한 행)"),
+        ("TEMPLATE_ADD", "사용자 분개 모형 추가", "기본 모형 하나에 조건(자산 유형·시장)을 더한 모형을 만듦"),
+        ("TEMPLATE_SET", "분개 모형 변경", "모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -944,7 +948,9 @@ SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": 
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",
               "allocation_targets.class_code": "ASSET_CLASS",
-              "ai_model_settings.job_kind": "AI_JOB_KIND", "ai_model_settings.effort": "AI_EFFORT"}
+              "ai_model_settings.job_kind": "AI_JOB_KIND", "ai_model_settings.effort": "AI_EFFORT",
+              "journal_template_versions.asset_type": "ASSET_TYPE", "journal_template_versions.market": "MARKET",
+              "journal_template_lines.side": "NORMAL_SIDE"}
 # Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
 # 상태 그룹의 '대기'·'접수'는 이력 행이 없을 때라 이력 컬럼에는 없어요.
 SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",

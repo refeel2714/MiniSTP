@@ -1,57 +1,233 @@
 id: STP-4500
 title: 분개 모형
-purpose: 원장이 이벤트 유형마다 어떤 전표를 만드는지 보여줘요. 모형 코드마다 이벤트명이 하나씩 있어요(체결이면 매수 체결, 매도 체결 이익, 매도 체결 손실). 모형은 이벤트 유형과 조건(자산 유형, 시장, 보유 목적, 그 밖의 경우)으로 갈려요. 지금 계정이 갈리는 조건은 자산 유형(ETF 분배금은 분배금수익 4050)과 보유 목적(FVPL·FVOCI)이고, 시장(코스피·코스닥)은 줄 구성은 같고 세금 금액만 세율표로 달라져요. 왼쪽에서 모형을 고르면 오른쪽에 그 전표의 줄이 순번마다 차변 한 줄과 대변 한 줄씩 좌우로 나와요(계정, 금액 산식, 업무 규칙). 화면에 따로 저장한 표가 아니라 원장 코드의 규칙을 옮긴 표이고, 무작위로 만든 장부의 전표가 모두 이 표의 모형 하나에 들어맞는지 시험이 매번 확인해요. 모형을 두 번 누르면 그 이벤트 유형의 실제 분개를 분개 조회(STP-3200)에서 열어요. 선택한 계좌의 법인이 매핑 표를 올렸으면(R-109) 줄마다 그날 ERP 전표에 쓰는 법인 계정과 출처(모형 줄 매핑, 계정 매핑)도 보여요. 매핑은 upload로 바꿔요.
-summary: 원장이 이벤트 유형마다 어떤 전표를 만드는지 모형으로 봐요.
+purpose: 원장이 이벤트 유형마다 어떤 전표를 만드는지 보여 주고, 그 전표를 어느 계정으로 보여 줄지 관리해요(R-152). 모형 코드마다 이벤트명이 하나씩 있어요(체결이면 매수 체결, 매도 체결 이익, 매도 체결 손실). 기본 모형(JT-)은 원장 코드의 규칙이라 차대와 금액 산식은 바꾸지 않고, 이름·참고와 줄마다 보여 줄 계정(그 줄의 기본 계정이나 그 세목)만 적용시작일로 고쳐요. 사용자 모형(JU-)은 기본 모형 하나를 바탕으로 자산 유형·시장 조건을 더해 만들어요(예 코스닥 매수 체결만 FVPL 금융자산(코스닥) 세목으로). 같은 전표에 맞는 모형이 여럿이면 조건이 가장 많은 모형의 계정을 써요. 원장은 지금처럼 기본 계정으로 분개하고 저장해서 대사·무결성 검사는 그대로이고, 여기서 정한 계정은 분개 조회(STP-3200)의 세목 계정 열과 ERP 전표에 나가요. 둘째 탭에서는 계정과목을 관리해요. 기본 계정 아래 세목(코드 넷째 자리 1~9)을 만들고, 계정명을 바꾸고, 쓰지 않는 세목을 꺼요. 계정명과 사용 여부는 바꿀 때마다 이력이 남아요. 모형과 계정을 바꾸는 일은 모든 계좌의 권한 관리 권한이 있어야 해요(결재 사용자가 아직 없으면 누구나). 무작위로 만든 장부의 전표가 모두 기본 모형 하나에 들어맞는지 시험이 매번 확인해요. 모형을 두 번 누르면 그 이벤트 유형의 실제 분개를 분개 조회(STP-3200)에서 열어요. 선택한 계좌의 법인이 매핑 표를 올렸으면(R-109) 줄마다 그날 ERP 전표에 쓰는 법인 계정과 출처도 보여요.
+summary: 원장이 만드는 전표의 모형을 보고, 모형·세목 계정을 추가·수정·삭제해 분개 조회와 ERP 전표의 계정을 정해요.
 guide:
   - target: grid.templates
     title: 분개 모형
-    text: 원장 코드의 규칙을 옮긴 표예요. 자산 유형·시장·보유 목적 열이 이 모형을 쓰는 조건이고, '전체'는 그 조건으로 갈리지 않는다는 뜻이에요. 무작위로 만든 장부의 전표가 모두 이 표의 모형 하나에 맞는지 시험이 매번 확인해요.
+    text: 기본 모형(JT-)은 원장 코드의 규칙이고 사용자 모형(JU-)은 바탕 모형 바로 아래에 나와요. 자산 유형·시장 열이 그 모형을 쓰는 조건이고 '전체'는 그 조건으로 갈리지 않는다는 뜻이에요.
+    rule: R-152
+  - target: grid.templates.tools
+    title: 추가·수정·삭제
+    text: 추가는 고른 모형을 바탕으로 조건을 더한 사용자 모형을 만들어요. 수정은 적용시작일로 새 버전을 쌓고, 삭제는 사용자 모형을 그날부터 쓰지 않게 해요. 기본 모형은 지우지 않아요.
   - target: grid.lines
     title: 모형 줄
-    text: 순번마다 왼쪽에 차변 한 줄, 오른쪽에 대변 한 줄이에요. 계정명 아래 작은 글씨는 법인 계정, 금액 산식 아래는 업무 규칙이에요. 모형을 두 번 누르면 실제 분개를 STP-3200에서 열어요. 선택한 계좌의 법인이 매핑 표를 올렸으면 줄마다 그날 쓰는 법인 계정과 출처도 보여요(R-109).
+    text: 순번마다 왼쪽에 차변 한 줄, 오른쪽에 대변 한 줄이에요. 세목으로 보여 주는 줄은 계정 아래에 원장이 쓰는 기본 계정이 작게 나와요. '수정'으로 줄의 계정을 기본 계정이나 그 세목으로 바꿔요.
+  - target: grid.chart
+    title: 계정과목
+    text: 기본 계정 아래 세목을 만들어 모형 줄에 써요. 기본 계정은 원장이 분개하는 계정이라 이름만 바꿔요.
 layout: split
-left: 40
+left: 44
+tabs:
+  - {id: templates, title: 분개 모형}
+  - {id: chart, title: 계정과목}
 grids:
   - id: templates
+    tab: templates
     title: 분개 모형
     tx: STP4500R01
     load: open
     key: code
+    meta: {day: 기준일, check: 짝 모형 점검}
     drill: {screen: STP-3200, params: {event_type: event_type}}
     columns:
       - {name: code, label: 모형, format: code}
       - {name: event_name, label: 이벤트명, help: "모형 코드 하나에 이름 하나예요. 같은 이벤트 유형(체결 등)도 매수 체결, 매도 체결 이익, 매도 체결 손실처럼 갈라 불러요."}
+      - {name: origin, label: 구분, help: "기본은 원장 코드의 모형(JT-), 사용자는 기본 모형에 조건을 더해 만든 모형(JU-)이에요."}
       - {name: event_type, source: ledger_events.event_type, format: code}
       - {name: kind, source: journal_entries.kind, hidden: true}
       - {name: kind_name, label: 전표 유형, hidden: true}
       - {name: asset, label: 자산 유형 코드, format: code, hidden: true}
-      - {name: asset_name, label: 자산 유형, help: "계정이 자산 유형에 따라 갈릴 때만 주식·ETF로 나눠요(지금은 배당: ETF는 분배금수익 4050). 전체는 어느 자산이든 같은 줄이에요."}
-      - {name: market_name, label: 시장, help: "코스피·코스닥은 줄 구성이 같고 매도 세금 금액만 세율표로 달라서 늘 전체예요. 세율은 세금 줄이 있는 모형을 고르면 오른쪽 위에 나와요."}
+      - {name: asset_name, label: 자산 유형, help: "그 자산 유형의 전표에만 쓰는 모형이에요. 기본 모형은 계정이 자산 유형으로 갈릴 때만 나눠요(배당: ETF는 분배금수익 4050). 전체는 어느 자산이든 같아요."}
+      - {name: market, label: 시장 코드, format: code, hidden: true}
+      - {name: market_name, label: 시장, help: "그 시장의 전표에만 쓰는 사용자 모형이에요. 기본 모형은 시장으로 줄 구성이 갈리지 않아 늘 전체예요(세금 금액만 세율표로 달라요)."}
       - {name: purpose, label: 보유 목적, help: "그 장부의 보유 목적(FVPL 당기손익, FVOCI 기타포괄손익)에서만 쓰는 모형이에요. -는 보유 목적과 상관없어요."}
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: changed, label: 세목 줄, format: number, help: "기본 계정이 아닌 세목으로 보여 주는 줄 수예요."}
+      - {name: effective_from, source: journal_template_versions.effective_from, format: date}
+      - {name: base_code, source: journal_templates.base_code, format: code, hidden: true}
       - {name: case, label: 조건, hidden: true}
       - {name: shape, label: 전표 모양, hidden: true}
       - {name: line_count, label: 줄 수, format: number}
       - {name: note, label: 참고, hidden: true}
+    actions:
+      - id: add
+        label: 추가
+        tx: STP4500U01
+        needs_row: true
+        shows: [code, event_name, asset_name]
+        note: 고른 모형을 바탕으로 자산 유형·시장 조건을 더한 사용자 모형을 만들어요. 코드는 넣지 않아요(JU-001부터 자동). 줄은 바탕 모형 그대로 가져오고, 계정은 만든 뒤 오른쪽 모형 줄의 '수정'으로 세목에 보내요. 매도 체결 이익·손실처럼 짝인 모형은 둘 다 같은 조건으로 더해야 손익이 0인 매도도 같은 계정으로 나가요.
+        fields:
+          - {name: base_code, label: 바탕 모형, column: code, readonly: true}
+          - {name: name, source: journal_template_versions.name}
+          - {name: asset_type, source: journal_template_versions.asset_type, type: select, options: [전체, 주식, ETF], default: 전체}
+          - {name: market, source: journal_template_versions.market, type: select, options: [전체, 코스피, 코스닥], default: 전체}
+          - {name: note, source: journal_template_versions.note}
+          - {name: effective_from, source: journal_template_versions.effective_from, type: date, default: today}
+          - {name: reason, source: journal_template_versions.reason}
+      - id: edit
+        label: 수정
+        tx: STP4500U02
+        needs_row: true
+        shows: [code, event_name, origin]
+        note: 고치지 않고 적용시작일로 새 버전을 더해요. 비운 칸은 그날 값 그대로예요. 기본 모형은 이름·참고만 바꿔요(조건이 다른 전표는 사용자 모형을 더해요).
+        fields:
+          - {name: code, source: journal_template_versions.code, column: code, readonly: true}
+          - {name: name, source: journal_template_versions.name, column: event_name}
+          - {name: asset_type, source: journal_template_versions.asset_type, type: select, options: [전체, 주식, ETF], column: asset_name}
+          - {name: market, source: journal_template_versions.market, type: select, options: [전체, 코스피, 코스닥], column: market_name}
+          - {name: note, source: journal_template_versions.note, column: note}
+          - {name: effective_from, source: journal_template_versions.effective_from, type: date, default: today}
+          - {name: reason, source: journal_template_versions.reason}
+      - id: delete
+        label: 삭제
+        tx: STP4500U03
+        needs_row: true
+        when: {origin: [사용자], state: [사용, 예정]}
+        shows: [code, event_name]
+        note: 사용자 모형은 지우지 않고 적용시작일부터 '사용 안 함' 버전을 더해요. 그날부터 바탕 모형의 계정으로 나가고, 지난 날은 그대로예요.
+        fields:
+          - {name: code, source: journal_template_versions.code, column: code, readonly: true}
+          - {name: effective_from, source: journal_template_versions.effective_from, type: date, default: today}
+          - {name: reason, source: journal_template_versions.reason}
   - id: lines
+    tab: templates
     title: 모형 줄
     tx: STP4500R02
     load: master
     master: templates
     link: {code: code}
     about: [code, event_name]
-    meta: {case: 조건, asset: 자산 유형, tax: 세율, note: 참고, company: 법인 계정}
+    meta: {kind: 구분, since: 적용시작일, case: 조건, asset: 자산 유형, market: 시장, tax: 세율, note: 참고, company: 법인 계정}
     bands:
       - {label: 차변, span: 3}
       - {label: 대변, span: 3}
     columns:
       - {name: seq, label: 순번, format: number, hidden: true}
-      - {name: d_code, label: 계정, format: code}
+      - {name: d_code, label: 계정, format: code, sub: d_base}
       - {name: d_name, label: 계정명, sub: d_company}
       - {name: d_amount, label: 금액 산식, sub: d_rule}
       - {name: d_company, label: 법인 계정, format: text}
       - {name: d_rule, label: 업무 규칙, format: text}
-      - {name: c_code, label: 계정, format: code}
+      - {name: d_base, label: 원장 계정, format: text}
+      - {name: d_seq, label: 차변 줄 번호, format: number, hidden: true}
+      - {name: c_code, label: 계정, format: code, sub: c_base}
       - {name: c_name, label: 계정명, sub: c_company}
       - {name: c_amount, label: 금액 산식, sub: c_rule}
       - {name: c_company, label: 법인 계정, format: text}
       - {name: c_rule, label: 업무 규칙, format: text}
+      - {name: c_base, label: 원장 계정, format: text}
+      - {name: c_seq, label: 대변 줄 번호, format: number, hidden: true}
+    actions:
+      - id: line
+        label: 수정
+        tx: STP4500U04
+        needs_row: true
+        shows: [d_code, d_name, c_code, c_name]
+        note: 고른 순번의 차변 줄이나 대변 줄을 어느 계정으로 보여 줄지 정해요. 그 줄의 기본 계정(원장 계정)이나 그 세목만 돼요. 세목은 계정과목 탭에서 먼저 만들어요. 원장은 그대로 분개하고, 그날부터 분개 조회·ERP 전표에 이 계정이 나가요.
+        fields:
+          - {name: code, label: 모형, column: code, readonly: true}
+          - {name: d_seq, label: 차변 줄 번호, column: d_seq, readonly: true}
+          - {name: c_seq, label: 대변 줄 번호, column: c_seq, readonly: true}
+          - {name: side, label: 차대, type: select, options: [차변, 대변], default: 차변}
+          - {name: account_code, source: journal_template_lines.account_code, lookup: code, lookup_params: {group_id: accounts_chart}}
+          - {name: effective_from, source: journal_template_versions.effective_from, type: date, default: today}
+          - {name: reason, source: journal_template_versions.reason}
+  - id: history
+    tab: templates
+    title: 모형 이력
+    tx: STP4500R03
+    load: master
+    master: templates
+    link: {code: code}
+    columns:
+      - {name: effective_from, source: journal_template_versions.effective_from, format: date}
+      - {name: name, source: journal_template_versions.name}
+      - {name: conditions, label: 조건}
+      - {name: in_use, source: journal_template_versions.in_use}
+      - {name: moved, label: 세목으로 보낸 줄}
+      - {name: state, label: 적용, display: pill, color: status}
+      - {name: reason, source: journal_template_versions.reason}
+      - {name: set_by, source: journal_template_versions.set_by}
+      - {name: created_at, source: journal_template_versions.created_at, format: datetime}
+      - {name: id, source: journal_template_versions.id, hidden: true}
+  - id: chart
+    tab: chart
+    title: 계정과목
+    tx: STP4500R04
+    load: open
+    key: code
+    meta: {day: 기준일}
+    columns:
+      - {name: code, source: accounts_chart_v.code, format: code}
+      - {name: name, source: accounts_chart_v.name}
+      - {name: class_name, label: 분류}
+      - {name: side_name, label: 정상잔액}
+      - {name: normal_side, source: accounts_chart_v.normal_side, format: code, hidden: true}
+      - {name: origin, label: 구분, help: "기본은 원장이 분개하는 계정, 세목은 기본 계정 아래에 만든 계정이에요(코드 넷째 자리 1~9)."}
+      - {name: parent_code, source: accounts_chart_v.parent_code, format: code}
+      - {name: in_use, source: accounts_chart_v.in_use}
+      - {name: used_lines, label: 쓰는 모형 줄, format: number, help: "오늘 쓰는 모형에서 이 계정으로 보여 주는 줄 수예요."}
+      - {name: changed_at, source: accounts_chart_v.changed_at, format: datetime}
+    actions:
+      - id: add
+        label: 추가
+        tx: STP4500U05
+        needs_row: true
+        when: {origin: [기본]}
+        shows: [code, name, side_name]
+        note: 고른 기본 계정 아래 세목 계정을 만들어요. 코드는 넣지 않아요(상위 계정의 다음 세목, 1100 아래 첫 세목은 1101). 정상잔액 방향은 상위 계정과 같아요. 만든 뒤 분개 모형 탭의 모형 줄 '수정'으로 이 계정에 보내야 전표에 나와요.
+        fields:
+          - {name: parent_code, source: accounts_chart_v.parent_code, column: code, readonly: true}
+          - {name: name, source: accounts_chart_history.name}
+          - {name: reason, source: accounts_chart_history.reason}
+      - id: edit
+        label: 수정
+        tx: STP4500U06
+        needs_row: true
+        shows: [code, name, origin]
+        note: 계정명을 바꿔요. 계정명은 지난 전표에도 같이 보이는 이름이라 적용시작일 없이 바로 바뀌고 이력이 남아요(코드의 뜻은 바뀌지 않아요).
+        fields:
+          - {name: code, source: accounts_chart_v.code, column: code, readonly: true}
+          - {name: name, source: accounts_chart_history.name, column: name}
+          - {name: reason, source: accounts_chart_history.reason}
+      - id: delete
+        label: 삭제
+        tx: STP4500U07
+        needs_row: true
+        when: {origin: [세목], in_use: [사용]}
+        shows: [code, name, used_lines]
+        note: 세목은 지우지 않고 '사용 안 함'으로 꺼요. 오늘이나 앞으로 쓰는 모형 줄이 있으면 끄지 못해요. 기본 계정은 원장이 쓰는 계정이라 끄지 않아요.
+        fields:
+          - {name: code, source: accounts_chart_v.code, column: code, readonly: true}
+          - {name: reason, source: accounts_chart_history.reason}
+  - id: chart_uses
+    tab: chart
+    title: 이 계정을 쓰는 모형 줄 (오늘)
+    tx: STP4500R06
+    load: master
+    master: chart
+    link: {code: code}
+    columns:
+      - {name: template, label: 모형, format: code}
+      - {name: event_name, label: 이벤트명}
+      - {name: side, label: 차대}
+      - {name: seq, label: 줄 번호, format: number, hidden: true}
+      - {name: account, label: 보여 줄 계정, format: code}
+      - {name: base, label: 원장 계정, format: code}
+      - {name: amount, label: 금액 산식}
+      - {name: in_use, label: 모형 사용}
+  - id: chart_history
+    tab: chart
+    title: 계정 변경 이력
+    tx: STP4500R05
+    load: master
+    master: chart
+    link: {code: code}
+    columns:
+      - {name: created_at, source: accounts_chart_history.created_at, format: datetime}
+      - {name: name, source: accounts_chart_history.name}
+      - {name: in_use, source: accounts_chart_history.in_use}
+      - {name: reason, source: accounts_chart_history.reason}
+      - {name: set_by, source: accounts_chart_history.set_by}
+      - {name: id, source: accounts_chart_history.id, hidden: true}

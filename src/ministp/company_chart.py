@@ -133,14 +133,16 @@ class Resolver:
         row = _on(self.settings, day)
         return (row[1], row[2]) if row else None
 
-    def resolve(self, template: str, side: str, ministp: str, asset: str | None, day: dt.date) -> Resolution | None:
+    def resolve(self, template: str, side: str, ministp: str, asset: str | None, day: dt.date,
+                sub: str | None = None) -> Resolution | None:
         """The company account of one template line on `day`: the template line row for the entry's asset type,
-        then the one for every asset type, then the account map. None when none of them maps it."""
+        then the one for every asset type, then the account map. None when none of them maps it.
+        `sub`: 그 줄을 보여 줄 MiniSTP 세목 계정(R-152). 세목에 계정 매핑이 있으면 기본 계정의 매핑보다 먼저예요."""
         for a in ([asset] if asset else []) + [""]:
             row = self.template_map(template, side, ministp, a, day)
             if row is not None and row[0] is not None:
                 return self._named(row[0], row[1], "TEMPLATE", day)
-        code = self.account_map(ministp, day)
+        code = (self.account_map(sub, day) if sub and sub != ministp else None) or self.account_map(ministp, day)
         return self._named(code, None, "ACCOUNT", day) if code else None
 
     def _named(self, code: str, memo: str | None, source: str, day: dt.date) -> Resolution:
@@ -235,7 +237,7 @@ def add_account(conn: psycopg.Connection, cid: str, code: str, name: str, normal
 
 def ministp_account(conn, code: str) -> tuple[str, str]:
     """(이름, 정상잔액) of a MiniSTP account."""
-    row = conn.execute("select name, normal_side from accounts_chart where code = %s", (code,)).fetchone()
+    row = conn.execute("select name, normal_side from accounts_chart_v where code = %s", (code,)).fetchone()
     if row is None:
         raise MappingError(f"MiniSTP 계정과목에 없는 코드예요: {code}. STP-4500이나 accounts_chart를 확인해 주세요.")
     return row
@@ -358,7 +360,7 @@ def report(conn: psycopg.Connection, cid: str, as_of: dt.date) -> Report:
     r = Resolver(conn, cid)
     accounts = []
     for code, name, side, in_use in conn.execute(
-            "select code, name, normal_side, in_use from accounts_chart order by code"):
+            "select code, name, normal_side, in_use from accounts_chart_v where parent_code is null order by code"):
         if not in_use and r.account_map(code, as_of) is None:
             continue
         mapped = r.account_map(code, as_of)

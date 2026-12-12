@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.38 · 스키마 해시: `9fe72929556a`
+ERD 버전: v2.39 · 스키마 해시: `2a69da1e07e7`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -13,6 +13,7 @@ erDiagram
         text name "계정명"
         char1 normal_side "정상잔액 방향 (D 차변 / C 대변)"
         boolean in_use "사용 여부 (사용 중지한 계정은 지난 전표만 가리키고 새 분개에 쓰지 않음)"
+        text parent_code FK "상위 계정 (세목만, 기본 계정은 빈칸)"
     }
     companies {
         text company_id PK "법인 ID"
@@ -1188,6 +1189,44 @@ erDiagram
         text checksum "적용한 파일의 해시"
         timestamptz applied_at "적용 시각"
     }
+    accounts_chart_history {
+        bigint id PK "행 번호"
+        text code FK "계정코드"
+        text name "계정명"
+        boolean in_use "사용 여부"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz created_at "기록 시각"
+    }
+    journal_templates {
+        text code PK "모형 코드"
+        text base_code FK "바탕 기본 모형 (사용자 모형만)"
+        text created_by "만든 사람"
+        timestamptz created_at "기록 시각"
+    }
+    journal_template_versions {
+        bigint id PK "버전 번호"
+        text code FK "모형 코드"
+        date effective_from "적용시작일"
+        text name "이벤트명"
+        text asset_type "자산 유형 조건 (빈칸은 전체)"
+        text market "시장 조건 (빈칸은 전체)"
+        text note "참고"
+        boolean in_use "사용 여부"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz created_at "기록 시각"
+    }
+    journal_template_lines {
+        bigint version_id PK,FK "버전 번호"
+        integer seq PK "순번"
+        char1 side "차대 (D 차변 / C 대변)"
+        text base_account FK "기본 계정 (원장이 쓰는 계정, 빈칸은 원 전표를 따름)"
+        text account_code FK "보여 줄 계정 (기본 계정이나 그 세목)"
+        text amount "금액 산식"
+        text rule "업무 규칙"
+    }
+    accounts_chart ||--o{ accounts_chart : "parent_code"
     companies ||--o{ trading_accounts : "company_id"
     trading_accounts ||--o{ account_status_history : "account_id"
     companies ||--o{ company_erp_codes : "company_id"
@@ -1341,6 +1380,12 @@ erDiagram
     strategy_mandates ||--o{ mandate_orders : "mandate_id"
     mandate_orders ||--o{ mandate_confirmations : "trade_date, request_no"
     strategy_versions ||--o{ strategy_backtests : "strategy_id, version"
+    accounts_chart ||--o{ accounts_chart_history : "code"
+    journal_templates ||--o{ journal_templates : "base_code"
+    journal_templates ||--o{ journal_template_versions : "code"
+    journal_template_versions ||--o{ journal_template_lines : "version_id"
+    accounts_chart ||--o{ journal_template_lines : "base_account"
+    accounts_chart ||--o{ journal_template_lines : "account_code"
 ```
 
 ## 데이터 사전
@@ -1353,6 +1398,7 @@ erDiagram
 | `name` | 계정명 | text | Y |  |
 | `normal_side` | 정상잔액 방향 (D 차변 / C 대변) | character(1) | Y |  |
 | `in_use` | 사용 여부 (사용 중지한 계정은 지난 전표만 가리키고 새 분개에 쓰지 않음) | boolean | Y |  |
+| `parent_code` | 상위 계정 (세목만, 기본 계정은 빈칸) | text |  | FK → accounts_chart.code |
 
 ### companies — 법인 (장부를 가진 회사, 별칭만 관리) (테이블)
 
@@ -2864,6 +2910,55 @@ erDiagram
 | `checksum` | 적용한 파일의 해시 | text | Y |  |
 | `applied_at` | 적용 시각 | timestamp with time zone | Y |  |
 
+### accounts_chart_history — 계정과목 변경 이력 (계정명·사용 여부를 고칠 때마다 한 행, 마지막 행이 현재 값, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `code` | 계정코드 | text | Y | FK → accounts_chart.code |
+| `name` | 계정명 | text | Y |  |
+| `in_use` | 사용 여부 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### journal_templates — 관리하는 분개 모형 (기본 모형 JT-는 처음 고칠 때, 사용자 모형 JU-는 만들 때 한 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `code` | 모형 코드 | text | Y | PK |
+| `base_code` | 바탕 기본 모형 (사용자 모형만) | text |  | FK → journal_templates.code |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### journal_template_versions — 분개 모형 이력 (적용시작일마다 이름·조건·참고·사용, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 버전 번호 | bigint | Y | PK |
+| `code` | 모형 코드 | text | Y | FK → journal_templates.code |
+| `effective_from` | 적용시작일 | date | Y |  |
+| `name` | 이벤트명 | text | Y |  |
+| `asset_type` | 자산 유형 조건 (빈칸은 전체) | text |  |  |
+| `market` | 시장 조건 (빈칸은 전체) | text |  |  |
+| `note` | 참고 | text | Y |  |
+| `in_use` | 사용 여부 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### journal_template_lines — 분개 모형 버전의 줄 (차대·금액 산식은 기본 모형 그대로, 계정은 기본 계정이나 그 세목, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `version_id` | 버전 번호 | bigint | Y | PK, FK → journal_template_versions.id |
+| `seq` | 순번 | integer | Y | PK |
+| `side` | 차대 (D 차변 / C 대변) | character(1) | Y |  |
+| `base_account` | 기본 계정 (원장이 쓰는 계정, 빈칸은 원 전표를 따름) | text |  | FK → accounts_chart.code |
+| `account_code` | 보여 줄 계정 (기본 계정이나 그 세목) | text |  | FK → accounts_chart.code |
+| `amount` | 금액 산식 | text | Y |  |
+| `rule` | 업무 규칙 | text | Y |  |
+
 ### book_cash_move_requests_v — 장부 간 자금 대체 요청의 지금 상태 (결정이 없으면 요청) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3294,6 +3389,17 @@ erDiagram
 | `reason` | 마지막 변경 사유 | text |  |  |
 | `actor` | 바꾼 사람 | text |  |  |
 
+### accounts_chart_v — 계정과목 (현재 값: 변경 이력의 마지막 행) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `code` | 계정코드 | text |  |  |
+| `name` | 계정명 | text |  |  |
+| `normal_side` | 정상잔액 방향 (D 차변 / C 대변) | character(1) |  |  |
+| `in_use` | 사용 여부 | boolean |  |  |
+| `parent_code` | 상위 계정 | text |  |  |
+| `changed_at` | 마지막 변경 시각 | timestamp with time zone |  |  |
+
 ## 변경 이력
 
 | 버전 | 일자 | 변경 내용 |
@@ -3340,3 +3446,4 @@ erDiagram
 | v2.36 | 2026-12-10 | AI 지원(스펙 R-129~R-132 v1.92, 마이그레이션 `0036_ai_support`, 12/12 통합 때 v2.28에서 번호를 옮김, D11 S2·S3·S6, 12/10 사용자 '9천번대까지 이어서 쭉 진행', 초안). LLM은 매매 루프 밖에 둔다. AI 작업 `ai_jobs`(요청일 + 작업 번호 J0001, 종류 전략 번역·질문(사실·의견, 12/10 사용자: 추천 의견을 합침)·회귀 시험·실행 요청(12/10 사용자: 일회성 주문안, 주문은 사람이), 출발 화면, 계좌·전략, 요청 원문, 질문에 답을 달아 이어진 앞 작업)와 작업 이력 `ai_job_events`(처리 중 → 끝남·질문 있음·실패 한 번, 시작 전에만 취소: 트리거 `ministp_ai_job_event_order`), 호출 기록 `ai_calls`(모델 ID, 프롬프트 이름, 노력 수준, 도구 왕복, 부른 도구, 보낸 내용(마스킹 뒤), 마스킹 수, 토큰, 달러·원 비용, 걸린 시간, 결과 정상·오류·거절·막음), 결과 검토 `ai_job_reviews`(채택·보류·기각) 신설, MCP 도구 호출 기록 `mcp_calls`(12/10 사용자 'MCP 추가 개발 시작': 세션, 클라이언트, 부른 사람, 계좌, 도구, 입력, 내보낸 행 수, 마스킹 수, 반출 내용(마스킹 뒤), 걸린 시간, 결과 정상·오류·막음) 신설. MCP 서버도 AI 작업자와 같은 통제(계좌 권한, 킬 스위치, 법인 AI 사용·외부 반출)를 지나고 호출마다 기록을 남기며, 기록을 못 남기면 결과를 내보내지 않는다. 읽기 역할 `ministp_reader`가 있으면 `mcp_calls` 기록 권한을 준다. 통제는 법인 설정 `ai_company_settings`(AI 사용, 외부 반출, 계좌·이름 마스킹, 파일 첨부, 자동 실행 위임 허용, 사유)와 킬 스위치 `ai_kill_switch`, 운영은 작업 종류별 모델 `ai_model_settings`(정확한 모델 ID, 노력 수준, 출력 한도)·하루 한도 `ai_limits`(전체·법인·사용자·작업 종류별 호출 수·원)·작업자 기록 `ai_worker_events`. 블록 요청서 `block_requests`(K001, 블록 코드 유일, 블록 종류)·`block_request_links`(기다리는 전략·작업과 근거 문장)·`block_request_events`(처리 상태). 자동 실행 위임 `strategy_mandates`(M001, 전략 버전, 하루 금액·주문 수 한도, 기간 366일까지)와 `strategy_mandate_events`(승인·반려는 요청자·버전 작성자가 아닌 사람, 승인 뒤에만 해제: 트리거 `ministp_mandate_event_order`), 위임 주문 `mandate_orders`(승인자 = 위임 승인자, 계좌 일치: `ministp_mandate_order_match`)와 사후 확인 `mandate_confirmations`. 전략 실험 `strategy_backtests`(L0001, 버전·명세 해시·기간·시작 금액·결과). 열여덟 테이블 모두 수정·삭제·비우기 금지(테이블 103개). `user_rights.right_code`에 AI 운영 `AI_ADMIN`을 더함(모델·한도는 AI 운영, 위임·반출·킬 스위치는 권한 관리). 공통코드 그룹 열하나(AI 작업 종류·상태, 노력 수준, 호출 결과, 결과 검토, 한도 범위, 작업자 기록, 블록 종류, 블록 요청 상태, 위임 처리·상태)와 감사 행위 열여섯. 마이그레이션 `0028_ai_support`. 적용 직후에는 행이 없어 AI 작업자도 MCP 서버도 꺼져 있다(법인 설정 행이 생겨야 켜짐, MCP 서버는 그 전까지 막음으로 답함). |
 | v2.37 | 2026-12-11 | 결제·배당 이벤트는 계좌마다 한 번(스펙 R-04 v1.94, 마이그레이션 `0037_event_once`, 12/11 코어 로직 점검, 초안). `ledger_events`에 부분 유일 인덱스 둘: 체결 하나에 결제 이벤트 하나(`ledger_events_settlement_key`), 권리 하나에 배당 인식·입금·취소 이벤트 하나씩(`ledger_events_dividend_key`). 테이블·컬럼은 그대로다. 메모리 원장만 지키던 규칙을 DB도 지킨다. |
 | v2.38 | 2026-12-11 | 병합 장부금액 대체(스펙 R-126 v1.97, 마이그레이션 `0038_book_cost_move`, 12/11 속성 기반 시험이 찾은 것, 사용자 결정 '남은 장부로 옮기기', 초안). 공통코드 JOURNAL_KIND에 `BOOK_COST_MOVE` 하나를 더한다. 테이블·컬럼·기존 행은 그대로. |
+| v2.39 | 2026-12-12 | 분개 모형·계정과목 관리(스펙 R-152 v1.99, 마이그레이션 `0039_journal_masters`, 12/12 사용자 '5400 분개모형 CRUD, 계정코드 마스터 관리', 결정 '출력에 반영, 원장 계산은 기본 계정', 초안). 원장 엔진은 그대로 기본 계정·코드의 모형으로 분개·저장하고, 분개 조회·ERP 전표에 보여 줄 계정만 관리한다. `accounts_chart`에 상위 계정 `parent_code`(세목만, 같은 중분류·넷째 자리 1~9, 상위는 기본 계정, 정상잔액 방향 같음: 트리거 `ministp_account_parent`), 계정 변경 이력 `accounts_chart_history`(계정명·사용 여부, 마지막 행이 현재 값)와 뷰 `accounts_chart_v`, 관리하는 분개 모형 `journal_templates`(기본 모형 JT-는 처음 고칠 때, 사용자 모형 JU-는 바탕 기본 모형과 함께), 모형 이력 `journal_template_versions`(적용시작일, 이벤트명, 자산 유형·시장 조건, 참고, 사용), 버전의 줄 `journal_template_lines`(차대·금액 산식은 기본 모형 그대로, 보여 줄 계정은 기본 계정이나 그 세목: 트리거 `ministp_template_line_account`) 신설, 넷 다 수정·삭제·비우기 금지. 감사 행위 넷. 기존 행은 그대로이고 적용 직후에는 행이 없어 화면·ERP 전표는 전과 같다. |

@@ -351,7 +351,35 @@ def _subledger_moves(c: TxContext, p) -> TxResult:
 
 
 def _journal_templates(c: TxContext, p) -> TxResult:
-    return TxResult({"main": q.journal_templates()})
+    from ..journal_master import Book
+    book = Book(c.conn)
+    gaps = book.conflicts(c.today) if not book.empty else []
+    return TxResult({"main": q.journal_templates(c.conn, c.today)},
+                    {"day": c.today.isoformat(),
+                     "check": ("확인 필요: " + " / ".join(gaps[:3]) + (f" 외 {len(gaps) - 3}건" if len(gaps) > 3 else ""))
+                     if gaps else "문제 없음"})
+
+
+def _journal_template_history(c: TxContext, p) -> TxResult:
+    if not p.get("code"):
+        raise TxError("분개 모형 코드가 필요해요")
+    return TxResult({"main": q.journal_template_history(c.conn, p["code"], c.today)})
+
+
+def _chart_accounts(c: TxContext, p) -> TxResult:
+    return TxResult({"main": q.chart_accounts(c.conn, c.today)}, {"day": c.today.isoformat()})
+
+
+def _chart_account_history(c: TxContext, p) -> TxResult:
+    if not p.get("code"):
+        raise TxError("계정코드가 필요해요")
+    return TxResult({"main": q.chart_account_history(c.conn, p["code"])})
+
+
+def _chart_account_uses(c: TxContext, p) -> TxResult:
+    if not p.get("code"):
+        raise TxError("계정코드가 필요해요")
+    return TxResult({"main": q.chart_account_uses(c.conn, p["code"], c.today)})
 
 
 def _journal_template_lines(c: TxContext, p) -> TxResult:
@@ -2907,7 +2935,7 @@ def _numbered(ds: Dataset, labels: dict[str, tuple[dt.date, str]]) -> Dataset:
 
 
 JOURNAL_VIEW_COLUMNS = ("entry_id", "date", "kind_name", "book_name", "trade_date", "source_id", "account_code",
-                        "account_name",
+                        "account_name", "sub_account", "sub_account_name",
                         "debit", "credit", "reverses_entry_id", "company_account", "company_account_name")
 
 
@@ -2918,14 +2946,23 @@ def _book_event_journal(c: TxContext, p, bl, want) -> TxResult:
     if p["seq"] not in seqs:
         raise TxError(f"이 계좌의 원장 이벤트가 아니에요: {p['seq']}")
     n = seqs.index(p["seq"])
+    from ..journal_master import Book, EntryShape, accounts, line_accounts
+    book = Book(c.conn)
+    mine = [(no, e) for no, e in enumerate(bl.entries, 1) if e.event == n and not (want and e.book_id != want)]
+    # 분개 모형 관리(R-152)의 세목: 장부 전표도 계좌 전표처럼 모형을 골라요. 평가 환입은 원 전표가 이 화면에 없어 비워요.
+    subs = {} if book.empty else line_accounts(c.conn, {
+        no: EntryShape(e.kind, e.date, p["seq"], None, [(ln.code, ln.debit > 0) for ln in e.lines]) for no, e in mine},
+        book)
+    names = {k: v[0] for k, v in accounts(c.conn).items()} if subs else {}
     rows = []
-    for no, e in enumerate(bl.entries, 1):
-        if e.event != n or (want and e.book_id != want):
-            continue
+    for no, e in mine:
         for ln in e.lines:
+            sub = subs.get(no, {}).get((ln.code, ln.debit > 0))
+            sub = sub if sub and sub != ln.code else None
             rows.append((no, e.date, BOOK_ENTRY_KINDS.get(e.kind, e.kind), f"{e.book_id} {bl.books[e.book_id].name}",
-                         None, e.source_id, ln.code, ACCOUNTS.get(ln.code, ln.code), ln.debit, ln.credit, None, None, None))
-    ok = sum(r[8] for r in rows) == sum(r[9] for r in rows)
+                         None, e.source_id, ln.code, ACCOUNTS.get(ln.code, ln.code), sub, names.get(sub),
+                         ln.debit, ln.credit, None, None, None))
+    ok = sum(r[10] for r in rows) == sum(r[11] for r in rows)
     return TxResult({"journal": _numbered(Dataset(JOURNAL_VIEW_COLUMNS, tuple(rows)), _exec_labels(c))},
                     {"balanced": ok, "view": _view_label(bl, want)})
 
@@ -4364,6 +4401,10 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP3301R02", "종목의 장부금액 변동", {"symbol": "text", "day": "date", "book": "text"}, _subledger_moves),
     Tx("STP4500R01", "분개 모형", {}, _journal_templates),
     Tx("STP4500R02", "분개 모형의 줄", {"code": "text"}, _journal_template_lines),
+    Tx("STP4500R03", "분개 모형 이력", {"code": "text"}, _journal_template_history),
+    Tx("STP4500R04", "계정과목", {}, _chart_accounts),
+    Tx("STP4500R05", "계정 변경 이력", {"code": "text"}, _chart_account_history),
+    Tx("STP4500R06", "계정을 쓰는 모형 줄", {"code": "text"}, _chart_account_uses),
     Tx("STP3400R01", "계좌 요약", {}, _account),
     Tx("STP3400R02", "예수금 D+n", {}, _ladder),
     Tx("STP3400R03", "결제 예정", {}, _settlements),
