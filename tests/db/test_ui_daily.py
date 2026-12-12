@@ -11,6 +11,7 @@ import psycopg
 import pytest
 
 from ministp import __main__ as cli
+from ministp import valuation_prices
 from ministp.ops import load_books
 from ministp.sample import build_sample, practice_broker
 from ministp.ui import app as ui_app
@@ -188,6 +189,13 @@ def test_a_missed_day_takes_its_closes_from_the_broker_and_asks_only_for_what_it
     assert not load_books(conn, CAL, FEES).ledger.is_closed(day)
 
     bars.update({(s, day): 10_000 + i for i, s in enumerate(held[1:])})     # 첫 종목만 증권사에 없어요
+    bonds = sorted(s for s, p in load_books(conn, CAL, FEES).ledger.bond_positions().items() if p.face)
+    if bonds:   # R-151: 채권은 종가 칸으로 묻지 않고 평가가격(STP-2310)으로 보내요
+        r = press(c, DAILY, day, closes=f"{held[0]}=12,345")
+        assert r.status_code == 200 and r.json()["ask"] == [] and "STP-2310" in r.json()["message"], r.text
+        assert not load_books(conn, CAL, FEES).ledger.is_closed(day)
+        for s in bonds:
+            valuation_prices.carry(conn, s, day, "시험: 거래 없는 날")
     r = press(c, DAILY, day, closes=f"{held[0]}=12,345")
     assert r.status_code == 200 and r.json()["ask"] == [], r.text
     said = r.json()["message"]

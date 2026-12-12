@@ -115,9 +115,14 @@ def _daily(c: ActionContext, p) -> str:
     except KeyError:
         pass
     text = ". ".join(x.rstrip(".") for x in said if x) + "."
-    if report.needs_closes:   # 그날 종가를 증권사에서 받지 못한 종목: 그 종목만 넣으면 돼요 (나머지는 이미 했어요)
-        return Reply.asking(f"{', '.join(report.needs_closes)}의 {day} 종가를 증권사에서 받지 못해 기준가와 마감을 하지 않았어요. "
-                            f"그 종목의 그날 종가를 넣고 다시 실행해 주세요 (예: {report.needs_closes[0]}=80540).", "closes")
+    bonds = set(books.ledger.bond_positions())
+    stocks = [s for s in report.needs_closes if s not in bonds]
+    if stocks:   # 그날 종가를 증권사에서 받지 못한 종목: 그 종목만 넣으면 돼요 (나머지는 이미 했어요)
+        return Reply.asking(f"{', '.join(stocks)}의 {day} 종가를 증권사에서 받지 못해 기준가와 마감을 하지 않았어요. "
+                            f"그 종목의 그날 종가를 넣고 다시 실행해 주세요 (예: {stocks[0]}=80540).", "closes")
+    if report.needs_closes:   # R-151: 채권은 종가 칸이 아니라 평가가격 원장의 그날 채택 가격으로만 평가해요
+        return (text.rstrip(".") + f". 화면에서는 평가가격(STP-2310)에서 {day} 가격을 넣거나 판정하거나 "
+                "전일 가격을 이월한 뒤 다시 눌러 주세요.")
     return text
 
 
