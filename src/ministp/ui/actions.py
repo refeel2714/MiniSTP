@@ -67,6 +67,17 @@ class Action:
         return name not in self.optional
 
 
+class Reply(str):
+    """처리 결과 문장에, 바로 실행 버튼(direct)이 사람에게 더 물을 칸(`ask`)을 붙인 것. 화면은 그 칸이 있는 창을 띄워요."""
+    ask: tuple[str, ...] = ()
+
+    @classmethod
+    def asking(cls, text: str, *fields: str) -> "Reply":
+        r = cls(text)
+        r.ask = fields
+        return r
+
+
 def _daily(c: ActionContext, p) -> str:
     """v1.99 STP-2400 '일 마감 실행': 명령 창의 `daily --date 영업일 [--close 종목=종가]`와 같은 규칙, 같은 함수예요."""
     from .. import closeboard as cb
@@ -83,7 +94,9 @@ def _daily(c: ActionContext, p) -> str:
                           "`ui --write --broker`로 다시 열거나 명령 창에서 "
                           f"`daily --date {day}`" + (f" --account {c.account_id}" if c.account_id != DEFAULT_ACCOUNT
                                                      else "") + "를 실행해 주세요. 아무것도 기록하지 않았어요.")
-    closes = parse_closes(part for part in (p.get("closes") or "").replace(",", " ").split() if part)
+    # 빈칸으로 나눠요. 쉼표는 천 단위(12,345)일 수 있어서 한 덩이에 '='가 둘 이상일 때만 나눠요 (069500=80540,005930=71000)
+    closes = parse_closes(x for part in (p.get("closes") or "").split()
+                          for x in (part.split(",") if part.count("=") > 1 else [part]) if x)
     books = load_books(c.conn, c.calendar, c.fees, c.account_id)
     try:
         report = daily_close(books, c.broker(books, day), day, now=now, closes=closes)
@@ -101,7 +114,11 @@ def _daily(c: ActionContext, p) -> str:
                                                                c.account_id), "daily")
     except KeyError:
         pass
-    return ". ".join(x.rstrip(".") for x in said if x) + "."
+    text = ". ".join(x.rstrip(".") for x in said if x) + "."
+    if report.needs_closes:   # 그날 종가를 증권사에서 받지 못한 종목: 그 종목만 넣으면 돼요 (나머지는 이미 했어요)
+        return Reply.asking(f"{', '.join(report.needs_closes)}의 {day} 종가를 증권사에서 받지 못해 기준가와 마감을 하지 않았어요. "
+                            f"그 종목의 그날 종가를 넣고 다시 실행해 주세요 (예: {report.needs_closes[0]}=80540).", "closes")
+    return text
 
 
 def _close(c: ActionContext, p) -> str:

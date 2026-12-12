@@ -351,7 +351,8 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         except psycopg.Error as e:
             return JSONResponse({"error": f"DB 오류: {e.diag.message_primary or type(e).__name__}"},
                                 status_code=500)
-        return {"tx": tx_id, "message": message, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+        return {"tx": tx_id, "message": message, "ask": list(getattr(message, "ask", ())),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
 
     @app.get("/api/live")
     async def live(request: Request):

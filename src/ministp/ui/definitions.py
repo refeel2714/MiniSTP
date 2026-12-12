@@ -280,6 +280,9 @@ class Button:
     # (권한이 없거나 묶음 검증에 걸렸을 때). 서버는 누를 때 같은 검사를 다시 해요.
     lock: str | None = None
     clears: bool = False        # 끝나면 화면에서 쓰는 줄 가운데 체크한 줄을 지워요 (요청으로 넘어갔으니까)
+    # 바로 실행 (12/12 사용자): 누르면 입력 창 없이 고른 행의 값(readonly·column 칸)으로 처리해요. 서버가 더 물을 때(ask)만
+    # 그 까닭과 함께 창을 띄우고, 거부되면 알림으로 보여요. 그래서 행의 값이 아닌 칸은 비워도 되는 칸이어야 해요.
+    direct: bool = False
 
 
 @dataclass
@@ -994,6 +997,13 @@ def _button_problems(g: Grid, s: Screen, gw: str, catalog: dict, lookups: dict[s
                 errs.append(f"{bw}: 고른 행의 열 {col}이 그리드에 없어요")
         if (b.shows or b.when) and not b.needs_row:
             errs.append(f"{bw}: shows·when은 행을 고르는 버튼(needs_row)에만 써요")
+        if b.direct:   # 바로 실행: 창 없이 보내니 행의 값이 아닌 칸은 서버가 비워도 받아야 해요
+            typed = [f.name for f in b.fields if not (f.readonly and f.column)]
+            if not b.needs_row:
+                errs.append(f"{bw}: 바로 실행(direct)은 행을 고르는 버튼(needs_row)에만 써요")
+            for name in typed:
+                if action.required(name):
+                    errs.append(f"{bw}: 바로 실행(direct) 버튼의 칸 {name}은 비워도 되는 칸이어야 해요")
         for f in b.fields:
             if f.at and f.at not in cols:
                 errs.append(f"{bw}: 입력 항목 {f.name}의 칸 at={f.at}이 그리드에 없어요")

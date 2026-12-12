@@ -579,6 +579,31 @@ def price_is_past_close(calendar, day: dt.date, now: dt.datetime) -> bool:
     return False
 
 
+def _past_closes(broker, ledger: Ledger, day: dt.date, given: dict, notes: list) -> dict[str, int]:
+    """v1.99: 그 뒤로 장이 다시 열린 지난 날의 종가를 증권사 일자별 시세(`get_close`)에서 받아요. 사람이 넣은 종목은
+    묻지 않고, 받지 못한 종목은 빠진 채 두어 전처럼 종가를 넣으라고 안내해요."""
+    ask = getattr(broker, "get_close", None)
+    fetched: dict[str, int] = {}
+    if ask is None:
+        return fetched
+    failed = []
+    for sym in sorted(ledger.positions()):
+        if sym in given:
+            continue
+        try:
+            price = ask(sym, day)
+        except Exception as e:              # noqa: BLE001 - 받지 못하면 사람이 넣는 길로 돌아가요
+            failed.append(f"{sym} ({e})")
+            continue
+        if valid_price(price):
+            fetched[sym] = price
+        else:
+            failed.append(f"{sym} (그날 시세 없음)")
+    if failed:
+        notes.append(f"증권사 일자별 시세에서 {day} 종가를 받지 못한 종목: " + ", ".join(failed))
+    return fetched
+
+
 def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.datetime | None = None,
                 closes: dict[str, int] | None = None) -> DailyReport:
     """`now`: 실행 시각. 주면 지난 날짜(`daily --date`)를 그 뒤 장의 현재가로 평가하지 않아요(R-55, v1.78): `day` 뒤로
@@ -624,6 +649,10 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
     # 3. valuation and NAV at the close (R-55, R-60). Until the day is closed it can be struck again (R-75).
     nav, needs = None, ()
     has_nav = any(isinstance(e, NavEvent) and e.date == day for e in ledger.events)
+    # v1.99: 지난 날을 평가할 차례면 사람이 넣지 않은 종목의 그날 종가를 증권사 일자별 시세에서 받아요
+    fetched = (_past_closes(broker, ledger, day, given, notes)
+               if stale and not ledger.is_closed(day) and not (has_nav and not _nav_outdated(ledger, day))
+               and not behind else {})
     if ledger.is_closed(day):
         notes.append(f"{day}은 이미 마감한 날이라 대사만 다시 실행했어요.")
     elif has_nav and not _nav_outdated(ledger, day):
@@ -632,7 +661,8 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         # 뒤 날짜 장부가 이미 있어요: 지금 보유는 그날 보유가 아니라서 그날 기준가를 내면 뒤의 체결까지 들어가요 (v1.93)
         notes.append(f"{last} 장부가 이미 시작돼 {day} 기준가는 산출하지 않았어요(지금 보유는 {day}의 보유가 아니에요). "
                      f"대사만 실행했고, {day}은 다음 마감이 함께 닫아요.")
-    elif stale and (missing := [s for s in sorted(ledger.positions()) if s not in given]):
+    elif stale and (missing := [s for s in sorted(ledger.positions())
+                                if s not in given and s not in fetched]):
         # 지난 날짜인데 그 뒤로 장이 열렸어요: 지금 현재가로 평가하면 그날 기준가가 조용히 틀려요
         notes.append(f"{day} 종가를 지금은 증권사에서 받을 수 없어요({day} 뒤로 장이 다시 열려, 현재가는 그날 종가가 아니에요). "
                      "기준가를 산출하지 않았고 장부도 마감하지 않아요. 그날 종가를 넣어 다시 실행해 주세요: "
@@ -642,7 +672,7 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         if has_nav:
             notes.append("기준가를 산출한 뒤에 반영된 거래가 있어, 마감 전이라 기준가를 다시 산출했어요.")
         held = sorted(ledger.positions())
-        prices = {sym: given[sym] if stale else broker.get_price(sym) for sym in held}
+        prices = {sym: (given.get(sym) or fetched[sym]) if stale else broker.get_price(sym) for sym in held}
         bad = {sym: p for sym, p in prices.items() if not valid_price(p)}
         if bad:
             # v1.95: 증권사가 가격을 주지 못하면 0이 와요. 그 값으로 평가하면 보유가 0원이 되고, 대사는 가격을 보지 않아
@@ -650,8 +680,11 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
             raise OpsError("증권사가 준 종가가 올바르지 않아 평가하지 않았어요: "
                            + ", ".join(f"{s} {p!r}" for s, p in sorted(bad.items()))
                            + ". 기준가·대사·마감은 하지 않았고, 결제와 체결 반영은 그대로예요. 잠시 뒤 daily를 다시 실행해 주세요.")
-        if stale and held:
-            notes.append("직접 넣은 종가로 평가했어요: " + ", ".join(f"{s} {prices[s]:,}" for s in held))
+        if stale and (typed := [s for s in held if s in given]):
+            notes.append("직접 넣은 종가로 평가했어요: " + ", ".join(f"{s} {prices[s]:,}" for s in typed))
+        if stale and (got := [s for s in held if s not in given]):
+            notes.append(f"{day} 종가를 증권사 일자별 시세에서 받아 평가했어요: "
+                         + ", ".join(f"{s} {prices[s]:,}" for s in got))
         # v1.95: 평가와 기준가는 한 트랜잭션이에요. 둘 사이에서 끊기면 다시 실행할 때 평가를 한 번 더 해서 환입·평가 전표
         # 한 쌍이 덤으로 남았어요(잔액은 같지만 전표가 끊긴 날과 끊기지 않은 날이 달라져요).
         with books.conn.transaction():
@@ -699,7 +732,9 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
                          "dividends": len(dividends) or None,
                          "disclosures": [e.no for e in disclosed] or None,
                          "closed": closed, "nav_per_1000": nav.nav_per_1000 if nav else None,
-                         "manual_closes": ({s: p for s, p in given.items() if s in prices} or None) if stale and nav else None})
+                         "manual_closes": ({s: p for s, p in given.items() if s in prices} or None) if stale and nav else None,
+                         "broker_closes": ({s: p for s, p in fetched.items() if s in prices} or None)
+                         if stale and nav else None})
     return DailyReport(day, settled, booked, nav, results, session.anomalies, run_id, notes, closed, needs)
 
 

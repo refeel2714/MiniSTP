@@ -29,6 +29,7 @@ class SimBroker:
         # "reject": the broker says no. "lost": the order is placed but its answer never arrives.
         # "unreachable": nothing reaches the broker and no answer arrives either.
         self.next_outcomes: list[str] = []
+        self.closes: dict[tuple[str, dt.date], int] = {}   # 지난 영업일 종가 (일자별 시세, v1.99)
 
     def set_day(self, day: dt.date) -> None:
         self.today = day
@@ -79,6 +80,9 @@ class SimBroker:
 
     def get_price(self, symbol: str) -> int:
         return self.prices[symbol]
+
+    def get_close(self, symbol: str, day: dt.date) -> int | None:
+        return self.closes.get((symbol, day))
 
     def place_order(self, symbol: str, side: str, qty: int, limit_price: int | None) -> OrderAck:
         what = self.next_outcomes.pop(0) if self.next_outcomes else "ok"

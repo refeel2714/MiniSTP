@@ -784,15 +784,18 @@ def practice_broker(books: Books, fees: FeeSchedule, day: dt.date) -> SimBroker:
     from .session import day_executions, exec_prefix
     led = books.ledger
     closes: dict[str, int] = {}
+    past: dict[tuple[str, dt.date], int] = {}
     for e in led.events:
         if isinstance(e, NavEvent):
             closes.update(dict(e.closes))
+            past.update({(s, e.date): p for s, p in e.closes})
     held = led.positions()
     broker = SimBroker(led.calendar, fees, books.instruments, led.cash_balance(),
                        {s: closes.get(s, 0) for s in held}, day)
     broker.pending = [(st.settle_date, st.signed) for st in led.pending_settlements()]
     broker.set_day(day)        # 그날까지 결제일이 온 것은 증권사 예수금에 들어가 있어요 (원장은 daily가 결제해요)
     broker.positions = {s: [p.qty, p.book_cost] for s, p in held.items() if p.qty}
+    broker.closes = past       # 일자별 시세: 기준가에 쓴 그날 종가
     fills = day_executions(led, day)
     orders = {}
     for _cid, sym, side, qty, _limit, outcome, order_no, org_no in _stored_orders(books.conn, day, books.account_id):

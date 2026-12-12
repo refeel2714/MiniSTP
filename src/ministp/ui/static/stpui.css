@@ -742,6 +742,7 @@ dialog.dlg.jump { width: min(560px, calc(100vw - 32px)); margin-top: 12vh; }
   align-items: center; z-index: 20; pointer-events: none; }
 .toast { background: var(--top); color: var(--top-ink); padding: 9px 14px; border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
   max-width: min(620px, calc(100vw - 32px)); animation: stpui-in var(--t-slow) var(--ease); }
+.toast.bad { background: #8f1d1d; color: #fff; }
 @media (prefers-reduced-motion: reduce) {
   dialog.dlg[open], .toast { animation: none; }
   button.act, button.ghost, button.find { transition: none; }

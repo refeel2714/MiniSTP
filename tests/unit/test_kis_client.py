@@ -219,6 +219,22 @@ def test_get_price(cfg):
     assert KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None).get_price("069500") == 40_125
 
 
+def test_get_close_reads_that_days_daily_bar(cfg):
+    """v1.99: 지난 영업일 종가는 국내주식기간별시세(일봉, 원주가) 한 줄. 그날 줄이 없으면(거래정지 등) None이에요."""
+    bar = {"stck_bsop_date": "20261208", "stck_clpr": "80540", "stck_oprc": "80000"}
+    route = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice"
+    fake = FakeKisRoutes({route: [
+        (200, {"tr_cont": "D"}, {"rt_cd": "0", "output1": {}, "output2": [bar]}),
+        (200, {"tr_cont": "D"}, {"rt_cd": "0", "output1": {}, "output2": [{}]})]})
+    c = KisClient(cfg, fake, now=lambda: NOW, sleep=lambda s: None)
+    assert c.get_close("069500", d("12-08")) == 80_540
+    assert c.get_close("069500", d("12-09")) is None
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(fake.calls[1][1]).query)
+    assert q["FID_INPUT_DATE_1"] == q["FID_INPUT_DATE_2"] == ["20261208"]
+    assert q["FID_PERIOD_DIV_CODE"] == ["D"] and q["FID_ORG_ADJ_PRC"] == ["1"]
+    assert fake.calls[1][2]["tr_id"] == "FHKST03010100"
+
+
 def test_get_index_keeps_the_numbers_as_text_with_the_sign(cfg):
     fake = FakeKisRoutes({"/uapi/domestic-stock/v1/quotations/inquire-index-price": [
         ok({"bstp_nmix_prpr": "2650.12", "bstp_nmix_prdy_vrss": "3.21", "prdy_vrss_sign": "5",

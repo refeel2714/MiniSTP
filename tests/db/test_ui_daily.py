@@ -167,3 +167,30 @@ def test_ui_broker_takes_the_keys_of_the_accounts_it_is_opened_with(sample, conn
         c.get("/screen/STP-2400").text, re.S).group(1))["token"]
     r = press(c, DAILY, sample.last_day)       # 샘플의 '오늘'은 마지막 영업일 저녁이에요
     assert r.status_code == 200 and "대사만 다시" in r.json()["message"], r.text
+
+
+def test_a_missed_day_takes_its_closes_from_the_broker_and_asks_only_for_what_it_cannot_get(sample, conn):
+    """12/12 사용자: 종가를 종목마다 손으로 넣지 않아요. 그 뒤로 장이 다시 열린 지난 날은 증권사 일자별 시세에서 받고,
+    받지 못한 종목이 있을 때만 화면이 묻는 칸(ask)을 돌려줘서 창이 떠요. 넣으면 그 값으로 평가하고 마감해요."""
+    day = CAL.add_business_days(sample.last_day, 1)
+    later = CAL.add_business_days(day, 2)
+    held = sorted(s for s, p in load_books(conn, CAL, FEES).ledger.positions().items() if p.qty)
+    bars = {}
+
+    def with_bars(books, d):
+        b = practice_broker(books, FEES, d)
+        b.closes.update(bars)
+        return b
+    c = screen(later, broker=with_bars, now=lambda: dt.datetime.combine(later, dt.time(10, 0)))
+    r = press(c, DAILY, day)
+    assert r.status_code == 200 and r.json()["ask"] == ["closes"], r.text
+    assert "종가를 증권사에서 받지 못해" in r.json()["message"] and held[0] in r.json()["message"]
+    assert not load_books(conn, CAL, FEES).ledger.is_closed(day)
+
+    bars.update({(s, day): 10_000 + i for i, s in enumerate(held[1:])})     # 첫 종목만 증권사에 없어요
+    r = press(c, DAILY, day, closes=f"{held[0]}=12,345")
+    assert r.status_code == 200 and r.json()["ask"] == [], r.text
+    said = r.json()["message"]
+    assert f"직접 넣은 종가로 평가했어요: {held[0]} 12,345" in said and f"장부를 {day}까지 마감했어요" in said
+    if held[1:]:
+        assert "증권사 일자별 시세에서 받아 평가했어요" in said
