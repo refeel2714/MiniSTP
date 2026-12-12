@@ -819,7 +819,7 @@ def _unfilled_then_canceled(books: Books, broker: SimBroker, day: dt.date, summa
 
 
 def practice_broker(books: Books, fees: FeeSchedule, day: dt.date) -> SimBroker:
-    """샘플 화면(ui --sample)의 '일 마감 실행'이 쓰는 연습용 증권사 (v1.109). 진짜 증권사가 아니고 키도 없어요.
+    """샘플 화면(ui --sample)의 '일 마감 실행'이 쓰는 연습용 증권사 (v1.110). 진짜 증권사가 아니고 키도 없어요.
 
     지금 장부를 그대로 비춰요: 예수금·결제 예정·보유 수량과 매입금액은 원장 값, 종가는 마지막 기준가에 쓴 종가, 그날
     주문은 원장에 남은 그날 주문과 그 체결의 합이에요. 그래서 대사는 일치로 나오고 새 체결은 없어요. 샘플 DB의 마지막

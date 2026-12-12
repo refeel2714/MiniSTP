@@ -580,7 +580,7 @@ def price_is_past_close(calendar, day: dt.date, now: dt.datetime) -> bool:
 
 
 def _past_closes(broker, ledger: Ledger, day: dt.date, given: dict, notes: list) -> dict[str, int]:
-    """v1.109: 그 뒤로 장이 다시 열린 지난 날의 종가를 증권사 일자별 시세(`get_close`)에서 받아요. 사람이 넣은 종목은
+    """v1.110: 그 뒤로 장이 다시 열린 지난 날의 종가를 증권사 일자별 시세(`get_close`)에서 받아요. 사람이 넣은 종목은
     묻지 않고, 받지 못한 종목은 빠진 채 두어 전처럼 종가를 넣으라고 안내해요."""
     ask = getattr(broker, "get_close", None)
     fetched: dict[str, int] = {}
@@ -674,7 +674,7 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
     # 3. valuation and NAV at the close (R-55, R-60). Until the day is closed it can be struck again (R-75).
     nav, needs = None, ()
     has_nav = any(isinstance(e, NavEvent) and e.date == day for e in ledger.events)
-    # v1.109: 지난 날을 평가할 차례면 사람이 넣지 않은 종목의 그날 종가를 증권사 일자별 시세에서 받아요
+    # v1.110: 지난 날을 평가할 차례면 사람이 넣지 않은 종목의 그날 종가를 증권사 일자별 시세에서 받아요
     fetched = (_past_closes(broker, ledger, day, given, notes)
                if stale and not ledger.is_closed(day) and not (has_nav and not _nav_outdated(ledger, day))
                and not behind else {})

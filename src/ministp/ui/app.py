@@ -145,7 +145,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     `logo_dir`: the PC's folder of institution logos (`inst logo`); without it every name keeps its letter badge.
     `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet).
     `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works.
-    `broker`: (Books, day) -> the account's broker, for STP-2400 '일 마감 실행' (v1.109). `ui --write --broker` gives the KIS
+    `broker`: (Books, day) -> the account's broker, for STP-2400 '일 마감 실행' (v1.110). `ui --write --broker` gives the KIS
     clients of the accounts it was opened with, the sample DB a practice broker mirroring its books. Without it that button
     says why and writes nothing.
     `now`: () -> the time the daily rules see (15:40, a day still to come). By default the real time; when `today` is given

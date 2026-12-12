@@ -95,7 +95,7 @@ BUSINESS_BUTTONS = {
     "승인 요청", "중지",                                              # 전략 운용 (R-128)
     "AI 번역", "답 달기", "검토", "재개", "해제", "사후 확인", "보내기",   # AI 지원 (R-129~R-132)
     "전일 가격 이월",                                                # 평가가격 (R-151)
-    "일 마감 실행", "장부 마감",                                       # 일 마감 (v1.109): 명령 창의 daily·close
+    "일 마감 실행", "장부 마감",                                       # 일 마감 (v1.110): 명령 창의 daily·close
 }
 
 
@@ -334,7 +334,7 @@ class Grid:
     drill: dict | None = None   # {screen: STP-xxxx, params: {cond: column}, account: column}
                                 # or {by: column, screens: [...], params}: the row names the screen it opens
                                 # account: open the target screen for the account in that column
-    chart: dict | None = None   # {x: column, y: column}: a line over the rows
+    chart: dict | None = None   # {x: column, y: column}: a line over the rows · {kind: pie, label, value, target?}: 원형 그래프
     live: bool = False          # reload when the DB changes (SSE), changed rows highlighted
     key: str | None = None      # column that identifies a row across reloads (default: first column)
     weight: int = 1             # split layout: this grid's share of its side's height · 가로 탭(layout: row): its share of the width
@@ -1345,7 +1345,17 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
                             errs.append(f"{gw}: 이동 값 {col}이 열에 없어요")
                 if g.drill.get("account") and g.drill["account"] not in {c.name for c in g.columns}:
                     errs.append(f"{gw}: 이동할 계좌 열 {g.drill['account']}이 열에 없어요")
-            if g.chart and not {g.chart.get("x"), g.chart.get("y")} <= {c.name for c in g.columns}:
+            if g.chart and g.chart.get("kind") == "pie":      # 원형 그래프 (R-152): label 이름 열, value 금액·수량 열
+                cols = {c.name: c for c in g.columns}
+                if not {"kind", "label", "value"} <= set(g.chart) <= {"kind", "label", "value", "target"}:
+                    errs.append(f"{gw}: 원형 그래프는 chart에 kind: pie, label(이름 열), value(값 열)를 적어요 (target 목표 열은 있으면)")
+                for role in ("label", "value", "target"):
+                    name = g.chart.get(role)
+                    if name is not None and name not in cols:
+                        errs.append(f"{gw}: 원형 그래프의 {role} 열 {name}가 이 그리드에 없어요")
+                    elif name is not None and role != "label" and cols[name].format not in ("number", "money", "rate"):
+                        errs.append(f"{gw}: 원형 그래프의 {role} 열 {name}는 숫자 형식(number·money·rate)이어야 해요")
+            elif g.chart and (set(g.chart) != {"x", "y"} or not {g.chart.get("x"), g.chart.get("y")} <= {c.name for c in g.columns}):
                 errs.append(f"{gw}: 차트 열 {g.chart}이 열에 없어요")
         search_params -= edit_params(s)   # filled by an 입력 그리드, not by a condition
         for i, c in enumerate(s.conditions):

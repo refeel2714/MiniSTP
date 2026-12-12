@@ -3105,7 +3105,8 @@ def _alloc_status(c: TxContext):
 
 
 ALLOC_COLUMNS = ("class_code", "class_name", "value", "weight", "target_rate", "lower_rate", "upper_rate",
-                 "range_text", "diff_text", "to_target", "state", "over_buy", "rep_symbol", "rep_name", "symbols")
+                 "range_text", "diff_text", "to_target", "state", "over_buy", "rep_symbol", "rep_name", "symbols",
+                 "target_value", "symbol_targets")
 
 
 def _alloc_classes(c: TxContext, p) -> TxResult:
@@ -3126,7 +3127,9 @@ def _alloc_classes(c: TxContext, p) -> TxResult:
                      f"{_pct_text(t.lower)}~{_pct_text(t.upper)}%" if t else "",
                      "" if x.diff is None else f"{x.diff:+}%p",
                      gap, x.state, aa.OVER_BUY[t.over_buy] if t else "", rep or "", nm.get(rep or "", ""),
-                     len([s for s in x.symbols if s["symbol"]])))
+                     len([s for s in x.symbols if s["symbol"]]),
+                     None if gap is None else x.value + gap,
+                     len(st.target_set.symbols_of(x.class_code)) if st.target_set else 0))
     out = sum(1 for x in st.classes if x.state in (aa.OVER, aa.UNDER))
     meta = {"guide": st.guide_id + ("" if st.target_set else " (목표 없음)"), "total": f"{st.total:,}",
             "cash": f"{st.cash:,}", "basis": pf.price_basis or "가격 없음",
@@ -3173,6 +3176,93 @@ def _alloc_plan(c: TxContext, p) -> TxResult:
 
 ALLOC_PLAN_COLUMNS = ("class_code", "class_name", "side", "symbol", "instrument_name", "amount", "price", "qty", "order_value",
                 "after_weight", "note")
+
+
+SYMBOL_COLUMNS = ("row_key", "class_code", "class_name", "symbol", "instrument_name", "asset_type", "role", "qty", "price",
+                  "value", "weight", "class_weight", "target_pct", "diff_text", "gap", "class_spec")
+
+
+def _class_spec(st, class_code) -> str:
+    """자산군 하나의 지금 종목 목표를 입력 칸에 넣을 글자로 (`005930=50,000660=50`)."""
+    pairs = st.target_set.symbols_of(class_code) if st.target_set else ()
+    return ",".join(f"{s}={_pct_text(w)}" for s, w in pairs)
+
+
+def _alloc_symbols(c: TxContext, p) -> TxResult:
+    """STP-1120 종목별 왼쪽 (R-152): 보유 종목과 목표 종목마다 총자산 비중, 목표, 조정 금액. 예수금은 현금성 한 줄."""
+    from .. import asset_allocation as aa
+    from .. import limits
+    st, pf = _alloc_status(c)
+    names = {s: i.name for s, i in pf.instruments.items()}
+    rows = []
+    for x in aa.symbol_view(st):
+        sym = x["symbol"] or ""
+        name = x["instrument_name"] or names.get(sym) or ((aa.known_symbol(c.conn, sym) or (sym,))[0] if sym else "")
+        diff = None if x["target_pct"] is None or x["weight"] is None else x["weight"] - x["target_pct"]
+        rows.append((f"{x['class_code'] or ''}:{sym}", x["class_code"] or "", x["class_name"], sym, name,
+                     x.get("asset_type") or "", x["role"], x.get("qty"), x.get("price"), x["value"],
+                     float(x["weight"]) if x["weight"] is not None else None,
+                     float(x["class_weight"]) if x["class_weight"] is not None else None,
+                     float(x["target_pct"]) if x["target_pct"] is not None else None,
+                     "" if diff is None else f"{diff:+}%p", x["gap"], _class_spec(st, x["class_code"])))
+    n = len(limits.accounts_of(c.conn, st.guide_id, c.today)) if st.guide_id != limits.NONE_GUIDE else 0
+    meta = {"guide": st.guide_id + ("" if st.target_set else " (목표 없음)") + (f" · 매핑 계좌 {n}개" if n else ""),
+            "total": f"{st.total:,}", "basis": pf.price_basis or "가격 없음", "guide_lock": _guide_lock(c)}
+    return TxResult({"main": Dataset(SYMBOL_COLUMNS, tuple(rows))}, meta)
+
+
+def _alloc_symbol_targets(c: TxContext, p) -> TxResult:
+    """STP-1120 종목별 오른쪽 (R-152): 고른 줄 자산군의 종목 목표. 없으면 대표 종목 한 줄."""
+    from .. import asset_allocation as aa
+    st, pf = _alloc_status(c)
+    want = (p.get("class_code") or "").upper()
+    cls = next((x for x in st.classes if x.class_code == want), None)
+    rows = []
+    if cls is not None and cls.target is not None:
+        tg = aa.symbol_targets(st, cls)
+        value = {x["symbol"]: x["market_value"] or 0 for x in cls.symbols if x["symbol"]}
+        pairs = st.target_set.symbols_of(want)
+        if not pairs and cls.target.rep_symbol:
+            pairs = ((cls.target.rep_symbol, None),)
+        for sym, w in pairs:
+            info = aa.known_symbol(c.conn, sym)
+            pct, amount = tg.get(sym, (None, None))
+            cur = value.get(sym, 0)
+            rows.append((sym, info[0] if info else sym, "종목 목표" if w is not None else "대표 종목",
+                         float(w) if w is not None else None, float(pct) if pct is not None else None,
+                         float(aa._weight(cur, st.total) or 0), cur, amount, None if amount is None else amount - cur))
+    return TxResult({"main": Dataset(("symbol", "instrument_name", "role", "class_pct", "target_pct", "weight", "value",
+                                      "target_amount", "gap"), tuple(rows))})
+
+
+def _rebalance_schedule(c: TxContext, p) -> TxResult:
+    """STP-1120 정기 리밸런싱 왼쪽 (R-152): 계좌의 일정 이력과 오늘 적용 중인 일정의 다음 기준일."""
+    from .. import rebalance as rb
+    now = rb.schedule_on(c.conn, c.account_id, c.today)
+    rows = []
+    for x in rb.schedule_history(c.conn, c.account_id):
+        state = "적용 중" if now and x.schedule_id == now.schedule_id else ("예정" if x.effective_from > c.today else "지난 일정")
+        nxt = rb.next_base_date(c.calendar, x, max(c.today, x.effective_from)) if state != "지난 일정" else None
+        rows.append((x.schedule_id, state, x.text, x.frequency, x.month_day, rb.SCOPES[x.scope], nxt, x.effective_from,
+                     x.reason, x.set_by, x.created_at))
+    nxt = rb.next_base_date(c.calendar, now, c.today)
+    meta = {"now": (f"{now.text} · {rb.SCOPES[now.scope]}" if now and now.on else "없음"),
+            "next": str(nxt) if nxt else "", "rule": "기준일 일 마감 뒤 종가로 계산 → 다음 영업일 시가 바스켓 결재 요청",
+            "admin_lock": _assign_lock(c)}
+    return TxResult({"main": Dataset(("schedule_id", "state", "frequency_text", "frequency", "month_day", "scope",
+                                      "next_date", "effective_from", "reason", "set_by", "created_at"), tuple(rows))},
+                    meta)
+
+
+def _rebalance_runs(c: TxContext, p) -> TxResult:
+    """STP-1120 정기 리밸런싱 오른쪽 (R-152): 계좌의 리밸런싱 실행 (정기·수동), 늦은 것부터."""
+    from .. import rebalance as rb
+    rows = tuple((r.run_id, r.base_date, rb.KINDS[r.kind], rb.SCOPES[r.scope], rb.STATUSES[r.status],
+                  float(r.drift_pct) if r.drift_pct is not None else None, r.total_assets, r.trade_date,
+                  r.request_no, r.lines, r.note, r.run_by, r.created_at)
+                 for r in rb.runs(c.conn, c.account_id))
+    return TxResult({"main": Dataset(("run_id", "base_date", "kind", "scope", "status", "drift", "total_assets",
+                                      "trade_date", "request_no", "lines", "note", "run_by", "created_at"), rows)})
 
 
 def _asset_classes(c: TxContext, p) -> TxResult:
@@ -4560,6 +4650,10 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1120R01", "자산군 비중 대 목표", {}, _alloc_classes),
     Tx("STP1120R02", "자산군에 담긴 종목", {"class_code": "text"}, _alloc_members),
     Tx("STP1120R03", "리밸런싱 주문안", {"scope": "text"}, _alloc_plan),
+    Tx("STP1120R04", "종목별 비중 대 목표", {}, _alloc_symbols),
+    Tx("STP1120R05", "자산군의 종목 목표", {"class_code": "text"}, _alloc_symbol_targets),
+    Tx("STP1120R06", "정기 리밸런싱 일정", {}, _rebalance_schedule),
+    Tx("STP1120R07", "리밸런싱 실행 이력", {}, _rebalance_runs),
     Tx("STP4310R01", "자산군과 상세분류", {}, _asset_classes),
     Tx("STP8100R01", "전략", {}, _strategies),
     Tx("STP8100R02", "전략 버전", {"strategy_id": "text"}, _strategy_versions),

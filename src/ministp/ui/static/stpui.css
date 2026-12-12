@@ -438,6 +438,36 @@ button.day:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--panel), 0 
 .cv.dt { font-size: 15px; line-height: 27px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 날짜·시각은 한 줄, 조금 작게 */
 
 .chart { border-bottom: 1px solid var(--line); padding: 4px 8px 0; }
+/* 원형 그래프 (R-152): 분류색 여덟(고정 순서, 밝은·어두운 화면 각각 검증한 값)과 기타 회색, 조각 사이 2px 틈 */
+:root { --pie-1: #257de0; --pie-2: #f47230; --pie-3: #00b894; --pie-4: #f2a600; --pie-5: #ee7fac; --pie-6: #008a17;
+  --pie-7: #6a4ce2; --pie-8: #ec4647; --pie-other: #a3abb6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --pie-1: #338ced; --pie-2: #e76624; --pie-3: #00a888;
+  --pie-4: #d28e05; --pie-5: #e24d8b; --pie-6: #0aac23; --pie-7: #9887ef; --pie-8: #eb6263; --pie-other: #5d6675; } }
+:root[data-theme="dark"] { --pie-1: #338ced; --pie-2: #e76624; --pie-3: #00a888; --pie-4: #d28e05; --pie-5: #e24d8b;
+  --pie-6: #0aac23; --pie-7: #9887ef; --pie-8: #eb6263; --pie-other: #5d6675; }
+.pie-row { display: flex; align-items: center; gap: 18px; padding: 6px 4px 8px; flex-wrap: wrap; }
+.pie { width: 140px; height: 140px; flex: none; }
+.pie .slice { stroke: var(--panel); stroke-width: 2; }
+.pie .slice.pickable { cursor: pointer; }
+.pie .slice:hover { opacity: .85; }
+.pie .pie-cap { fill: var(--muted); font-size: 12px; }
+.pie-legend { border-collapse: collapse; font-size: 12px; min-width: 200px; }
+.pie-legend th { color: var(--muted); font-weight: 500; text-align: left; padding: 2px 8px 4px 0; }
+.pie-legend td { padding: 2px 8px 2px 0; color: var(--ink); white-space: nowrap; }
+.pie-legend .num { text-align: right; font-variant-numeric: tabular-nums; }
+.pie-legend tr.pickable { cursor: pointer; }
+.pie-legend tr.pickable:hover td { background: var(--hover); }
+.pie-legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.pie-empty { color: var(--muted); font-size: 12px; padding: 10px 4px; }
+.pie .slice.p1 { fill: var(--pie-1); } .pie-legend .sw.p1 { background: var(--pie-1); }
+.pie .slice.p2 { fill: var(--pie-2); } .pie-legend .sw.p2 { background: var(--pie-2); }
+.pie .slice.p3 { fill: var(--pie-3); } .pie-legend .sw.p3 { background: var(--pie-3); }
+.pie .slice.p4 { fill: var(--pie-4); } .pie-legend .sw.p4 { background: var(--pie-4); }
+.pie .slice.p5 { fill: var(--pie-5); } .pie-legend .sw.p5 { background: var(--pie-5); }
+.pie .slice.p6 { fill: var(--pie-6); } .pie-legend .sw.p6 { background: var(--pie-6); }
+.pie .slice.p7 { fill: var(--pie-7); } .pie-legend .sw.p7 { background: var(--pie-7); }
+.pie .slice.p8 { fill: var(--pie-8); } .pie-legend .sw.p8 { background: var(--pie-8); }
+.pie .slice.po { fill: var(--pie-other); } .pie-legend .sw.po { background: var(--pie-other); }
 .line { width: 100%; height: 160px; display: block; }
 .line .gl { stroke: var(--grid-line); stroke-width: 1; }
 .line .ax { fill: var(--muted); font-size: 11px; }

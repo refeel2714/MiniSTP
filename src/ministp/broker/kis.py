@@ -34,7 +34,7 @@ DAILY_PATH = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
 TR_DAILY = {"paper": "VTTC0081R", "live": "TTTC0081R"}
 PRICE_PATH = "/uapi/domestic-stock/v1/quotations/inquire-price"
 TR_PRICE = "FHKST01010100"
-# 국내주식기간별시세(일봉): 지난 영업일 종가 (v1.109, `daily --date`로 그 뒤 장이 다시 열린 날을 평가할 때). 원주가(수정주가 아님)
+# 국내주식기간별시세(일봉): 지난 영업일 종가 (v1.110, `daily --date`로 그 뒤 장이 다시 열린 날을 평가할 때). 원주가(수정주가 아님)
 CHART_PATH = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice"
 TR_CHART = "FHKST03010100"
 INDEX_PATH = "/uapi/domestic-stock/v1/quotations/inquire-index-price"   # 국내업종 현재지수 (R-119)
