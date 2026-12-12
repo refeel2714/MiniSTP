@@ -38,7 +38,7 @@ def test_every_template_has_its_own_event_name():
     names = [t.name for t in TEMPLATES]
     assert len(names) == len(set(names))
     sells = {t.code: t.name for t in TEMPLATES if t.kind == "EXECUTION"}
-    assert sells["JT-03"] == "매수 체결" and sells["JT-04"] == "매도 체결 이익" and sells["JT-05"] == "매도 체결 손실"
+    assert sells["JT-2101"] == "매수 체결" and sells["JT-2102"] == "매도 체결 이익" and sells["JT-2103"] == "매도 체결 손실"
 
 
 def test_a_sell_finds_the_template_of_its_gain_or_loss():
@@ -48,7 +48,7 @@ def test_a_sell_finds_the_template_of_its_gain_or_loss():
                  Dr(Account.TRADING_LOSS, 100), Cr(Account.FVPL_STOCK, 1100))
     buy = entry(DAY, "EXECUTION", "E3", Dr(Account.FVPL_STOCK, 1000), Dr(Account.COMMISSION, 10),
                 Cr(Account.BUY_PAYABLE, 1010))
-    assert [template_of(e).code for e in (gain, loss, buy)] == ["JT-04", "JT-05", "JT-03"]
+    assert [template_of(e).code for e in (gain, loss, buy)] == ["JT-2102", "JT-2103", "JT-2101"]
     odd = entry(DAY, "EXECUTION", "E4", Dr(Account.CASH, 10), Cr(Account.FVPL_STOCK, 10))
     assert template_of(odd) is None
 
@@ -59,7 +59,7 @@ def test_a_reversal_fits_only_the_entry_it_turns_around():
                  reverses=val)
     wrong = entry(DAY, "VALUATION_REVERSAL", "d", Dr(Account.FVPL_VALUATION, 50), Cr(Account.VALUATION_GAIN, 50),
                   reverses=val)
-    assert template_of(val).code == "JT-09" and template_of(back).code == "JT-08" and template_of(wrong) is None
+    assert template_of(val).code == "JT-4101" and template_of(back).code == "JT-4001" and template_of(wrong) is None
 
 
 def test_dividend_entries_find_their_templates():
@@ -69,7 +69,7 @@ def test_dividend_entries_find_their_templates():
                       Dr(Account.DIVIDEND_INCOME, 90), Cr(Account.DIVIDEND_RECEIVABLE, 1000))
     cancel = entry(DAY, "DIVIDEND_CANCEL", "CA-2", Dr(Account.DIVIDEND_INCOME, 1000),
                    Cr(Account.DIVIDEND_RECEIVABLE, 1000))
-    assert [template_of(e).code for e in (accrual, paid_less, cancel)] == ["JT-16", "JT-17", "JT-18"]
+    assert [template_of(e).code for e in (accrual, paid_less, cancel)] == ["JT-6001", "JT-6002", "JT-6003"]
 
 
 def test_an_etf_distribution_has_its_own_templates_and_the_asset_type_picks_them():
@@ -78,20 +78,20 @@ def test_an_etf_distribution_has_its_own_templates_and_the_asset_type_picks_them
     paid_more = entry(DAY, "DIVIDEND", "CA-3", Dr(Account.CASH, 520), Dr(Account.PREPAID_TAX, 80),
                       Cr(Account.DIVIDEND_RECEIVABLE, 500), Cr(Account.DISTRIBUTION_INCOME, 100))
     cancel = entry(DAY, "DIVIDEND_CANCEL", "CA-4", Dr(Account.DISTRIBUTION_INCOME, 500), Cr(Account.DIVIDEND_RECEIVABLE, 500))
-    assert [template_of(e).code for e in (accrual, paid_more, cancel)] == ["JT-36", "JT-37", "JT-38"]
+    assert [template_of(e).code for e in (accrual, paid_more, cancel)] == ["JT-6004", "JT-6005", "JT-6006"]
     assert {t.code: t.asset for t in TEMPLATES if t.kind.startswith("DIVIDEND")} == {
-        "JT-16": "STOCK", "JT-17": "STOCK", "JT-18": "STOCK", "JT-36": "ETF", "JT-37": "ETF", "JT-38": "ETF"}
+        "JT-6001": "STOCK", "JT-6002": "STOCK", "JT-6003": "STOCK", "JT-6004": "ETF", "JT-6005": "ETF", "JT-6006": "ETF"}
     # 차액 없는 입금은 줄만으로는 둘 다 맞아요. 전표의 자산 유형이 하나를 골라요(ERP 매핑, R-109).
     exact = [(c, d) for c, d in ((Account.CASH.code, True), (Account.PREPAID_TAX.code, True),
                                   (Account.DIVIDEND_RECEIVABLE.code, False))]
-    assert [t.code for t in fitting("DIVIDEND", exact)] == ["JT-17", "JT-37"]
-    assert [t.code for t in fitting("DIVIDEND", exact, "ETF")] == ["JT-37"]
-    assert [t.code for t in fitting("DIVIDEND", exact, "STOCK")] == ["JT-17"]
+    assert [t.code for t in fitting("DIVIDEND", exact)] == ["JT-6002", "JT-6005"]
+    assert [t.code for t in fitting("DIVIDEND", exact, "ETF")] == ["JT-6005"]
+    assert [t.code for t in fitting("DIVIDEND", exact, "STOCK")] == ["JT-6002"]
 
 
 def test_hold_purpose_comes_from_the_accounts_a_template_uses():
     purposes = {t.code: t.purpose for t in TEMPLATES}
-    assert (purposes["JT-03"], purposes["JT-29"], purposes["JT-01"], purposes["JT-16"]) == ("FVPL", "FVOCI", "", "")
+    assert (purposes["JT-2101"], purposes["JT-2201"], purposes["JT-1001"], purposes["JT-6001"]) == ("FVPL", "FVOCI", "", "")
 
 
 def test_adjustment_entries_find_the_template_of_their_reason():
@@ -103,21 +103,52 @@ def test_adjustment_entries_find_the_template_of_their_reason():
     fee = entry(DAY, "ADJUSTMENT", "ADJ-2", Dr(Account.COMMISSION, 30), Cr(Account.CASH, 30))
     assert template_of(interest).case == "사유 예탁금 이용료" and template_of(fee).case == "사유 수수료 차이"
     back = entry(DAY, "ADJUSTMENT_CANCEL", "ADJ-2", Dr(Account.CASH, 30), Cr(Account.COMMISSION, 30), reverses=fee)
-    assert template_of(back).code == "JT-28"
+    assert template_of(back).code == "JT-7007"
 
 
 def test_a_line_is_found_by_its_template_side_and_account():
     # 법인 계정 매핑(R-109)의 키: 한 모형 안에서 (차대, MiniSTP 계정)이 같은 줄은 같은 줄로 봐요. 그런 모형은 원천징수 차이
-    # 조정(JT-26) 하나예요: 원천징수 줄과 조정 줄이 둘 다 차변 선납세금이라 전표에서도 한 줄로 모여요.
+    # 조정(JT-7005) 하나예요: 원천징수 줄과 조정 줄이 둘 다 차변 선납세금이라 전표에서도 한 줄로 모여요.
     twice = [t.code for t in TEMPLATES if len([(ln.side, ln.account) for ln in t.lines if ln.account])
              != len(line_keys(t))]
-    assert twice == ["JT-26"]
-    assert REVERSALS == {"JT-08", "JT-28", "JT-59"}   # JT-59: 채권 평가 환입
+    assert twice == ["JT-7005"]
+    assert REVERSALS == {"JT-4001", "JT-7007", "JT-4021"}   # JT-4021: 채권 평가 환입
 
 
 def test_a_sell_with_no_gain_fits_both_sell_templates_and_they_share_their_lines():
     even = [("1020", True), ("5030", True), ("1100", False)]
-    assert [t.code for t in fitting("EXECUTION", even)] == ["JT-04", "JT-05"]
-    assert ("JT-04", "JT-05") in CO_FIT
-    assert shared_lines("JT-04", "JT-05") == [("D", "1020"), ("D", "5030"), ("D", "5040"), ("C", "1100")]
-    assert [t.code for t in fitting("EXECUTION", [("1100", True), ("2010", False)])] == ["JT-03"]
+    assert [t.code for t in fitting("EXECUTION", even)] == ["JT-2102", "JT-2103"]
+    assert ("JT-2102", "JT-2103") in CO_FIT
+    assert shared_lines("JT-2102", "JT-2103") == [("D", "1020"), ("D", "5030"), ("D", "5040"), ("C", "1100")]
+    assert [t.code for t in fitting("EXECUTION", [("1100", True), ("2010", False)])] == ["JT-2101"]
+
+
+def test_template_codes_follow_the_numbering_rule():
+    # 12/12 사용자: 모형 코드는 JT- + 네 자리 = 이벤트 성격 + 보유 목적 + 순번(주식·ETF·자산 무관 01~20, 채권 21~40)
+    from ministp.journal_templates import (BASE_SEQ, CATEGORIES, KIND_CATEGORY, KIND_NAMES, PURPOSE_DIGITS,
+                                           category_of, code_prefix, is_user_code)
+    assert set(KIND_CATEGORY) == set(KIND_NAMES) and set(KIND_CATEGORY.values()) <= set(CATEGORIES)
+    for t in TEMPLATES:
+        assert re.fullmatch(r"JT-[1-9][0-3]\d\d", t.code), t.code
+        assert t.code.startswith(code_prefix(t.kind, t.purpose)), (t.code, t.kind, t.purpose)
+        assert int(t.code[5:]) in BASE_SEQ["BOND" if t.asset == "BOND" else ""], t.code
+        assert category_of(t.code) == CATEGORIES[KIND_CATEGORY[t.kind]] and not is_user_code(t.code)
+    assert [t.code for t in TEMPLATES] == sorted(t.code for t in TEMPLATES)        # 목록은 코드 순서
+    # 한 묶음(성격·보유 목적·자산) 안의 순번은 빈 번호 없이 처음부터
+    groups: dict[tuple[str, int], list[int]] = {}
+    for t in TEMPLATES:
+        groups.setdefault((t.code[:5], BASE_SEQ["BOND" if t.asset == "BOND" else ""].start), []).append(int(t.code[5:]))
+    for (head, start), seqs in groups.items():
+        assert seqs == list(range(start, start + len(seqs))), head
+    assert set(PURPOSE_DIGITS) == {t.purpose for t in TEMPLATES} | {""}
+    assert is_user_code("JT-2151") and category_of("JT-2151") == "체결"
+
+
+def test_old_two_digit_codes_map_one_to_one_and_the_migration_says_the_same():
+    from ministp.journal_templates import OLD_CODES, TEMPLATES_BY_CODE
+    assert sorted(OLD_CODES) == [f"JT-{n:02d}" for n in range(1, 78)]
+    assert sorted(OLD_CODES.values()) == sorted(TEMPLATES_BY_CODE)
+    assert (OLD_CODES["JT-03"], OLD_CODES["JT-04"], OLD_CODES["JT-48"], OLD_CODES["JT-16"]) == (
+        "JT-2101", "JT-2102", "JT-2121", "JT-6001")
+    sql = files("ministp.store").joinpath("migrations/0046_journal_masters.sql").read_text(encoding="utf-8")
+    assert dict(re.findall(r"\('(JT-\d\d)', '(JT-\d{4})'\)", sql)) == OLD_CODES

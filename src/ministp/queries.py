@@ -117,14 +117,19 @@ def _journal_of(conn: psycopg.Connection, seq: int) -> Dataset:
                j.source_id, j.reverses_entry_id,
                l.line_id, l.account_code, a.name as account_name, l.debit, l.credit
           from journal_entries j join journal_lines l using (entry_id)
-          join accounts_chart a on a.code = l.account_code
+          join accounts_chart_v a on a.code = l.account_code
          where j.event_seq = %s order by j.entry_id, l.line_id""", (json.dumps(JOURNAL_KIND_NAMES), seq))
-    found = company_lines(conn, {r[0] for r in d.rows})
+    from .journal_master import journal_accounts
+    ids = {r[0] for r in d.rows}
+    found = company_lines(conn, ids)
+    subs = journal_accounts(conn, ids)      # 분개 모형 관리(R-153)로 세목에 보여 주는 줄
     rows = []
     for r in d.rows:
         res = found.get((r[0], r[7], r[9] > 0))
-        rows.append(r + ((res.code, res.name) if res else (None, None)))
-    return Dataset(d.columns + ("company_account", "company_account_name"), tuple(rows))
+        sub = subs.get((r[0], r[7], r[9] > 0))
+        rows.append(r + ((res.code, res.name) if res else (None, None)) + (sub or (None, None)))
+    return Dataset(d.columns + ("company_account", "company_account_name", "sub_account", "sub_account_name"),
+                   tuple(rows))
 
 
 def event_journal(conn: psycopg.Connection, seq: int, account_id: str = DEFAULT_ACCOUNT) -> tuple[Dataset, bool]:
@@ -166,7 +171,7 @@ def trial_balance(conn: psycopg.Connection, day: dt.date,
                coalesce(sum(l.debit - l.credit) filter (where e.date < %(d)s), 0) as prev,
                coalesce(sum(l.debit) filter (where e.date = %(d)s), 0) as dr,
                coalesce(sum(l.credit) filter (where e.date = %(d)s), 0) as cr
-          from accounts_chart a
+          from accounts_chart_v a
           left join journal_lines l on l.account_code = a.code
           left join journal_entries e on e.entry_id = l.entry_id and e.date <= %(d)s and e.account_id = %(a)s
          group by a.code, a.name, a.normal_side order by a.code""", {"d": day, "a": account_id}).fetchall()
@@ -1391,7 +1396,7 @@ def code_group_list(conn: psycopg.Connection) -> Dataset:
     from .codes import usage
     chart = conn.execute("select count(*) from accounts_chart").fetchone()[0]
     rows = [(CHART_GROUP, "계정과목", "전용 테이블", chart, "journal_lines.account_code", "개발 필요",
-             "원장 분개가 참조해요. 분개 모형과 함께 개발로 늘려요.")]
+             "원장 분개가 참조해요. 기본 계정은 개발로 늘리고, 세목은 분개 모형(STP-4500) 계정과목 탭에서 만들어요.")]
     for gid, name, used_by, fixed, n in conn.execute(
             "select g.group_id, g.name, g.used_by, g.fixed, count(c.code) from code_groups g"
             " left join common_codes c using (group_id) group by g.group_id order by g.group_id").fetchall():
@@ -1406,7 +1411,7 @@ def code_list(conn: psycopg.Connection, group_id: str) -> Dataset:
         return _q(conn, """
             select a.code, a.name, '정상잔액 ' || coalesce(n.name, a.normal_side) as description,
                    case when a.in_use then '사용' else '사용 중지' end as in_use
-              from accounts_chart a
+              from accounts_chart_v a
               left join common_codes n on n.group_id = 'NORMAL_SIDE' and n.code = a.normal_side
              order by a.code""")
     if conn.execute("select 1 from code_groups where group_id = %s", (group_id,)).fetchone() is None:
@@ -1596,20 +1601,40 @@ ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "BOND": "채권", "": "전체"}
 MARKET_NAMES = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
 
 
-def journal_templates() -> Dataset:
-    """분개 모형 목록: 원장이 이벤트 유형마다 만드는 전표의 모양 (코드에 있는 규칙, DB를 읽지 않아요).
-    조건은 열로 나눠요: 자산 유형(계정이 갈릴 때만, 예 ETF 분배금), 시장(줄 구성은 같고 세금 금액만 달라 늘 전체),
-    보유 목적(FVPL·FVOCI 장부), 그 밖의 조건(매수·매도, 이익·손실 등)."""
-    from .journal_templates import KIND_NAMES, SIDE_NAMES, TEMPLATES
+def journal_templates(conn: psycopg.Connection | None = None, day: dt.date | None = None) -> Dataset:
+    """분개 모형 목록: 원장이 이벤트 유형마다 만드는 전표의 모양. 기본 모형(JT-)은 코드의 규칙이고, 관리 표(R-153)가 있으면
+    그날의 이름·참고·줄의 계정(세목)으로 보여 주고 사용자 모형(순번 51~)을 더해요. 코드 순서(이벤트 성격 → 보유 목적 → 순번).
+    조건은 열로 나눠요: 자산 유형(계정이 갈릴 때만, 예 ETF 분배금), 시장, 보유 목적(FVPL·FVOCI 장부), 그 밖의 조건."""
+    from .journal_master import Book, accounts
+    from .journal_templates import KIND_NAMES, SIDE_NAMES, category_of
+    day = day or dt.date.today()
+    book = Book(conn) if conn is not None else None
+    names = {c: v[0] for c, v in accounts(conn).items()} if conn is not None else {}
+    if book is None:
+        from .journal_master import Template, code_lines
+        from .journal_templates import TEMPLATES
+        ts = [Template(t.code, t.code, t.name, t.event_type, t.kind, t.case, t.asset or None, None, t.purpose, t.note,
+                       True, code_lines(t.code), None, None) for t in TEMPLATES]
+    else:
+        ts = book.templates(day)
 
     def shape(t):
-        return " / ".join(f"{SIDE_NAMES[ln.side]} {ln.account.value[1] if ln.account else '직전 평가 전표'}"
+        return " / ".join(f"{SIDE_NAMES[ln.side]} {names.get(ln.account, ln.account) if ln.account else '직전 평가 전표'}"
                           for ln in t.lines)
-    return Dataset(("code", "event_name", "event_type", "kind", "kind_name", "asset", "asset_name", "market_name",
-                    "purpose", "case", "shape", "line_count", "note"),
-                   tuple((t.code, t.name, t.event_type, t.kind, KIND_NAMES.get(t.kind, t.kind), t.asset or None,
-                          ASSET_NAMES[t.asset], "전체", t.purpose or "-", t.case, shape(t), len(t.lines), t.note)
-                         for t in TEMPLATES))
+
+    def state(t):
+        if t.effective_from is not None and t.effective_from > day:
+            return "예정"
+        return "사용" if t.in_use else "사용 안 함"
+    return Dataset(("code", "category", "event_name", "event_type", "kind", "kind_name", "asset", "asset_name", "market",
+                    "market_name", "purpose", "case", "shape", "line_count", "note", "origin", "base_code", "state",
+                    "effective_from", "changed"),
+                   tuple((t.code, category_of(t.code), t.name, t.event_type, t.kind, KIND_NAMES.get(t.kind, t.kind), t.asset,
+                          ASSET_NAMES[t.asset or ""], t.market, MARKET_NAMES.get(t.market, "전체"), t.purpose or "-",
+                          t.case if not t.user else f"{t.case} ({t.base_code} + 조건)", shape(t), len(t.lines), t.note,
+                          "사용자" if t.user else "기본", t.base_code, state(t), t.effective_from,
+                          t.changed_lines or None)
+                         for t in ts))
 
 
 def sell_tax_text(fees) -> str:
@@ -1625,16 +1650,37 @@ def sell_tax_text(fees) -> str:
 
 
 def journal_template_lines(code: str, conn: psycopg.Connection | None = None, company_id: str | None = None,
-                           day: dt.date | None = None, fees=None) -> tuple[Dataset, dict]:
+                           day: dt.date | None = None, fees=None, version: int | None = None) -> tuple[Dataset, dict]:
     """모형 하나의 줄을 전표처럼 차변·대변 좌우 짝으로(순번마다 n번째 차변 줄과 n번째 대변 줄, 12/4 사용자): 계정,
-    금액 산식, 업무 규칙 번호. 법인을 주면 줄마다 그날의 법인 계정과 매핑 출처(모형 줄 / 계정 매핑)도 (R-109).
-    세율표를 주면 세금 줄이 있는 모형에 시장·자산 유형별 세율을 meta로. KeyError when there is no such template."""
+    금액 산식, 업무 규칙 번호. 관리 표(R-153)로 줄을 세목에 보여 주면 계정은 세목이고 원장이 쓰는 기본 계정을 함께 적어요.
+    법인을 주면 줄마다 그날의 법인 계정과 매핑 출처(모형 줄 / 계정 매핑)도 (R-109).
+    세율표를 주면 세금 줄이 있는 모형에 시장·자산 유형별 세율을 meta로. 버전 번호를 주면 그날 버전 대신 그 버전
+    (12/12 사용자: 모형 이력을 두 번 누르면 그 버전의 분개 모형). KeyError when there is no such template."""
     from itertools import zip_longest
 
     from .accounting import Account
     from .company_chart import SOURCES, Resolver
-    from .journal_templates import REVERSALS, TEMPLATES
-    t = next((t for t in TEMPLATES if t.code == code), None)
+    from .journal_master import Book, Template, accounts, code_lines
+    from .journal_templates import REVERSALS, TEMPLATES_BY_CODE
+    day = day or dt.date.today()
+    code = (code or "").strip().upper()
+    if conn is None:
+        b = TEMPLATES_BY_CODE.get(code)
+        t = None if b is None else Template(b.code, b.code, b.name, b.event_type, b.kind, b.case, b.asset or None,
+                                            None, b.purpose, b.note, True, code_lines(b.code), None, None)
+        names = {a.code: a.value[1] for a in Account}
+    else:
+        book = Book(conn)
+        now = book.template(code, day)
+        if version:
+            t = book.template_version(code, version)
+            if t is None:
+                raise KeyError(f"{code}의 버전이 아니에요: {version}")
+        else:
+            t = now
+            if t is None and book.first_day(code):
+                t = book.template(code, book.first_day(code))
+        names = {c: v[0] for c, v in accounts(conn).items()}
     if t is None:
         raise KeyError(f"없는 분개 모형: {code}")
     r = Resolver(conn, company_id) if conn is not None and company_id else None
@@ -1643,25 +1689,101 @@ def journal_template_lines(code: str, conn: psycopg.Connection | None = None, co
     def mapped(ln):
         if not company:
             return None
-        if t.code in REVERSALS:
+        if t.base_code in REVERSALS:
             return "원 전표를 따름"
-        res = r.resolve(t.code, ln.side, ln.account.code, t.asset or None, day or dt.date.today())
+        res = r.resolve(t.base_code, ln.side, ln.base, t.asset, day, ln.account)
         return f"법인 {res.code} {res.name} · {SOURCES[res.source]}" if res else "법인 계정 매핑 없음"
 
     def side(ln):
         if ln is None:
-            return (None,) * 5
-        return (ln.account.code if ln.account else None,
-                ln.account.value[1] if ln.account else "직전 평가 전표의 계정", mapped(ln), ln.amount, ln.rule or None)
+            return (None,) * 7
+        if ln.account is None:
+            return (None, "직전 평가 전표의 계정", mapped(ln), ln.amount, ln.rule or None, None, ln.seq)
+        base = f"원장 {ln.base} {names.get(ln.base, '')}" if ln.account != ln.base else None
+        return (ln.account, names.get(ln.account, ln.account), mapped(ln), ln.amount, ln.rule or None, base, ln.seq)
     debits = [ln for ln in t.lines if ln.side == "D"]
     credits = [ln for ln in t.lines if ln.side == "C"]
     rows = tuple((n,) + side(d) + side(c) for n, (d, c) in enumerate(zip_longest(debits, credits), 1))
-    meta = {"name": t.name, "case": t.case, "note": t.note or "없음", "asset": ASSET_NAMES[t.asset],
+    meta = {"name": t.name, "case": t.case, "note": t.note or "없음", "asset": ASSET_NAMES[t.asset or ""],
+            "market": MARKET_NAMES.get(t.market, "전체"),
+            "kind": "사용자 모형 (바탕 " + t.base_code + ")" if t.user else "기본 모형 (원장 코드)",
+            "since": t.effective_from.isoformat() if t.effective_from else "처음부터 (코드)",
+            "version": _version_word(t, now if conn is not None else t, day),
             "company": (f"{company_id} 매핑 표 기준" if company else f"{company_id or '법인'}은 매핑 표가 없어 MiniSTP 계정 그대로")}
-    taxed = any(ln.account is Account.TAXES for ln in t.lines)
+    taxed = any(ln.base == Account.TAXES.code for ln in t.lines)
     meta["tax"] = sell_tax_text(fees) if taxed and fees is not None else ("세율표 기준" if taxed else "세금 줄 없음")
-    return (Dataset(("seq", "d_code", "d_name", "d_company", "d_amount", "d_rule",
-                     "c_code", "c_name", "c_company", "c_amount", "c_rule"), rows), meta)
+    return (Dataset(("seq", "d_code", "d_name", "d_company", "d_amount", "d_rule", "d_base", "d_seq",
+                     "c_code", "c_name", "c_company", "c_amount", "c_rule", "c_base", "c_seq"), rows), meta)
+
+
+def _version_word(t, now, day: dt.date) -> str:
+    """보는 버전: 그날 쓰는 버전이면 '적용 중', 아니면 지난 버전·예정과 그 적용시작일."""
+    if now is not None and t.version_id == now.version_id:
+        return "적용 중"
+    if t.effective_from is not None and t.effective_from > day:
+        return f"예정 · {t.effective_from.isoformat()}부터"
+    return f"지난 버전 · {t.effective_from.isoformat()}부터" if t.effective_from else "지난 버전"
+
+
+def journal_template_history(conn: psycopg.Connection, code: str, day: dt.date) -> Dataset:
+    """모형 하나의 버전 이력 (늦게 시작하는 것부터): 기본 모형은 고친 버전만, 사용자 모형은 처음 버전부터."""
+    from .journal_master import ASSETS, MARKETS, Book
+    book = Book(conn)
+    code = (code or "").strip().upper()
+    vs = book.versions.get(code, [])
+    in_force = book.version(code, day)
+    rows = []
+    for v in sorted(vs, key=lambda v: (v.effective_from, v.id), reverse=True):
+        cond = " ".join(x for x in (ASSETS.get(v.asset, ""), MARKETS.get(v.market, "")) if x) or "전체"
+        moved = ", ".join(f"{'차' if ln.side == 'D' else '대'} {ln.base}→{ln.account}" for ln in v.lines
+                          if ln.account != ln.base) or "없음"
+        rows.append((v.effective_from, v.name, cond, "사용" if v.in_use else "사용 안 함", moved,
+                     "적용 중" if in_force is not None and v.id == in_force.id else (
+                         "예정" if v.effective_from > day else "지난 버전"),
+                     v.reason, v.set_by, v.created_at, v.id))
+    return Dataset(("effective_from", "name", "conditions", "in_use", "moved", "state", "reason", "set_by",
+                    "created_at", "id"), tuple(rows))
+
+
+def chart_accounts(conn: psycopg.Connection, day: dt.date) -> Dataset:
+    """계정과목 (R-153): 기본 계정과 그 세목, 현재 이름·사용 여부, 그날 그 계정을 쓰는 모형 줄 수."""
+    from .journal_master import Book
+    book = Book(conn)
+    uses: dict[str, int] = {}
+    for t in book.templates(day, all_user=False):
+        if not t.in_use:
+            continue
+        for ln in t.lines:
+            if ln.account:
+                uses[ln.account] = uses.get(ln.account, 0) + 1
+    sides = dict(conn.execute("select code, name from common_codes where group_id = 'NORMAL_SIDE'").fetchall())
+    rows = []
+    for code, name, side, in_use, parent, changed in conn.execute(
+            "select code, name, normal_side, in_use, parent_code, changed_at from accounts_chart_v"
+            " order by left(code, 3), code"):
+        rows.append((code, name, ACCOUNT_CLASSES.get(code[0], ""), sides.get(side, side), side,
+                     "세목" if parent else "기본", parent, "사용" if in_use else "사용 안 함", uses.get(code), changed))
+    return Dataset(("code", "name", "class_name", "side_name", "normal_side", "origin", "parent_code", "in_use",
+                    "used_lines", "changed_at"), tuple(rows))
+
+
+def chart_account_history(conn: psycopg.Connection, code: str) -> Dataset:
+    from .journal_master import account_history
+    return Dataset(("created_at", "name", "in_use", "reason", "set_by", "id"),
+                   tuple((at, n, "사용" if u else "사용 안 함", r, by, i)
+                         for i, n, u, r, by, at in account_history(conn, code)))
+
+
+def chart_account_uses(conn: psycopg.Connection, code: str, day: dt.date) -> Dataset:
+    """그날 그 계정(또는 그 세목)을 쓰는 모형 줄."""
+    from .journal_master import Book
+    rows = []
+    for t in Book(conn).templates(day, all_user=False):
+        for ln in t.lines:
+            if ln.account and code in (ln.account, ln.base):
+                rows.append((t.code, t.name, "차변" if ln.side == "D" else "대변", ln.seq, ln.account, ln.base,
+                             ln.amount, "사용" if t.in_use else "사용 안 함"))
+    return Dataset(("template", "event_name", "side", "seq", "account", "base", "amount", "in_use"), tuple(rows))
 
 
 # Transaction id -> service. Ids follow the screen numbers (화면번호 + R + 일련번호).
@@ -2269,7 +2391,7 @@ def bond_book_entries(books, book_id: str, symbol: str) -> Dataset:
     한 번에 평가하니 종목이 비어 있고, 여기에는 나오지 않아요."""
     from . import allocation
     from .journal_templates import KIND_NAMES
-    names = dict(books.conn.execute("select code, name from accounts_chart"))
+    names = dict(books.conn.execute("select code, name from accounts_chart_v"))
     bl = allocation.book_ledger(books.conn, books.ledger, books.account_id)
     rows = [(e.date, e.kind, KIND_NAMES.get(e.kind, e.kind), e.source_id, ln.code, names.get(ln.code), ln.debit, ln.credit)
             for e in bl.entries if e.book_id == book_id and e.symbol == symbol

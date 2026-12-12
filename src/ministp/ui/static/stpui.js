@@ -1632,6 +1632,15 @@
 
     function drill(g, row) {
       if (!g.drill || !row) return;
+      // 같은 화면의 다른 그리드를 이 행의 값으로 다시 읽어요 (12/12: 모형 이력을 두 번 누르면 위 분개 모형이 그 버전으로).
+      // 목록에서 행을 다시 고르면 그 그리드는 원래 값(그날 것)으로 돌아가요.
+      if (g.drill.grid) {
+        const target = def.grids.find(x => x.id === g.drill.grid);
+        if (!target) return;
+        const add = Object.fromEntries(Object.entries(g.drill.params || {}).map(([p, col]) => [p, row[col]]));
+        load([target], () => Object.assign({}, grids[target.id].params || {}, add));
+        return;
+      }
       // one screen for every row, or the one the row itself names (only a screen the definition lists)
       const target = g.drill.by ? row[g.drill.by] : g.drill.screen;
       if (g.drill.by && !(g.drill.screens || []).includes(target)) return;
@@ -3758,7 +3767,8 @@
         seen.add(url);
         out.push({ label: `${screenTitle(c.link.screen)} 열기`, icon: "↗", hint: c.link.screen.slice(4), on: () => { location.href = url; } });
       }
-      const to = g.drill ? (g.drill.by ? r[g.drill.by] : g.drill.screen) : null;
+      if (g.drill && g.drill.grid) out.unshift({ label: g.drill.label || "이 줄로 다시 보기", icon: "↑", hint: "두 번 누르기", on: () => onDrill(r) });
+      const to = g.drill && !g.drill.grid ? (g.drill.by ? r[g.drill.by] : g.drill.screen) : null;
       if (to && (!g.drill.by || (g.drill.screens || []).includes(to)) && to !== screenId)
         out.unshift({ label: `${screenTitle(to)} 열기`, icon: "↗", hint: "두 번 누르기", on: () => onDrill(r) });
       return out;

@@ -68,7 +68,7 @@ def test_buy_splits_the_amount_into_cost_and_accrued_interest_and_settles_the_sa
     assert (r.gross, r.commission, r.net, r.settle_date) == (101_500_000, 20_300, 101_520_300, D(2026, 12, 14))
     buy, settle = led.journal[1], led.journal[2]
     assert lines(buy) == [("1300", 101_464_286, 0), ("1050", 35_714, 0), ("5030", 20_300, 0), ("2010", 0, 101_520_300)]
-    assert template_of(buy).code == "JT-48"
+    assert template_of(buy).code == "JT-2121"
     assert lines(settle) == [("2010", 101_520_300, 0), ("1010", 0, 101_520_300)] and settle.date == D(2026, 12, 14)
     pos = led.bond_position(S)
     assert (pos.face, pos.book_cost, pos.accrued, pos.period_end) == (100_000_000, 101_464_286, 35_714, D(2027, 6, 10))
@@ -84,7 +84,7 @@ def test_daily_accrual_books_the_cumulative_target_less_what_is_carried():
     assert bonds.book_accrual(led, KTB, FLOWS[S], D(2026, 12, 18)) == 26_786      # 사흘 건너뛰어도 누적 목표까지
     assert led.bond_position(S).accrued == bonds.accrued_through(FLOWS[S], 100_000_000, D(2026, 12, 18)) == 80_357
     assert led.account_balance(A.INTEREST_INCOME) == 80_357 - 35_714
-    assert {template_of(e).code for e in led.journal if e.kind == "INTEREST_ACCRUAL"} == {"JT-54"}
+    assert {template_of(e).code for e in led.journal if e.kind == "INTEREST_ACCRUAL"} == {"JT-5021"}
 
 
 def test_sell_takes_cost_by_moving_average_and_separates_interest_from_the_gain():
@@ -96,7 +96,7 @@ def test_sell_takes_cost_by_moving_average_and_separates_interest_from_the_gain(
     e = led.journal[-1]
     assert lines(e) == [("1020", 40_632_000, 0), ("5030", 8_000, 0), ("1300", 0, 40_585_715), ("1050", 0, 17_857),
                         ("4060", 0, 36_428)]
-    assert template_of(e).code == "JT-49"
+    assert template_of(e).code == "JT-2122"
     pos = led.bond_position(S)
     assert (pos.face, pos.book_cost, pos.accrued) == (60_000_000, 60_878_571, 44_642 - 17_857)
     led.settle_due(D(2026, 12, 15))
@@ -121,7 +121,7 @@ def test_coupon_clears_the_receivable_and_the_next_period_starts_from_zero():
     assert bonds.book_coupon(led, KTB, FLOWS[S], pay) == (1_625_000, 244_750)   # (1,625,000 − 35,714) × 15.4%
     e = led.journal[-1]
     assert lines(e) == [("1010", 1_380_250, 0), ("1040", 244_750, 0), ("1050", 0, 1_625_000)]
-    assert template_of(e).code == "JT-56" and e.source_id == f"{S}-20270610"
+    assert template_of(e).code == "JT-5023" and e.source_id == f"{S}-20270610"
     assert bonds.book_coupon(led, KTB, FLOWS[S], pay) is None
     with pytest.raises(BondLedgerError):
         led.pay_bond_coupon(pay, S, pay, 1_625_000)
@@ -159,7 +159,7 @@ def test_redemption_returns_the_principal_after_the_last_coupon():
     cost = led.bond_position(sym).book_cost
     assert bonds.book_redemption(led, SHORT, flows, mat) == 50_000_000 - cost
     e = led.journal[-1]
-    assert e.kind == "REDEMPTION" and template_of(e).code in ("JT-57", "JT-58")
+    assert e.kind == "REDEMPTION" and template_of(e).code in ("JT-5121", "JT-5122")
     assert led.bond_positions() == {} and led.account_balance(A.FVPL_BOND) == 0
     assert bonds.book_accrual(led, SHORT, flows, mat) == 0 and bonds.book_redemption(led, SHORT, flows, mat) is None
     # 든 돈과 나온 돈: 예치금 = 입금 − 매수 + 이자 + 원금
@@ -178,8 +178,8 @@ def test_valuation_sets_the_price_less_accrued_interest_against_the_book_cost():
         led.account_balance(a) for a in (A.CASH, A.FVPL_BOND, A.FVPL_BOND_VALUATION, A.ACCRUED_INTEREST))
     led.revalue(D(2026, 12, 15), {}, {S: "10140"})
     rev, val = led.journal[-2:]
-    assert (rev.kind, template_of(rev).code, rev.reverses.kind) == ("BOND_VALUATION_REVERSAL", "JT-59", "BOND_VALUATION")
-    assert (val.kind, template_of(val).code) == ("BOND_VALUATION", "JT-61")
+    assert (rev.kind, template_of(rev).code, rev.reverses.kind) == ("BOND_VALUATION_REVERSAL", "JT-4021", "BOND_VALUATION")
+    assert (val.kind, template_of(val).code) == ("BOND_VALUATION", "JT-4122")
     with pytest.raises(ValueError, match="no close"):                # 보유 채권의 가격이 빠지면 평가하지 않아요
         led.revalue(D(2026, 12, 16), {})
     with pytest.raises(ValueError, match="no bond price"):
@@ -195,7 +195,7 @@ def test_a_fill_of_a_closed_day_is_booked_on_the_open_day():
     led.close_day(day)
     bonds.book_fill(led, KTB, FLOWS[S], "B2", day, Side.BUY, 10_000_000, "10150", 0)
     ev, e = led.events[-1], led.journal[-1]
-    assert ev.booked_on == D(2026, 12, 15) and (e.kind, e.date, template_of(e).code) == ("LATE_EXECUTION", ev.booked_on, "JT-51")
+    assert ev.booked_on == D(2026, 12, 15) and (e.kind, e.date, template_of(e).code) == ("LATE_EXECUTION", ev.booked_on, "JT-2124")
     with pytest.raises(ClosedDayError):
         led.accrue_bond(day, S, D(2027, 6, 10), 99_999)
 

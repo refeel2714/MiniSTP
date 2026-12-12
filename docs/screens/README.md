@@ -78,7 +78,7 @@
 | [STP-4410](STP-4410.md) | 장부 관리 | 2 | `STP4410R01`, `STP4410R02`, `STP4410U01`, `STP4410U02`, `STP4410U05`, `STP4410U03`, `STP4410U04` |
 | [STP-4420](STP-4420.md) | 매핑 관리 | 6 | `STP4420R01`, `STP4420R02`, `STP4420R03`, `STP4420R04`, `STP4420R05`, `STP4420R06`, `STP4420U01`, `STP4420U03`, `STP4420U02`, `STP4420U06`, `STP4420U04`, `STP4420U05`, `STP4420U07`, `STP4420U08` |
 | [STP-4421](STP-4421.md) | 법인 정보 이력 | 1 | `STP4421R01` |
-| [STP-4500](STP-4500.md) | 분개 모형 | 2 | `STP4500R01`, `STP4500R02` |
+| [STP-4500](STP-4500.md) | 분개 모형 | 6 | `STP4500R01`, `STP4500R02`, `STP4500R03`, `STP4500R04`, `STP4500R06`, `STP4500R05`, `STP4500U01`, `STP4500U02`, `STP4500U03`, `STP4500U04`, `STP4500U05`, `STP4500U06`, `STP4500U07` |
 | [STP-4600](STP-4600.md) | 코드 관리 | 2 | `STP4600R01`, `STP4600R02`, `STP4600U01`, `STP4600U02`, `STP4600U03`, `STP4600U04` |
 | [STP-4610](STP-4610.md) | 용어 사전 | 2 | `STP4610R01`, `STP4610R02`, `STP4610U01`, `STP4610U02` |
 | [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U04`, `STP4700U02`, `STP4700U03`, `STP4700U06`, `STP4700U07`, `STP4700U05` |
@@ -134,6 +134,18 @@
 | `account_status_v.status` | 현재 상태 | STP-3400 account, STP-4400 accounts, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts |
 | `accounts_chart.code` | 계정코드 | STP-2210 bridge, STP-3300 trial |
 | `accounts_chart.name` | 계정명 | STP-1420 book_entries, STP-2210 bridge, STP-3200 journal, STP-3300 trial |
+| `accounts_chart_history.created_at` | 기록 시각 | STP-4500 chart_history |
+| `accounts_chart_history.id` | 행 번호 | STP-4500 chart_history |
+| `accounts_chart_history.in_use` | 사용 여부 | STP-4500 chart_history |
+| `accounts_chart_history.name` | 계정명 | STP-4500 chart 버튼 add, STP-4500 chart 버튼 edit, STP-4500 chart_history |
+| `accounts_chart_history.reason` | 사유 | STP-4500 chart 버튼 add, STP-4500 chart 버튼 edit, STP-4500 chart 버튼 delete, STP-4500 chart_history |
+| `accounts_chart_history.set_by` | 바꾼 사람 | STP-4500 chart_history |
+| `accounts_chart_v.changed_at` | 마지막 변경 시각 | STP-4500 chart |
+| `accounts_chart_v.code` | 계정코드 | STP-4500 chart, STP-4500 chart 버튼 edit, STP-4500 chart 버튼 delete |
+| `accounts_chart_v.in_use` | 사용 여부 | STP-4500 chart |
+| `accounts_chart_v.name` | 계정명 | STP-4500 chart |
+| `accounts_chart_v.normal_side` | 정상잔액 방향 | STP-4500 chart |
+| `accounts_chart_v.parent_code` | 상위 계정 | STP-4500 chart, STP-4500 chart 버튼 add |
 | `ai_calls.cache_read_tokens` | 캐시 읽기 토큰 | STP-9310 calls |
 | `ai_calls.called_at` | 호출 시각 | STP-9310 calls |
 | `ai_calls.cost_usd` | 비용 | STP-9310 calls, STP-9400 usage |
@@ -451,6 +463,19 @@
 | `journal_lines.account_code` | 계정코드 | STP-3200 journal |
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
+| `journal_template_lines.account_code` | 보여 줄 계정 | STP-4500 lines 버튼 line |
+| `journal_template_versions.asset_type` | 자산 유형 조건 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit |
+| `journal_template_versions.code` | 모형 코드 | STP-4500 templates 버튼 edit, STP-4500 templates 버튼 delete |
+| `journal_template_versions.created_at` | 기록 시각 | STP-4500 history |
+| `journal_template_versions.effective_from` | 적용시작일 | STP-4500 templates, STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit, STP-4500 templates 버튼 delete, STP-4500 lines 버튼 line, STP-4500 history |
+| `journal_template_versions.id` | 버전 번호 | STP-4500 history |
+| `journal_template_versions.in_use` | 사용 여부 | STP-4500 history |
+| `journal_template_versions.market` | 시장 조건 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit |
+| `journal_template_versions.name` | 이벤트명 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit, STP-4500 history |
+| `journal_template_versions.note` | 참고 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit |
+| `journal_template_versions.reason` | 사유 | STP-4500 templates 버튼 add, STP-4500 templates 버튼 edit, STP-4500 templates 버튼 delete, STP-4500 lines 버튼 line, STP-4500 history |
+| `journal_template_versions.set_by` | 바꾼 사람 | STP-4500 history |
+| `journal_templates.base_code` | 바탕 기본 모형 | STP-4500 templates |
 | `ledger_books.book_id` | 장부 ID | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1400 units, STP-1420 book_holdings, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves, STP-3400 book_cash, STP-4410 books, STP-4420 all_books, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.fund_source` | 자금 출처·사업부 | STP-1220 progress, STP-1220 fills, STP-1230 books, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.is_default` | 기본 장부 여부 | STP-4410 books, STP-4420 all_books, STP-4420 mapped_books |
