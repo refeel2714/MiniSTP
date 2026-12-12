@@ -4536,11 +4536,115 @@ def _screen_parts(c: TxContext, p) -> TxResult:
     return TxResult({"main": si.parts(c.conn, p.get("node"))})
 
 
+# ---------- 공지 캘린더 (STP-0200, R-153) ----------
+# 자동 공지(내 계좌·공통)는 원장과 기록에서 그때그때 계산하고, 등록 공지는 공지 규칙에서 읽어요 (announcements.py).
+
+def _ann_ctx(c: TxContext):
+    from .. import announcements as an
+    try:
+        books = c.books
+    except Exception:      # 원장이 없는 계좌도 공통·등록 공지는 보여요
+        books = None
+    return an.Context(c.conn, c.calendar, c.account_id, books)
+
+
+def _month_span(p, today: dt.date) -> tuple[dt.date, dt.date]:
+    import calendar as cm
+    day = p.get("day") or today
+    return day.replace(day=1), day.replace(day=cm.monthrange(day.year, day.month)[1])
+
+
+ANN_DAY_COLUMNS = ("date", "state", "count", "lines", "kinds")
+ANN_ITEM_COLUMNS = ("date", "level", "kind", "title", "time", "body", "symbol", "instrument_name", "account_id", "source",
+                    "rule_id", "screen")
+ANN_RULE_COLUMNS = ("rule_id", "version", "title", "scope", "account_id", "method", "when", "filters_text", "level",
+                    "in_use", "set_by", "created_at", "body", "on_date", "until_date", "repeat", "source", "symbol",
+                    "side", "min_amount", "held", "quarter", "shift_days")
+
+
+def _announce_month(c: TxContext, p) -> TxResult:
+    """공지 캘린더: 기준일이 든 달의 날마다 한 칸 (가장 높은 중요도, 공지 수, 칸에 적을 제목)."""
+    from .. import announcements as an
+    start, end = _month_span(p, c.today)
+    got = an.items(_ann_ctx(c), start, end)
+    by: dict = {}
+    for i in got:
+        by.setdefault(i.day, []).append(i)
+    rows = []
+    for day, xs in sorted(by.items()):
+        top = max(xs, key=lambda i: an.LEVEL_RANK[i.level])
+        rows.append((day, an.LEVELS[top.level], len(xs), [i.title for i in xs],
+                     " · ".join(sorted({an.KINDS[i.kind] for i in xs}))))
+    counts = {an.KINDS[k]: sum(i.kind == k for i in got) for k in an.KINDS}
+    return TxResult({"main": Dataset(ANN_DAY_COLUMNS, tuple(rows))},
+                    {"month": f"{start.year}년 {start.month}월", "total": len(got),
+                     "split": " · ".join(f"{k} {v}" for k, v in counts.items())})
+
+
+def _announce_day(c: TxContext, p) -> TxResult:
+    from .. import announcements as an
+    day = p.get("date")
+    if day is None:
+        return TxResult({"main": Dataset(ANN_ITEM_COLUMNS, ())})
+    ctx = _ann_ctx(c)
+    rows = tuple((i.day, an.LEVELS[i.level], an.KINDS[i.kind], i.title, i.time, i.body, i.symbol,
+                  ctx.name(i.symbol) if i.symbol else None, i.account_id,
+                  an.SOURCES[i.source][0] if i.source else None, i.rule_id, i.screen)
+                 for i in an.items(ctx, day, day))
+    return TxResult({"main": Dataset(ANN_ITEM_COLUMNS, rows)})
+
+
+def _rule_row(r):
+    from .. import announcements as an
+    f = r.filters
+    return (r.rule_id, r.version, r.title, an.SCOPES[r.scope], r.account_id, an.METHODS[r.method], r.when_text,
+            r.filter_text or None, an.LEVELS[r.level], "사용" if r.in_use else "삭제", r.set_by, r.created_at, r.body,
+            r.on_date, r.until_date, an.REPEATS[r.repeat], an.SOURCES[r.source][0] if r.source else None,
+            f.get("symbol"), {"BUY": "매수", "SELL": "매도"}.get(f.get("side")), f.get("min_amount"),
+            bool(f.get("held")), bool(f.get("quarter")), r.shift_days)
+
+
+def _announce_rules(c: TxContext, p) -> TxResult:
+    """등록한 공지: 공통 공지와 이 계좌의 공지 (삭제한 것은 '삭제만' 조건에서)."""
+    from .. import announcements as an
+    rows = an.rules(c.conn, account_id=c.account_id)
+    if not p.get("deleted"):
+        rows = [r for r in rows if r.in_use]
+    return TxResult({"main": Dataset(ANN_RULE_COLUMNS, tuple(_rule_row(r) for r in rows))})
+
+
+def _announce_preview(c: TxContext, p) -> TxResult:
+    """고른 공지가 기준일부터 90일 안에 내는 날."""
+    from .. import announcements as an
+    rid = p.get("rule_id")
+    hist = an.history(c.conn, rid) if rid else []
+    if not hist:
+        return TxResult({"main": Dataset(("date", "weekday", "body", "symbol"), ())})
+    start = p.get("day") or c.today
+    ctx = _ann_ctx(c)
+    occ = an.occurrences(ctx, hist[0], start, start + dt.timedelta(days=90))
+    week = "월화수목금토일"
+    return TxResult({"main": Dataset(("date", "weekday", "body", "symbol"),
+                                     tuple((d, week[d.weekday()], b, s) for d, b, s in occ))},
+                    {"next": str(occ[0][0]) if occ else "90일 안에 없음"})
+
+
+def _announce_history(c: TxContext, p) -> TxResult:
+    from .. import announcements as an
+    rid = p.get("rule_id")
+    return TxResult({"main": Dataset(ANN_RULE_COLUMNS, tuple(_rule_row(r) for r in (an.history(c.conn, rid) if rid else [])))})
+
+
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP0100R01", "화면 목록 (메뉴트리 순서)", {"keyword": "text", "only_new": "bool"}, _screen_tree),
     Tx("STP0100R02", "화면 개요", {"node": "text"}, _screen_about),
     Tx("STP0100R03", "설명 단계", {"node": "text"}, _screen_steps),
     Tx("STP0100R04", "화면 구성·연결", {"node": "text"}, _screen_parts),
+    Tx("STP0200R01", "공지 캘린더 (달의 날마다)", {"day": "date"}, _announce_month),
+    Tx("STP0200R02", "그날 공지", {"date": "date"}, _announce_day),
+    Tx("STP0200R03", "등록한 공지", {"deleted": "bool"}, _announce_rules),
+    Tx("STP0200R04", "공지가 뜨는 날 (90일)", {"rule_id": "text", "day": "date"}, _announce_preview),
+    Tx("STP0200R05", "공지 판 이력", {"rule_id": "text"}, _announce_history),
     Tx("STP1100R01", "종목별 보유", {"day": "date"}, _holdings),
     Tx("STP1100R02", "예수금·주문가능금액", {}, _cash),
     Tx("STP1300R01", "종목별 주문가능", {}, _capacities),

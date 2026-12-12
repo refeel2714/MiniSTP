@@ -806,8 +806,8 @@ def _calendar_problems(g: Grid, gw: str) -> list[str]:
     if g.view != "calendar":
         return [f"{gw}: calendar는 달력 보기(view: calendar)에만 써요"] if g.calendar else []
     cal = g.calendar or {}
-    if set(cal) != {"date", "state"}:
-        return [f"{gw}: 달력 보기는 calendar에 date(날짜 열)와 state(상태 열)를 적어요"]
+    if not {"date", "state"} <= set(cal) <= {"date", "state", "lines"}:
+        return [f"{gw}: 달력 보기는 calendar에 date(날짜 열)와 state(상태 열)를 적어요 (lines: 칸에 적을 제목 목록 열은 골라서)"]
     errs = []
     cols = {c.name: c for c in g.columns}
     day, state = cols.get(cal["date"]), cols.get(cal["state"])
@@ -815,6 +815,8 @@ def _calendar_problems(g: Grid, gw: str) -> list[str]:
         errs.append(f"{gw}: 달력의 날짜 열 {cal['date']}는 이 그리드의 날짜(date) 형식 열이어야 해요")
     if state is None or state.color != "status":
         errs.append(f"{gw}: 달력의 상태 열 {cal['state']}는 색 규칙이 status인 이 그리드의 열이어야 해요")
+    if "lines" in cal and (cal["lines"] not in cols or cols[cal["lines"]].format != "json"):
+        errs.append(f"{gw}: 달력 칸에 적을 제목 열 {cal['lines']}는 이 그리드의 json(글자 목록) 열이어야 해요")
     if (g.key or g.columns[0].name) != cal["date"]:
         errs.append(f"{gw}: 달력은 하루가 한 칸이라 행 식별 열(key)이 날짜 열이어야 해요")
     if g.totals or g.chart or g.drill:

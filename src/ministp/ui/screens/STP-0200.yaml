@@ -1,0 +1,187 @@
+id: STP-0200
+title: 공지 캘린더
+added: 2026-12-12
+purpose: 날마다 챙길 일을 달력 한 장에 모아요(R-153). 공지는 셋이에요. 내 계좌는 위쪽에서 고른 계좌의 결제 예정, 보유 종목의 배당 기준일·배당락일·지급일, 보유 채권의 이자·원금 지급일, 정기 리밸런싱 기준일, 법인의 공시 보고 기한이에요. 공통은 휴장일, 파생상품 만기일(매월 둘째 목요일, 휴장이면 앞 영업일, 3·6·9·12월은 동시만기), 연말 폐장일과 배당락일(12월 결산 법인), 새해 첫 거래일 개장 1시간 지연, 휴장일 확인 기한이에요. 이 둘은 원장과 기록에서 그때그때 계산해서 따로 적을 것이 없어요. 등록은 사람이 공지 관리 탭에서 직접 만든 공지예요. 특정일 공지는 날짜(31일 안의 기간, 매월·매년 반복)를 정하고, 수능일 개장 지연처럼 해마다 날이 정해지는 공통 일을 여기에 적어요. 조건 공지는 원천(결제 예정, 배당 기준일·배당락일·지급일, 채권 지급일, 리밸런싱 기준일, 공시 기한, 파생 만기일, 휴장일, 월말 영업일)이 내는 날에 거르기 조건(종목, 매매구분, 금액 이상, 보유 종목만, 3·6·9·12월만)을 모두 맞는 것만 골라, 영업일로 앞당기거나 미뤄서 띄워요(예 '보유 종목 배당락 2영업일 전', '1억 원 이상 매도 결제일'). 원천마다 쓸 수 있는 조건만 받아요. 대상이 계좌인 공지는 그 계좌를 볼 때만, 공통은 모든 계좌에서 보여요. 고치면 다음 판을 쌓고, 삭제는 사용 안 함 판이라 지난 판은 이력에 남아요. 달력 칸 색은 그날 가장 높은 중요도(중요 빨강, 주의 노랑, 안내 파랑)이고 칸에 제목이 세 줄까지 보여요. 칸을 고르면 오른쪽에 그날 공지가 다 나오고, 화면코드를 누르면 관련 화면으로 가요. 기준일을 바꾸면 그 달을 보여 줘요.
+summary: 내 계좌 일정과 공통 시장 일정을 달력으로 보고, 특정일이나 조건으로 공지를 직접 등록해요.
+guide:
+  - target: grid.month
+    title: 달력
+    text: 그달의 공지가 날마다 한 칸이에요. 칸 색은 그날 가장 높은 중요도(**중요** 빨강, **주의** 노랑, **안내** 파랑)이고 제목이 세 줄까지 보여요. 칸을 누르면 오른쪽에 그날 공지가 다 나와요.
+    rule: R-153
+  - target: cond.day
+    title: 달 바꾸기
+    text: 기준일이 든 달을 보여 줘요. 다음 달을 보려면 다음 달 아무 날이나 넣어요.
+  - target: grid.month.meta.split
+    title: 공지 셋
+    text: '**내 계좌**는 위쪽 계좌의 결제·배당·채권 지급·리밸런싱·공시 기한, **공통**은 휴장일·파생 만기·연말 폐장과 배당락·새해 개장 지연, **등록**은 사람이 만든 공지예요. 앞의 둘은 원장에서 그때그때 계산해요.'
+  - target: grid.items
+    title: 그날 공지
+    text: 고른 날의 공지를 중요도 순으로 보여 줘요. 화면코드를 누르면 관련 화면(결제는 예수금·결제 현황 등)으로 가요.
+  - target: grid.rules
+    title: 공지 관리
+    text: 사람이 등록한 공지예요. **추가**로 특정일(기간·매월·매년) 공지나 조건 공지(원천 + 거르기 조건 + 영업일 앞당김)를 만들어요. 고치면 다음 판, 삭제는 사용 안 함 판이에요.
+    rule: R-153
+  - target: grid.preview
+    title: 뜨는 날
+    text: 고른 공지가 오늘부터 90일 안에 뜨는 날이에요. 조건을 맞게 썼는지 여기서 확인해요.
+layout: split
+left: 62
+tabs:
+  - {id: cal, title: 공지 캘린더}
+  - {id: manage, title: 공지 관리}
+conditions:
+  - {name: day, type: date, label: 기준일, default: today, tab: cal}
+  - {name: deleted, type: bool, label: 삭제한 공지도, tab: manage}
+grids:
+  - id: month
+    title: 공지 캘린더
+    tab: cal
+    tx: STP0200R01
+    load: open
+    key: date
+    view: calendar
+    calendar: {date: date, state: state, lines: lines}
+    meta: {month: 달, total: 공지, split: 나눔}
+    columns:
+      - {name: date, label: 날짜, format: date}
+      - {name: state, label: 중요도, color: status}
+      - {name: count, label: 공지 수, format: number}
+      - {name: kinds, label: 구분}
+      - {name: lines, label: 제목, format: json}
+  - id: items
+    title: 그날 공지
+    tab: cal
+    tx: STP0200R02
+    load: master
+    master: month
+    link: {date: date}
+    about: [date]
+    columns:
+      - {name: level, label: 중요도, display: pill, color: status}
+      - {name: kind, label: 구분}
+      - {name: title, label: 제목}
+      - {name: time, label: 시각}
+      - {name: body, label: 내용}
+      - {name: instrument_name, label: 종목명}
+      - {name: source, label: 원천}
+      - {name: rule_id, source: announcement_rules.rule_id, format: code}
+      - {name: screen, label: 화면, format: code, display: screen, help: "누르면 관련 화면으로 가요"}
+      - {name: date, label: 날짜, format: date, hidden: true}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: account_id, source: trading_accounts.account_id, format: code, hidden: true}
+  - id: rules
+    title: 등록한 공지
+    tab: manage
+    tx: STP0200R03
+    load: open
+    key: rule_id
+    live: true
+    columns:
+      - {name: rule_id, source: announcement_rules.rule_id, format: code}
+      - {name: title, source: announcement_rules.title}
+      - {name: level, label: 중요도, display: pill, color: status}
+      - {name: scope, label: 대상}
+      - {name: method, label: 방식}
+      - {name: when, label: 언제, help: "특정일이면 날짜(기간·반복), 조건이면 원천과 앞당김"}
+      - {name: filters_text, label: 거르기 조건, help: "모두 맞아야 떠요"}
+      - {name: in_use, label: 사용}
+      - {name: version, source: announcement_rules.version, format: number}
+      - {name: account_id, source: trading_accounts.account_id, format: code, hidden: true}
+      - {name: body, source: announcement_rules.body, hidden: true}
+      - {name: on_date, source: announcement_rules.on_date, format: date, hidden: true}
+      - {name: until_date, source: announcement_rules.until_date, format: date, hidden: true}
+      - {name: repeat, label: 반복, hidden: true}
+      - {name: source, label: 원천, hidden: true}
+      - {name: symbol, source: instruments.symbol, format: code, hidden: true}
+      - {name: side, label: 매매구분, hidden: true}
+      - {name: min_amount, label: 금액 이상, hidden: true}
+      - {name: held, label: 보유 종목만, hidden: true}
+      - {name: quarter, label: 3·6·9·12월만, hidden: true}
+      - {name: shift_days, label: 앞당김·미룸, hidden: true}
+    actions:
+      - id: add
+        label: 추가
+        tx: STP0200U01
+        note: 특정일이면 날짜(끝 날짜·반복은 골라서), 조건이면 원천과 거르기 조건·앞당김을 적어요. 원천마다 쓸 수 있는 조건만 받아요. 대상이 계좌면 위쪽에서 고른 계좌의 공지예요.
+        fields:
+          - {name: rule_id, source: announcement_rules.rule_id, auto: announcement}
+          - {name: title, source: announcement_rules.title}
+          - {name: body, source: announcement_rules.body, type: textarea}
+          - {name: level, label: 중요도, type: select, options: [안내, 주의, 중요], default: 안내}
+          - {name: scope, label: 대상, type: select, options: [공통, 계좌], default: 공통}
+          - {name: method, label: 방식, type: select, options: [특정일, 조건], default: 특정일}
+          - {name: on_date, source: announcement_rules.on_date, type: date}
+          - {name: until_date, source: announcement_rules.until_date, type: date}
+          - {name: repeat, label: 반복, type: select, options: [반복 없음, 매월, 매년], default: 반복 없음}
+          - {name: source, label: 원천 (조건), type: select, options: [결제 예정, 배당 기준일, 배당락일, 배당 지급일, 채권 이자·원금 지급일, 정기 리밸런싱 기준일, 공시 보고 기한, 파생상품 만기일, 휴장일, 월말 영업일]}
+          - {name: symbol, label: 종목 (조건), lookup: symbol}
+          - {name: side, label: 매매구분 (조건), type: select, options: [매수, 매도]}
+          - {name: min_amount, label: 금액 이상 (조건)}
+          - {name: held, label: 보유 종목만 (조건), type: bool}
+          - {name: quarter, label: 3·6·9·12월만 (조건), type: bool}
+          - {name: shift_days, label: "앞당김·미룸 (영업일, 앞은 -)"}
+      - id: edit
+        label: 수정
+        tx: STP0200U02
+        needs_row: true
+        when: {in_use: [사용]}
+        note: 고치면 다음 판이 돼요. 지난 판은 아래 판 이력에 남아요.
+        fields:
+          - {name: rule_id, source: announcement_rules.rule_id, column: rule_id, readonly: true}
+          - {name: title, source: announcement_rules.title, column: title}
+          - {name: body, source: announcement_rules.body, type: textarea, column: body}
+          - {name: level, label: 중요도, type: select, options: [안내, 주의, 중요], column: level}
+          - {name: scope, label: 대상, type: select, options: [공통, 계좌], column: scope}
+          - {name: method, label: 방식, type: select, options: [특정일, 조건], column: method}
+          - {name: on_date, source: announcement_rules.on_date, type: date, column: on_date}
+          - {name: until_date, source: announcement_rules.until_date, type: date, column: until_date}
+          - {name: repeat, label: 반복, type: select, options: [반복 없음, 매월, 매년], column: repeat}
+          - {name: source, label: 원천 (조건), type: select, options: [결제 예정, 배당 기준일, 배당락일, 배당 지급일, 채권 이자·원금 지급일, 정기 리밸런싱 기준일, 공시 보고 기한, 파생상품 만기일, 휴장일, 월말 영업일], column: source}
+          - {name: symbol, label: 종목 (조건), lookup: symbol, column: symbol}
+          - {name: side, label: 매매구분 (조건), type: select, options: [매수, 매도], column: side}
+          - {name: min_amount, label: 금액 이상 (조건), column: min_amount}
+          - {name: held, label: 보유 종목만 (조건), type: bool, column: held}
+          - {name: quarter, label: 3·6·9·12월만 (조건), type: bool, column: quarter}
+          - {name: shift_days, label: "앞당김·미룸 (영업일, 앞은 -)", column: shift_days}
+      - id: delete
+        label: 삭제
+        tx: STP0200U03
+        needs_row: true
+        when: {in_use: [사용]}
+        shows: [rule_id, title, when]
+        note: 사용 안 함 판을 쌓아요. 달력에서 빠지고 지난 판은 남아요.
+        fields:
+          - {name: rule_id, source: announcement_rules.rule_id, column: rule_id, readonly: true}
+  - id: preview
+    title: 뜨는 날
+    tab: manage
+    tx: STP0200R04
+    load: master
+    master: rules
+    link: {rule_id: rule_id}
+    about: [rule_id, title]
+    meta: {next: 다음}
+    columns:
+      - {name: date, label: 날짜, format: date}
+      - {name: weekday, label: 요일}
+      - {name: body, label: 내용}
+      - {name: symbol, source: instruments.symbol, format: code}
+  - id: versions
+    title: 판 이력
+    tab: manage
+    tx: STP0200R05
+    load: master
+    master: rules
+    link: {rule_id: rule_id}
+    about: [rule_id]
+    key: version
+    columns:
+      - {name: version, source: announcement_rules.version, format: number}
+      - {name: title, source: announcement_rules.title}
+      - {name: when, label: 언제}
+      - {name: filters_text, label: 거르기 조건}
+      - {name: level, label: 중요도}
+      - {name: in_use, label: 사용}
+      - {name: set_by, source: announcement_rules.set_by}
+      - {name: created_at, source: announcement_rules.created_at, format: datetime}
+      - {name: rule_id, source: announcement_rules.rule_id, format: code, hidden: true}

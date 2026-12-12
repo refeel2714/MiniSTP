@@ -223,6 +223,9 @@ GROUPS = [
      "기준일 일 마감 뒤 종가로 계산해 다음 영업일 시가 바스켓으로 결재 요청해요. 정기·수동 실행마다 결과와 근거를 리밸런싱 실행에 남겨요.",
      ["instrument_asset_classes", "allocation_target_sets", "allocation_targets", "allocation_symbol_targets",
       "rebalance_schedules", "rebalance_runs"]),
+    ("공지", "공지 캘린더(R-153). 결제·배당·채권 지급·리밸런싱·공시 기한·휴장일·파생 만기 같은 자동 공지는 원장과 기록에서 "
+     "그때그때 계산하고, 사람이 등록한 공지만 공지 규칙에 판으로 쌓아요(특정일 또는 원천 + 거르기 조건 + 앞당김).",
+     ["announcement_rules"]),
     ("공시 보고", "지분율 공시 기준선(대량보유 5%·주요주주 10% 등)과 기준선·보유 목적별 기한은 사용자가 적용시작일 이력으로 "
      "관리해요. 일 마감이 체결일 기준으로 법인 전체 보유 + 특별관계자 보유를 상장주식수로 나눠 넘은 날을 사건으로 남기고, "
      "DART 접수번호를 적으면 닫혀요. 주문은 막지 않아요(막는 한도는 투자 지침).",
@@ -279,6 +282,7 @@ LAYOUT = [
     ("목표 자산배분", [["investment_guides"], ["allocation_target_sets"], ["allocation_targets"],
                  ["instrument_asset_classes", "allocation_symbol_targets"]]),
     ("정기 리밸런싱", [["trading_accounts"], ["rebalance_schedules"], ["rebalance_runs"], ["order_requests"]]),
+    ("공지", [["trading_accounts"], ["announcement_rules"]]),
     ("공시 보고", [["disclosure_rules"], ["disclosure_rule_versions", "disclosure_dues"],
                 ["disclosure_events", "company_hold_purposes"], ["disclosure_filings", "related_holdings"]]),
     ("전략 운용", [["trading_accounts"], ["strategies"], ["strategy_versions", "strategy_events"],
