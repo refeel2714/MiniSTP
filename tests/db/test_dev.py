@@ -353,3 +353,56 @@ def test_source_tools_read_only_tracked_text_and_check_refs(conn):  # noqa: F811
         t.source_read(".env")
     assert any(r["code"] == "4030" for r in t.chart_accounts("40")["rows"])
     assert t.journal_templates("JT-6101")["code"] == "JT-6101" and t.journal_templates()["rows"]
+
+
+def test_the_dev_command_walks_a_request_and_records_the_deploy(team, capsys, tmp_path):
+    """`dev` 명령: 화면과 같은 함수. `dev deploy`는 이 폴더의 커밋·이 DB의 마이그레이션·verify를 모아 남겨요."""
+    import getpass
+
+    from ministp import __main__ as cli
+    conn = team
+    me = getpass.getuser()
+    with as_("kim"):
+        approval.add_user(conn, me, "운영자", DAY)
+        approval.grant(conn, me, "DEV_IT", DAY)
+    kw = dict(environ={"MINISTP_DATABASE_URL": URL}, now=lambda: dt.datetime(2026, 12, 12, 16))
+    with as_("lee"):
+        dev.add(conn, "시산표 엑셀", "SCREEN", "월말 시산표를 엑셀로 받고 싶어요.", DAY)
+    assert cli.run(["dev", "list"], **kw) == 0
+    assert "DR-0001 요청" in capsys.readouterr().out
+    body = tmp_path / "design.md"
+    body.write_text("STP-3300에 엑셀 내보내기.\n스키마 변경 없음.", encoding="utf-8")
+    for argv in (["accept", "DR-0001"], ["skip", "1", "화면 하나"], ["design", "dr1", f"@{body}"],
+                 ["develop", "DR-0001", "--pr", "12", "--branch", "feat/tb-excel"], ["test-request", "DR-0001"]):
+        assert cli.run(["dev", *argv], **kw) == 0, argv
+    out = capsys.readouterr().out
+    assert f"담당 {me}" in out and "lee에게 요청" in out
+    assert cli.run(["dev", "pass", "DR-0001"], **kw) == 1                       # 검수자는 lee
+    assert conn.execute("select action, target, outcome from audit_log order by id desc limit 1").fetchone() == (
+        "DEV_STEP", "DR-0001", "REFUSED")
+    with as_("lee"):
+        dev.test_result(conn, 1, True, "", DAY)
+    with as_("boss"):
+        dev.approve_release(conn, 1, DAY)
+    assert cli.run(["dev", "deploy", "DR-0001", "--commit", "zz"], **kw) == 1   # 커밋 모양이 아니에요
+    assert cli.run(["dev", "deploy", "DR-0001", "--commit", "abcdef1", "--note", "장 마감 뒤"], **kw) == 0
+    out = capsys.readouterr().out
+    assert "운영 배포를 남겼어요 (커밋 abcdef1" in out
+    deploy = dev.records(conn, 1)[-1]
+    assert deploy[1] == "DEPLOY" and deploy[7] == "abcdef1" and deploy[8][-1].startswith("0047_")
+    assert deploy[11]["ok"] is True and deploy[11]["checks"] > 0 and deploy[9] and deploy[10] == "2.47"
+    attach = tmp_path / "회의록.txt"
+    attach.write_bytes("배포 확인".encode())
+    assert cli.run(["dev", "evidence", "DR-0001", "FILE", "--file", str(attach), "--title", "확인서"], **kw) == 0
+    eid = conn.execute("select max(id) from dev_evidence").fetchone()[0]
+    assert cli.run(["dev", "show", "DR-0001"], **kw) == 0
+    out = capsys.readouterr().out
+    assert "배포 완료" in out and "운영 배포 · abcdef1" in out and "회의록.txt" in out
+    saved = tmp_path / "out.txt"
+    assert cli.run(["dev", "show", "DR-0001", "--save", str(saved), "--evidence", str(eid)], **kw) == 0
+    assert saved.read_bytes() == "배포 확인".encode()
+    assert cli.run(["ai", "source", "on", "--reason", "시범"], **kw) == 1       # 권한 관리가 아니에요
+    assert conn.execute("select action, outcome from audit_log order by id desc limit 1").fetchone() == (
+        "AI_SOURCE", "REFUSED")
+    assert cli.run(["ai", "status"], **kw) == 0
+    assert "소스 반출 (개발 해석): 차단" in capsys.readouterr().out

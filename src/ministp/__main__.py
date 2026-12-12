@@ -54,7 +54,7 @@ from .ops import (IntradayRunner, OpsError, acquire_writer, cancel_order,
                   parse_closes,
                   refuse_sample_database, require_current_schema, resolve_break)
 from .recon import Cause, Status
-from . import rights
+from . import dev, rights
 from .session import failure_text
 from .store import DEFAULT_ACCOUNT, PostgresLedgerStore, SchemaError
 from .store import migrate as mg
@@ -142,7 +142,11 @@ STRATEGY_ACTIONS = {"add": "STRATEGY_ADD", "save": "STRATEGY_VERSION", "request"
                     "approve": "STRATEGY_APPROVE", "reject": "STRATEGY_REJECT", "stop": "STRATEGY_STOP",
                     "signal": "STRATEGY_ORDER"}
 AI_ACTIONS = {"submit": "AI_REQUEST", "answer": "AI_REQUEST", "cancel": "AI_CANCEL", "review": "AI_REVIEW",
-              "setting": "AI_SETTING", "kill": "AI_KILL", "model": "AI_MODEL", "limit": "AI_LIMIT"}
+              "setting": "AI_SETTING", "kill": "AI_KILL", "source": "AI_SOURCE", "model": "AI_MODEL",
+              "limit": "AI_LIMIT"}
+# 개발 요청 (R-154): 목록·보기는 바꾸는 것이 없어요. 나머지는 단계를 넘겨요(DEV_STEP)
+DEV_ACTIONS = {"new": "DEV_REQUEST", "edit": "DEV_EDIT", "evidence": "DEV_EVIDENCE", "pr": "DEV_EVIDENCE",
+               "deploy": "DEV_DEPLOY"}
 MANDATE_ACTIONS = {"request": "MANDATE_REQUEST", "approve": "MANDATE_APPROVE", "reject": "MANDATE_REJECT",
                    "revoke": "MANDATE_REVOKE", "confirm": "MANDATE_CONFIRM", "run": "MANDATE_ORDER"}
 INST_ACTIONS = {"add": "INST_ADD", "rename": "INST_PROFILE", "role": "INST_ROLE", "id": "INST_ID", "issuer": "INST_LINK",
@@ -298,6 +302,9 @@ def audited(args, today: dt.date):
         return AI_ACTIONS[what], getattr(args, "account", None), getattr(args, "job", None) or getattr(
             args, "company_id", None), {k: v for k, v in vars(args).items()
                                          if k in ("kind", "model", "scope", "key", "reason", "verdict") and v}
+    if cmd == "dev" and what not in ("list", "show"):
+        return DEV_ACTIONS.get(what, "DEV_STEP"), None, getattr(args, "request", None) or getattr(args, "title", None), {
+            k: v for k, v in vars(args).items() if k in ("kind", "reason", "message", "category") and v}
     if cmd == "mandate" and what in MANDATE_ACTIONS:
         return MANDATE_ACTIONS[what], getattr(args, "account", None), getattr(args, "mandate_id", None) or getattr(
             args, "strategy_id", None) or getattr(args, "request", None), None
@@ -1625,6 +1632,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q = what.add_parser("kill", help="킬 스위치: 모든 AI 호출과 위임 자동 실행을 멈추거나 다시 켬 (권한 관리)")
     q.add_argument("state", choices=["on", "off"])
     q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("source", help="소스 반출: 개발 해석이 시스템 소스·스펙을 외부 LLM에 보내도 되는지 (권한 관리, R-154)")
+    q.add_argument("state", choices=["on", "off"])
+    q.add_argument("--reason", required=True, metavar="사유")
     q = what.add_parser("model", help="작업 종류의 모델·노력 수준·출력 한도 (AI 운영)")
     q.add_argument("kind", type=str.upper, metavar="종류")
     q.add_argument("model", metavar="모델ID")
@@ -1667,6 +1677,83 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("status", type=str.upper, choices=["REVIEW", "NEED_DATA", "OUT_OF_SCOPE", "BUILDING", "DONE"],
                    metavar="상태")
     q.add_argument("--note", default="", metavar="메모")
+    p = sub.add_parser("dev", help="개발 요청: 현업 요청 → IT 확인 → AI 해석 → 설계·개발 → 테스트 → 운영 배포 (R-154)."
+                                   " AI는 해석까지만")
+    what = p.add_subparsers(dest="what", required=True)
+    no = {"metavar": "요청", "help": "DR-0007 (또는 7)"}
+    q = what.add_parser("new", help="개발 요청을 올려요 (개발 요청 권한)")
+    q.add_argument("title", metavar="제목")
+    q.add_argument("--category", required=True, type=str.upper, choices=list(dev.CATEGORIES), metavar="구분",
+                   help=" / ".join(f"{k} {v}" for k, v in dev.CATEGORIES.items()))
+    q.add_argument("--body", required=True, metavar="내용", help="배경·근거, 요구 내용, 바라는 결과. @파일이면 그 파일(UTF-8)")
+    q.add_argument("--related", default="", metavar="관련", help="계정·모형·화면·규칙 번호를 빈칸으로 (예 \"4030 JT-6001 STP-4500\")")
+    q.add_argument("--due", type=dt.date.fromisoformat, metavar="희망 시행일")
+    q = what.add_parser("edit", help="요청서를 고쳐요 (요청자, 접수 전이나 보완 요청 때). 보완 요청이면 다시 요청돼요")
+    q.add_argument("request", **no)
+    q.add_argument("title", metavar="제목")
+    q.add_argument("--category", required=True, type=str.upper, choices=list(dev.CATEGORIES), metavar="구분")
+    q.add_argument("--body", required=True, metavar="내용")
+    q.add_argument("--related", default="", metavar="관련")
+    q.add_argument("--due", type=dt.date.fromisoformat, metavar="희망 시행일")
+    q = what.add_parser("accept", help="IT가 접수해요 (요청서가 잠겨요)")
+    q.add_argument("request", **no)
+    q.add_argument("--assignee", metavar="담당", help="개발 담당 권한이 있는 사람 (기본 나)")
+    q.add_argument("--message", default="", metavar="의견")
+    for name, text in (("return", "요청자에게 보완을 요청해요"), ("reject", "반려해요 (하지 않을 일)"),
+                       ("cancel", "요청을 거둬요 (요청자는 접수 전·보완 요청 때, 그 뒤는 IT)"),
+                       ("skip", "AI 해석을 건너뛰어요 (사유를 남겨요)"), ("fail", "테스트를 반려해요 (검수자)")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("request", **no)
+        q.add_argument("reason", metavar="사유")
+    q = what.add_parser("ai", help="AI에게 해석을 맡겨요 (작업자가 지금 소스를 읽고 해석서를 써요. 코드는 고치지 않아요)")
+    q.add_argument("request", **no)
+    q.add_argument("--note", default="", metavar="덧붙일 말")
+    q = what.add_parser("design", help="설계를 확정해요 (제도 도입·원장·회계 로직은 회의록 증적이 먼저)")
+    q.add_argument("request", **no)
+    q.add_argument("body", metavar="설계 요지", help="@파일이면 그 파일")
+    q.add_argument("--interpretation", type=int, metavar="판", help="채택한 해석서 판 (기본 가장 새 판)")
+    q.add_argument("--option", type=int, metavar="대안", help="채택한 대안 번호 (기본 추천 대안)")
+    q = what.add_parser("develop", help="개발을 시작해요 (설계 확정 뒤, 테스트 반려 뒤)")
+    q.add_argument("request", **no)
+    q.add_argument("--pr", type=int, metavar="PR 번호")
+    q.add_argument("--branch", default="", metavar="브랜치")
+    q.add_argument("--message", default="", metavar="의견")
+    q = what.add_parser("pr", help="개발 PR·브랜치·커밋을 더 남겨요 (단계는 그대로)")
+    q.add_argument("request", **no)
+    q.add_argument("--pr", type=int, metavar="PR 번호")
+    q.add_argument("--branch", default="", metavar="브랜치")
+    q.add_argument("--commit", default="", metavar="커밋")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("test-request", help="테스트를 요청해요 (검수자 기본 요청자, 개발한 사람은 안 돼요)")
+    q.add_argument("request", **no)
+    q.add_argument("--tester", metavar="검수자")
+    q.add_argument("--message", default="", metavar="테스트할 것")
+    for name, text in (("pass", "테스트를 통과시켜요 (검수자)"), ("approve", "배포를 승인해요 (개발하지 않은 배포 승인권자)"),
+                       ("close", "배포를 확인하고 끝내요 (요청자나 IT)")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("request", **no)
+        q.add_argument("--message", default="", metavar="의견")
+    q = what.add_parser("deploy", help="운영 배포를 남겨요: 이 폴더의 커밋, DB에 적용된 마이그레이션, 스펙·ERD 판, verify 결과"
+                                       " (운영 PC에서 git pull·db-migrate 뒤에)")
+    q.add_argument("request", **no)
+    q.add_argument("--commit", default="", metavar="커밋", help="기본은 이 폴더의 git HEAD")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("evidence", help="증적을 남겨요: 회의록·의견·메일 원문·외부 링크·첨부 파일 (고치거나 지울 수 없어요)")
+    q.add_argument("request", **no)
+    q.add_argument("kind", type=str.upper, choices=list(dev.EVIDENCE), metavar="종류",
+                   help=" / ".join(f"{k} {v}" for k, v in dev.EVIDENCE.items()))
+    q.add_argument("--title", default="", metavar="제목")
+    q.add_argument("--body", default="", metavar="내용", help="@파일이면 그 파일(UTF-8)")
+    q.add_argument("--url", default="", metavar="링크")
+    q.add_argument("--file", metavar="파일", help="FILE일 때 붙일 파일 (10MB까지, sha256으로 묶여요)")
+    q = what.add_parser("list", help="개발 요청 목록 (끝나지 않은 요청과 기간 안의 요청)")
+    q.add_argument("--from", dest="date_from", type=dt.date.fromisoformat, metavar="시작일", help="기본 오늘")
+    q.add_argument("--to", dest="date_to", type=dt.date.fromisoformat, metavar="종료일", help="기본 오늘")
+    q.add_argument("--mine", action="store_true", help="내 요청만")
+    q = what.add_parser("show", help="요청서·단계 이력·가장 새 해석서·증적·개발 기록")
+    q.add_argument("request", **no)
+    q.add_argument("--save", metavar="파일", help="첨부 파일 증적 하나를 꺼내요: --save 경로 --evidence 번호")
+    q.add_argument("--evidence", type=int, metavar="증적 번호")
     p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%%·10%% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list", help="보고 대기 사건 (--all이면 처리한 사건까지)")
@@ -2056,6 +2143,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "book" and args.what not in ("cash-move-approve", "cash-move-reject"):
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _books(conn, args, today, calendar, fees)
+
+            if args.cmd == "dev":
+                require_current_schema(conn)    # 개발 요청은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _dev(conn, args, today, calendar, fees, environ)
 
             if args.cmd in ("ai", "block") or (args.cmd == "mandate" and args.what != "run"):
                 require_current_schema(conn)    # AI 작업·통제·위임은 원장에 쓰지 않아요: run이 떠 있어도 돼요
@@ -2790,6 +2881,8 @@ def _ai(conn, args, today: dt.date) -> int:
     if args.what == "status":
         kill = ai_ops.kill_switch(conn)
         print(f"킬 스위치: {'켜짐 (' + kill.reason + ')' if kill.active else '꺼짐'}")
+        src = ai_ops.source_export(conn)
+        print(f"소스 반출 (개발 해석): {'허용 (' + src.reason + ')' if src.allowed else '차단'}")
         for s in ai_ops.company_settings(conn):
             yn = lambda v: "Y" if v else "N"  # noqa: E731
             print(f"  {s.company_id} AI {yn(s.ai_enabled)} · 외부 반출 {yn(s.external_llm)} · 계좌 가림 {yn(s.mask_accounts)}"
@@ -2812,6 +2905,11 @@ def _ai(conn, args, today: dt.date) -> int:
         print(f"{s.company_id}: AI {'켬' if s.ai_enabled else '끔'}, 외부 반출 {'허용' if s.external_llm else '막음'},"
               f" 위임 {'허용' if s.mandates_allowed else '막음'}.")
         return 0
+    if args.what == "source":
+        x = ai_ops.set_source_export(conn, args.state == "on", args.reason, today)
+        print("소스 반출을 켰어요: 개발 해석이 소스·스펙(.env·키·거래 원장 빼고)을 외부 LLM에 보내요." if x.allowed
+              else "소스 반출을 껐어요: 개발 해석은 외부 LLM으로 보내지 않아요.")
+        return 0
     if args.what == "kill":
         k = ai_ops.set_kill(conn, args.state == "on", args.reason, today)
         print("킬 스위치를 켰어요: AI 호출과 위임 자동 실행이 멈춰요." if k.active else "킬 스위치를 껐어요.")
@@ -2822,6 +2920,151 @@ def _ai(conn, args, today: dt.date) -> int:
         return 0
     ai_ops.set_limit(conn, args.scope, args.key, args.calls, args.won, args.reason, today)
     print(f"{ai_ops.LIMIT_SCOPES[args.scope]} {args.key} 한도: 하루 {args.calls or '-'}회, {args.won or '-'}원.")
+    return 0
+
+
+def _dev(conn, args, today: dt.date, calendar, fees, environ) -> int:
+    """`dev …` 개발 요청 (R-154): 화면 STP-9500(현업)·9510(IT)과 같은 함수예요. `dev deploy`는 운영 폴더에서 돌려요."""
+    from . import ai_ops
+    w = args.what
+    if w == "list":
+        from .approval import actor
+        found = dev.requests(conn, day_from=args.date_from or today, day_to=args.date_to or today, with_open=True,
+                             requested_by=actor() if args.mine else None)
+        print(f"개발 요청 {len(found)}건 (끝나지 않은 요청은 기간과 상관없이)" if found else "개발 요청이 없어요")
+        for r in found:
+            print(f"  {r.label} {dev.STATUSES[r.status]:7} ({dev.stage_text(r.status)}) · {dev.CATEGORIES[r.category]}"
+                  f" · {r.title} · 요청 {r.requested_by} {r.requested_on}" + (f" · 담당 {r.assignee}" if r.assignee else "")
+                  + (f" · 검수 {r.tester}" if r.tester else ""))
+        return 0
+    if w == "show":
+        r = dev.get(conn, args.request)
+        if args.save or args.evidence is not None:
+            if not (args.save and args.evidence is not None):
+                raise dev.DevError("첨부를 꺼낼 때는 --save 경로와 --evidence 번호를 함께 넣어요")
+            name, data = dev.evidence_file(conn, args.evidence)
+            with open(args.save, "wb") as f:
+                f.write(data)
+            print(f"{name} ({len(data):,}바이트)를 {args.save}에 꺼냈어요.")
+            return 0
+        print(dev.request_text(r))
+        print(f"\n상태: {dev.STATUSES[r.status]} ({dev.stage_text(r.status)})")
+        print("\n단계 이력")
+        for _, status, msg, assignee, tester, jd, jn, tv, same, by, at in dev.events(conn, r.no):
+            extra = " · ".join(x for x in (f"담당 {assignee}" if assignee else "", f"검수 {tester}" if tester else "",
+                                           f"{jd:%Y%m%d}-{ai_ops.job_label(jn)}" if jn else "",
+                                           f"요청서 {tv}판" if tv else "", "개발자 승인" if same else "") if x)
+            print(f"  {at:%Y-%m-%d %H:%M} {by} · {dev.STATUSES[status]}" + (f" · {msg}" if msg else "")
+                  + (f" · {extra}" if extra else ""))
+        found = dev.interpretations(conn, r.no)
+        if found:
+            it = found[-1]
+            print(f"\n가장 새 해석서 {it.version}판 ({dev.INTERPRETATION_STATUSES[it.status]}, 소스 {it.source_commit})")
+            print(it.body)
+        ev = dev.evidence(conn, r.no)
+        if ev:
+            print("\n증적")
+        for eid, kind, title, body, url, fname, size, digest, by, at in ev:
+            print(f"  [{eid}] {at:%Y-%m-%d %H:%M} {by} · {dev.EVIDENCE[kind]}" + (f" · {title}" if title else "")
+                  + (f" · {url}" if url else "") + (f" · {fname} {size:,}바이트 sha256 {digest[:12]}" if fname else ""))
+        recs = dev.records(conn, r.no)
+        if recs:
+            print("\n개발 기록")
+        for _, kind, iv, opt, body, pr, branch, commit, migs, spec, erd, verify, by, at in recs:
+            parts = [f"해석서 {iv}판 대안 {opt}" if iv else "", f"PR #{pr}" if pr else "", branch, commit,
+                     f"마이그레이션 {len(migs)}개" if migs else "", f"스펙 v{spec}" if spec else "",
+                     f"ERD v{erd}" if erd else "", ("verify OK" if verify.get("ok") else "") if verify else "",
+                     " ".join((body or "").split())[:80]]
+            print(f"  {at:%Y-%m-%d %H:%M} {by} · {dev.RECORDS[kind]} · " + " · ".join(x for x in parts if x))
+        return 0
+    if w == "new":
+        r = dev.add(conn, args.title, args.category, _text_arg(args.body), today, related=args.related,
+                    due_date=args.due)
+        print(f"{r.label}로 요청했어요. IT가 확인해 접수하면 요청서는 잠겨요 (개발 관리 STP-9510).")
+        return 0
+    if w == "edit":
+        r = dev.edit(conn, args.request, args.title, args.category, _text_arg(args.body), today, related=args.related,
+                     due_date=args.due)
+        print(f"{r.label} 요청서를 {r.version}판으로 고쳤어요. 지금 상태 {dev.STATUSES[r.status]}.")
+        return 0
+    if w == "accept":
+        r = dev.accept(conn, args.request, today, assignee=args.assignee, message=args.message)
+        print(f"{r.label}을 접수했어요 (담당 {r.assignee}). 다음은 dev ai 또는 dev skip이에요.")
+        return 0
+    steps = {"return": dev.ret, "reject": dev.reject, "cancel": dev.cancel, "skip": dev.skip_ai}
+    if w in steps:
+        r = steps[w](conn, args.request, args.reason, today)
+        print(f"{r.label}: {dev.STATUSES[r.status]}.")
+        return 0
+    if w == "ai":
+        r = dev.request_ai(conn, args.request, today, note=_text_arg(args.note))
+        print(f"{r.label} 해석을 {r.job_date:%Y%m%d}-{ai_ops.job_label(r.job_no)}로 맡겼어요. `ai worker`가 소스를 읽고"
+              " 해석서를 써요 (코드는 고치지 않아요).")
+        return 0
+    if w == "design":
+        r = dev.design(conn, args.request, _text_arg(args.body), today, interpretation=args.interpretation,
+                       option=args.option)
+        print(f"{r.label} 설계를 확정했어요. 다음은 dev develop이에요.")
+        return 0
+    if w == "develop":
+        r = dev.develop(conn, args.request, today, pr_no=args.pr, branch=args.branch, message=args.message)
+        print(f"{r.label} 개발을 시작했어요. 끝나면 dev test-request.")
+        return 0
+    if w == "pr":
+        r = dev.add_pr(conn, args.request, today, pr_no=args.pr, branch=args.branch, commit=args.commit, note=args.note)
+        print(f"{r.label}에 개발 기록을 남겼어요.")
+        return 0
+    if w == "test-request":
+        r = dev.request_test(conn, args.request, today, tester=args.tester, message=args.message)
+        print(f"{r.label} 테스트를 {r.tester}에게 요청했어요.")
+        return 0
+    if w in ("pass", "fail"):
+        r = dev.test_result(conn, args.request, w == "pass", args.message if w == "pass" else args.reason, today)
+        print(f"{r.label}: {dev.STATUSES[r.status]}.")
+        return 0
+    if w == "approve":
+        r = dev.approve_release(conn, args.request, today, message=args.message)
+        print(f"{r.label} 배포를 승인했어요. 운영 PC에서 git pull·db-migrate 뒤에 dev deploy {r.label}.")
+        return 0
+    if w == "close":
+        r = dev.close(conn, args.request, today, message=args.message)
+        print(f"{r.label}을 끝냈어요.")
+        return 0
+    if w == "evidence":
+        data, name = None, ""
+        if args.file:
+            import pathlib
+            path = pathlib.Path(args.file)
+            data, name = path.read_bytes(), path.name
+        eid = dev.add_evidence(conn, args.request, args.kind, today, title=args.title, body=_text_arg(args.body),
+                               url=args.url, file_name=name, data=data)
+        print(f"{dev.label(dev.parse_no(args.request))}에 {dev.EVIDENCE[args.kind]} 증적 [{eid}]을 남겼어요.")
+        return 0
+    return _dev_deploy(conn, args, today, calendar, fees, environ)
+
+
+def _dev_deploy(conn, args, today: dt.date, calendar, fees, environ) -> int:
+    """`dev deploy DR-xxxx`: 이 폴더의 커밋, 이 DB에 적용된 마이그레이션, 스펙·ERD 판, 원장 무결성 점검(verify)을 모아 배포 기록으로
+    남겨요. verify에 문제가 있으면 남기지 않아요 (배포 완료가 되지 않아요)."""
+    from . import dev_tools
+    from .ops import load_instruments
+    from .store.integrity import integrity_report
+    root = dev_tools.source_root(environ)
+    commit = (args.commit or dev_tools._git(root, "rev-parse", "HEAD")).strip()
+    if not commit:
+        raise dev.DevError(f"{root}의 git 커밋을 읽지 못했어요. --commit으로 넣어 주세요")
+    if mg.pending(conn, mg.discover()):
+        raise dev.DevError("이 DB에 아직 적용하지 않은 마이그레이션이 있어요. db-migrate --apply 뒤에 남겨요")
+    migrations = [f"{v:04d}_{name}" for v, (name, _c) in sorted(mg.applied(conn).items())]
+    checks = integrity_report(conn, calendar, fees, load_instruments(conn))
+    bad = [c for c in checks if not c.ok]
+    _print_checks(checks)
+    verify = {"ok": not bad, "checks": len(checks), "bad": len(bad)}
+    r = dev.deploy(conn, args.request, today, commit=commit, migrations=migrations,
+                   spec_version=dev_tools.spec_version(root), erd_version=dev_tools.erd_version(root), verify=verify,
+                   note=args.note)
+    print(f"{r.label}: 운영 배포를 남겼어요 (커밋 {commit[:8]}, 마이그레이션 {len(migrations)}개, verify {len(checks)}개 이상 없음)."
+          " 요청자가 확인하고 dev close.")
     return 0
 
 

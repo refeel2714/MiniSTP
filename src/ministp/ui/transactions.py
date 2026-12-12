@@ -3836,7 +3836,8 @@ def _job_rows(c: TxContext, found) -> tuple:
                      j.strategy_id or "", " ".join(j.prompt.split()), " ".join(j.message.split()), j.model or "",
                      j.calls, j.cost_won, ai_ops.REVIEWS.get(j.verdict or "", ""), j.requested_by, j.requested_at,
                      j.parent_label,
-                     j.status == "QUESTION" and j.requested_by == user and (j.job_date, j.job_no) not in answered,
+                     j.status == "QUESTION" and j.kind != "DEV" and j.requested_by == user
+                     and (j.job_date, j.job_no) not in answered,
                      j.status == "QUEUED" and (j.requested_by == user or "RIGHTS_ADMIN" in every),
                      j.kind in ai_ops.REVIEWABLE and j.status == "DONE"))
     return tuple(rows)
@@ -3916,6 +3917,11 @@ def _job_facts(c: TxContext, j) -> list[str]:
                    "'주문 줄로 보내기'로 STP-1210에 넘겨 결재 요청해요 (AI는 주문을 내지 않아요).")
     if r.get("reason"):
         out.append(f"**옮기지 못한 까닭** {' '.join(r['reason'].split())}")
+    if r.get("interpretation"):
+        from .. import dev
+        no = dev.job_request(c.conn, j.job_date, j.job_no)
+        out.append(f"**해석서** {dev.label(no) if no else ''} — 개발 관리(STP-9510)의 ✦ AI 해석 탭에서 다섯 절"
+                   "(요구 요약·근거·대안·영향·확인 질문)로 봐요. AI는 코드를 고치지 않아요.")
     if r.get("note"):
         out.append(f"**AI 메모** {' '.join(r['note'].split())}")
     for t in r.get("tables") or []:
@@ -3986,8 +3992,11 @@ def job_doc(c: TxContext, j) -> list[tuple]:
         return out
     if j.status == "QUESTION":
         qs = r.get("questions") or [j.message]
+        qs = (r.get("interpretation") or {}).get("questions") or qs
+        tail = ("개발 관리(STP-9510)에서 답을 증적이나 요청에 넣어 'AI 해석'으로 다시 맡겨요." if j.kind == "DEV"
+                else "'답 달기'로 알려 주시면 이어서 할게요.")
         out.append(("ai", f"{head} · 질문", (r.get("text") or "확인할 것이 있어요.") + "\n\n"
-                    + "\n".join(f"- {q}" for q in qs) + "\n\n'답 달기'로 알려 주시면 이어서 할게요."))
+                    + "\n".join(f"- {q}" for q in qs) + f"\n\n{tail}"))
     elif r.get("text"):
         out.append(("ai", head, r["text"]))
     out.append(("system", "결과", "\n".join(_job_facts(c, j)), _sheets(j)))
@@ -4001,7 +4010,8 @@ def job_doc(c: TxContext, j) -> list[tuple]:
 WAIT_DOING = {"ASK": "원장·대사·보유·지침을 읽기 도구로 찾아보며 답을 쓰고 있어요.",
               "ACTION": "계좌의 지금 모습을 읽고 주문안의 모양을 잡고 있어요. 주문은 내지 않아요.",
               "TRANSLATE": "전략 문장을 블록으로 나눠 명세 초안으로 옮기고 있어요.",
-              "CHECK": "운용 중인 전략 원문을 시험할 모델로 다시 번역해 보고 있어요."}
+              "CHECK": "운용 중인 전략 원문을 시험할 모델로 다시 번역해 보고 있어요.",
+              "DEV": "개발 요청서를 읽고 지금 소스·스펙·화면 정의를 찾아 읽으며 해석서를 쓰고 있어요. 코드는 고치지 않아요."}
 
 
 def _job_wait(c: TxContext, j) -> tuple[str, str]:
@@ -4376,6 +4386,18 @@ def _ai_kill(c: TxContext, p) -> TxResult:
                      "off_lock": lock or ("" if now.active else "멈춰 있지 않아요")})
 
 
+def _ai_source_tx(c: TxContext, p) -> TxResult:
+    """소스 반출 이력 (R-154). 켜면 개발 해석이 소스·스펙을 외부 LLM에 보내요. 행이 없으면 꺼짐."""
+    from .. import ai_ops
+    now = ai_ops.source_export(c.conn)
+    lock = _ai_rights_lock(c)
+    rows = tuple(("허용" if on else "차단", reason, by, at) for on, reason, by, at in ai_ops.source_history(c.conn))
+    return TxResult({"main": Dataset(("state", "reason", "set_by", "set_at"), rows)},
+                    {"now": "허용" if now.allowed else "차단",
+                     "on_lock": lock or ("이미 허용돼 있어요" if now.allowed else ""),
+                     "off_lock": lock or ("" if now.allowed else "허용돼 있지 않아요")})
+
+
 MANDATE_COLS = ("mandate_id", "strategy_id", "name", "version_text", "status", "why", "daily_value", "daily_orders",
                 "valid_from", "valid_to", "orders", "unconfirmed", "requested_by", "approved_by", "note", "requested_at")
 
@@ -4572,6 +4594,233 @@ def _screen_steps(c: TxContext, p) -> TxResult:
 def _screen_parts(c: TxContext, p) -> TxResult:
     from . import screen_index as si
     return TxResult({"main": si.parts(c.conn, p.get("node"))})
+
+
+# ---------- 개발 요청 (R-154): STP-9500 현업 요청 · STP-9510 개발 관리. 읽기만 하고 처리는 actions.py가 dev 함수를 불러요 ----------
+DEV_STEPS = ("요청", "IT 확인", "AI 해석", "설계·개발", "테스트", "배포")
+DEV_DONE = ("ACCEPTED", "AI_DONE", "AI_SKIPPED", "TESTED", "DEPLOYED", "CLOSED")   # 그 단계를 마친 상태
+DEV_STOP = ("RETURNED", "AI_FAILED", "TEST_FAILED")                                 # 그 단계에서 사람을 기다리는 상태
+
+
+def dev_progress(r) -> list[str]:
+    """진행 막대 여섯 칸: done 끝 · now 진행 중 · stop 멈춤(보완 요청·해석 실패·테스트 반려·반려·취소) · wait 전."""
+    s = r.stage
+    if r.status == "CANCELED":
+        return ["done"] * (s - 1) + ["stop"] + ["wait"] * (6 - s)
+    if r.status in ("REJECTED", *DEV_STOP):
+        now = "stop"
+    elif r.status in DEV_DONE:
+        now = "done"
+    else:
+        now = "now"
+    if r.status in ("DEPLOYED", "CLOSED"):
+        return ["done"] * 6
+    return ["done"] * (s - 1) + [now] + ["wait"] * (6 - s)
+
+
+DEV_REQ_COLS = ("request_no", "request_text", "title", "category_name", "status", "progress", "due_date",
+                "requested_by", "requested_on", "assignee", "tester", "job_text", "interpretations", "evidence",
+                "acted_at")
+
+
+def _dev_rows(c: TxContext, p, *, mine: bool) -> list:
+    from .. import approval, dev
+    start, end = _ai_period(c, p)
+    stage = {v: k for k, v in dev.STAGES.items()}.get((p.get("stage") or "").strip())
+    user = approval.actor()
+    return dev.requests(c.conn, day_from=start, day_to=end, with_open=True, stage=stage,
+                        requested_by=user if mine and p.get("mine") else None)
+
+
+def _dev_row(r) -> tuple:
+    from .. import ai_ops, dev
+    return (r.no, r.label, r.title, dev.CATEGORIES[r.category], dev.STATUSES[r.status], dev_progress(r), r.due_date,
+            r.requested_by, r.requested_on, r.assignee or "", r.tester or "",
+            f"{r.job_date:%Y%m%d}-{ai_ops.job_label(r.job_no)}" if r.job_no else "", r.interpretations, r.evidence,
+            r.status_at)
+
+
+def _dev_mine(c: TxContext, p) -> TxResult:
+    """STP-9500 왼쪽: 개발 요청, 새 것부터. 끝나지 않은 요청은 기간과 상관없이 보여요. 버튼은 내 차례인 행에서만 켜져요."""
+    from .. import approval, dev
+    user = approval.actor()
+    rights = dev.rights(c.conn, user, c.today)
+    rows = []
+    for r in _dev_rows(c, p, mine=True):
+        mine = r.requested_by == user
+        rows.append(_dev_row(r) + (
+            r.body, " ".join(r.related),
+            mine and r.status in ("SUBMITTED", "RETURNED"),
+            mine and r.status in ("SUBMITTED", "RETURNED"),
+            r.status == "TEST_REQUESTED" and r.tester == user,
+            r.status == "DEPLOYED" and (mine or "DEV_IT" in rights)))
+    return TxResult({"main": Dataset(DEV_REQ_COLS + ("body", "related", "can_edit", "can_delete", "can_test",
+                                                     "can_close"), tuple(rows))},
+                    {"rights": " · ".join(approval.RIGHTS[x] for x in dev.RIGHTS if x in rights) or "없음 (STP-5200)",
+                     "add_lock": "" if "DEV_REQUEST" in rights else f"{user}에게 개발 요청 권한이 없어요 (STP-5200)"})
+
+
+def _dev_queue(c: TxContext, p) -> TxResult:
+    """STP-9510 왼쪽: IT가 처리할 개발 요청. 끝나지 않은 요청은 기간과 상관없이 보여요."""
+    from .. import approval, dev
+    user = approval.actor()
+    it = "DEV_IT" in dev.rights(c.conn, user, c.today)
+    rows = []
+    for r in _dev_rows(c, p, mine=False):
+        nxt = dev.NEXT.get(r.status, ())
+        rows.append(_dev_row(r) + (it and "ACCEPTED" in nxt, it and "RETURNED" in nxt, it and "REJECTED" in nxt,
+                                    it and "CANCELED" in nxt))
+    waiting = sum(1 for x in rows if x[4] == dev.STATUSES["SUBMITTED"])
+    return TxResult({"main": Dataset(DEV_REQ_COLS + ("can_accept", "can_return", "can_reject", "can_cancel"),
+                                     tuple(rows))}, {"waiting": f"{waiting}건" if waiting else None})
+
+
+def _dev_of(c: TxContext, p):
+    from .. import dev
+    no = p.get("request_no")
+    return dev.get(c.conn, int(no)) if no else None
+
+
+def _dev_text_md(t) -> str:
+    from .. import dev
+    version, title, category, body, related, due, by, at = t
+    head = [f"**제목** {title}", f"**구분** {dev.CATEGORIES[category]}" + (f" · **희망 시행일** {due}" if due else "")]
+    if related:
+        head.append("**관련** " + " · ".join(f"`{x}`" for x in related))
+    return "  \n".join(head) + "\n\n" + body
+
+
+def _dev_request_doc(c: TxContext, p) -> TxResult:
+    """요청서: 지금 판, 그 아래 고치기 전 판들 (판마다 쓴 사람·시각)."""
+    from .. import dev
+    r = _dev_of(c, p)
+    rows = []
+    if r:
+        found = dev.texts(c.conn, r.no)
+        for i, t in enumerate(reversed(found)):
+            rows.append(("person", f"{r.label} 요청서 {t[0]}판" + (" (지금)" if i == 0 else " (고치기 전)")
+                         + f" · {t[6]} · {_at(t[7])}", _dev_text_md(t), None))
+        rows.insert(1, ("system", "지금 상태", f"**{dev.STATUSES[r.status]}** ({dev.stage_text(r.status)})"
+                        + (f" · {' '.join(r.message.split())}" if r.message else "")
+                        + (f" · 담당 {r.assignee}" if r.assignee else ""), None))
+    return TxResult({"main": Dataset(DOC_COLS, tuple(rows))},
+                    {"title": f"개발 요청 {r.label} {r.title}" if r else None})
+
+
+def _dev_locks(c: TxContext, r, *steps: str) -> dict:
+    """처리 버튼 잠금: 지금 상태에서 그 단계로 넘길 수 없거나 권한이 없으면 까닭 (비면 누를 수 있어요)."""
+    from .. import approval, dev
+    user = approval.actor()
+    have = dev.rights(c.conn, user, c.today)
+    need = {"AI_REQUESTED": "DEV_IT", "AI_SKIPPED": "DEV_IT", "DESIGNED": "DEV_IT", "DEVELOPING": "DEV_IT",
+            "TEST_REQUESTED": "DEV_IT", "RELEASE_APPROVED": "DEV_RELEASE"}
+    out = {}
+    for s in steps:
+        key = s.lower() + "_lock"
+        if r is None:
+            out[key] = "목록에서 요청을 먼저 고르세요"
+        elif need[s] not in have:
+            out[key] = f"{user}에게 {approval.RIGHTS[need[s]]} 권한이 없어요 (STP-5200)"
+        elif s not in dev.NEXT.get(r.status, ()):
+            out[key] = f"{r.label}은 지금 {dev.STATUSES[r.status]}이에요"
+        else:
+            out[key] = ""
+    return out
+
+
+def _dev_interpretation_doc(c: TxContext, p) -> TxResult:
+    """✦ AI 해석: 가장 새 해석서(요구 요약, 근거 파일:줄, 대안과 추천, 영향 범위, 확인 질문), AI가 일하는 중이면 그 표시,
+    지난 판은 한 줄씩. 해석서는 읽기 전용이고 코드를 고치지 않아요."""
+    from .. import ai_ops, dev
+    r = _dev_of(c, p)
+    rows: list[tuple] = []
+    if r:
+        found = dev.interpretations(c.conn, r.no)
+        if r.status == "AI_REQUESTED" and r.job_no:
+            j = ai_ops.get_job(c.conn, r.job_date, r.job_no)
+            if j.status in ("QUEUED", "RUNNING"):
+                rows.append(("think" if j.status == "RUNNING" else "wait", *_job_wait(c, j), None))
+        for i, it in enumerate(reversed(found)):
+            head = (f"AI 해석서 {it.version}판 · {it.job_date:%Y%m%d}-{ai_ops.job_label(it.job_no)} · 요청서 "
+                    f"{it.text_version}판 · {dev.INTERPRETATION_STATUSES[it.status]} · {_at(it.created_at)}")
+            if i == 0:
+                rows.append(("ai", head, it.body + "\n\n---\n\n*AI는 해석까지만 해요. 대안을 고르고 설계를 확정하는 건 IT예요"
+                             " ('설계 확정'). 확인 질문은 회의·메일로 정한 뒤 증적에 남기고 'AI 해석'으로 다시 맡기면"
+                             " 이어 읽어요.*", None))
+            else:
+                rows.append(("system", f"지난 해석서 {it.version}판", f"{head}\n\n{it.summary}", None))
+        if not found and not rows:
+            why = {"AI_SKIPPED": "IT가 해석을 건너뛰었어요 (사유는 진행·증적 탭)",
+                   "AI_FAILED": "해석이 끝나지 못했어요. 'AI 해석'으로 다시 맡기거나 사유를 남기고 '해석 생략'해요"}
+            rows.append(("system", "해석서", why.get(r.status, "아직 해석서가 없어요. IT가 접수한 뒤 'AI 해석'으로 맡겨요."),
+                         None))
+    meta = {"title": f"개발 요청 {r.label} AI 해석" if r else None}
+    meta |= _dev_locks(c, r, "AI_REQUESTED", "AI_SKIPPED", "DESIGNED")
+    if r:
+        last = dev.interpretations(c.conn, r.no)
+        meta["latest"] = f"{last[-1].version}판" if last else None
+    return TxResult({"main": Dataset(DOC_COLS, tuple(rows))}, meta)
+
+
+def _dev_trail(c: TxContext, r) -> list[tuple]:
+    """진행·증적: 단계 이력, 증적, 개발 기록을 시간 순서로 (누가 · 언제 · 무엇)."""
+    from .. import ai_ops, dev
+    items = []
+    for _, status, msg, assignee, tester, jd, jn, tv, same, by, at in dev.events(c.conn, r.no):
+        extra = [f"담당 {assignee}" if assignee else "", f"검수자 {tester}" if tester else "",
+                 f"LLM 요청번호 {jd:%Y%m%d}-{ai_ops.job_label(jn)}" if jn and status == "AI_REQUESTED" else "",
+                 f"요청서 {tv}판" if tv else "", "다른 배포 승인권자가 없어 개발자가 승인" if same and "개발자" not in msg else ""]
+        text = " · ".join(x for x in [" ".join(msg.split()), *extra] if x) or dev.STATUSES[status]
+        who = "ai" if status in ("AI_DONE", "AI_QUESTION") else "person"
+        items.append((at, who, f"{_at(at)} · {'AI' if who == 'ai' else by} · {dev.STAGES[dev.STAGE_OF.get(status, 1)]}"
+                      f" · {dev.STATUSES[status]}", text))
+    for _, kind, title, body, url, fname, size, digest, by, at in dev.evidence(c.conn, r.no):
+        parts = [f"**{title}**" if title else "", body]
+        if url:
+            parts.append(f"[{url}]({url})")
+        if fname:
+            parts.append(f"📎 `{fname}` · {size:,}바이트 · sha256 `{digest[:12]}…`")
+        items.append((at, "person", f"{_at(at)} · {by} · 증적 · {dev.EVIDENCE[kind]}", "\n\n".join(x for x in parts if x)))
+    for _, kind, iv, opt, body, pr, branch, commit, migs, spec, erd, verify, by, at in dev.records(c.conn, r.no):
+        if kind == "TEST":
+            continue        # 테스트 결과는 단계 이력의 의견과 같아요
+        if kind == "DESIGN":
+            text = (f"해석서 {iv}판" + (f" 대안 {opt}" if opt else "") + " 채택\n\n" if iv else "") + body
+        elif kind == "PR":
+            text = " · ".join(x for x in (f"PR #{pr}" if pr else "", f"브랜치 `{branch}`" if branch else "",
+                                          f"커밋 `{commit}`" if commit else "", body) if x)
+        else:
+            ok = verify.get("ok")
+            text = " · ".join(x for x in (f"운영 커밋 `{commit}`", f"스펙 v{spec}" if spec else "",
+                                          f"ERD v{erd}" if erd else "",
+                                          "verify " + ("이상 없음" if ok else "기록 없음" if ok is None else "문제")
+                                          + (f" ({verify['checks']}개 점검)" if verify.get("checks") else "")) if x)
+            if migs:
+                text += "\n\n적용 마이그레이션: " + ", ".join(f"`{m}`" for m in migs)
+            if body:
+                text += f"\n\n{body}"
+        items.append((at, "system", f"{_at(at)} · {by} · {dev.RECORDS[kind]}", text))
+    items.sort(key=lambda x: x[0])
+    return [(who, head, text, None) for _, who, head, text in items]
+
+
+def _dev_trail_doc(c: TxContext, p) -> TxResult:
+    """진행·증적 (9500): 이 요청에 쌓인 단계 이력·증적·개발 기록. 내보내기로 문서(증적 묶음)가 돼요."""
+    from .. import approval, dev
+    r = _dev_of(c, p)
+    rows = _dev_trail(c, r) if r else []
+    user = approval.actor()
+    lock = ("목록에서 요청을 먼저 고르세요" if r is None else "" if r.requested_by == user
+            or dev.rights(c.conn, user, c.today) else f"{user}에게 개발 요청 업무 권한이 없어요 (STP-5200)")
+    return TxResult({"main": Dataset(DOC_COLS, tuple(rows))},
+                    {"title": f"개발 요청 {r.label} 진행·증적" if r else None, "evidence_lock": lock})
+
+
+def _dev_trail_it(c: TxContext, p) -> TxResult:
+    """진행·증적 (9510): 9500과 같은 글에, IT 단계 버튼(개발 시작·테스트 요청·배포 승인)의 잠금."""
+    r = _dev_of(c, p)
+    out = _dev_trail_doc(c, p)
+    return TxResult(out.datasets, out.meta | _dev_locks(c, r, "DEVELOPING", "TEST_REQUESTED", "RELEASE_APPROVED"))
 
 
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
@@ -4774,6 +5023,13 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP9100R03", "AI 작업의 호출", {"job_date": "date", "job_no": "int"}, _ai_job_calls),
     Tx("STP9100R04", "실행 요청의 주문안", {"job_date": "date", "job_no": "int"}, _ai_job_plan),
     Tx("STP9200R01", "AI 도구", {}, _ai_tools),
+    Tx("STP9500R01", "개발 요청", {"date_from": "date", "date_to": "date", "stage": "text", "mine": "bool"}, _dev_mine),
+    Tx("STP9500R02", "요청서", {"request_no": "int"}, _dev_request_doc),
+    Tx("STP9500R03", "진행·증적", {"request_no": "int"}, _dev_trail_doc),
+    Tx("STP9510R01", "개발 관리 요청 목록", {"date_from": "date", "date_to": "date", "stage": "text"}, _dev_queue),
+    Tx("STP9510R02", "요청서", {"request_no": "int"}, _dev_request_doc),
+    Tx("STP9510R03", "AI 해석서", {"request_no": "int"}, _dev_interpretation_doc),
+    Tx("STP9510R04", "진행·증적", {"request_no": "int"}, _dev_trail_it),
     Tx("STP9200R02", "도구를 주는 작업", {"name": "text"}, _ai_tool_kinds),
     Tx("STP9200R03", "블록 카탈로그", {}, _ai_blocks),
     Tx("STP9200R04", "블록을 쓰는 전략", {"block_code": "text"}, _ai_block_users),
@@ -4786,6 +5042,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP9300R04", "자동 실행 위임", {}, _mandates),
     Tx("STP9300R05", "위임 이력", {"mandate_id": "text"}, _mandate_history),
     Tx("STP9300R06", "위임 주문", {"mandate_id": "text"}, _mandate_orders),
+    Tx("STP9300R07", "소스 반출", {}, _ai_source_tx),
     Tx("STP9310R01", "AI 호출 기록", {"date_from": "date", "date_to": "date", "kind": "text", "outcome": "text"},
        _ai_calls),
     Tx("STP9310R02", "보낸 내용", {"call_id": "int"}, _ai_call_sent),

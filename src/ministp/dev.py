@@ -112,6 +112,7 @@ class Request:
     job_no: int | None
     interpretations: int
     evidence: int
+    before: str             # 취소 전 마지막 상태 (취소된 요청이 어느 단계에서 멈췄는지)
 
     @property
     def label(self) -> str:
@@ -119,8 +120,8 @@ class Request:
 
     @property
     def stage(self) -> int:
-        """1~6 (취소면 마지막으로 있던 단계). 진행 막대의 칸 수예요."""
-        return STAGE_OF.get(self.status, 1)
+        """1~6 (취소면 취소 전 단계). 진행 막대의 칸 수예요."""
+        return STAGE_OF.get(self.before if self.status == "CANCELED" else self.status, 1)
 
     @property
     def ended(self) -> bool:
@@ -128,10 +129,12 @@ class Request:
 
 
 _REQUESTS = (
-    "select r.request_no, r.requested_on, r.requested_by, r.requested_at, t.version, t.title, t.category, t.body, t.related, t.due_date,"
-    " e.status, e.acted_at, e.acted_by, e.message, a.assignee, q.tester, d.acted_by, j.job_date, j.job_no,"
+    "select r.request_no, r.requested_on, r.requested_by, r.requested_at, t.version, t.title, t.category, t.body,"
+    " t.related, t.due_date, e.status, e.acted_at, e.acted_by, e.message, a.assignee, q.tester, d.acted_by, j.job_date, j.job_no,"
     " (select count(*) from dev_interpretations x where x.request_no = r.request_no),"
-    " (select count(*) from dev_evidence x where x.request_no = r.request_no)"
+    " (select count(*) from dev_evidence x where x.request_no = r.request_no),"
+    " coalesce((select status from dev_request_events x where x.request_no = r.request_no and x.status <> 'CANCELED'"
+    "   order by id desc limit 1), 'SUBMITTED')"
     " from dev_requests r"
     " join lateral (select * from dev_request_texts x where x.request_no = r.request_no order by version desc limit 1) t"
     "   on true"

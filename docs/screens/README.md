@@ -41,6 +41,7 @@
 |  | 92 도구·블록 | [STP-9200](STP-9200.md) 도구·블록 |
 |  | 93 AI 통제·기록 | [STP-9300](STP-9300.md) AI 통제, [STP-9310](STP-9310.md) AI 호출 기록 |
 |  | 94 AI 운영 | [STP-9400](STP-9400.md) AI 운영 |
+|  | 95 개발 요청 | [STP-9500](STP-9500.md) 개발 요청, [STP-9510](STP-9510.md) 개발 관리 |
 
 ## 화면
 
@@ -99,9 +100,11 @@
 | [STP-8300](STP-8300.md) | 오늘의 신호 | 4 | `STP8300R01`, `STP8300R02`, `STP8300R03`, `STP8300R04`, `STP8300U01` |
 | [STP-9100](STP-9100.md) | AI 작업함 | 4 | `STP9100R01`, `STP9100R02`, `STP9100R04`, `STP9100R03`, `STP9100U01`, `STP9100U02`, `STP9100U04`, `STP9100U03` |
 | [STP-9200](STP-9200.md) | 도구·블록 | 7 | `STP9200R01`, `STP9200R02`, `STP9200R03`, `STP9200R04`, `STP9200R05`, `STP9200R06`, `STP9200R07`, `STP9200U01` |
-| [STP-9300](STP-9300.md) | AI 통제 | 6 | `STP9300R01`, `STP9300R02`, `STP9300R03`, `STP9300R04`, `STP9300R05`, `STP9300R06`, `STP9300U01`, `STP9300U02`, `STP9300U03`, `STP9300U04`, `STP9300U05`, `STP9300U06`, `STP9300U07`, `STP9300U08` |
+| [STP-9300](STP-9300.md) | AI 통제 | 7 | `STP9300R01`, `STP9300R02`, `STP9300R03`, `STP9300R07`, `STP9300R04`, `STP9300R05`, `STP9300R06`, `STP9300U01`, `STP9300U02`, `STP9300U03`, `STP9300U09`, `STP9300U10`, `STP9300U04`, `STP9300U05`, `STP9300U06`, `STP9300U07`, `STP9300U08` |
 | [STP-9310](STP-9310.md) | AI 호출 기록 | 5 | `STP9310R01`, `STP9310R02`, `STP9310R03`, `STP9310R04`, `STP9310R05` |
 | [STP-9400](STP-9400.md) | AI 운영 | 8 | `STP9400R01`, `STP9400R02`, `STP9400R03`, `STP9400R04`, `STP9400R05`, `STP9400R06`, `STP9400R07`, `STP9400R08`, `STP9400U01`, `STP9400U02`, `STP9400U03`, `STP9400U04`, `STP9400U05` |
+| [STP-9500](STP-9500.md) | 개발 요청 | 3 | `STP9500R01`, `STP9500R02`, `STP9500R03`, `STP9500U02`, `STP9500U03`, `STP9500U04`, `STP9500U05`, `STP9500U06`, `STP9500U01`, `STP9500U07` |
+| [STP-9510](STP-9510.md) | 개발 관리 | 4 | `STP9510R01`, `STP9510R02`, `STP9510R03`, `STP9510R04`, `STP9510U01`, `STP9510U02`, `STP9510U03`, `STP9510U04`, `STP9510U05`, `STP9510U06`, `STP9510U07`, `STP9510U08`, `STP9510U09`, `STP9510U10`, `STP9510U11` |
 
 ## 바로 가기 창 (Ctrl+K)
 
@@ -109,7 +112,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 56개 모두 |
+| 화면 | - | 화면 58개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -194,6 +197,9 @@
 | `ai_model_settings.reason` | 사유 | STP-9400 models, STP-9400 models 버튼 edit, STP-9400 model_history |
 | `ai_model_settings.set_at` | 바꾼 시각 | STP-9400 models, STP-9400 model_history |
 | `ai_model_settings.set_by` | 바꾼 사람 | STP-9400 models, STP-9400 model_history |
+| `ai_source_settings.reason` | 사유 | STP-9300 source, STP-9300 source 버튼 allow, STP-9300 source 버튼 block |
+| `ai_source_settings.set_at` | 바꾼 시각 | STP-9300 source |
+| `ai_source_settings.set_by` | 바꾼 사람 | STP-9300 source |
 | `ai_worker_events.host` | PC | STP-9400 workers |
 | `ai_worker_events.worker_id` | 작업자 | STP-9400 workers |
 | `allocation_fixes.exec_id` | 체결 ID | STP-1220 fills 버튼 fix, STP-1220 fixes |
@@ -338,6 +344,20 @@
 | `company_profiles.fiscal_end_month` | 결산월 | STP-4420 companies, STP-4420 companies 버튼 profile, STP-4421 profiles |
 | `company_profiles.legal_name` | 법인명 | STP-4420 companies, STP-4420 companies 버튼 profile, STP-4421 profiles |
 | `company_profiles.reason` | 사유 | STP-4420 companies 버튼 profile, STP-4421 profiles |
+| `dev_evidence.body` | 내용 | STP-9500 trail 버튼 evidence, STP-9510 trail 버튼 evidence |
+| `dev_evidence.request_no` | 요청번호 | STP-9500 trail 버튼 evidence, STP-9510 trail 버튼 evidence |
+| `dev_evidence.title` | 제목 | STP-9500 trail 버튼 evidence, STP-9510 trail 버튼 evidence |
+| `dev_evidence.url` | 링크 | STP-9500 trail 버튼 evidence, STP-9510 trail 버튼 evidence |
+| `dev_records.branch` | 브랜치 | STP-9510 trail 버튼 develop |
+| `dev_records.interpretation_version` | 채택한 해석서 판 | STP-9510 interpretation 버튼 design |
+| `dev_records.option_no` | 채택한 대안 | STP-9510 interpretation 버튼 design |
+| `dev_records.pr_no` | PR 번호 | STP-9510 trail 버튼 develop |
+| `dev_request_texts.body` | 요청 내용 | STP-9500 requests 버튼 edit, STP-9500 requests 버튼 add |
+| `dev_request_texts.due_date` | 희망 시행일 | STP-9500 requests, STP-9500 requests 버튼 edit, STP-9500 requests 버튼 add, STP-9510 requests |
+| `dev_request_texts.title` | 제목 | STP-9500 requests, STP-9500 requests 버튼 edit, STP-9500 requests 버튼 add, STP-9510 requests |
+| `dev_requests.request_no` | 요청번호 | STP-9500 requests, STP-9500 requests 버튼 edit, STP-9500 requests 버튼 delete, STP-9500 requests 버튼 pass, STP-9500 requests 버튼 fail, STP-9500 requests 버튼 close, STP-9510 requests, STP-9510 requests 버튼 accept, STP-9510 requests 버튼 return, STP-9510 requests 버튼 reject, STP-9510 requests 버튼 cancel, STP-9510 interpretation 버튼 ai, STP-9510 interpretation 버튼 skip, STP-9510 interpretation 버튼 design, STP-9510 trail 버튼 develop, STP-9510 trail 버튼 test, STP-9510 trail 버튼 release |
+| `dev_requests.requested_by` | 요청자 | STP-9500 requests, STP-9510 requests |
+| `dev_requests.requested_on` | 요청일 | STP-9500 requests, STP-9510 requests |
 | `disclosure_dues.due_kind` | 기한 방식 | STP-5400 rules 버튼 add, STP-5400 dues, STP-5400 dues 버튼 due |
 | `disclosure_dues.due_n` | 기한 숫자 N | STP-5400 rules 버튼 add, STP-5400 dues, STP-5400 dues 버튼 due |
 | `disclosure_dues.effective_from` | 적용시작일 | STP-5400 dues, STP-5400 dues 버튼 due |
