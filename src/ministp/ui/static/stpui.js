@@ -41,7 +41,7 @@
     "받는 중": "ok", "갱신 멈춤": "warn", "직전 거래일": "info", "못 받음": "bad",   // 지수 (R-119)
     "정상": "ok", "주의": "warn", "확인 필요": "bad", "평가 전": "info",
     "보고 대기": "info", "기한 임박": "warn", "기한 지남": "bad", "보고함": "ok", "보고 불필요": "ok",   // 공시 (R-123)
-    "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info",
+    "완료": "ok", "대기": "info", "누락": "miss", "필수 완료": "ok", "모두 끝남": "ok", "진행 중": "info", "새 화면": "info",
     RENAMED: "warn", DIFFERENT: "bad", DELISTED: "bad", MISSING: "miss",   // 종목 마스터 대조 (R-95)
     "등록": "info", "신규": "info", "변경": "warn", "빠짐": "miss", "상장폐지": "miss",
     "거래정지": "bad", "정리매매": "bad", "관리종목": "warn", "투자주의": "warn", "투자경고": "warn", "투자위험": "bad",
@@ -266,6 +266,17 @@
     if (!/^https?:\/\//i.test(s)) return document.createTextNode(s || "-");
     return h("a", { class: "olink", href: s, target: "_blank", rel: "noopener noreferrer", text: (text || s.replace(/^https?:\/\//i, "")) + " ↗",
       onclick: e => e.stopPropagation() });
+  }
+  // 화면코드 링크 (display: screen · tour, 화면 안내 STP-0100): 누르면 그 화면이 열려요. tour는 설명 단계를 바로 시작해요.
+  // 이 사람이 볼 수 있는 화면은 DATA.menu에 있는 것뿐이라(화면 권한), 없으면 흐리게 두고 열지 않아요.
+  function screenLink(v, tour) {
+    const id = v == null ? "" : String(v);
+    if (!/^STP-\d{4}$/.test(id)) return document.createTextNode(id || "");
+    const m = DATA.menu.find(x => x.id === id);
+    if (!m) return h("span", { class: "slink off", title: "이 화면을 볼 권한이 없어요", text: tour ? "권한 없음" : id });
+    return h("a", { class: "slink" + (tour ? " tour" : ""), href: "/screen/" + id + (tour ? "?guide=1" : ""),
+      title: tour ? `${id} ${m.title}을 열고 설명을 시작해요` : `${id} ${m.title} 열기`,
+      text: tour ? "▶ 설명 보기" : id, onclick: e => e.stopPropagation(), ondblclick: e => e.stopPropagation() });
   }
   // 작은 창 칸 (display: pop): 칸에는 요약만, 누르면 그 행의 딸린 표({title, head, num, rows, foot})가 떠요.
   // 셀 하나는 글자이거나 [글자, 작은 글자]예요. 여러 값을 한 칸에 늘어놓지 않으려고 써요.
@@ -2177,6 +2188,10 @@
       if (first.length) load(first, searchParams);
     }
     if (drilled) search(); else opening();
+    // 화면 안내(STP-0100)의 '설명 보기'로 열면(?guide=1) 목록이 그려질 틈을 두고 설명 단계를 바로 시작해요
+    if (urlParams.get("guide") === "1" && def.guide && def.guide.length) {
+      setTimeout(() => { document.querySelector(".guidebtn")?.classList.remove("fresh"); startTour(0); }, 700);
+    }
 
     // 실시간: the server says when the DB head moves; live grids reload with their last conditions.
     const liveGrids = def.grids.filter(g => g.live);
@@ -3423,6 +3438,7 @@
       if (!r) return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" }));
       const old = previous.get("card");
       const values = g.columns.map(c => { if (c.display === "link") return h("div", { class: "cv" }, outLink(r[c.name]));
+        if (c.display === "screen" || c.display === "tour") return h("div", { class: "cv" }, r[c.name] == null ? "-" : screenLink(r[c.name], c.display === "tour"));
         const named = codeName(c, r[c.name]);
         return h("div", { class: ["cv", c.format === "datetime" ? "dt" : "", tone(r[c.name], c.color, r)].filter(Boolean).join(" "),
           // a card has room for the minute, not the second: the full time is in the tooltip
@@ -3576,6 +3592,7 @@
           td.append(h("span", { class: "pill aiwork", title: "AI가 일하는 중이에요" }, h("i", { class: "aimark", "aria-hidden": "true", text: "✦" }), text));
         else if (c.display === "pill" && text) td.append(h("span", { class: ("pill " + tone(v, c.color, r)).trim(), text }));
         else if (c.display === "link") td.append(outLink(v, "원문"));
+        else if (c.display === "screen" || c.display === "tour") td.append(screenLink(v, c.display === "tour"));
         else if (c.display === "pop") td.append(popCell(text, r[c.pop]));
         else if (c.display === "bar" && peak[c.name]) td.style.setProperty("--p", (Math.abs(Number(v) || 0) / peak[c.name] * 100).toFixed(1) + "%");
         if (NUMERIC.has(c.format) && !drawn && !c.sub && flashed(r, c.name)) {

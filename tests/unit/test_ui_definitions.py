@@ -541,9 +541,10 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     menu, screens = load_menu(), load_screens()
     assert menu_problems(menu, screens) == []
     tree = menu_tree(menu, screens)
-    assert [(a["id"], a["name"]) for a in tree] == [("1", "주문·잔고"), ("8", "전략 운용"), ("2", "대사·평가"), ("3", "원장·회계"),
+    assert [(a["id"], a["name"]) for a in tree] == [("0", "시작하기"), ("1", "주문·잔고"), ("8", "전략 운용"), ("2", "대사·평가"), ("3", "원장·회계"),
                                                     ("4", "기준정보"), ("7", "시장 데이터"), ("5", "운용 통제"), ("6", "성과"),
                                                     ("9", "AI 지원")]
+    # 0 시작하기 comes first: the 화면 안내 for someone new, before the work (12/12)
     # the order a trade flows in; 7 sits next to 4: what I set (4) and what the market sets (7) are both inputs
     # 8 전략 운용 sits right after 1: a strategy's signal becomes an order request there (R-128)
     # 9 AI 지원 comes last: the work given to AI and its controls, outside the trade flow (R-129~R-132)
@@ -552,6 +553,8 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each
     assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-3301", "STP-4421", "STP-4701", "STP-5101", "STP-7101", "STP-7102"]   # 딸린 화면 under their parent
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
+    assert placed[0] == "STP-0100"
+    placed = placed[1:]
     assert placed[:8] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1320", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
     for a in tree:
         for g in a["groups"]:                                                    # the number says where a screen is
@@ -580,7 +583,7 @@ def test_a_screen_number_outside_the_classification_is_a_problem():
     assert any("대분류 1로 시작하는 두 자리" in p for p in menu_problems(astray, named("STP-1100", "STP-2100")))
     twice = [MenuArea("1", "주문·잔고", "", (MenuGroup("11", "잔고"), MenuGroup("11", "보유")))]
     assert "중분류 번호 중복 11" in one(menu_problems(twice, named("STP-1100")))
-    assert "대분류 번호는 1~9 한 자리" in menu_problems([MenuArea("10", "기타", "", ())], {})[0]
+    assert "대분류 번호는 0~9 한 자리" in menu_problems([MenuArea("10", "기타", "", ())], {})[0]
 
 
 def test_a_sub_screen_hangs_from_its_representative_screen_and_is_opened_from_it():
@@ -884,4 +887,4 @@ def test_right_tabs_show_one_detail_at_a_time_instead_of_stacking():
     assert "좌우 구성(layout: split)에만" in _layout_problems(replace(s, layout="stack"), "s")[0]
     one = replace(s, grids=[g for g in s.grids if g.id in ("jobs", "result")])
     assert any("둘 이상일 때" in e for e in _layout_problems(one, "s"))
-    assert all(x.right == "stack" for k, x in screens.items() if k != "STP-9100")
+    assert sorted(k for k, x in screens.items() if x.right != "stack") == ["STP-0100", "STP-9100"]   # 화면 안내도 탭(개요·설명 단계·구성)
