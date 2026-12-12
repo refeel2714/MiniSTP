@@ -137,7 +137,7 @@ class Resolver:
                 sub: str | None = None) -> Resolution | None:
         """The company account of one template line on `day`: the template line row for the entry's asset type,
         then the one for every asset type, then the account map. None when none of them maps it.
-        `sub`: 그 줄을 보여 줄 MiniSTP 세목 계정(R-152). 세목에 계정 매핑이 있으면 기본 계정의 매핑보다 먼저예요."""
+        `sub`: 그 줄을 보여 줄 MiniSTP 세목 계정(R-153). 세목에 계정 매핑이 있으면 기본 계정의 매핑보다 먼저예요."""
         for a in ([asset] if asset else []) + [""]:
             row = self.template_map(template, side, ministp, a, day)
             if row is not None and row[0] is not None:

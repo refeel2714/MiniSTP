@@ -122,7 +122,7 @@ def _journal_of(conn: psycopg.Connection, seq: int) -> Dataset:
     from .journal_master import journal_accounts
     ids = {r[0] for r in d.rows}
     found = company_lines(conn, ids)
-    subs = journal_accounts(conn, ids)      # 분개 모형 관리(R-152)로 세목에 보여 주는 줄
+    subs = journal_accounts(conn, ids)      # 분개 모형 관리(R-153)로 세목에 보여 주는 줄
     rows = []
     for r in d.rows:
         res = found.get((r[0], r[7], r[9] > 0))
@@ -1602,7 +1602,7 @@ MARKET_NAMES = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
 
 
 def journal_templates(conn: psycopg.Connection | None = None, day: dt.date | None = None) -> Dataset:
-    """분개 모형 목록: 원장이 이벤트 유형마다 만드는 전표의 모양. 기본 모형(JT-)은 코드의 규칙이고, 관리 표(R-152)가 있으면
+    """분개 모형 목록: 원장이 이벤트 유형마다 만드는 전표의 모양. 기본 모형(JT-)은 코드의 규칙이고, 관리 표(R-153)가 있으면
     그날의 이름·참고·줄의 계정(세목)으로 보여 주고 사용자 모형(순번 51~)을 더해요. 코드 순서(이벤트 성격 → 보유 목적 → 순번).
     조건은 열로 나눠요: 자산 유형(계정이 갈릴 때만, 예 ETF 분배금), 시장, 보유 목적(FVPL·FVOCI 장부), 그 밖의 조건."""
     from .journal_master import Book, accounts
@@ -1652,7 +1652,7 @@ def sell_tax_text(fees) -> str:
 def journal_template_lines(code: str, conn: psycopg.Connection | None = None, company_id: str | None = None,
                            day: dt.date | None = None, fees=None, version: int | None = None) -> tuple[Dataset, dict]:
     """모형 하나의 줄을 전표처럼 차변·대변 좌우 짝으로(순번마다 n번째 차변 줄과 n번째 대변 줄, 12/4 사용자): 계정,
-    금액 산식, 업무 규칙 번호. 관리 표(R-152)로 줄을 세목에 보여 주면 계정은 세목이고 원장이 쓰는 기본 계정을 함께 적어요.
+    금액 산식, 업무 규칙 번호. 관리 표(R-153)로 줄을 세목에 보여 주면 계정은 세목이고 원장이 쓰는 기본 계정을 함께 적어요.
     법인을 주면 줄마다 그날의 법인 계정과 매핑 출처(모형 줄 / 계정 매핑)도 (R-109).
     세율표를 주면 세금 줄이 있는 모형에 시장·자산 유형별 세율을 meta로. 버전 번호를 주면 그날 버전 대신 그 버전
     (12/12 사용자: 모형 이력을 두 번 누르면 그 버전의 분개 모형). KeyError when there is no such template."""
@@ -1746,7 +1746,7 @@ def journal_template_history(conn: psycopg.Connection, code: str, day: dt.date) 
 
 
 def chart_accounts(conn: psycopg.Connection, day: dt.date) -> Dataset:
-    """계정과목 (R-152): 기본 계정과 그 세목, 현재 이름·사용 여부, 그날 그 계정을 쓰는 모형 줄 수."""
+    """계정과목 (R-153): 기본 계정과 그 세목, 현재 이름·사용 여부, 그날 그 계정을 쓰는 모형 줄 수."""
     from .journal_master import Book
     book = Book(conn)
     uses: dict[str, int] = {}

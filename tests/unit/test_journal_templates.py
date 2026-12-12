@@ -150,5 +150,5 @@ def test_old_two_digit_codes_map_one_to_one_and_the_migration_says_the_same():
     assert sorted(OLD_CODES.values()) == sorted(TEMPLATES_BY_CODE)
     assert (OLD_CODES["JT-03"], OLD_CODES["JT-04"], OLD_CODES["JT-48"], OLD_CODES["JT-16"]) == (
         "JT-2101", "JT-2102", "JT-2121", "JT-6001")
-    sql = files("ministp.store").joinpath("migrations/0045_journal_masters.sql").read_text(encoding="utf-8")
+    sql = files("ministp.store").joinpath("migrations/0046_journal_masters.sql").read_text(encoding="utf-8")
     assert dict(re.findall(r"\('(JT-\d\d)', '(JT-\d{4})'\)", sql)) == OLD_CODES

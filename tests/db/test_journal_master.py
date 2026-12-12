@@ -1,4 +1,4 @@
-"""분개 모형·계정과목 관리 (R-152, ERD v2.45): 원장은 기본 계정, 분개 조회·ERP 전표는 관리하는 모형의 계정."""
+"""분개 모형·계정과목 관리 (R-153, ERD v2.46): 원장은 기본 계정, 분개 조회·ERP 전표는 관리하는 모형의 계정."""
 import datetime as dt
 
 import psycopg
@@ -194,13 +194,13 @@ def test_the_migration_renumbers_old_codes_in_company_template_maps():
     _restore_v1_1()
     with psycopg.connect(url, autocommit=True) as c:
         every = mg.discover()
-        mg.migrate(c, [m for m in every if m.version < 45])
+        mg.migrate(c, [m for m in every if m.version < 46])
         cid = c.execute("select company_id from companies order by company_id limit 1").fetchone()[0]
         c.execute("insert into company_template_maps (company_id, template_code, side, ministp_account, company_account,"
                   " effective_from, created_by) values (%s, 'JT-04', 'C', '4010', '4110', '2026-09-01', 't'),"
                   " (%s, 'JT-49', 'D', '1020', '1120', '2026-09-01', 't')", (cid, cid))
         [report] = mg.migrate(c, every)
-        assert report.migration.version == 45
+        assert report.migration.version == 46
         assert sorted(r[0] for r in c.execute("select template_code from company_template_maps")) == ["JT-2102", "JT-2122"]
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
             c.execute("update company_template_maps set template_code = 'JT-2103'")

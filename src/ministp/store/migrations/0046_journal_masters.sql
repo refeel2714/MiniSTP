@@ -1,8 +1,8 @@
 -- title: 분개 모형·계정과목 관리: 세목 계정, 계정 변경 이력, 모형 변경 이력과 사용자 모형
--- erd: 2.45
+-- erd: 2.46
 -- changes-data: common_codes, company_template_maps
 --
--- ERD v2.44 -> v2.45 (스펙 R-152 v1.109, 12/12 사용자 '분개모형 CRUD, 계정코드 마스터 관리', 결정 '출력에 반영').
+-- ERD v2.45 -> v2.46 (스펙 R-153 v1.110, 12/12 사용자 '분개모형 CRUD, 계정코드 마스터 관리', 결정 '출력에 반영').
 -- 원장 엔진은 지금처럼 기본 계정(코드의 계정과목)과 코드의 분개 모형으로 분개하고 저장한다. 바뀌는 것은
 -- 그 전표를 밖으로 보여 줄 때(분개 조회, ERP 전표)의 계정이다.
 -- * 세목 계정: 기본 계정 아래 세목(코드 넷째 자리 1~9, 스펙 D4)을 사용자가 만든다(accounts_chart.parent_code).
@@ -256,7 +256,7 @@ alter table company_template_maps add constraint company_template_maps_template_
 comment on column company_template_maps.template_code is '분개 모형 코드 (JT- + 이벤트 성격·보유 목적·순번 네 자리)';
 
 insert into common_codes (group_id, code, name, description, sort_order) values
-    ('AUDIT_ACTION', 'CHART_ACCOUNT_ADD', '세목 계정 추가', '기본 계정 아래 세목 계정을 만듦 (코드는 상위 계정의 다음 세목)', 109),
-    ('AUDIT_ACTION', 'CHART_ACCOUNT_SET', '계정과목 변경', '계정명이나 사용 여부를 바꿈 (이력 한 행)', 110),
-    ('AUDIT_ACTION', 'TEMPLATE_ADD', '사용자 분개 모형 추가', '기본 모형 하나에 조건(자산 유형·시장)을 더한 모형을 만듦', 111),
-    ('AUDIT_ACTION', 'TEMPLATE_SET', '분개 모형 변경', '모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음', 112);
+    ('AUDIT_ACTION', 'CHART_ACCOUNT_ADD', '세목 계정 추가', '기본 계정 아래 세목 계정을 만듦 (코드는 상위 계정의 다음 세목)', 111),
+    ('AUDIT_ACTION', 'CHART_ACCOUNT_SET', '계정과목 변경', '계정명이나 사용 여부를 바꿈 (이력 한 행)', 112),
+    ('AUDIT_ACTION', 'TEMPLATE_ADD', '사용자 분개 모형 추가', '기본 모형 하나에 조건(자산 유형·시장)을 더한 모형을 만듦', 113),
+    ('AUDIT_ACTION', 'TEMPLATE_SET', '분개 모형 변경', '모형의 이름·조건·참고·사용이나 줄의 계정을 새 버전으로 쌓음', 114);

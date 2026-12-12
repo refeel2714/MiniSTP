@@ -395,7 +395,7 @@ def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date
         codes, settings = _table_codes(conn, rows, tables, entries=entries, subs=subs)
         mapping = Mapping("", "", "KRW", {}, company_chart.fingerprint(list(tables.values()), date_to))
     else:
-        # 세목(R-152)에 매핑이 있으면 세목, 없으면 그 기본 계정의 매핑. 자체 계정과목표면 세목 그대로예요.
+        # 세목(R-153)에 매핑이 있으면 세목, 없으면 그 기본 계정의 매핑. 자체 계정과목표면 세목 그대로예요.
         keys = [s if (s := _sub_of(subs, r)) in mapping.accounts else r[8] for r in rows]
         unmapped = sorted(set(keys) - set(mapping.accounts))
         if unmapped:
@@ -422,7 +422,7 @@ def export(conn: psycopg.Connection, mapping: Mapping | None, date_from: dt.date
 
 
 def sub_accounts(conn, rows, extra: dict | None = None) -> dict[int, dict[tuple[str, bool], str]]:
-    """전표 ID → {(기본 계정, 차변인가): 보여 줄 계정} (R-152 분개 모형·세목 관리). 관리하는 모형이 없으면 빈 dict."""
+    """전표 ID → {(기본 계정, 차변인가): 보여 줄 계정} (R-153 분개 모형·세목 관리). 관리하는 모형이 없으면 빈 dict."""
     from .journal_master import Book, line_accounts
     book = Book(conn)
     if book.empty or not rows:
@@ -1006,7 +1006,7 @@ def reconcile(conn: psycopg.Connection, mapping: Mapping | None, erp_rows: dict[
     if account_id is not None and account_id not in _aliases(conn):
         raise ErpError(f"계좌 {account_id}가 없어요. account list로 확인하세요.")
     lines_all, entries, books = _journal_rows(conn, dt.date.min, as_of, account_id, False, ledger_of)
-    subs = sub_accounts(conn, lines_all, entries)      # 내보낸 전표와 같은 계정으로 모아요 (R-152 세목)
+    subs = sub_accounts(conn, lines_all, entries)      # 내보낸 전표와 같은 계정으로 모아요 (R-153 세목)
     tables = _tables(conn, lines_all, mapping, account_id)
     amounts: dict[tuple[str, str, str], list[int]] = defaultdict(lambda: [0, 0])     # (MiniSTP, ERP code, name)
     if tables is not None:

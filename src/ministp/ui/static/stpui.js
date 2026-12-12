@@ -50,6 +50,8 @@
     "지침 없음": "miss", "개설 전": "miss", "내부": "info", "외부": "warn",
     "범위 안": "ok", "상한 초과": "bad", "하한 미달": "warn", "목표 없음": "info", "미분류": "miss",   // 목표 자산배분 (R-122)
     "지정": "ok", "자동(주권)": "info", "지난 목표": "miss",
+    "결재 요청": "info", "낼 줄 없음": "warn", "못 함": "bad", "지난 일정": "miss",   // 정기 리밸런싱 (R-152)
+    "종목 목표": "ok", "대표 종목": "info", "목표 밖": "miss", "정기": "info", "수동": "info",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
     "운용 중": "ok", "승인 요청": "info", "반려": "bad", "중지": "warn", "끝남": "miss",   // 전략 버전 (R-128)
     "신호 있음": "warn", "신호 없음": "ok", "요청함": "info", "계산 못 함": "bad",
@@ -3879,7 +3881,68 @@
       else if (e.key === " " && pk && sel >= 0 && pickable(view[sel])) { e.preventDefault(); togglePick(view[sel], !picked.has(rowKey(view[sel]))); }
     }
 
+    // 원형 그래프 (R-152, 12/12 사용자): chart.kind = pie. value 열의 몫으로 '현재' 도넛, target 열이 있으면 같은 색으로 '목표'
+    // 도넛을 옆에 그려요. 색은 서버가 준 행 순서(자산군은 공통코드 순서)로 정해 정렬을 바꿔도 같은 항목은 같은 색이고,
+    // 항목이 여덟을 넘으면 작은 것부터 '기타'로 묶어요. 조각·범례를 누르면 그 행을 골라요. 숫자는 범례에 글자로 있어요.
+    const PIE_SLOTS = 8;
+    function renderPie() {
+      const { label, value, target } = g.chart;
+      const items = rows.map(r => ({ k: rowKey(r), name: String(r[label] ?? ""), v: Math.max(Number(r[value]) || 0, 0),
+        t: target ? Math.max(Number(r[target]) || 0, 0) : 0 })).filter(it => it.v > 0 || it.t > 0);
+      if (!items.length) return chartBox.replaceChildren(h("div", { class: "pie-empty", text: "그릴 값이 없어요" }));
+      let shown = items;
+      if (items.length > PIE_SLOTS) {          // 큰 것 일곱 + 기타 (색은 서버 순서를 지켜요)
+        const keep = new Set([...items].sort((a, b) => (b.v + b.t) - (a.v + a.t)).slice(0, PIE_SLOTS - 1).map(it => it.k));
+        const rest = items.filter(it => !keep.has(it.k));
+        shown = [...items.filter(it => keep.has(it.k)), { k: null, name: `기타 ${rest.length}개`, other: true,
+          v: rest.reduce((a, it) => a + it.v, 0), t: rest.reduce((a, it) => a + it.t, 0) }];
+      }
+      shown.forEach((it, i) => { it.c = it.other ? "po" : `p${i + 1}`; });   // 색은 클래스로 (CSP: 인라인 style 금지)
+      const sumV = shown.reduce((a, it) => a + it.v, 0), sumT = shown.reduce((a, it) => a + it.t, 0);
+      const share = (n, d) => d > 0 ? pf.format(n / d) : "";
+      const vCol = g.columns.find(c => c.name === value), tCol = target ? g.columns.find(c => c.name === target) : null;
+      const pick = k => { if (k == null) return; const i = view.findIndex(r => rowKey(r) === k); if (i >= 0) select(i); };
+      const R = 62, r0 = 38, S = 2 * R + 8;
+      const arc = (a0, a1) => {             // 도넛 한 조각 (각도는 12시 방향부터 시계 방향, 라디안)
+        const p = (rad, a) => `${(S / 2 + rad * Math.sin(a)).toFixed(2)},${(S / 2 - rad * Math.cos(a)).toFixed(2)}`;
+        const big = a1 - a0 > Math.PI ? 1 : 0;
+        return `M${p(R, a0)}A${R},${R} 0 ${big} 1 ${p(R, a1)}L${p(r0, a1)}A${r0},${r0} 0 ${big} 0 ${p(r0, a0)}Z`;
+      };
+      function donut(key, total, caption) {
+        const s = svg("svg", { viewBox: `0 0 ${S} ${S}`, class: "pie", role: "img",
+          "aria-label": `${g.title} ${caption}: ` + shown.filter(it => it[key] > 0).map(it => `${it.name} ${share(it[key], total)}`).join(", ") });
+        let a = 0;
+        for (const it of shown) {
+          if (!(it[key] > 0)) continue;
+          const span = 2 * Math.PI * it[key] / total;
+          const parts = span >= 2 * Math.PI - 1e-6 ? [[0, Math.PI], [Math.PI, 2 * Math.PI]] : [[a, a + span]];
+          for (const [b0, b1] of parts) {
+            const path = svg("path", { d: arc(b0, b1), class: `slice ${it.c}` + (it.k == null ? "" : " pickable") });
+            const tip = svg("title", {});
+            tip.textContent = `${it.name} ${caption} ${share(it[key], total)} · ${fmt(it[key], key === "v" ? vCol.format : tCol.format)}`;
+            path.append(tip);
+            path.addEventListener("click", () => pick(it.k));
+            s.append(path);
+          }
+          a += span;
+        }
+        const mid = svg("text", { x: S / 2, y: S / 2 + 4, class: "pie-cap", "text-anchor": "middle" });
+        mid.textContent = caption; s.append(mid);
+        return s;
+      }
+      const legend = h("table", { class: "pie-legend" },
+        h("thead", {}, h("tr", {}, h("th", { text: g.columns.find(c => c.name === label).label || "" }),
+          h("th", { class: "num", text: "현재" }), target ? h("th", { class: "num", text: "목표" }) : null)),
+        h("tbody", {}, shown.map(it => h("tr", { class: it.k == null ? "" : "pickable", onclick: () => pick(it.k) },
+          h("td", {}, h("span", { class: `sw ${it.c}` }), it.name),
+          h("td", { class: "num", text: share(it.v, sumV) || "-" }),
+          target ? h("td", { class: "num", text: share(it.t, sumT) || "-" }) : null))));
+      chartBox.replaceChildren(h("div", { class: "pie-row" },
+        sumV > 0 ? donut("v", sumV, "현재") : null, target && sumT > 0 ? donut("t", sumT, "목표") : null, legend));
+    }
+
     function renderChart() {
+      if (g.chart.kind === "pie") return renderPie();
       const { x, y } = g.chart;
       const money = g.columns.find(c => c.name === y).format === "money";   // won has no decimals
       const yf = v => money ? fmt(Math.round(v), "money") : rf.format(v);
