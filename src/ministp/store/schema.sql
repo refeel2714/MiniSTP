@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.26  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.36  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -18,7 +18,7 @@ create table if not exists companies (
 
 create table if not exists trading_accounts (
     account_id     text primary key check (account_id ~ '^A[0-9]{4}$'),
-    company_id     text not null references companies (company_id),
+    company_id     text references companies (company_id),
     alias          text not null,
     broker         text not null check (broker in ('KIS')),
     env            text not null check (env in ('PAPER', 'LIVE')),
@@ -78,6 +78,12 @@ create unique index if not exists ledger_events_transfer_key on ledger_events ((
 -- v2.6: 조정 번호 하나에 조정 이벤트 하나, 취소 이벤트 하나 (R-66).
 create unique index if not exists ledger_events_adjustment_key on ledger_events ((payload ->> 'adjustment_id'), event_type)
     where event_type in ('AdjustmentEvent', 'AdjustmentCancelEvent');
+-- 수량이 바뀌는 권리(ERD v2.28, R-126)는 계좌마다 한 번만 반영한다.
+create unique index if not exists ledger_events_share_change_key on ledger_events (account_id, (payload ->> 'action_id'))
+    where event_type = 'ShareChangeEvent';
+-- 장부 간 자금 대체(ERD v2.30, R-120 v1.85): 대체 번호 하나에 이벤트 하나.
+create unique index if not exists ledger_events_book_cash_move_key on ledger_events ((payload ->> 'move_id'))
+    where event_type = 'BookCashMoveEvent';
 
 create table if not exists journal_entries (
     entry_id          bigserial primary key,
@@ -172,21 +178,33 @@ create table if not exists instruments (
 
 -- 권리 원장 (ERD v2.4, R-57~59). 종목에 생긴 현금배당을 한 번 등록하면 모든 계좌의 daily가 읽는다.
 -- 행은 고치지 않는다. 잘못 넣었거나 취소된 권리는 취소 행(action_type = 'CANCEL')을 더해 무효로 한다.
+-- ERD v2.28 (R-126): 돈이 오가지 않고 수량만 바뀌는 권리 둘을 더한다. SPLIT(액면분할·병합)은 효력일(pay_date)에
+-- 가진 주식 shares_from주가 shares_to주가 되고, BONUS(무상증자·주식배당)는 기준일(record_date)에 결제된 보유
+-- shares_from주마다 shares_to주를 신주 상장일(pay_date)에 더 받는다. 한 주에 못 미치는 끝수는 버린다.
 create table if not exists corporate_actions (
     action_id        bigserial primary key,
     symbol           text not null references instruments (symbol),
-    action_type      text not null check (action_type in ('CASH_DIVIDEND', 'CANCEL')),
+    action_type      text not null,
     record_date      date,
     pay_date         date,
     amount_per_share numeric(18,2) check (amount_per_share > 0),
     cancels_id       bigint references corporate_actions (action_id),
     note             text,
     registered_at    timestamptz not null default now(),
+    shares_from      numeric(18,8) check (shares_from > 0),
+    shares_to        numeric(18,8) check (shares_to > 0),
     constraint corporate_actions_cancel_key unique (cancels_id),
+    constraint corporate_actions_action_type_check check (action_type in ('CASH_DIVIDEND', 'SPLIT', 'BONUS', 'CANCEL')),
     constraint corporate_actions_dividend_check check ((action_type = 'CASH_DIVIDEND')
         = (record_date is not null and pay_date is not null and amount_per_share is not null and cancels_id is null)),
     constraint corporate_actions_cancel_check check ((action_type = 'CANCEL') = (cancels_id is not null)),
-    constraint corporate_actions_dates_check check (pay_date >= record_date)
+    constraint corporate_actions_dates_check check (pay_date >= record_date),
+    constraint corporate_actions_shares_check check ((action_type in ('SPLIT', 'BONUS'))
+        = (shares_from is not null and shares_to is not null) and (shares_from is null) = (shares_to is null)),
+    constraint corporate_actions_split_check check (action_type <> 'SPLIT'
+        or (pay_date is not null and record_date is null and shares_from <> shares_to)),
+    constraint corporate_actions_bonus_check check (action_type <> 'BONUS'
+        or (pay_date is not null and record_date is not null))
 );
 create index if not exists corporate_actions_symbol_idx on corporate_actions (symbol, record_date);
 
@@ -237,8 +255,79 @@ create table if not exists master_volumes (
     load_id     bigint not null references master_loads (load_id),
     symbol      text not null,
     prev_volume bigint not null check (prev_volume >= 0),
-    primary key (load_id, symbol)
+    primary key (load_id, symbol),
+    -- v2.34: 매일 바뀌는 값 넷 (이 버전 전의 적재는 비어 있음)
+    base_price    bigint check (base_price >= 0),
+    market_cap_e8 bigint check (market_cap_e8 >= 0),
+    lock_code     text,
+    margin_rate   integer check (margin_rate >= 0)
 );
+
+-- v2.34 종목 마스터 상세 이력 (R-94, 12/4 사용자): KIS 마스터 파일의 나머지 항목. instrument_master처럼 값이 바뀐 날에만 한 행.
+create table if not exists instrument_master_details (
+    detail_id           bigserial primary key,
+    symbol              text not null,
+    valid_from          date not null,
+    load_id             bigint not null references master_loads (load_id),
+    cap_size            text,
+    sector_l            text,
+    sector_m            text,
+    sector_s            text,
+    manufacturing       boolean,
+    venture             boolean,
+    k200_sector         text,
+    etp                 text,
+    group_company       text,
+    kospi_member        boolean,
+    kospi100            boolean,
+    kospi50             boolean,
+    kosdaq150           boolean,
+    krx                 boolean,
+    krx100              boolean,
+    krx300              boolean,
+    governance          boolean,
+    sri                 boolean,
+    krx_auto            boolean,
+    krx_semi            boolean,
+    krx_bio             boolean,
+    krx_bank            boolean,
+    krx_energy          boolean,
+    krx_steel           boolean,
+    krx_media           boolean,
+    krx_construction    boolean,
+    krx_securities      boolean,
+    krx_ship            boolean,
+    krx_insurance       boolean,
+    krx_transport       boolean,
+    low_liquidity       boolean,
+    short_overheat      text,
+    warning_notice      boolean,
+    unfaithful          boolean,
+    caution_alert       boolean,
+    short_sell_overheat boolean,
+    abnormal_surge      boolean,
+    backdoor            boolean,
+    elw_issuer          boolean,
+    odd_lot             bigint,
+    credit_ok           boolean,
+    credit_days         bigint,
+    credit_limit_over   boolean,
+    collateral_loan     boolean,
+    stock_lending       boolean,
+    par_change          text,
+    capital_change      text,
+    capital             numeric(21, 0),
+    ipo_price           bigint,
+    fiscal_month        text,
+    fin_base            text,
+    sales               bigint,
+    op_profit           bigint,
+    ord_profit          bigint,
+    net_income          bigint,
+    roe                 numeric,
+    constraint instrument_master_details_symbol_key unique (symbol, valid_from)
+);
+create index if not exists instrument_master_details_load_idx on instrument_master_details (load_id);
 
 -- v2.23 기관 마스터 (R-113, R-114): 우리 법인·증권사·은행·발행사·운용사·평가사를 기관 하나의 표에 두고, 역할과 식별자는 이력으로.
 create table if not exists institutions (
@@ -441,7 +530,7 @@ create table if not exists user_rights (
     right_row_id    bigserial primary key,
     user_id         text not null references app_users (user_id),
     account_id      text references trading_accounts (account_id),
-    right_code      text not null check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN')),
+    right_code      text not null check (right_code in ('ORDER_WRITE', 'ORDER_APPROVE', 'RIGHTS_ADMIN', 'AI_ADMIN')),
     granted         boolean not null,
     max_order_value bigint check (max_order_value > 0),
     self_approve    boolean not null default false,
@@ -575,11 +664,12 @@ create table if not exists account_allocation_history (
 create index if not exists account_allocation_history_account_idx on account_allocation_history (account_id, id);
 
 -- 배분 장부 (ERD v2.24, R-120): 법인 × 보유 목적 × 자금 출처·사업부. 주문·체결·대사는 계좌, 보유·평단·전표는 장부 단위.
--- 장부는 한 법인 소속이고 그 법인 명의 계좌 하나로 거래한다. 계좌마다 기본 장부가 하나 있고, 장부 배분이 없는 줄은 기본 장부 몫이다.
+-- 장부는 한 법인 소속이고 그 법인 명의 계좌 하나에 매핑해 거래한다(v2.33, R-125: 매핑은 account_book_maps, account_id는
+-- 처음 매핑한 계좌). 계좌마다 기본 장부가 하나 있고, 장부 배분이 없는 줄은 기본 장부 몫이다.
 create table if not exists ledger_books (
     book_id     text primary key check (book_id ~ '^B[0-9]{4}$'),
     company_id  text not null references companies (company_id),
-    account_id  text not null references trading_accounts (account_id),
+    account_id  text references trading_accounts (account_id),
     purpose     text not null check (purpose in ('FVPL', 'FVOCI')),
     fund_source text not null default 'GENERAL' check (fund_source ~ '^[A-Z][A-Z0-9_]{0,19}$'),
     name        text not null check (length(btrim(name)) > 0),
@@ -589,8 +679,32 @@ create table if not exists ledger_books (
     created_at  timestamptz not null default now(),
     check (not is_default or purpose = 'FVPL')
 );
-create unique index if not exists ledger_books_default_key on ledger_books (account_id) where is_default;
+create unique index if not exists ledger_books_default_key on ledger_books (account_id, company_id) where is_default;
 create index if not exists ledger_books_company_idx on ledger_books (company_id);
+
+-- v2.33 법인·계좌·장부 매핑 (R-125, 12/5 사용자 결정): 계좌의 법인은 거래 전까지만 바꾸고(이력), 장부는 법인 아래 만들어
+-- 같은 법인 계좌에 매핑한다(매핑·해제 행을 쌓고 장부마다 마지막 행이 지금 상태). 둘 다 수정·삭제 금지.
+create table if not exists account_company_history (
+    id          bigserial primary key,
+    account_id  text not null references trading_accounts (account_id),
+    company_id  text references companies (company_id),
+    reason      text check (reason is null or length(btrim(reason)) > 0),
+    actor       text not null check (actor <> ''),
+    at          timestamptz not null default now()
+);
+create index if not exists account_company_history_account_idx on account_company_history (account_id, id);
+
+create table if not exists account_book_maps (
+    id          bigserial primary key,
+    account_id  text not null references trading_accounts (account_id),
+    book_id     text not null references ledger_books (book_id),
+    mapped      boolean not null,
+    reason      text check (reason is null or length(btrim(reason)) > 0),
+    actor       text not null check (actor <> ''),
+    at          timestamptz not null default now()
+);
+create index if not exists account_book_maps_book_idx on account_book_maps (book_id, id);
+create index if not exists account_book_maps_account_idx on account_book_maps (account_id, id);
 
 -- 배분 비율표 (R-120, 12/1 사용자): 대부분의 주문은 늘 같은 비율로 장부에 나누므로 비율을 미리 정해 둔다.
 -- 계좌마다 여러 개, 그중 하나가 기본이고 장부를 정하지 않은 매수 줄은 기본 비율표로 나눈다. 고치지 않고 새로 만든다.
@@ -695,6 +809,186 @@ create table if not exists execution_allocations (
 );
 create index if not exists execution_allocations_line_idx on execution_allocations (trade_date, request_no, line_no);
 
+-- 입출금 장부 지정 (R-120 v1.84, ERD v2.29, 12/5 사용자 결정 '입출금에 장부 지정'): 입금·출금·계좌 간 대체·수동 조정과
+-- 그 취소가 어느 장부의 돈인지. 원장이 그 이벤트를 기록하는 같은 트랜잭션에서 한 행을 남긴다(이벤트 하나 = 장부 하나,
+-- 나누지 않음). 장부를 고르지 않으면 계좌의 기본 장부, 조정 취소는 그 조정의 장부. 이 행이 있는 이벤트는 장부별 원장에
+-- 계좌 전표와 같은 분개의 장부 전표를 만든다(0029가 이미 있던 기록을 기본 장부로 채움). 행이 없으면 계좌 공통.
+create table if not exists cash_allocations (
+    event_seq   bigint primary key references ledger_events (seq),
+    account_id  text not null references trading_accounts (account_id),
+    book_id     text not null references ledger_books (book_id),
+    amount      bigint not null check (amount <> 0),
+    chosen      boolean not null,
+    recorded_at timestamptz not null default now(),
+    foreign key (event_seq, account_id) references ledger_events (seq, account_id)
+);
+create index if not exists cash_allocations_book_idx on cash_allocations (book_id);
+
+-- 장부는 그 계좌의 장부, 이벤트는 그 계좌의 입출금·대체·조정 이벤트여야 한다.
+create or replace function ministp_cash_allocation() returns trigger language plpgsql as $$
+begin
+    if ministp_book_account(new.book_id) is distinct from new.account_id then
+        raise exception 'cash allocation %: book % is not a book of account %', new.event_seq, new.book_id,
+            new.account_id using errcode = 'check_violation';
+    end if;
+    if not exists (select 1 from ledger_events e where e.seq = new.event_seq and e.event_type in
+                   ('DepositEvent', 'WithdrawalEvent', 'TransferInEvent', 'TransferOutEvent', 'AdjustmentEvent',
+                    'AdjustmentCancelEvent')) then
+        raise exception 'cash allocation %: the event is not a deposit, withdrawal, transfer or adjustment',
+            new.event_seq using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'cash_allocations_book') then
+        create trigger cash_allocations_book before insert on cash_allocations
+            for each row execute function ministp_cash_allocation();
+    end if;
+end $$;
+
+-- 장부 간 자금 대체(ERD v2.30, R-120 v1.85)의 두 장부는 그 계좌의 서로 다른 장부, 금액은 0보다 커야 한다.
+create or replace function ministp_book_cash_move() returns trigger language plpgsql as $$
+begin
+    if new.payload ->> 'from_book' = new.payload ->> 'to_book'
+       or coalesce((new.payload ->> 'amount')::bigint, 0) <= 0
+       or ministp_book_account(new.payload ->> 'from_book') is distinct from new.account_id
+       or ministp_book_account(new.payload ->> 'to_book') is distinct from new.account_id then
+        raise exception 'book cash move %: needs two different books of account % and a positive amount',
+            new.payload ->> 'move_id', new.account_id using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'ledger_events_book_cash_move') then
+        create trigger ledger_events_book_cash_move before insert on ledger_events
+            for each row when (new.event_type = 'BookCashMoveEvent') execute function ministp_book_cash_move();
+    end if;
+end $$;
+
+-- 장부 간 자금 대체 요청 (ERD v2.31, R-120 v1.87, 12/5 사용자 결정 '승인 거치기'): 장부 간 대체는 바로 기록하지 않고
+-- 요청으로 남긴다. 요청한 사람이 아닌 승인 권한자가 승인하면 그 트랜잭션에서 원장 이벤트(BookCashMoveEvent)가 기록되고
+-- 결정 행에 그 대체 번호가 남는다. 결정 전에는 그날 마감이 막힌다. 번호는 대체일마다 1부터(M0001). 둘 다 수정·삭제 금지.
+create table if not exists book_cash_move_requests (
+    move_date    date not null,
+    move_no      integer not null check (move_no > 0),
+    account_id   text not null references trading_accounts (account_id),
+    from_book    text not null references ledger_books (book_id),
+    to_book      text not null references ledger_books (book_id),
+    amount       bigint not null check (amount > 0),
+    memo         text not null check (length(btrim(memo)) > 0),
+    requested_by text not null check (requested_by <> ''),
+    requested_at timestamptz not null default now(),
+    primary key (move_date, move_no),
+    check (from_book <> to_book)
+);
+create index if not exists book_cash_move_requests_account_idx on book_cash_move_requests (account_id, move_date);
+
+create table if not exists book_cash_move_decisions (
+    move_date   date not null,
+    move_no     integer not null,
+    decision    text not null,
+    decided_by  text not null check (decided_by <> ''),
+    reason      text check (reason is null or length(btrim(reason)) > 0),
+    move_id     bigint unique,
+    decided_at  timestamptz not null default now(),
+    primary key (move_date, move_no),
+    foreign key (move_date, move_no) references book_cash_move_requests (move_date, move_no),
+    check (decision = 'APPROVED' or reason is not null),
+    check ((decision = 'APPROVED') = (move_id is not null))
+);
+
+-- 요청의 두 장부는 그 계좌의 장부, 승인은 요청한 사람이 아닌 사람만.
+create or replace function ministp_book_cash_move_request() returns trigger language plpgsql as $$
+begin
+    if new.from_book = new.to_book
+       or ministp_book_account(new.from_book) is distinct from new.account_id
+       or ministp_book_account(new.to_book) is distinct from new.account_id then
+        raise exception 'book cash move request %-%: books must be two books of account %', new.move_date, new.move_no,
+            new.account_id using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_book_cash_move_decider() returns trigger language plpgsql as $$
+begin
+    if new.decision not in ('APPROVED', 'REJECTED') then   -- 요청(PENDING)은 결정이 없는 상태라 행이 없어요
+        raise exception 'book cash move request %-%: decision % is not APPROVED or REJECTED', new.move_date, new.move_no,
+            new.decision using errcode = 'check_violation';
+    end if;
+    if new.decision = 'APPROVED' and new.decided_by = (select requested_by from book_cash_move_requests
+                                                       where move_date = new.move_date and move_no = new.move_no) then
+        raise exception 'book cash move request %-%: the requester cannot approve it', new.move_date, new.move_no
+            using errcode = 'insufficient_privilege';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'book_cash_move_requests_books') then
+        create trigger book_cash_move_requests_books before insert on book_cash_move_requests
+            for each row execute function ministp_book_cash_move_request();
+        create trigger book_cash_move_decisions_decider before insert on book_cash_move_decisions
+            for each row execute function ministp_book_cash_move_decider();
+    end if;
+end $$;
+
+-- 장부 간 자금 대체 요청의 지금 상태: 결정이 없으면 요청(PENDING).
+create or replace view book_cash_move_requests_v as
+select r.move_date, r.move_no, r.account_id, r.from_book, r.to_book, r.amount, r.memo, r.requested_by, r.requested_at,
+       coalesce(d.decision, 'PENDING') as status, d.decided_by, d.reason as decision_reason, d.decided_at, d.move_id
+  from book_cash_move_requests r left join book_cash_move_decisions d using (move_date, move_no);
+
+-- 그룹 공동 매수 (ERD v2.32, R-127, 12/1 사용자 활용 ③과 12/5 결정 '전원 승인 뒤 함께 전송'): 한 바스켓을 그룹 법인들의
+-- 계좌로 주문 전에 나눈다. 그룹 주문 하나(그룹 주문일마다 번호, 화면 G0001) 아래 계좌마다 바스켓 요청 한 건. 결재는 계좌
+-- (법인)마다 지금처럼 하고, 묶인 요청이 모두 승인돼야 어느 계좌든 보낸다. 둘 다 수정·삭제 금지.
+create table if not exists group_orders (
+    group_date   date not null,
+    group_no     integer not null check (group_no > 0),
+    side         text not null check (side in ('BUY', 'SELL')),
+    total_amount bigint not null check (total_amount > 0),
+    created_by   text not null references app_users (user_id),
+    created_at   timestamptz not null default now(),
+    primary key (group_date, group_no)
+);
+
+create table if not exists group_order_requests (
+    trade_date   date not null,
+    request_no   integer not null,
+    group_date   date not null,
+    group_no     integer not null,
+    account_id   text not null references trading_accounts (account_id),
+    amount       bigint not null check (amount > 0),
+    primary key (trade_date, request_no),
+    unique (group_date, group_no, account_id),
+    foreign key (trade_date, request_no) references order_requests (trade_date, request_no),
+    foreign key (group_date, group_no) references group_orders (group_date, group_no)
+);
+
+-- 묶인 요청은 바스켓이고 그 계좌의 것이어야 한다.
+create or replace function ministp_group_order_request() returns trigger language plpgsql as $$
+begin
+    if not exists (select 1 from order_requests q where q.trade_date = new.trade_date and q.request_no = new.request_no
+                   and q.account_id = new.account_id and q.order_type = 'BASKET') then
+        raise exception 'group order %-%: request %-% must be a basket request of account %', new.group_date,
+            new.group_no, new.trade_date, new.request_no, new.account_id using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'group_order_requests_basket') then
+        create trigger group_order_requests_basket before insert on group_order_requests
+            for each row execute function ministp_group_order_request();
+    end if;
+end $$;
+
+
 -- 미배분 체결 (ERD v2.24, 12/2 사용자 결정): 배분 여부 Y 계좌에서 결재 요청 없이 낸 주문의 체결은 장부에 넣지 않고
 -- 여기 남긴다. 승인 권한자가 사유와 함께 장부를 지정하면(`execution_allocations.assigned_by`) 지정된 것이고,
 -- 지정 전에는 그날 마감이 막힌다. 수정·삭제 금지.
@@ -745,11 +1039,11 @@ create table if not exists allocation_fix_decisions (
     check (decision = 'APPROVED' or reason is not null)
 );
 
--- 정정의 두 장부는 그 계좌의 장부, 옮겨 받는 장부는 FVOCI가 아니어야 한다. 승인은 요청한 사람이 아닌 사람만.
+-- 정정의 두 장부는 그 계좌에 매핑된 장부, 옮겨 받는 장부는 FVOCI가 아니어야 한다. 승인은 요청한 사람이 아닌 사람만.
 create or replace function ministp_fix_books() returns trigger language plpgsql as $$
 begin
-    if exists (select 1 from ledger_books b where b.book_id in (new.from_book, new.to_book)
-                and b.account_id <> new.account_id) then
+    if ministp_book_account(new.from_book) is distinct from new.account_id
+       or ministp_book_account(new.to_book) is distinct from new.account_id then
         raise exception 'allocation fix %-%: books must belong to account %', new.fix_date, new.fix_no, new.account_id
             using errcode = 'check_violation';
     end if;
@@ -848,6 +1142,111 @@ comment on column book_guides.effective_from is '적용 시작일';
 comment on column book_guides.reason is '사유';
 comment on column book_guides.set_by is '정한 사람';
 comment on column book_guides.created_at is '기록 시각';
+
+-- 장부 전표 확정 저장 (ERD v2.27, R-120, 12/5 사용자 결정 '일 마감 때 확정 저장'). 장부별 원장의 분개는 계좌 원장
+-- 이벤트와 체결 배분에서 다시 계산하는 값이라, 마감 전에는 배분 정정·미배분 확정이 그대로 반영된다. 일 마감 이벤트를
+-- 기록하는 트랜잭션에서 그날까지의 장부 전표 가운데 아직 저장하지 않은 것을 여기에 확정해 남긴다. 전표 번호는 계좌 원장
+-- 이벤트 번호 + 그 이벤트가 만든 장부 전표의 차례(ERP 증빙번호 MSTP-<이벤트>-<차례>와 같음). 저장한 뒤에는 다시 계산한
+-- 값과 같아야 하고(verify, 다음 마감, ERP 내보내기가 대조), ERP 장부 단위 전표는 저장한 것만 내보낸다. 수정·삭제 금지.
+create table if not exists book_journal_entries (
+    account_id   text not null references trading_accounts (account_id),
+    event_seq    bigint not null,
+    entry_no     integer not null check (entry_no > 0),
+    book_id      text not null references ledger_books (book_id),
+    entry_date   date not null,
+    kind         text not null check (kind <> ''),
+    source_id    text not null,
+    symbol       text not null default '',
+    reverses_seq bigint,
+    reverses_no  integer,
+    closed_on    date not null,
+    recorded_at  timestamptz not null default now(),
+    primary key (account_id, event_seq, entry_no),
+    foreign key (event_seq, account_id) references ledger_events (seq, account_id),
+    foreign key (account_id, reverses_seq, reverses_no)
+        references book_journal_entries (account_id, event_seq, entry_no),
+    check ((reverses_seq is null) = (reverses_no is null)),
+    check (entry_date <= closed_on)
+);
+create index if not exists book_journal_entries_date_idx on book_journal_entries (account_id, entry_date);
+create index if not exists book_journal_entries_book_idx on book_journal_entries (book_id, entry_date);
+
+create table if not exists book_journal_lines (
+    account_id   text not null,
+    event_seq    bigint not null,
+    entry_no     integer not null,
+    line_no      integer not null check (line_no > 0),
+    account_code text not null references accounts_chart (code),
+    debit        bigint not null default 0 check (debit >= 0),
+    credit       bigint not null default 0 check (credit >= 0),
+    primary key (account_id, event_seq, entry_no, line_no),
+    foreign key (account_id, event_seq, entry_no)
+        references book_journal_entries (account_id, event_seq, entry_no),
+    check ((debit = 0) <> (credit = 0))
+);
+
+-- 장부 전표의 장부는 그 계좌의 장부, 확정한 마감일은 그 계좌가 실제로 마감한 날이어야 한다.
+create or replace function ministp_book_entry_book() returns trigger language plpgsql as $$
+begin
+    if not exists (select 1 from day_closes c where c.account_id = new.account_id and c.date = new.closed_on) then
+        raise exception 'book journal entry %-%: account % has no day close on %', new.event_seq, new.entry_no,
+            new.account_id, new.closed_on using errcode = 'check_violation';
+    end if;
+    if ministp_book_account(new.book_id) is distinct from new.account_id then
+        raise exception 'book journal entry %-%: book % is not a book of account %', new.event_seq, new.entry_no,
+            new.book_id, new.account_id using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+-- 장부 전표도 줄이 있고 차변 합 = 대변 합이어야 한다 (커밋 때 확인, 계좌 전표의 R-50과 같음).
+create or replace function ministp_check_book_entry_balance() returns trigger language plpgsql as $$
+declare
+    dr bigint; cr bigint; n int;
+begin
+    select coalesce(sum(debit), 0), coalesce(sum(credit), 0), count(*) into dr, cr, n
+      from book_journal_lines
+     where account_id = new.account_id and event_seq = new.event_seq and entry_no = new.entry_no;
+    if n = 0 or dr <> cr then
+        raise exception 'book journal entry %-% unbalanced: % lines, debit %, credit %', new.event_seq,
+            new.entry_no, n, dr, cr using errcode = 'check_violation';
+    end if;
+    return null;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'book_journal_entries_book') then
+        create trigger book_journal_entries_book before insert on book_journal_entries
+            for each row execute function ministp_book_entry_book();
+        create constraint trigger book_journal_entries_balanced after insert on book_journal_entries
+            deferrable initially deferred for each row execute function ministp_check_book_entry_balance();
+        create constraint trigger book_journal_lines_balanced after insert on book_journal_lines
+            deferrable initially deferred for each row execute function ministp_check_book_entry_balance();
+    end if;
+end $$;
+
+comment on table book_journal_entries is '장부 전표 (일 마감 때 확정 저장한 장부별 분개, 수정·삭제 불가)';
+comment on column book_journal_entries.account_id is '계좌 ID';
+comment on column book_journal_entries.event_seq is '원장 이벤트 순번';
+comment on column book_journal_entries.entry_no is '전표 차례 (그 이벤트가 만든 장부 전표 중 몇 번째, 1부터)';
+comment on column book_journal_entries.book_id is '장부 ID';
+comment on column book_journal_entries.entry_date is '회계일';
+comment on column book_journal_entries.kind is '전표 유형';
+comment on column book_journal_entries.source_id is '원천 참조 (체결번호 등)';
+comment on column book_journal_entries.symbol is '종목코드 (종목과 무관한 전표는 빈 값)';
+comment on column book_journal_entries.reverses_seq is '되돌리는 전표의 이벤트 순번 (평가 환입)';
+comment on column book_journal_entries.reverses_no is '되돌리는 전표의 차례';
+comment on column book_journal_entries.closed_on is '확정한 마감일 (이 전표를 저장한 일 마감)';
+comment on column book_journal_entries.recorded_at is '기록 시각';
+comment on table book_journal_lines is '장부 전표 명세 (차변·대변 라인, 수정·삭제 불가)';
+comment on column book_journal_lines.account_id is '계좌 ID';
+comment on column book_journal_lines.event_seq is '원장 이벤트 순번';
+comment on column book_journal_lines.entry_no is '전표 차례';
+comment on column book_journal_lines.line_no is '라인 번호';
+comment on column book_journal_lines.account_code is '계정코드';
+comment on column book_journal_lines.debit is '차변 금액';
+comment on column book_journal_lines.credit is '대변 금액';
 
 
 -- ERP 전송 이력 (ERD v2.11, R-104): 내보낸 파일마다 한 행, 그 파일의 전표마다 한 행, ERP가 받지 않은 파일의 무효.
@@ -1148,6 +1547,61 @@ create table if not exists disclosure_filings (
     check (status <> 'NOT_REQUIRED' or length(btrim(note)) > 0)
 );
 create index if not exists disclosure_filings_event_idx on disclosure_filings (event_id);
+
+-- 전략 운용 (ERD v2.35, R-128, 스펙 D11): 전략은 계좌 하나에 딸리고(T001부터), 버전마다 원문·명세·명세 해시를 쌓는다.
+-- 승인 이력의 마지막 행이 그 버전의 상태다(승인 요청 → 승인·반려, 승인 → 중지, 중지 → 승인 요청).
+-- 승인·반려는 그 버전을 쓴 사람이 아닌 사람만(직무 분리). 전략 주문은 결재 요청 한 건이 어느 전략 버전에서 나왔는지다.
+create table if not exists strategies (
+    strategy_id  text primary key check (strategy_id ~ '^T[0-9]{3}$'),
+    account_id   text not null references trading_accounts (account_id),
+    name         text not null check (length(btrim(name)) between 1 and 60),
+    created_by   text not null check (created_by <> ''),
+    created_at   timestamptz not null default now()
+);
+create index if not exists strategies_account_idx on strategies (account_id);
+
+create table if not exists strategy_versions (
+    strategy_id  text not null references strategies (strategy_id),
+    version      integer not null check (version > 0),
+    kind         text not null check (kind in ('MAX_WEIGHT', 'TARGET_WEIGHTS')),
+    source_text  text not null check (length(btrim(source_text)) between 1 and 2000),
+    spec         jsonb not null check (jsonb_typeof(spec) ~ '^object$'),
+    spec_hash    text not null check (spec_hash ~ '^[0-9a-f]{64}$'),
+    note         text not null default '',
+    written_by   text not null check (written_by <> ''),
+    written_at   timestamptz not null default now(),
+    primary key (strategy_id, version),
+    check (spec ->> 'kind' = kind)
+);
+
+create table if not exists strategy_events (
+    id           bigserial primary key,
+    strategy_id  text not null,
+    version      integer not null,
+    action       text not null check (action in ('REQUEST', 'APPROVE', 'REJECT', 'STOP')),
+    reason       text not null default '',
+    acted_by     text not null check (acted_by <> ''),
+    acted_at     timestamptz not null default now(),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (action not in ('REJECT', 'STOP') or length(btrim(reason)) > 0)
+);
+create index if not exists strategy_events_version_idx on strategy_events (strategy_id, version, id);
+
+create table if not exists strategy_orders (
+    trade_date   date not null,
+    request_no   integer not null,
+    strategy_id  text not null,
+    version      integer not null,
+    spec_hash    text not null check (spec_hash ~ '^[0-9a-f]{64}$'),
+    signal_date  date not null,
+    inputs       jsonb not null check (jsonb_typeof(inputs) ~ '^object$'),
+    created_at   timestamptz not null default now(),
+    primary key (trade_date, request_no),
+    foreign key (trade_date, request_no) references order_requests (trade_date, request_no),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (signal_date <= trade_date)
+);
+create index if not exists strategy_orders_strategy_idx on strategy_orders (strategy_id, signal_date);
 -- 공통코드 (v2.1): 코드와 코드명. 원장이 직접 참조하는 코드(계정과목)는 전용 테이블에 둔다.
 create table if not exists code_groups (
     group_id    text primary key check (group_id ~ '^[A-Z][A-Z0-9_]{1,39}$'),
@@ -1191,19 +1645,262 @@ begin
     return null;
 end $$;
 
+-- AI 작업 (R-129): 사람이 맡긴 일 한 건. 날마다 번호(J0001)를 매기고, 상태는 작업 이력의 마지막 행이다.
+create table if not exists ai_jobs (
+    job_date      date not null,
+    job_no        integer not null check (job_no > 0),
+    kind          text not null check (kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION')),
+    screen_id     text not null default '' check (screen_id ~ '^(|STP-[0-9]{4})$'),
+    account_id    text references trading_accounts (account_id),
+    strategy_id   text references strategies (strategy_id),
+    prompt        text not null check (length(btrim(prompt)) between 1 and 4000),
+    parent_date   date,
+    parent_no     integer,
+    requested_by  text not null check (requested_by <> ''),
+    requested_at  timestamptz not null default now(),
+    primary key (job_date, job_no),
+    foreign key (parent_date, parent_no) references ai_jobs (job_date, job_no),
+    check (kind = 'CHECK' or account_id is not null)
+);
+create index if not exists ai_jobs_account_idx on ai_jobs (account_id, job_date);
+
+create table if not exists ai_job_events (
+    id         bigserial primary key,
+    job_date   date not null,
+    job_no     integer not null,
+    status     text not null check (status in ('RUNNING', 'DONE', 'QUESTION', 'FAILED', 'CANCELED')),
+    message    text not null default '',
+    result     jsonb not null default '{}' check (jsonb_typeof(result) ~ '^object$'),
+    acted_by   text not null check (acted_by <> ''),
+    acted_at   timestamptz not null default now(),
+    foreign key (job_date, job_no) references ai_jobs (job_date, job_no)
+);
+create index if not exists ai_job_events_job_idx on ai_job_events (job_date, job_no, id);
+
+create table if not exists ai_calls (
+    id                bigserial primary key,
+    job_date          date not null,
+    job_no            integer not null,
+    model             text not null check (model ~ '^[a-z0-9][a-z0-9.:-]*$'),
+    prompt_name       text not null,
+    effort            text not null check (effort in ('low', 'medium', 'high', 'xhigh', 'max')),
+    rounds            integer not null check (rounds >= 0),
+    tools             text[] not null default '{}',
+    sent              jsonb not null check (jsonb_typeof(sent) ~ '^object$'),
+    masked            integer not null default 0 check (masked >= 0),
+    input_tokens      integer not null default 0 check (input_tokens >= 0),
+    output_tokens     integer not null default 0 check (output_tokens >= 0),
+    cache_read_tokens integer not null default 0 check (cache_read_tokens >= 0),
+    cost_usd          numeric(12, 6) not null default 0 check (cost_usd >= 0),
+    cost_won          integer not null default 0 check (cost_won >= 0),
+    elapsed_ms        integer not null default 0 check (elapsed_ms >= 0),
+    outcome           text not null check (outcome in ('OK', 'ERROR', 'REFUSED', 'BLOCKED')),
+    error             text not null default '',
+    worker_id         text not null default '',
+    called_at         timestamptz not null default now(),
+    foreign key (job_date, job_no) references ai_jobs (job_date, job_no)
+);
+create index if not exists ai_calls_day_idx on ai_calls (job_date, job_no);
+
+-- MCP 도구 호출 (R-116·R-130, 12/10 사용자 "MCP 서버를 AI 통제 안으로"): Claude 데스크톱·Claude Code 같은 MCP 클라이언트가
+-- `ministp mcp` 서버의 읽기 도구를 부를 때마다 한 행. 킬 스위치·법인 AI 설정이 막으면 막음으로 남고 아무것도 나가지 않는다.
+create table if not exists mcp_calls (
+    id          bigserial primary key,
+    session_id  text not null check (session_id <> ''),
+    client      text not null default '',
+    called_by   text not null check (called_by <> ''),
+    account_id  text references trading_accounts (account_id),
+    tool        text not null check (tool ~ '^[a-z][a-z_]*$'),
+    args        jsonb not null default '{}' check (jsonb_typeof(args) ~ '^object$'),
+    rows_out    integer not null default 0 check (rows_out >= 0),
+    masked      integer not null default 0 check (masked >= 0),
+    sent        text not null default '',
+    elapsed_ms  integer not null default 0 check (elapsed_ms >= 0),
+    outcome     text not null check (outcome in ('OK', 'ERROR', 'BLOCKED')),
+    error       text not null default '',
+    called_at   timestamptz not null default now()
+);
+create index if not exists mcp_calls_at_idx on mcp_calls (called_at);
+
+create table if not exists ai_job_reviews (
+    id           bigserial primary key,
+    job_date     date not null,
+    job_no       integer not null,
+    verdict      text not null check (verdict in ('ADOPT', 'HOLD', 'DISMISS')),
+    note         text not null default '',
+    reviewed_by  text not null check (reviewed_by <> ''),
+    reviewed_at  timestamptz not null default now(),
+    foreign key (job_date, job_no) references ai_jobs (job_date, job_no)
+);
+
+-- AI 통제 (R-130): 법인별 사용·반출·마스킹·위임 허용, 전체 킬 스위치. 마지막 행이 지금 값이다.
+create table if not exists ai_company_settings (
+    id                bigserial primary key,
+    company_id        text not null references companies (company_id),
+    ai_enabled        boolean not null,
+    external_llm      boolean not null,
+    mask_accounts     boolean not null default true,
+    mask_names        boolean not null default true,
+    attach_files      boolean not null default false,
+    mandates_allowed  boolean not null default false,
+    reason            text not null check (length(btrim(reason)) > 0),
+    set_by            text not null check (set_by <> ''),
+    set_at            timestamptz not null default now(),
+    check (ai_enabled or not external_llm)
+);
+create index if not exists ai_company_settings_company_idx on ai_company_settings (company_id, id);
+
+create table if not exists ai_kill_switch (
+    id      bigserial primary key,
+    active  boolean not null,
+    reason  text not null check (length(btrim(reason)) > 0),
+    set_by  text not null check (set_by <> ''),
+    set_at  timestamptz not null default now()
+);
+
+-- AI 운영 (R-130): 작업 종류별 모델(정확한 모델 ID로 고정)과 노력 수준, 하루 호출·비용 한도.
+create table if not exists ai_model_settings (
+    id          bigserial primary key,
+    job_kind    text not null check (job_kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION')),
+    model       text not null check (model ~ '^[a-z0-9][a-z0-9.:-]*$'),
+    effort      text not null check (effort in ('low', 'medium', 'high', 'xhigh', 'max')),
+    max_tokens  integer not null check (max_tokens between 1024 and 64000),
+    reason      text not null check (length(btrim(reason)) > 0),
+    set_by      text not null check (set_by <> ''),
+    set_at      timestamptz not null default now()
+);
+
+create table if not exists ai_limits (
+    id              bigserial primary key,
+    scope           text not null check (scope in ('ALL', 'COMPANY', 'USER', 'KIND')),
+    scope_key       text not null default '',
+    daily_calls     integer check (daily_calls > 0),
+    daily_cost_won  integer check (daily_cost_won > 0),
+    reason          text not null check (length(btrim(reason)) > 0),
+    set_by          text not null check (set_by <> ''),
+    set_at          timestamptz not null default now(),
+    check ((scope = 'ALL') = (scope_key = ''))
+);
+
+create table if not exists ai_worker_events (
+    id         bigserial primary key,
+    worker_id  text not null check (worker_id <> ''),
+    host       text not null default '',
+    event      text not null check (event in ('START', 'BEAT', 'STOP')),
+    note       text not null default '',
+    at         timestamptz not null default now()
+);
+create index if not exists ai_worker_events_worker_idx on ai_worker_events (worker_id, id);
+
+-- 블록 요청서 (R-131): 명세 블록이 없어 번역하지 못한 문장을 블록마다 모은다. 기다리는 전략 수가 우선순위다.
+create table if not exists block_requests (
+    request_id  text primary key check (request_id ~ '^K[0-9]{3}$'),
+    block_code  text not null unique check (block_code ~ '^[a-z][a-z0-9_]{1,39}$'),
+    block_kind  text not null check (block_kind in ('SOURCE', 'METRIC', 'CONDITION', 'ACTION', 'TIMING')),
+    summary     text not null check (length(btrim(summary)) between 1 and 200),
+    created_by  text not null check (created_by <> ''),
+    created_at  timestamptz not null default now()
+);
+
+create table if not exists block_request_links (
+    id          bigserial primary key,
+    request_id  text not null references block_requests (request_id),
+    strategy_id text references strategies (strategy_id),
+    job_date    date,
+    job_no      integer,
+    quote       text not null check (length(btrim(quote)) between 1 and 400),
+    linked_by   text not null check (linked_by <> ''),
+    linked_at   timestamptz not null default now(),
+    foreign key (job_date, job_no) references ai_jobs (job_date, job_no)
+);
+
+create table if not exists block_request_events (
+    id          bigserial primary key,
+    request_id  text not null references block_requests (request_id),
+    status      text not null check (status in ('REVIEW', 'NEED_DATA', 'OUT_OF_SCOPE', 'BUILDING', 'DONE')),
+    note        text not null default '',
+    acted_by    text not null check (acted_by <> ''),
+    acted_at    timestamptz not null default now()
+);
+
+-- 자동 실행 위임 (R-132, D11 S6): 전략 버전 하나에 한도·기간을 붙여 승인권자가 위임한다. 위임된 신호는 그
+-- 승인권자 이름으로 결재까지 가고, 다음 영업일에 사람이 사후 확인한다.
+create table if not exists strategy_mandates (
+    mandate_id     text primary key check (mandate_id ~ '^M[0-9]{3}$'),
+    strategy_id    text not null,
+    version        integer not null,
+    account_id     text not null references trading_accounts (account_id),
+    daily_value    bigint not null check (daily_value > 0),
+    daily_orders   integer not null check (daily_orders between 1 and 50),
+    valid_from     date not null,
+    valid_to       date not null,
+    note           text not null default '',
+    requested_by   text not null check (requested_by <> ''),
+    requested_at   timestamptz not null default now(),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (valid_from <= valid_to and valid_to <= valid_from + 366)
+);
+
+create table if not exists strategy_mandate_events (
+    id          bigserial primary key,
+    mandate_id  text not null references strategy_mandates (mandate_id),
+    action      text not null check (action in ('APPROVE', 'REJECT', 'REVOKE')),
+    reason      text not null default '',
+    acted_by    text not null check (acted_by <> ''),
+    acted_at    timestamptz not null default now(),
+    check (action = 'APPROVE' or length(btrim(reason)) > 0)
+);
+
+create table if not exists mandate_orders (
+    trade_date   date not null,
+    request_no   integer not null,
+    mandate_id   text not null references strategy_mandates (mandate_id),
+    amount       bigint not null check (amount >= 0),
+    approved_by  text not null check (approved_by <> ''),
+    created_at   timestamptz not null default now(),
+    primary key (trade_date, request_no),
+    foreign key (trade_date, request_no) references order_requests (trade_date, request_no)
+);
+
+create table if not exists mandate_confirmations (
+    trade_date    date not null,
+    request_no    integer not null,
+    note          text not null default '',
+    confirmed_by  text not null check (confirmed_by <> ''),
+    confirmed_at  timestamptz not null default now(),
+    primary key (trade_date, request_no),
+    foreign key (trade_date, request_no) references mandate_orders (trade_date, request_no)
+);
+
+-- 전략 실험 (R-131, D11 S3): 버전의 명세를 원장에 남은 종가로 돌려 본 결과. 주문·원장과는 상관없다.
+create table if not exists strategy_backtests (
+    run_id       text primary key check (run_id ~ '^L[0-9]{4}$'),
+    strategy_id  text not null,
+    version      integer not null,
+    spec_hash    text not null check (spec_hash ~ '^[0-9a-f]{64}$'),
+    date_from    date not null,
+    date_to      date not null,
+    capital      bigint not null check (capital > 0),
+    result       jsonb not null check (jsonb_typeof(result) ~ '^object$'),
+    run_by       text not null check (run_by <> ''),
+    run_at       timestamptz not null default now(),
+    foreign key (strategy_id, version) references strategy_versions (strategy_id, version),
+    check (date_from <= date_to)
+);
+
 do $$
 declare t text;
 begin
     foreach t in array array['ledger_events', 'journal_entries', 'journal_lines',
                              'position_ledger', 'cash_ledger', 'instruments', 'oms_orders',
                              'oms_order_acks', 'broker_snapshots', 'recon_results',
-                             'companies', 'trading_accounts', 'account_status_history', 'day_closes',
+                             'companies', 'account_status_history', 'day_closes',
                              'audit_log', 'corporate_actions', 'master_loads', 'instrument_master',
                              'app_users', 'user_rights', 'order_requests', 'order_request_lines',
                              'order_approvals', 'order_sends', 'erp_exports', 'erp_export_docs',
                              'erp_export_voids', 'close_checks', 'close_check_steps', 'company_erp_codes',
                              'company_profiles', 'investment_guides', 'guide_limits',
-                             'account_guides', 'master_volumes', 'upload_batches', 'upload_rows',
+                             'account_guides', 'master_volumes', 'instrument_master_details', 'upload_batches', 'upload_rows',
                              'company_accounts', 'company_account_maps', 'company_template_maps',
                              'company_erp_settings', 'account_openings', 'account_fee_rates', 'institutions',
                              'institution_profiles',
@@ -1217,7 +1914,15 @@ begin
                              'allocation_target_sets', 'allocation_targets',
                              'disclosure_rules', 'disclosure_rule_versions', 'disclosure_dues',
                              'company_hold_purposes', 'related_holdings', 'disclosure_events',
-                             'disclosure_filings'] loop
+                             'disclosure_filings', 'book_journal_entries', 'book_journal_lines', 'cash_allocations',
+                             'book_cash_move_requests', 'book_cash_move_decisions',
+                             'group_orders', 'group_order_requests', 'account_company_history', 'account_book_maps',
+                             'strategies', 'strategy_versions', 'strategy_events',
+                             'strategy_orders', 'ai_jobs', 'ai_job_events', 'ai_calls', 'mcp_calls', 'ai_job_reviews',
+                             'ai_company_settings', 'ai_kill_switch', 'ai_model_settings', 'ai_limits',
+                             'ai_worker_events', 'block_requests', 'block_request_links', 'block_request_events',
+                             'strategy_mandates', 'strategy_mandate_events', 'mandate_orders',
+                             'mandate_confirmations', 'strategy_backtests'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -1508,6 +2213,140 @@ begin
     end if;
 end $$;
 
+-- R-128: 버전 번호는 1부터 빈칸 없이, 승인 이력은 차례대로, 승인·반려는 쓴 사람이 아닌 사람만.
+create or replace function ministp_strategy_version_next() returns trigger language plpgsql as $$
+declare last_no integer;
+begin
+    select max(version) into last_no from strategy_versions where strategy_id = new.strategy_id;
+    if new.version <> coalesce(last_no, 0) + 1 then
+        raise exception 'strategy %: next version is %, not %', new.strategy_id, coalesce(last_no, 0) + 1, new.version
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_strategy_event_order() returns trigger language plpgsql as $$
+declare
+    prev text;
+    author text;
+begin
+    select coalesce((select action from strategy_events where strategy_id = new.strategy_id and version = new.version
+                     order by id desc limit 1), '') into prev;
+    if not ((new.action = 'REQUEST' and prev in ('', 'STOP'))
+            or (new.action in ('APPROVE', 'REJECT') and prev = 'REQUEST')
+            or (new.action = 'STOP' and prev = 'APPROVE')) then
+        raise exception 'strategy % v%: % cannot follow %', new.strategy_id, new.version, new.action,
+            case prev when '' then 'nothing' else prev end
+            using errcode = 'check_violation';
+    end if;
+    if new.action in ('APPROVE', 'REJECT') then
+        select written_by into author from strategy_versions where strategy_id = new.strategy_id and version = new.version;
+        if author = new.acted_by then
+            raise exception 'strategy % v%: the author % cannot approve or reject it', new.strategy_id, new.version, author
+                using errcode = 'check_violation';
+        end if;
+    end if;
+    return new;
+end $$;
+
+-- R-128: 전략 주문은 그 버전의 명세 해시로, 전략 계좌의 결재 요청에만.
+create or replace function ministp_strategy_order_match() returns trigger language plpgsql as $$
+declare
+    want_hash text;
+    want_account text;
+    got_account text;
+begin
+    select v.spec_hash, s.account_id into want_hash, want_account
+      from strategy_versions v join strategies s using (strategy_id)
+     where v.strategy_id = new.strategy_id and v.version = new.version;
+    select account_id into got_account from order_requests where trade_date = new.trade_date and request_no = new.request_no;
+    if new.spec_hash <> want_hash or got_account <> want_account then
+        raise exception 'strategy order %-%: spec hash or account does not match strategy % v%',
+            new.trade_date, new.request_no, new.strategy_id, new.version using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'strategy_versions_next') then
+        create trigger strategy_versions_next before insert on strategy_versions
+            for each row execute function ministp_strategy_version_next();
+        create trigger strategy_events_order before insert on strategy_events
+            for each row execute function ministp_strategy_event_order();
+        create trigger strategy_orders_match before insert on strategy_orders
+            for each row execute function ministp_strategy_order_match();
+    end if;
+end $$;
+
+-- R-129: 작업 이력은 차례대로(시작 → 끝 한 번, 시작 전에만 취소). R-132: 위임은 요청자·버전 작성자가 아닌 사람이
+-- 승인·반려하고, 승인된 위임만 거둬들인다. 위임 주문의 승인자는 위임을 승인한 사람이다.
+create or replace function ministp_ai_job_event_order() returns trigger language plpgsql as $$
+declare prev text;
+begin
+    select coalesce((select status from ai_job_events where job_date = new.job_date and job_no = new.job_no
+                     order by id desc limit 1), '') into prev;
+    if not ((new.status in ('RUNNING', 'CANCELED') and prev = '')
+            or (new.status in ('DONE', 'QUESTION', 'FAILED') and prev = 'RUNNING')) then
+        raise exception 'ai job % %: % cannot follow %', new.job_date, new.job_no, new.status,
+            case prev when '' then 'nothing' else prev end using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_mandate_event_order() returns trigger language plpgsql as $$
+declare
+    prev text;
+    asker text;
+    author text;
+begin
+    select coalesce((select action from strategy_mandate_events where mandate_id = new.mandate_id
+                     order by id desc limit 1), '') into prev;
+    if not ((new.action in ('APPROVE', 'REJECT') and prev = '') or (new.action = 'REVOKE' and prev = 'APPROVE')) then
+        raise exception 'mandate %: % cannot follow %', new.mandate_id, new.action,
+            case prev when '' then 'nothing' else prev end using errcode = 'check_violation';
+    end if;
+    if new.action in ('APPROVE', 'REJECT') then
+        select m.requested_by, v.written_by into asker, author
+          from strategy_mandates m join strategy_versions v using (strategy_id, version)
+         where m.mandate_id = new.mandate_id;
+        if new.acted_by in (asker, author) then
+            raise exception 'mandate %: % asked for it or wrote the version and cannot approve or reject it',
+                new.mandate_id, new.acted_by using errcode = 'check_violation';
+        end if;
+    end if;
+    return new;
+end $$;
+
+create or replace function ministp_mandate_order_match() returns trigger language plpgsql as $$
+declare
+    approver text;
+    want_account text;
+    got_account text;
+begin
+    select e.acted_by, m.account_id into approver, want_account
+      from strategy_mandates m join strategy_mandate_events e using (mandate_id)
+     where m.mandate_id = new.mandate_id and e.action = 'APPROVE';
+    select account_id into got_account from order_requests where trade_date = new.trade_date and request_no = new.request_no;
+    if approver is null or new.approved_by <> approver or got_account <> want_account then
+        raise exception 'mandate order %-%: mandate % is not approved, or approver or account does not match',
+            new.trade_date, new.request_no, new.mandate_id using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'ai_job_events_order') then
+        create trigger ai_job_events_order before insert on ai_job_events
+            for each row execute function ministp_ai_job_event_order();
+        create trigger strategy_mandate_events_order before insert on strategy_mandate_events
+            for each row execute function ministp_mandate_event_order();
+        create trigger mandate_orders_match before insert on mandate_orders
+            for each row execute function ministp_mandate_order_match();
+    end if;
+end $$;
+
 -- 처음 공시 기준선 셋 (마이그레이션 0026과 같아요). 기준선이 하나라도 있으면 넣지 않아요(사용자가 관리).
 do $$
 begin
@@ -1631,9 +2470,18 @@ select e.account_id, e.seq, e.event_type, e.recorded_at
 -- 권리 목록과 계좌별 배당 현황 (ERD v2.4). 배당 현황은 원장 이벤트에서 바로 읽는다.
 create or replace view corporate_actions_v as
 select a.action_id, a.symbol, a.action_type, a.record_date, a.pay_date, a.amount_per_share, a.note,
-       a.registered_at, c.registered_at as canceled_at, c.note as cancel_reason
+       a.registered_at, c.registered_at as canceled_at, c.note as cancel_reason, a.shares_from, a.shares_to
   from corporate_actions a left join corporate_actions c on c.cancels_id = a.action_id
  where a.action_type <> 'CANCEL';
+
+-- 계좌별 수량 변경 권리 반영 내역 (ERD v2.28, R-126). 원장 이벤트에서 바로 읽는다.
+create or replace view share_changes_v as
+select e.account_id, (e.payload ->> 'action_id')::bigint as action_id, e.payload ->> 'symbol' as symbol,
+       e.payload ->> 'kind' as kind, (e.payload ->> 'effective')::date as effective,
+       (e.payload ->> 'date')::date as booked_on, (e.payload ->> 'base_qty')::bigint as base_qty,
+       (e.payload ->> 'qty_delta')::bigint as qty_delta, e.seq as event_seq
+  from ledger_events e
+ where e.event_type = 'ShareChangeEvent';
 
 create or replace view dividends_v as
 select e.account_id, (e.payload ->> 'action_id')::bigint as action_id, max(e.payload ->> 'symbol') as symbol,
@@ -1876,7 +2724,7 @@ comment on column companies.created_at is '등록 시각';
 
 comment on table trading_accounts is '위탁계좌 (계좌번호·인증키는 DB에 없음)';
 comment on column trading_accounts.account_id is '계좌 ID';
-comment on column trading_accounts.company_id is '법인 ID';
+comment on column trading_accounts.company_id is '법인 ID (비면 법인 미지정, 거래 전까지만 바꿈)';
 comment on column trading_accounts.alias is '계좌 별칭';
 comment on column trading_accounts.broker is '증권사 (KIS)';
 comment on column trading_accounts.env is '환경 (PAPER 모의 / LIVE 실전)';
@@ -1949,7 +2797,7 @@ comment on column account_guides.created_at is '기록 시각';
 comment on column ledger_events.account_id is '계좌 ID';
 comment on column journal_entries.account_id is '계좌 ID';
 comment on column position_ledger.account_id is '계좌 ID';
-comment on column position_ledger.exec_id is '체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드)';
+comment on column position_ledger.exec_id is '체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드, 수량 변경 권리는 CA-권리번호)';
 comment on column cash_ledger.account_id is '계좌 ID';
 comment on column oms_orders.account_id is '계좌 ID';
 comment on column broker_snapshots.account_id is '계좌 ID';
@@ -2033,28 +2881,42 @@ comment on column unclosed_events_v.seq is '이벤트 순번';
 comment on column unclosed_events_v.event_type is '이벤트 유형';
 comment on column unclosed_events_v.recorded_at is '기록 시각';
 
-comment on table corporate_actions is '권리 원장 (종목에 생긴 현금배당과 그 취소, 수정·삭제 불가)';
+comment on table corporate_actions is '권리 원장 (종목에 생긴 현금배당, 수량이 바뀌는 권리, 그 취소. 수정·삭제 불가)';
 comment on column corporate_actions.action_id is '권리 번호';
 comment on column corporate_actions.symbol is '종목코드';
-comment on column corporate_actions.action_type is '권리 유형 (CASH_DIVIDEND 현금배당 / CANCEL 취소)';
-comment on column corporate_actions.record_date is '배당기준일';
-comment on column corporate_actions.pay_date is '지급일';
+comment on column corporate_actions.action_type is '권리 유형 (CASH_DIVIDEND 현금배당 / SPLIT 분할·병합 / BONUS 무상증자·주식배당 / CANCEL 취소)';
+comment on column corporate_actions.record_date is '기준일 (배당기준일, 신주배정기준일. 분할·병합은 비움)';
+comment on column corporate_actions.pay_date is '지급일 (분할·병합은 효력일, 무상증자·주식배당은 신주 상장일)';
 comment on column corporate_actions.amount_per_share is '주당 배당금 (세전, 원)';
 comment on column corporate_actions.cancels_id is '취소 대상 권리 번호 (취소 행일 때)';
 comment on column corporate_actions.note is '메모 (취소 행은 취소 사유)';
 comment on column corporate_actions.registered_at is '등록 시각';
+comment on column corporate_actions.shares_from is '기존 주식 수 (분할·병합: 이만큼이 shares_to주가 됨 / 무상증자·주식배당: 이만큼마다 shares_to주를 더 받음)';
+comment on column corporate_actions.shares_to is '새 주식 수 (shares_from 참고)';
 
 comment on view corporate_actions_v is '권리 목록 (취소 여부 포함)';
 comment on column corporate_actions_v.action_id is '권리 번호';
 comment on column corporate_actions_v.symbol is '종목코드';
 comment on column corporate_actions_v.action_type is '권리 유형';
-comment on column corporate_actions_v.record_date is '배당기준일';
-comment on column corporate_actions_v.pay_date is '지급일';
+comment on column corporate_actions_v.record_date is '기준일 (분할·병합은 비움)';
+comment on column corporate_actions_v.pay_date is '지급일 (분할·병합은 효력일, 무상증자·주식배당은 신주 상장일)';
 comment on column corporate_actions_v.amount_per_share is '주당 배당금 (세전, 원)';
 comment on column corporate_actions_v.note is '메모';
 comment on column corporate_actions_v.registered_at is '등록 시각';
 comment on column corporate_actions_v.canceled_at is '취소 시각 (취소되지 않았으면 비움)';
 comment on column corporate_actions_v.cancel_reason is '취소 사유';
+comment on column corporate_actions_v.shares_from is '기존 주식 수';
+comment on column corporate_actions_v.shares_to is '새 주식 수';
+comment on view share_changes_v is '계좌별 수량 변경 권리 반영 내역 (분할·병합, 무상증자·주식배당)';
+comment on column share_changes_v.account_id is '계좌 ID';
+comment on column share_changes_v.action_id is '권리 번호';
+comment on column share_changes_v.symbol is '종목코드';
+comment on column share_changes_v.kind is '권리 유형 (SPLIT 분할·병합 / BONUS 무상증자·주식배당)';
+comment on column share_changes_v.effective is '효력일 (새 수량으로 거래되기 시작한 날)';
+comment on column share_changes_v.booked_on is '원장에 반영한 날';
+comment on column share_changes_v.base_qty is '권리 대상 수량 (분할·병합: 효력일 시작 때 보유 / 무상증자·주식배당: 기준일에 결제된 보유)';
+comment on column share_changes_v.qty_delta is '수량 증감';
+comment on column share_changes_v.event_seq is '원장 이벤트 순번';
 
 comment on view dividends_v is '계좌별 배당 현황 (인식, 입금, 취소)';
 comment on column dividends_v.account_id is '계좌 ID';
@@ -2127,10 +2989,75 @@ comment on column master_loads.rows_changed is '변경 (속성이 바뀐 종목 
 comment on column master_loads.rows_delisted is '빠짐 (파일에서 빠진 종목 수)';
 comment on column master_loads.loaded_at is '적재 시각';
 
-comment on table master_volumes is '적재별 종목 전일 거래량 (마스터 파일의 값, 수정·삭제 불가)';
 comment on column master_volumes.load_id is '적재 번호';
 comment on column master_volumes.symbol is '종목코드';
 comment on column master_volumes.prev_volume is '전일 거래량 (주)';
+comment on table master_volumes is '적재별 종목 일별 값 (마스터 파일의 전일 거래량·기준가·시가총액·락구분·증거금률, 수정·삭제 불가)';
+comment on column master_volumes.base_price is '기준가 (원, v2.34 전 적재는 비어 있음)';
+comment on column master_volumes.market_cap_e8 is '전일 기준 시가총액 (억 원, v2.34 전 적재는 비어 있음)';
+comment on column master_volumes.lock_code is '락구분 (00 없음, 01 권리락, 02 배당락, 03 분배락, 04 권배락, 05 중간배당락, 06 권리중간배당락, 99 기타)';
+comment on column master_volumes.margin_rate is '증거금률 (%)';
+comment on table instrument_master_details is '종목 마스터 상세 이력 (KIS 마스터 파일의 나머지 항목, 바뀐 날에만 한 행, 수정·삭제 불가)';
+comment on column instrument_master_details.detail_id is '상세 이력 번호';
+comment on column instrument_master_details.symbol is '종목코드';
+comment on column instrument_master_details.valid_from is '적용 시작일 (적재 기준일)';
+comment on column instrument_master_details.load_id is '적재 번호';
+comment on column instrument_master_details.cap_size is '시가총액 규모 (KIS 코드)';
+comment on column instrument_master_details.sector_l is '지수업종 대분류 (KIS 업종코드)';
+comment on column instrument_master_details.sector_m is '지수업종 중분류 (KIS 업종코드)';
+comment on column instrument_master_details.sector_s is '지수업종 소분류 (KIS 업종코드)';
+comment on column instrument_master_details.manufacturing is '제조업 여부 (코스피만)';
+comment on column instrument_master_details.venture is '벤처기업 여부 (코스닥만)';
+comment on column instrument_master_details.k200_sector is 'KOSPI200 섹터업종 (KIS 코드) (코스피만)';
+comment on column instrument_master_details.etp is 'ETP 상품 구분 (KIS 코드)';
+comment on column instrument_master_details.group_company is '그룹사 코드 (KIS 코드)';
+comment on column instrument_master_details.kospi_member is 'KOSPI 편입 여부 (코스피만)';
+comment on column instrument_master_details.kospi100 is 'KOSPI100 편입 여부 (코스피만)';
+comment on column instrument_master_details.kospi50 is 'KOSPI50 편입 여부 (코스피만)';
+comment on column instrument_master_details.kosdaq150 is 'KOSDAQ150 편입 여부 (코스닥만)';
+comment on column instrument_master_details.krx is 'KRX 종목 여부';
+comment on column instrument_master_details.krx100 is 'KRX100 편입 여부';
+comment on column instrument_master_details.krx300 is 'KRX300 편입 여부';
+comment on column instrument_master_details.governance is '지배구조지수 편입 여부 (코스피만)';
+comment on column instrument_master_details.sri is 'SRI 지수 편입 여부 (코스피만)';
+comment on column instrument_master_details.krx_auto is 'KRX 자동차 여부';
+comment on column instrument_master_details.krx_semi is 'KRX 반도체 여부';
+comment on column instrument_master_details.krx_bio is 'KRX 바이오 여부';
+comment on column instrument_master_details.krx_bank is 'KRX 은행 여부';
+comment on column instrument_master_details.krx_energy is 'KRX 에너지화학 여부';
+comment on column instrument_master_details.krx_steel is 'KRX 철강 여부';
+comment on column instrument_master_details.krx_media is 'KRX 미디어통신 여부';
+comment on column instrument_master_details.krx_construction is 'KRX 건설 여부';
+comment on column instrument_master_details.krx_securities is 'KRX 증권 여부';
+comment on column instrument_master_details.krx_ship is 'KRX 선박 여부';
+comment on column instrument_master_details.krx_insurance is 'KRX 보험 여부';
+comment on column instrument_master_details.krx_transport is 'KRX 운송 여부';
+comment on column instrument_master_details.low_liquidity is '저유동성 여부';
+comment on column instrument_master_details.short_overheat is '단기과열 구분 (0 해당 없음, 그 밖은 KIS 코드)';
+comment on column instrument_master_details.warning_notice is '시장경고 예고 여부';
+comment on column instrument_master_details.unfaithful is '불성실공시 여부';
+comment on column instrument_master_details.caution_alert is '투자주의환기 여부 (코스닥만)';
+comment on column instrument_master_details.short_sell_overheat is '공매도과열 여부';
+comment on column instrument_master_details.abnormal_surge is '이상급등 여부';
+comment on column instrument_master_details.backdoor is '우회상장 여부';
+comment on column instrument_master_details.elw_issuer is 'ELW 발행 여부 (코스피만)';
+comment on column instrument_master_details.odd_lot is '시간외 매매수량단위 (주)';
+comment on column instrument_master_details.credit_ok is '신용주문 가능 여부';
+comment on column instrument_master_details.credit_days is '신용기간 (일)';
+comment on column instrument_master_details.credit_limit_over is '회사신용한도 초과 여부';
+comment on column instrument_master_details.collateral_loan is '담보대출 가능 여부';
+comment on column instrument_master_details.stock_lending is '대주 가능 여부';
+comment on column instrument_master_details.par_change is '액면변경 구분 (00 해당 없음, 01 액면분할, 02 액면병합, 99 기타)';
+comment on column instrument_master_details.capital_change is '증자 구분 (00 해당 없음, 01 유상증자, 02 무상증자, 03 유무상증자, 99 기타)';
+comment on column instrument_master_details.capital is '자본금 (원, KIS 표기 그대로)';
+comment on column instrument_master_details.ipo_price is '공모가 (원)';
+comment on column instrument_master_details.fiscal_month is '결산월 (MM)';
+comment on column instrument_master_details.fin_base is '재무 기준년월 (KIS 재무 요약의 기준, YYYYMM)';
+comment on column instrument_master_details.sales is '매출액 (KIS 재무 요약, 억 원으로 보임, 실파일 확인 전)';
+comment on column instrument_master_details.op_profit is '영업이익 (KIS 재무 요약)';
+comment on column instrument_master_details.ord_profit is '경상이익 (KIS 재무 요약)';
+comment on column instrument_master_details.net_income is '당기순이익 (KIS 재무 요약, 폭 5자리)';
+comment on column instrument_master_details.roe is 'ROE (KIS 재무 요약, %)';
 comment on table instrument_master is '종목 마스터 이력 (시장 전 종목, 속성이 바뀐 날에만 한 행, 수정·삭제 불가)';
 comment on column instrument_master.master_id is '이력 번호';
 comment on column instrument_master.symbol is '단축코드';
@@ -2198,7 +3125,7 @@ comment on table user_rights is '결재 권한 이력 (부여·회수마다 한 
 comment on column user_rights.right_row_id is '권한 행 번호';
 comment on column user_rights.user_id is '사용자 ID';
 comment on column user_rights.account_id is '계좌 ID (비어 있으면 모든 계좌)';
-comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리)';
+comment on column user_rights.right_code is '권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영)';
 comment on column user_rights.granted is '부여 여부 (거짓이면 회수 행)';
 comment on column user_rights.max_order_value is '1건 승인 한도 (원, 비어 있으면 한도 없음)';
 comment on column user_rights.self_approve is '셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)';
@@ -2677,8 +3604,15 @@ comment on column institution_loads_v.ended_by is '처리한 사람';
 comment on column institution_loads_v.reason is '사유';
 
 -- 장부의 법인은 그 계좌의 법인이어야 한다(명의 = 장부 주인, 12/1 사용자 결정: 다른 법인 몫은 그 법인 계좌로 주문 전에 나눔).
+-- v2.33: 계좌 없이 법인 아래 만든 장부는 계좌를 비우고, 기본 장부는 계좌가 있어야 한다.
 create or replace function ministp_book_company() returns trigger language plpgsql as $$
 begin
+    if new.account_id is null then
+        if new.is_default then
+            raise exception 'default book % needs its account', new.book_id using errcode = 'check_violation';
+        end if;
+        return new;
+    end if;
     if not exists (select 1 from trading_accounts a where a.account_id = new.account_id and a.company_id = new.company_id) then
         raise exception 'book %: account % does not belong to company %', new.book_id, new.account_id, new.company_id
             using errcode = 'check_violation';
@@ -2686,13 +3620,26 @@ begin
     return new;
 end $$;
 
--- 장부 배분의 장부는 요청 계좌의 장부여야 한다.
+-- 장부 배분의 장부는 요청 계좌에 매핑된 장부여야 한다(v2.33, R-125). FVOCI 장부로 사는 줄은 주식(지분상품)만 (v2.27, R-120:
+-- ETF 같은 수익증권은 FVOCI로 지정할 수 없다, K-IFRS 1109 4.1.4·5.7.5. 프로그램 검사 `check_fvoci_eligible`의 DB 쪽).
 create or replace function ministp_allocation_book() returns trigger language plpgsql as $$
+declare kind text;
 begin
-    if not exists (select 1 from order_requests q join ledger_books b on b.account_id = q.account_id
-                    where q.trade_date = new.trade_date and q.request_no = new.request_no and b.book_id = new.book_id) then
+    if not exists (select 1 from order_requests q
+                    where q.trade_date = new.trade_date and q.request_no = new.request_no
+                      and q.account_id = ministp_book_account(new.book_id)) then
         raise exception 'order request %-%: book % is not a book of the request''s account', new.trade_date,
             new.request_no, new.book_id using errcode = 'check_violation';
+    end if;
+    if (select purpose from ledger_books where book_id = new.book_id) = 'FVOCI' then
+        select i.asset_type into kind
+          from order_request_lines l join instruments i using (symbol)
+         where l.trade_date = new.trade_date and l.request_no = new.request_no and l.line_no = new.line_no
+           and l.side = 'BUY';
+        if kind is not null and kind <> 'STOCK' then
+            raise exception 'order request %-% line %: FVOCI book % takes shares only, not %', new.trade_date,
+                new.request_no, new.line_no, new.book_id, kind using errcode = 'check_violation';
+        end if;
     end if;
     return new;
 end $$;
@@ -2736,6 +3683,14 @@ begin
     end if;
 end $$;
 
+-- 장부마다 지금 매핑된 계좌 (매핑 안 됐으면 비움).
+create or replace view ledger_books_v as
+select b.book_id, b.company_id, m.account_id, b.purpose, b.fund_source, b.name, b.is_default, b.opened_on,
+       b.created_by, b.created_at, m.actor as map_by, m.at as map_at
+  from ledger_books b
+  left join lateral (select case when x.mapped then x.account_id end as account_id, x.actor, x.at
+                       from account_book_maps x where x.book_id = b.book_id order by x.id desc limit 1) m on true;
+
 -- 줄마다 실제로 나눌 장부별 수량: 장부 배분이 있으면 그대로, 없으면 계좌 기본 장부에 줄 수량 전부.
 create or replace view order_line_books_v as
 select a.trade_date, a.request_no, a.line_no, a.book_id, a.qty, true as specified
@@ -2744,18 +3699,18 @@ union all
 select l.trade_date, l.request_no, l.line_no, b.book_id, l.qty, false
   from order_request_lines l
   join order_requests q using (trade_date, request_no)
-  join ledger_books b on b.account_id = q.account_id and b.is_default
+  join ledger_books_v b on b.account_id = q.account_id and b.is_default
  where not exists (select 1 from order_request_allocations a
                     where a.trade_date = l.trade_date and a.request_no = l.request_no and a.line_no = l.line_no);
 
-comment on table ledger_books is '배분 장부 (법인 × 보유 목적 × 자금 출처·사업부, 그 법인 계좌 하나로 거래, 수정·삭제 불가)';
+comment on table ledger_books is '배분 장부 (법인 × 보유 목적 × 자금 출처·사업부, 그 법인 계좌 하나에 매핑해 거래, 수정·삭제 불가)';
 comment on column ledger_books.book_id is '장부 ID (B와 숫자 4자리)';
-comment on column ledger_books.company_id is '법인 ID (계좌의 법인과 같아야 함)';
-comment on column ledger_books.account_id is '거래 계좌 ID';
+comment on column ledger_books.company_id is '법인 ID';
+comment on column ledger_books.account_id is '처음 매핑한 계좌 ID (기본 장부는 그 계좌의 것, 지금 매핑은 ledger_books_v)';
 comment on column ledger_books.purpose is '보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함)';
 comment on column ledger_books.fund_source is '자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL)';
 comment on column ledger_books.name is '장부명';
-comment on column ledger_books.is_default is '기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)';
+comment on column ledger_books.is_default is '기본 장부 여부 (계좌·법인마다 하나, 장부 배분 없는 줄의 몫)';
 comment on column ledger_books.opened_on is '개설일';
 comment on column ledger_books.created_by is '만든 사람';
 comment on column ledger_books.created_at is '기록 시각';
@@ -2785,6 +3740,84 @@ comment on column execution_allocations.request_no is '요청 번호';
 comment on column execution_allocations.line_no is '줄 번호';
 comment on column execution_allocations.assigned_by is '장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움)';
 comment on column execution_allocations.assign_reason is '지정 사유';
+comment on table cash_allocations is '입출금 장부 지정 (입금·출금·대체·조정 이벤트마다 어느 장부의 돈인지, 원장이 기록할 때 함께, 수정·삭제 불가)';
+comment on column cash_allocations.event_seq is '원장 이벤트 순번';
+comment on column cash_allocations.account_id is '계좌 ID';
+comment on column cash_allocations.book_id is '장부 ID';
+comment on column cash_allocations.amount is '예수금 증감 (들어오면 +, 나가면 −, 세금 뗀 뒤)';
+comment on column cash_allocations.chosen is '장부를 사람이 골랐는지 (false = 기본 장부나 조정의 장부로 자동)';
+comment on column cash_allocations.recorded_at is '기록 시각';
+comment on table book_cash_move_requests is '장부 간 자금 대체 요청 (같은 계좌의 장부 사이에 예치금을 옮기자는 요청, 승인돼야 원장에 기록, 수정·삭제 불가)';
+comment on column book_cash_move_requests.move_date is '대체일';
+comment on column book_cash_move_requests.move_no is '대체 요청 번호 (대체일마다 1부터)';
+comment on column book_cash_move_requests.account_id is '계좌 ID';
+comment on column book_cash_move_requests.from_book is '보내는 장부';
+comment on column book_cash_move_requests.to_book is '받는 장부';
+comment on column book_cash_move_requests.amount is '금액';
+comment on column book_cash_move_requests.memo is '적요';
+comment on column book_cash_move_requests.requested_by is '요청한 사람';
+comment on column book_cash_move_requests.requested_at is '요청 시각';
+comment on table book_cash_move_decisions is '장부 간 자금 대체 결정 (승인은 요청한 사람이 아닌 승인 권한자, 요청마다 한 번, 수정·삭제 불가)';
+comment on column book_cash_move_decisions.move_date is '대체일';
+comment on column book_cash_move_decisions.move_no is '대체 요청 번호';
+comment on column book_cash_move_decisions.decision is '결정 (승인·반려)';
+comment on column book_cash_move_decisions.decided_by is '결정한 사람';
+comment on column book_cash_move_decisions.reason is '결정 사유 (반려는 필수)';
+comment on column book_cash_move_decisions.move_id is '원장 대체 번호 (승인하면 기록한 BookCashMoveEvent)';
+comment on column book_cash_move_decisions.decided_at is '결정 시각';
+comment on view book_cash_move_requests_v is '장부 간 자금 대체 요청의 지금 상태 (결정이 없으면 요청)';
+comment on column book_cash_move_requests_v.move_date is '대체일';
+comment on column book_cash_move_requests_v.move_no is '대체 요청 번호';
+comment on column book_cash_move_requests_v.account_id is '계좌 ID';
+comment on column book_cash_move_requests_v.from_book is '보내는 장부';
+comment on column book_cash_move_requests_v.to_book is '받는 장부';
+comment on column book_cash_move_requests_v.amount is '금액';
+comment on column book_cash_move_requests_v.memo is '적요';
+comment on column book_cash_move_requests_v.requested_by is '요청한 사람';
+comment on column book_cash_move_requests_v.requested_at is '요청 시각';
+comment on column book_cash_move_requests_v.status is '상태 (요청·승인·반려)';
+comment on column book_cash_move_requests_v.decided_by is '결정한 사람';
+comment on column book_cash_move_requests_v.decision_reason is '결정 사유';
+comment on column book_cash_move_requests_v.decided_at is '결정 시각';
+comment on column book_cash_move_requests_v.move_id is '원장 대체 번호';
+-- 그룹 주문의 지금 상태: 반려·취소·만료가 하나라도 있으면 막힘, 결재 대기가 있으면 승인 대기, 모두 보냈으면 전송,
+-- 그 밖(모두 승인, 일부는 이미 나감)은 전송 가능.
+create or replace view group_orders_v as
+select g.group_date, g.group_no, g.side, g.total_amount, g.created_by, g.created_at,
+       count(r.request_no)::int as requests,
+       count(*) filter (where q.status <> 'PENDING' and q.status not in ('REJECTED', 'CANCELED', 'EXPIRED'))::int as approved,
+       case when bool_or(q.status in ('REJECTED', 'CANCELED', 'EXPIRED')) then 'BLOCKED'
+            when bool_or(q.status = 'PENDING') then 'WAITING'
+            when bool_and(q.status in ('SENT', 'SEND_FAILED', 'SEND_UNKNOWN')) then 'SENT'
+            else 'READY' end as status
+  from group_orders g join group_order_requests r using (group_date, group_no)
+  join order_requests_v q on q.trade_date = r.trade_date and q.request_no = r.request_no
+ group by g.group_date, g.group_no, g.side, g.total_amount, g.created_by, g.created_at;
+
+comment on table group_orders is '그룹 공동 매수 (한 바스켓을 그룹 법인 계좌로 주문 전에 나눔, 계좌마다 바스켓 요청, 수정·삭제 불가)';
+comment on column group_orders.group_date is '그룹 주문일';
+comment on column group_orders.group_no is '그룹 주문 번호 (그룹 주문일마다 1부터)';
+comment on column group_orders.side is '매매구분';
+comment on column group_orders.total_amount is '총 주문금액';
+comment on column group_orders.created_by is '작성자';
+comment on column group_orders.created_at is '작성 시각';
+comment on table group_order_requests is '그룹 주문의 계좌별 요청 (계좌마다 바스켓 요청 한 건, 모두 승인돼야 보냄, 수정·삭제 불가)';
+comment on column group_order_requests.trade_date is '주문일';
+comment on column group_order_requests.request_no is '요청 번호';
+comment on column group_order_requests.group_date is '그룹 주문일';
+comment on column group_order_requests.group_no is '그룹 주문 번호';
+comment on column group_order_requests.account_id is '계좌 ID';
+comment on column group_order_requests.amount is '계좌 금액';
+comment on view group_orders_v is '그룹 주문의 지금 상태 (승인 대기·전송 가능·전송·막힘)';
+comment on column group_orders_v.group_date is '그룹 주문일';
+comment on column group_orders_v.group_no is '그룹 주문 번호';
+comment on column group_orders_v.side is '매매구분';
+comment on column group_orders_v.total_amount is '총 주문금액';
+comment on column group_orders_v.created_by is '작성자';
+comment on column group_orders_v.created_at is '작성 시각';
+comment on column group_orders_v.requests is '계좌 수';
+comment on column group_orders_v.approved is '승인 계좌 수';
+comment on column group_orders_v.status is '그룹 상태';
 comment on table unallocated_executions is '미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가)';
 comment on column unallocated_executions.event_seq is '원장 이벤트 순번';
 comment on column unallocated_executions.account_id is '계좌 ID';
@@ -2798,8 +3831,8 @@ comment on column unallocated_executions.created_at is '기록 시각';
 -- 배분 비율표 (R-120): 비율표의 장부는 비율표 계좌의 장부, 비율 합계는 100(트랜잭션 끝에 확인), 이벤트의 비율표는 그 계좌 것.
 create or replace function ministp_ratio_book() returns trigger language plpgsql as $$
 begin
-    if not exists (select 1 from allocation_ratios r join ledger_books b on b.account_id = r.account_id
-                    where r.ratio_id = new.ratio_id and b.book_id = new.book_id) then
+    if not exists (select 1 from allocation_ratios r
+                    where r.ratio_id = new.ratio_id and r.account_id = ministp_book_account(new.book_id)) then
         raise exception 'allocation ratio %: book % is not a book of the ratio''s account', new.ratio_id, new.book_id
             using errcode = 'check_violation';
     end if;
@@ -2881,7 +3914,7 @@ comment on column allocation_ratios_v.created_by is '만든 사람';
 comment on column allocation_ratios_v.created_at is '기록 시각';
 
 
--- 기본 장부가 아닌 장부와 배분 비율표는 배분 여부가 Y인 계좌에만 (계좌 마스터에서 정함).
+-- 기본 장부가 아닌 장부와 배분 비율표는 배분 여부가 Y인 계좌에만 (계좌 마스터에서 정함). 장부 매핑은 ministp_book_map이 확인.
 create or replace function ministp_account_uses_books(acct text) returns boolean language sql stable as $$
     select coalesce((select uses_books from account_allocation_history where account_id = acct order by id desc limit 1), false)
 $$;
@@ -2889,7 +3922,7 @@ $$;
 create or replace function ministp_allocation_on() returns trigger language plpgsql as $$
 begin
     if TG_TABLE_NAME = 'ledger_books' then
-        if new.is_default then
+        if new.is_default or new.account_id is null then
             return new;
         end if;
     end if;
@@ -2909,6 +3942,159 @@ begin
             for each row execute function ministp_allocation_on();
     end if;
 end $$;
+
+-- v2.33 법인·계좌·장부 매핑 (R-125).
+-- 장부가 지금 매핑된 계좌 (없으면 null): 장부마다 마지막 매핑 행.
+create or replace function ministp_book_account(book text) returns text language sql stable as $$
+    select case when m.mapped then m.account_id end
+      from account_book_maps m where m.book_id = book order by m.id desc limit 1
+$$;
+
+-- 계좌에 거래가 있는지: 원장 이벤트, 주문 요청, 주문 가운데 하나라도.
+create or replace function ministp_account_traded(acct text) returns boolean language sql stable as $$
+    select exists (select 1 from ledger_events where account_id = acct)
+        or exists (select 1 from order_requests where account_id = acct)
+        or exists (select 1 from oms_orders where account_id = acct)
+$$;
+
+-- 계좌는 법인 칸만, 거래 전에만 바뀐다. 다른 칸 수정과 삭제는 금지.
+create or replace function ministp_guard_trading_accounts() returns trigger language plpgsql as $$
+begin
+    if tg_op = 'UPDATE'
+       and (new.account_id, new.alias, new.broker, new.env, new.account_type, new.credential_ref, new.opened_on,
+            new.created_at) is not distinct from (old.account_id, old.alias, old.broker, old.env, old.account_type,
+                                                  old.credential_ref, old.opened_on, old.created_at) then
+        if new.company_id is distinct from old.company_id and ministp_account_traded(old.account_id) then
+            raise exception 'account %: the company cannot change after the first trade', old.account_id
+                using errcode = 'check_violation';
+        end if;
+        return new;
+    end if;
+    raise exception 'trading_accounts: % is not allowed (only the company of an account without trades changes)',
+        lower(tg_op) using errcode = 'insufficient_privilege';
+end $$;
+
+-- 법인이 없는 계좌는 주문을 받지 않는다.
+create or replace function ministp_account_has_company() returns trigger language plpgsql as $$
+begin
+    if (select company_id from trading_accounts where account_id = new.account_id) is null then
+        raise exception 'account % belongs to no company: % refused', new.account_id, tg_table_name
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end $$;
+
+-- 장부 매핑: 매핑은 매핑 안 된 장부를 같은 법인 계좌에(기본 장부는 처음 계좌에만, 계좌마다 하나; 다른 장부는 배분 여부 Y
+-- 계좌에만), 해제는 그 계좌에 매핑된 장부를 거래 기록과 사용 중인 비율표가 없을 때만(기본 장부는 계좌 법인이 바뀔 때만).
+create or replace function ministp_book_map() returns trigger language plpgsql as $$
+declare
+    b ledger_books%rowtype;
+    cur text := ministp_book_account(new.book_id);
+    co text := (select company_id from trading_accounts where account_id = new.account_id);
+begin
+    select * into b from ledger_books where book_id = new.book_id;
+    if new.mapped then
+        if cur is not null then
+            raise exception 'book % is already mapped to account %', new.book_id, cur using errcode = 'check_violation';
+        end if;
+        if co is distinct from b.company_id then
+            raise exception 'book %: account % does not belong to company %', new.book_id, new.account_id, b.company_id
+                using errcode = 'check_violation';
+        end if;
+        if b.is_default then
+            if b.account_id <> new.account_id then
+                raise exception 'default book % belongs to account %', new.book_id, b.account_id
+                    using errcode = 'check_violation';
+            end if;
+            if exists (select 1 from ledger_books d where d.is_default and d.account_id = new.account_id
+                          and ministp_book_account(d.book_id) = new.account_id) then
+                raise exception 'account % already has a default book', new.account_id using errcode = 'check_violation';
+            end if;
+        elsif not ministp_account_uses_books(new.account_id) then
+            raise exception 'account % does not use books (배분 여부 N): mapping % refused', new.account_id, new.book_id
+                using errcode = 'check_violation';
+        end if;
+    else
+        if cur is distinct from new.account_id then
+            raise exception 'book % is not mapped to account %', new.book_id, new.account_id
+                using errcode = 'check_violation';
+        end if;
+        if b.is_default and co is not distinct from b.company_id then
+            raise exception 'default book % stays with account % while it belongs to %', new.book_id, new.account_id, co
+                using errcode = 'check_violation';
+        end if;
+        if exists (select 1 from order_request_allocations a join order_requests q using (trade_date, request_no)
+                    where a.book_id = new.book_id and q.account_id = new.account_id)
+           or exists (select 1 from execution_allocations x where x.book_id = new.book_id and x.account_id = new.account_id)
+           or exists (select 1 from allocation_fixes f where f.account_id = new.account_id
+                         and new.book_id in (f.from_book, f.to_book))
+           or exists (select 1 from cash_allocations c where c.book_id = new.book_id and c.account_id = new.account_id)
+           or exists (select 1 from book_journal_entries j where j.book_id = new.book_id and j.account_id = new.account_id)
+           or exists (select 1 from book_cash_move_requests r where r.account_id = new.account_id
+                         and new.book_id in (r.from_book, r.to_book)) then
+            raise exception 'book % has allocations in account %: it stays mapped', new.book_id, new.account_id
+                using errcode = 'check_violation';
+        end if;
+        if exists (select 1 from allocation_ratio_books x join allocation_ratios r using (ratio_id)
+                    where x.book_id = new.book_id and r.account_id = new.account_id
+                      and not exists (select 1 from allocation_ratio_events e where e.ratio_id = r.ratio_id and e.event = 'STOP')) then
+            raise exception 'book % is in a ratio of account % still in use', new.book_id, new.account_id
+                using errcode = 'check_violation';
+        end if;
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    drop trigger if exists trading_accounts_append_only on trading_accounts;
+    if not exists (select 1 from pg_trigger where tgname = 'trading_accounts_guard') then
+        create trigger trading_accounts_guard before update or delete on trading_accounts
+            for each row execute function ministp_guard_trading_accounts();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'trading_accounts_no_truncate') then
+        create trigger trading_accounts_no_truncate before truncate on trading_accounts
+            for each statement execute function ministp_forbid_change();
+    end if;
+    if not exists (select 1 from pg_trigger where tgname = 'account_book_maps_check') then
+        create trigger account_book_maps_check before insert on account_book_maps
+            for each row execute function ministp_book_map();
+        create trigger order_requests_account_company before insert on order_requests
+            for each row execute function ministp_account_has_company();
+        create trigger oms_orders_account_company before insert on oms_orders
+            for each row execute function ministp_account_has_company();
+    end if;
+end $$;
+
+
+comment on table account_company_history is '계좌 법인 매핑 이력 (마지막 행이 지금 법인, 거래 전까지만 바뀜, 수정·삭제 불가)';
+comment on column account_company_history.id is '이력 순번';
+comment on column account_company_history.account_id is '계좌 ID';
+comment on column account_company_history.company_id is '법인 ID (비면 법인에서 뺌)';
+comment on column account_company_history.reason is '사유';
+comment on column account_company_history.actor is '한 사람';
+comment on column account_company_history.at is '기록 시각';
+comment on table account_book_maps is '장부 계좌 매핑 이력 (장부마다 마지막 행이 지금 상태, 한 번에 계좌 하나, 수정·삭제 불가)';
+comment on column account_book_maps.id is '이력 순번';
+comment on column account_book_maps.account_id is '계좌 ID';
+comment on column account_book_maps.book_id is '장부 ID';
+comment on column account_book_maps.mapped is '매핑 여부 (거짓이면 매핑 해제)';
+comment on column account_book_maps.reason is '사유';
+comment on column account_book_maps.actor is '한 사람';
+comment on column account_book_maps.at is '기록 시각';
+comment on view ledger_books_v is '장부와 지금 매핑된 계좌 (매핑 안 됐으면 계좌 비움)';
+comment on column ledger_books_v.book_id is '장부 ID';
+comment on column ledger_books_v.company_id is '법인 ID';
+comment on column ledger_books_v.account_id is '매핑 계좌 ID';
+comment on column ledger_books_v.purpose is '보유 목적';
+comment on column ledger_books_v.fund_source is '자금 출처·사업부';
+comment on column ledger_books_v.name is '장부명';
+comment on column ledger_books_v.is_default is '기본 장부 여부';
+comment on column ledger_books_v.opened_on is '개설일';
+comment on column ledger_books_v.created_by is '만든 사람';
+comment on column ledger_books_v.created_at is '기록 시각';
+comment on column ledger_books_v.map_by is '마지막 매핑 변경한 사람';
+comment on column ledger_books_v.map_at is '마지막 매핑 변경 시각';
 
 -- 계좌별 지금 배분 여부 (행이 없으면 N).
 create or replace view account_allocation_v as
@@ -2976,3 +4162,220 @@ comment on column allocation_targets.lower_pct is '하한 (%)';
 comment on column allocation_targets.upper_pct is '상한 (%)';
 comment on column allocation_targets.over_buy is '상한 초과 매수 (NONE 그대로 / WARN 경고 / BLOCK 막음)';
 comment on column allocation_targets.rep_symbol is '대표 종목 (리밸런싱 주문안에 쓰는 종목)';
+comment on table strategies is '전략 (계좌 하나에 딸림, 전략 ID는 T + 순번 3자리, 수정·삭제 불가)';
+comment on column strategies.strategy_id is '전략 ID';
+comment on column strategies.account_id is '계좌 ID';
+comment on column strategies.name is '전략명';
+comment on column strategies.created_by is '만든 사람';
+comment on column strategies.created_at is '만든 시각';
+comment on table strategy_versions is '전략 버전 (원문·명세·명세 해시, 1부터 빈칸 없이, 수정·삭제 불가)';
+comment on column strategy_versions.strategy_id is '전략 ID';
+comment on column strategy_versions.version is '버전';
+comment on column strategy_versions.kind is '전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중)';
+comment on column strategy_versions.source_text is '원문 (운용역 문장)';
+comment on column strategy_versions.spec is '명세 (검증한 규칙, JSON)';
+comment on column strategy_versions.spec_hash is '명세 해시 (SHA-256)';
+comment on column strategy_versions.note is '바뀐 점';
+comment on column strategy_versions.written_by is '작성자';
+comment on column strategy_versions.written_at is '작성 시각';
+comment on table strategy_events is '전략 승인 이력 (승인 요청·승인·반려·중지, 마지막 행이 버전 상태, 수정·삭제 불가)';
+comment on column strategy_events.id is '이력 번호';
+comment on column strategy_events.strategy_id is '전략 ID';
+comment on column strategy_events.version is '버전';
+comment on column strategy_events.action is '처리 (REQUEST 승인 요청 / APPROVE 승인 / REJECT 반려 / STOP 중지)';
+comment on column strategy_events.reason is '사유';
+comment on column strategy_events.acted_by is '처리자';
+comment on column strategy_events.acted_at is '처리 시각';
+comment on table strategy_orders is '전략 주문 (결재 요청 한 건의 전략 버전·명세 해시·입력, 수정·삭제 불가)';
+comment on column strategy_orders.trade_date is '주문일';
+comment on column strategy_orders.request_no is '요청 번호';
+comment on column strategy_orders.strategy_id is '전략 ID';
+comment on column strategy_orders.version is '버전';
+comment on column strategy_orders.spec_hash is '명세 해시';
+comment on column strategy_orders.signal_date is '신호일';
+comment on column strategy_orders.inputs is '근거 (가격·보유·총자산·한도·계산)';
+comment on column strategy_orders.created_at is '기록 시각';
+comment on table ai_jobs is 'AI 작업 (사람이 맡긴 일, 날마다 번호, 수정·삭제 불가)';
+comment on column ai_jobs.job_date is '요청일';
+comment on column ai_jobs.job_no is 'LLM 요청번호';
+comment on column ai_jobs.kind is '작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청)';
+comment on column ai_jobs.screen_id is '출발 화면';
+comment on column ai_jobs.account_id is '계좌 ID';
+comment on column ai_jobs.strategy_id is '전략 ID';
+comment on column ai_jobs.prompt is '요청 (원문·질문)';
+comment on column ai_jobs.parent_date is '앞 작업 요청일';
+comment on column ai_jobs.parent_no is '앞 LLM 요청번호';
+comment on column ai_jobs.requested_by is '요청자';
+comment on column ai_jobs.requested_at is '요청 시각';
+comment on table ai_job_events is 'AI 작업 이력 (시작·완료·질문·실패·취소, 마지막 행이 상태, 수정·삭제 불가)';
+comment on column ai_job_events.id is '이력 번호';
+comment on column ai_job_events.job_date is '요청일';
+comment on column ai_job_events.job_no is 'LLM 요청번호';
+comment on column ai_job_events.status is '상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소)';
+comment on column ai_job_events.message is '메시지';
+comment on column ai_job_events.result is '결과 (답·명세 초안·주문안·질문, JSON)';
+comment on column ai_job_events.acted_by is '처리자';
+comment on column ai_job_events.acted_at is '처리 시각';
+comment on table ai_calls is 'AI 호출 기록 (모델·도구·밖으로 나간 내용·토큰·비용, 수정·삭제 불가)';
+comment on column ai_calls.id is '호출 번호';
+comment on column ai_calls.job_date is '요청일';
+comment on column ai_calls.job_no is 'LLM 요청번호';
+comment on column ai_calls.model is '모델';
+comment on column ai_calls.prompt_name is '프롬프트';
+comment on column ai_calls.effort is '노력 수준';
+comment on column ai_calls.rounds is '왕복 수';
+comment on column ai_calls.tools is '도구 호출 (차례대로)';
+comment on column ai_calls.sent is '반출 내용 (마스킹 뒤, JSON)';
+comment on column ai_calls.masked is '마스킹 항목 수';
+comment on column ai_calls.input_tokens is '입력 토큰';
+comment on column ai_calls.output_tokens is '출력 토큰';
+comment on column ai_calls.cache_read_tokens is '캐시 읽기 토큰';
+comment on column ai_calls.cost_usd is '비용 (USD)';
+comment on column ai_calls.cost_won is '비용 (원, 추정 환율)';
+comment on column ai_calls.elapsed_ms is '걸린 시간 (ms)';
+comment on column ai_calls.outcome is '결과 (OK 완료 / ERROR 오류 / REFUSED 모델 거절 / BLOCKED 통제로 막음)';
+comment on column ai_calls.error is '오류';
+comment on column ai_calls.worker_id is '작업자';
+comment on column ai_calls.called_at is '호출 시각';
+comment on table mcp_calls is 'MCP 도구 호출 기록 (부른 사람·계좌·도구·밖으로 나간 결과, 수정·삭제 불가)';
+comment on column mcp_calls.id is '호출 번호';
+comment on column mcp_calls.session_id is 'MCP 세션';
+comment on column mcp_calls.client is '클라이언트';
+comment on column mcp_calls.called_by is '부른 사람';
+comment on column mcp_calls.account_id is '계좌 ID';
+comment on column mcp_calls.tool is '도구';
+comment on column mcp_calls.args is '입력 (JSON)';
+comment on column mcp_calls.rows_out is '내보낸 행 수';
+comment on column mcp_calls.masked is '마스킹 항목 수';
+comment on column mcp_calls.sent is '반출 내용 (마스킹 뒤)';
+comment on column mcp_calls.elapsed_ms is '걸린 시간 (ms)';
+comment on column mcp_calls.outcome is '결과 (OK 정상 / ERROR 오류 / BLOCKED 통제로 막음)';
+comment on column mcp_calls.error is '오류';
+comment on column mcp_calls.called_at is '호출 시각';
+comment on table ai_job_reviews is 'AI 의견 검토 (채택·보류·기각, 마지막 행이 판단, 수정·삭제 불가)';
+comment on column ai_job_reviews.id is '검토 번호';
+comment on column ai_job_reviews.job_date is '요청일';
+comment on column ai_job_reviews.job_no is 'LLM 요청번호';
+comment on column ai_job_reviews.verdict is '판단 (ADOPT 채택 / HOLD 보류 / DISMISS 기각)';
+comment on column ai_job_reviews.note is '메모';
+comment on column ai_job_reviews.reviewed_by is '검토자';
+comment on column ai_job_reviews.reviewed_at is '검토 시각';
+comment on table ai_company_settings is '법인별 AI 설정 이력 (마지막 행이 지금 값, 수정·삭제 불가)';
+comment on column ai_company_settings.id is '이력 번호';
+comment on column ai_company_settings.company_id is '법인 ID';
+comment on column ai_company_settings.ai_enabled is 'AI 사용';
+comment on column ai_company_settings.external_llm is '외부 LLM 반출';
+comment on column ai_company_settings.mask_accounts is '계좌번호 가림';
+comment on column ai_company_settings.mask_names is '이름 가림';
+comment on column ai_company_settings.attach_files is '첨부 파일 반출';
+comment on column ai_company_settings.mandates_allowed is '자동 실행 위임 허용';
+comment on column ai_company_settings.reason is '사유';
+comment on column ai_company_settings.set_by is '바꾼 사람';
+comment on column ai_company_settings.set_at is '바꾼 시각';
+comment on table ai_kill_switch is 'AI 킬 스위치 이력 (마지막 행이 지금 값, 켜지면 모든 AI 작업·위임 멈춤, 수정·삭제 불가)';
+comment on column ai_kill_switch.id is '이력 번호';
+comment on column ai_kill_switch.active is '켬';
+comment on column ai_kill_switch.reason is '사유';
+comment on column ai_kill_switch.set_by is '바꾼 사람';
+comment on column ai_kill_switch.set_at is '바꾼 시각';
+comment on table ai_model_settings is 'AI 작업 종류별 모델 이력 (종류마다 마지막 행, 수정·삭제 불가)';
+comment on column ai_model_settings.id is '이력 번호';
+comment on column ai_model_settings.job_kind is '작업 종류';
+comment on column ai_model_settings.model is '모델';
+comment on column ai_model_settings.effort is '노력 수준';
+comment on column ai_model_settings.max_tokens is '최대 출력 토큰';
+comment on column ai_model_settings.reason is '사유';
+comment on column ai_model_settings.set_by is '바꾼 사람';
+comment on column ai_model_settings.set_at is '바꾼 시각';
+comment on table ai_limits is 'AI 하루 한도 이력 (범위마다 마지막 행, 빈 값은 한도 없음, 수정·삭제 불가)';
+comment on column ai_limits.id is '이력 번호';
+comment on column ai_limits.scope is '범위 (ALL 전체 / COMPANY 법인 / USER 사용자 / KIND 작업 종류)';
+comment on column ai_limits.scope_key is '범위 키';
+comment on column ai_limits.daily_calls is '하루 호출 수';
+comment on column ai_limits.daily_cost_won is '하루 비용 (원)';
+comment on column ai_limits.reason is '사유';
+comment on column ai_limits.set_by is '바꾼 사람';
+comment on column ai_limits.set_at is '바꾼 시각';
+comment on table ai_worker_events is 'AI 작업자 기록 (시작·살아 있음·멈춤, 수정·삭제 불가)';
+comment on column ai_worker_events.id is '기록 번호';
+comment on column ai_worker_events.worker_id is '작업자';
+comment on column ai_worker_events.host is 'PC';
+comment on column ai_worker_events.event is '기록 (START 시작 / BEAT 살아 있음 / STOP 멈춤)';
+comment on column ai_worker_events.note is '메모';
+comment on column ai_worker_events.at is '시각';
+comment on table block_requests is '블록 요청서 (명세에 없는 블록, K + 순번, 수정·삭제 불가)';
+comment on column block_requests.request_id is '요청서 ID';
+comment on column block_requests.block_code is '블록';
+comment on column block_requests.block_kind is '블록 종류 (SOURCE 출처 / METRIC 지표 / CONDITION 조건 / ACTION 동작 / TIMING 실행 시점)';
+comment on column block_requests.summary is '내용';
+comment on column block_requests.created_by is '만든 사람';
+comment on column block_requests.created_at is '만든 시각';
+comment on table block_request_links is '블록을 기다리는 전략 (원문에서 그 블록이 필요한 문장, 수정·삭제 불가)';
+comment on column block_request_links.id is '번호';
+comment on column block_request_links.request_id is '요청서 ID';
+comment on column block_request_links.strategy_id is '전략 ID';
+comment on column block_request_links.job_date is '요청일';
+comment on column block_request_links.job_no is 'LLM 요청번호';
+comment on column block_request_links.quote is '원문에서';
+comment on column block_request_links.linked_by is '연결한 사람';
+comment on column block_request_links.linked_at is '연결 시각';
+comment on table block_request_events is '블록 요청서 처리 이력 (마지막 행이 상태, 수정·삭제 불가)';
+comment on column block_request_events.id is '이력 번호';
+comment on column block_request_events.request_id is '요청서 ID';
+comment on column block_request_events.status is '상태 (REVIEW 검토 / NEED_DATA 데이터 출처 결정 필요 / OUT_OF_SCOPE 범위 밖 / BUILDING 개발 중 / DONE 배포)';
+comment on column block_request_events.note is '메모';
+comment on column block_request_events.acted_by is '처리자';
+comment on column block_request_events.acted_at is '처리 시각';
+comment on table strategy_mandates is '자동 실행 위임 (전략 버전 하나, 하루 금액·건수 한도, 기간, M + 순번, 수정·삭제 불가)';
+comment on column strategy_mandates.mandate_id is '위임 ID';
+comment on column strategy_mandates.strategy_id is '전략 ID';
+comment on column strategy_mandates.version is '버전';
+comment on column strategy_mandates.account_id is '계좌 ID';
+comment on column strategy_mandates.daily_value is '하루 주문금액 한도';
+comment on column strategy_mandates.daily_orders is '하루 주문 줄 한도';
+comment on column strategy_mandates.valid_from is '시작일';
+comment on column strategy_mandates.valid_to is '종료일';
+comment on column strategy_mandates.note is '메모';
+comment on column strategy_mandates.requested_by is '요청자';
+comment on column strategy_mandates.requested_at is '요청 시각';
+comment on table strategy_mandate_events is '위임 승인 이력 (승인·반려·해제, 마지막 행, 수정·삭제 불가)';
+comment on column strategy_mandate_events.id is '이력 번호';
+comment on column strategy_mandate_events.mandate_id is '위임 ID';
+comment on column strategy_mandate_events.action is '처리 (APPROVE 승인 / REJECT 반려 / REVOKE 해제)';
+comment on column strategy_mandate_events.reason is '사유';
+comment on column strategy_mandate_events.acted_by is '처리자';
+comment on column strategy_mandate_events.acted_at is '처리 시각';
+comment on table mandate_orders is '위임 주문 (위임으로 결재까지 간 요청, 수정·삭제 불가)';
+comment on column mandate_orders.trade_date is '주문일';
+comment on column mandate_orders.request_no is '요청 번호';
+comment on column mandate_orders.mandate_id is '위임 ID';
+comment on column mandate_orders.amount is '금액 (신호 종가 기준)';
+comment on column mandate_orders.approved_by is '위임 승인자';
+comment on column mandate_orders.created_at is '기록 시각';
+comment on table mandate_confirmations is '위임 주문 사후 확인 (사람이 다음 영업일에 확인, 수정·삭제 불가)';
+comment on column mandate_confirmations.trade_date is '주문일';
+comment on column mandate_confirmations.request_no is '요청 번호';
+comment on column mandate_confirmations.note is '메모';
+comment on column mandate_confirmations.confirmed_by is '확인자';
+comment on column mandate_confirmations.confirmed_at is '확인 시각';
+comment on table strategy_backtests is '전략 실험 (버전 명세를 남은 종가로 돌린 결과, L + 순번, 수정·삭제 불가)';
+comment on column strategy_backtests.run_id is '실험 ID';
+comment on column strategy_backtests.strategy_id is '전략 ID';
+comment on column strategy_backtests.version is '버전';
+comment on column strategy_backtests.spec_hash is '명세 해시';
+comment on column strategy_backtests.date_from is '시작일';
+comment on column strategy_backtests.date_to is '종료일';
+comment on column strategy_backtests.capital is '시작 금액';
+comment on column strategy_backtests.result is '결과 (지표·일별 순자산·거래, JSON)';
+comment on column strategy_backtests.run_by is '실행자';
+comment on column strategy_backtests.run_at is '실행 시각';
+
+-- 조회 전용 DB 역할(README의 ministp_reader)이 있으면 새 표를 읽고, MCP 호출 기록만 남길 수 있게 (그 밖의 쓰기는 없음)
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'ministp_reader') then
+        execute 'grant select on all tables in schema public to ministp_reader';
+        execute 'grant insert on mcp_calls to ministp_reader';
+        execute 'grant usage on sequence mcp_calls_id_seq to ministp_reader';
+    end if;
+end $$;

@@ -54,7 +54,8 @@ def test_the_page_carries_the_accounts_to_pick_from_and_nothing_secret(client):
     assert data["default_account"] == "A0001"
     assert [(a["account_id"], a["company_id"], a["status"]) for a in data["accounts"]] == [
         ("A0001", "C0001", "OPEN"), ("A0002", "C0001", "OPEN"), ("A0003", "C0002", "OPEN")]
-    assert set(data["accounts"][0]) == {"account_id", "alias", "company_id", "status", "env", "company", "features"}   # company: 법인 별칭 (늘 보이는 계좌 표시)
+    assert set(data["accounts"][0]) == {"account_id", "alias", "company_id", "status", "env", "company", "features",
+                                       "rights"}   # company: 법인 별칭 (늘 보이는 계좌 표시), rights: 내 결재 권한(12/6)
     assert data["accounts"][0]["features"] == {"allocation": False}    # 기본 장부 하나뿐: 장부 칸·배분 표를 숨겨요
     # 실전 테두리: the page is told each account's environment, so picking a LIVE one frames the screens
     # even when the shell that started the server points at 모의. The sample's accounts are all 모의.
@@ -172,25 +173,22 @@ def test_the_account_list_shows_little_and_its_detail_is_on_the_right(client, co
 
 def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):
     """STP-1400 보유 명세 (12/4 사용자: 1400 법인별 보유와 1410 장부별 보유를 합쳐 법인 > 계좌 > 장부).
-    명세 탭은 집계 단위(법인·계좌·장부) 조건과 위 단위 소계, 구조 탭은 법인 | 계좌 | 장부 가로 세 칸(12/4 사용자)."""
+    명세 탭은 집계 단위(법인·계좌·장부) 조건과 위 단위 소계(무리 아래, 12/7). 구조 탭은 12/5 매핑 관리(STP-4420)로 옮겼어요."""
     screen = load_screens()["STP-1400"]
-    assert screen.layout == "split" and [(t["id"], t.get("layout")) for t in screen.tabs] == [
-        ("detail", None), ("structure", "row")]
-    assert [(g.id, g.tab, g.load, g.master) for g in screen.grids] == [
-        ("units", "detail", "open", None), ("positions", "detail", "master", "units"),
-        ("companies", "structure", "open", None), ("accounts", "structure", "master", "companies"),
-        ("books", "structure", "master", "accounts")]
-    assert [(c.name, c.tab) for c in screen.conditions] == [
-        ("level", "detail"), ("company_id", "detail"), ("account_id", "detail"), ("book_id", "detail")]
+    assert screen.layout == "split" and not screen.tabs
+    assert [(g.id, g.load, g.master) for g in screen.grids] == [("units", "open", None), ("positions", "master", "units")]
+    assert [c.name for c in screen.conditions] == ["level", "company_id", "account_id", "book_id"]
     # 집계 단위마다: 법인 = 법인의 계좌를 더한 보유, 계좌 = 계좌 보유, 장부 = 장부별 원장
     by_company, meta = rows(client, "STP1400R06", params={"level": "법인"})
     assert meta["meta"]["level"] == "법인별" and [r["company_id"] for r in by_company] == ["C0001", "C0002"]
     assert {r["row_kind"] for r in by_company} == {""}               # 법인 단위면 소계 줄이 없어요
     tree, meta = rows(client, "STP1400R06", params={"level": "계좌"})
-    assert meta["meta"]["level"] == "계좌별 (위 단위 소계)"
-    # 소계로 내려가요(12/4 사용자): 법인 소계 줄 다음에 그 법인의 계좌
-    assert [(r["row_kind"], r["level"], r["company_id"], r["account_id"], r["account_alias"]) for r in tree][:2] == [
-        ("class", "법인", "C0001", None, "소계"), ("", "계좌", "C0001", "A0001", tree[1]["account_alias"])]
+    assert meta["meta"]["level"] == "계좌별 (소계 포함)"
+    # 소계는 그 무리 아래(12/7 사용자, 12/4엔 위): 법인의 계좌들 다음에 법인 소계 줄
+    firm = next(i for i, r in enumerate(tree) if r["row_kind"])
+    assert firm > 0 and all(r["company_id"] == "C0001" and r["row_kind"] == "" and r["level"] == "계좌" for r in tree[:firm])
+    assert (tree[firm]["row_kind"], tree[firm]["level"], tree[firm]["company_id"], tree[firm]["account_id"],
+            tree[firm]["account_alias"]) == ("class", "법인", "C0001", None, "소계")
     by_account = [r for r in tree if not r["row_kind"]]
     for sub in (r for r in tree if r["row_kind"]):
         assert sub["cost"] == sum(a["cost"] for a in by_account if a["company_id"] == sub["company_id"])
@@ -203,25 +201,25 @@ def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):
         assert c["cost"] == sum(a["cost"] for a in by_account if a["company_id"] == c["company_id"])
         held, _ = rows(client, "STP1400R07", params={"company_id": c["company_id"], "level": "법인"})
         assert sum(h["cost"] for h in held) == c["cost"] and len(held) == c["symbols"]
-    books, _ = rows(client, "STP1400R06")                           # 기본은 장부별: 법인 소계 > 계좌 소계 > 장부
+    books, _ = rows(client, "STP1400R06")                           # 기본은 장부별: 장부 > 계좌 소계 > 법인 소계
     by_book = [r for r in books if not r["row_kind"]]
     assert {r["account_id"] for r in by_book} == set(want) and all(r["book_id"] for r in by_book)
     for sub in (r for r in books if r["row_kind"] == "sub"):
         assert (sub["level"], sub["book_name"]) == ("계좌", "소계")
         assert sub["cost"] == want[sub["account_id"]]
-        under = books[books.index(sub) + 1:]
-        assert under and under[0]["account_id"] == sub["account_id"] and not under[0]["row_kind"]
+        above = books[:books.index(sub)]      # 계좌 소계 바로 위는 그 계좌의 장부 (12/7: 소계는 아래)
+        assert above and above[-1]["account_id"] == sub["account_id"] and not above[-1]["row_kind"]
         held, _ = rows(client, "STP1400R07", params={"company_id": sub["company_id"], "account_id": sub["k_account"],
                                                        "level": sub["level"]})      # 소계 줄을 고르면 그 계좌를 더한 보유
         assert sum(h["cost"] for h in held) == sub["cost"]
-    assert [r["row_kind"] for r in books][:2] == ["class", "sub"]
+    assert books[0]["row_kind"] == "" and books[-1]["row_kind"] == "class"
     only, _ = rows(client, "STP1400R06", params={"company_id": "C0002", "level": "계좌"})
     assert {r["company_id"] for r in only} == {"C0002"}
     assert "집계 단위는" in client.post("/api/tx/STP1400R06", json={"params": {"level": "종목"}}).text
     assert "하나 골라" in client.post("/api/tx/STP1400R07", json={"params": {"level": "법인"}}).text
     mapped, meta = rows(client, "STP1400R05", params={"company_id": "C0001"})
     assert {r["company_id"] for r in mapped} == {"C0001"} and meta["meta"]["count"].startswith("계좌 2개")
-    one, _ = rows(client, "STP1400R05", params={"account_id": "A0002"})            # 구조 탭 장부 칸: 고른 계좌의 장부
+    one, _ = rows(client, "STP1400R05", params={"account_id": "A0002"})            # 장부 찾기: 고른 계좌의 장부
     assert {r["account_id"] for r in one} == {"A0002"} and all(r["book_id"] for r in one)
 
     companies, _ = rows(client, "STP1400R01", "A0003")            # the same from any account
@@ -230,18 +228,18 @@ def test_company_holdings_add_up_the_accounts_of_one_company(client, conn):
     from ministp.ui.transactions import TRANSACTIONS
     assert "STP1400R04" not in TRANSACTIONS                         # ERP 회사코드 이력 표는 뺐어요(12/4, 법인 칸에 지금 코드)
     for c in companies:
-        mine, _ = rows(client, "STP1400R03", params={"company_id": c["company_id"]})
+        mine, _ = rows(client, "STP4420R03", params={"company_id": c["company_id"]})    # 매핑 관리의 매핑 계좌
         want = [r[0] for r in conn.execute("select account_id from trading_accounts where company_id = %s"
                                            " order by account_id", (c["company_id"],))]
         assert [a["account_id"] for a in mine] == want
-        assert all(a["uses_books"] in ("Y", "N") and a["books"] >= 1 for a in mine)   # 구조 탭 계좌 칸
-        assert sum(a["cash_d0"] for a in mine) == c["cash_d0"] and sum(a["book_cost"] for a in mine) == c["book_cost"]
+        assert all(a["uses_books"] in ("Y", "N") and a["books"] >= 1 and a["traded"] in ("Y", "N") for a in mine)
         totals, _ = rows(client, "STP1400R02", params={"company_id": c["company_id"]})
         assert totals and {t["company_id"] for t in totals} == {c["company_id"]}
         kinds = dict(conn.execute("select symbol, asset_type from instruments").fetchall())
         assert all(t["asset_type"] == kinds[t["symbol"]] for t in totals)      # 배지 모양이 되는 자산 유형
         assert sum(t["book_cost"] for t in totals) == c["book_cost"]
-    assert client.post("/api/tx/STP1400R03", json={"params": {}}).status_code == 400
+    assert client.post("/api/tx/STP4420R03", json={"params": {}}).status_code == 400
+    assert "STP1400R03" not in TRANSACTIONS
 
     totals, _ = rows(client, "STP1400R02")                        # no company named: everyone
     want = conn.execute("select company_id, symbol, qty, book_cost from company_positions_v").fetchall()
@@ -261,3 +259,20 @@ def test_a_drill_that_names_an_account_column_must_have_it(conn):
     assert grid.drill == {"screen": "STP-3400", "account": "account_id"}
     grid.drill = {"screen": "STP-3400", "account": "no_such_column"}
     assert any("이동할 계좌 열 no_such_column" in e for e in validate(screens, catalog))
+
+
+def test_the_group_screen_reads_the_samples_group_order(client, conn, sample):
+    """STP-1320 (R-127): 샘플의 그룹 주문 G0001(기본 계좌 + 두 번째 계좌)과 계좌별 요청. 계좌가 하나인 샘플
+    (test_ui)에는 그룹 주문이 없어 그 화면의 계좌별 요청 그리드는 여기서 열을 확인해요."""
+    from ministp.ui.transactions import TxContext, output_problems
+    day = sample.last_day.isoformat()
+    groups, _ = rows(client, "STP1320R04", params={"date_from": day, "date_to": day})
+    assert [(g["group_label"], g["status"], g["accounts"], g["approved"], g["total_amount"]) for g in groups] == [
+        ("G0001", "WAITING", 2, 0, 3_000_000)]
+    members, _ = rows(client, "STP1320R05", params={"group_key": groups[0]["group_key"]})
+    assert [(m["account_id"], m["amount"], m["status"]) for m in members] == [
+        ("A0001", 2_000_000, "PENDING"), ("A0002", 1_000_000, "PENDING")]
+    waiting, _ = rows(client, "STP5100R01", account="A0002", params={"status": "PENDING"})
+    assert ("G0001", "승인 0/2") in {(r["group_label"], r["group_progress"]) for r in waiting}
+    screen = {k: v for k, v in load_screens().items() if k == "STP-1320"}
+    assert output_problems(screen, TxContext(conn, CAL, FEES, sample.last_day)) == []

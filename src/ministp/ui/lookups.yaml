@@ -29,6 +29,7 @@ code:
     - {name: in_use, source: common_codes.in_use}
 company:
   title: 법인 찾기
+  jump: false   # 보유 명세 조건일 뿐, 바로 가기 창의 코드는 종목만 (계좌는 위쪽 막대에서 골라요)
   tx: STP1400R01
   value: company_id
   shows: alias
@@ -40,6 +41,7 @@ company:
     - {name: accounts, label: 계좌 수, format: number}
 account:
   title: 계좌 찾기
+  jump: false   # 보유 명세 조건일 뿐, 바로 가기 창의 코드는 종목만 (계좌는 위쪽 막대에서 골라요)
   tx: STP4400R01
   value: account_id
   shows: alias
@@ -157,6 +159,23 @@ basket_books:
     - {name: purpose, source: ledger_books.purpose, format: code}
     - {name: fund_source, source: ledger_books.fund_source, format: code}
     - {name: default_amount, label: 기본 비율표 몫, format: money}
+group_accounts:
+  # 그룹 공동 매수 참여 계좌 (R-127): 계좌마다 이번 바스켓에 쓸 금액을 적어요. 합계가 총 주문금액이 돼요.
+  title: 참여 계좌 금액
+  tx: STP1320R03
+  value: account_id
+  shows: company_alias
+  split: amount
+  split_free: true
+  split_unit: 원
+  split_noun: 계좌
+  sum_to: amount
+  jump: false
+  columns:
+    - {name: account_id, source: trading_accounts.account_id, format: code}
+    - {name: company_alias, source: companies.alias}
+    - {name: alias, source: trading_accounts.alias}
+    - {name: available_cash, label: 주문가능금액, format: money}
 fix_book:
   # 배분 정정 (R-120): 체결 몫을 받을 장부. FVOCI 장부는 정정으로 옮기지 못해서 목록에 없어요.
   title: 받을 장부 고르기
@@ -169,3 +188,16 @@ fix_book:
     - {name: name, source: ledger_books.name}
     - {name: purpose, source: ledger_books.purpose, format: code}
     - {name: fund_source, source: ledger_books.fund_source, format: code}
+strategy:
+  # 전략 운용 (R-128): 위쪽에서 고른 계좌의 전략. 실험실(STP-8200)·위임(STP-9300)·AI 작업함(STP-9100)이 써요.
+  title: 전략 찾기
+  jump: false
+  tx: STP8100R01
+  value: strategy_id
+  shows: name
+  columns:
+    - {name: strategy_id, source: strategies.strategy_id, format: code}
+    - {name: name, source: strategies.name}
+    - {name: state, label: 상태}
+    - {name: active_version, label: 운용 버전}
+    - {name: kind_name, label: 종류}

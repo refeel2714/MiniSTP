@@ -1,0 +1,135 @@
+id: STP-9200
+title: 도구·블록
+purpose: AI가 쓸 수 있는 도구와 전략 명세를 이루는 블록, 그리고 블록이 없어 번역하지 못한 문장을 모은 블록 요청서예요(R-131, D11). 도구 탭은 MCP 읽기 서버(Claude 데스크톱·Claude Code에서 `ministp mcp`)와 AI 작업자가 쓰는 도구예요. 읽기 도구는 화면과 같은 조회를 읽기 전용 DB 세션에서 돌리고, 쓰기 도구는 번역 결과 내기(맡긴 사람 이름의 작성 중 초안 저장) 하나뿐이라 AI 작업자만 써요. 가격 이력·페어 괴리는 원장이 받은 종가(STP-2300)만 쓰고, 재무 지표는 DART에 나가 사업보고서 주요 계정·주식 수로 PER·PBR을 계산하며(업종 평균은 아직 없음), 엑셀 장표 읽기는 첨부 폴더(MINISTP_ATTACH_DIR)의 .xlsx·.xlsm만 읽고 법인의 '첨부 허용'이 켜져 있어야 해요(매크로는 실행하지 않음). 재무 지표와 엑셀 장표는 MCP 서버만 써요. 블록 탭은 전략 명세를 이루는 블록(출처·지표·조건·동작·실행 시점)과 그 블록을 쓰는 전략이에요. AI 번역은 이 블록만 조합하고, 없는 것은 지어내지 않아요. 요청서 탭은 번역하다 블록이 없어 멈춘 문장을 블록 코드마다 모은 것이에요. 같은 블록을 기다리는 전략이 많을수록 위에 와서 그 수가 개발 우선순위예요. AI 운영 권한자가 '상태 수정'으로 검토 중·데이터 필요·범위 밖·개발 중·완료를 남겨요(범위 밖·데이터 필요는 사유가 꼭 있어요). 블록은 사람이 코드로 만들고 리뷰해서 배포해요. AI가 쓴 코드를 바로 들이지 않아요. 같은 일을 `block list`, `block show`, `block status` 명령으로도 해요.
+summary: AI 도구, 전략 명세 블록과 쓰는 전략, 블록이 없어 멈춘 문장의 요청서를 봐요.
+guide:
+  - target: grid.tools
+    title: 도구
+    text: MCP 읽기 서버와 AI 작업자가 쓰는 도구예요. **쓰는 곳**이 인터넷(DART)·첨부 폴더인 도구는 MCP 서버만 써요. 쓰기 도구는 **번역 결과 내기**·**주문안 내기**뿐이고 주문·승인·마감 도구는 없어요.
+    rule: R-129
+  - target: grid.blocks
+    title: 블록 카탈로그
+    text: 전략 명세를 이루는 블록이에요. AI 번역은 이 블록만 조합해요.
+    rule: R-131
+  - target: grid.requests
+    title: 블록 요청서
+    text: 블록이 없어 번역하지 못한 문장을 블록 코드마다 모았어요. 기다리는 전략이 많은 것이 위예요. AI 운영 권한자가 **상태 수정**으로 처리 결과를 남겨요.
+    rule: R-131
+layout: split
+left: 55
+tabs:
+  - {id: tools, title: 도구}
+  - {id: blocks, title: 블록}
+  - {id: requests, title: 요청서}
+grids:
+  - id: tools
+    tab: tools
+    title: 도구
+    tx: STP9200R01
+    load: open
+    key: name
+    columns:
+      - {name: name, label: 도구, format: code}
+      - {name: title, label: 이름}
+      - {name: state, label: 상태, display: pill, color: status}
+      - {name: access, label: 읽기·쓰기}
+      - {name: used_where, label: 쓰는 곳}
+      - {name: kinds, label: 작업 수, format: number, help: "이 도구를 주는 AI 작업 종류 수. 어느 작업인지는 오른쪽에"}
+      - {name: note, label: 설명}
+  - id: tool_kinds
+    tab: tools
+    title: 주는 곳
+    tx: STP9200R02
+    load: master
+    master: tools
+    link: {name: name}
+    columns:
+      - {name: user, label: 쓰는 곳}
+      - {name: given, label: 줌, help: "이 도구를 주면 Y"}
+  - id: blocks
+    tab: blocks
+    title: 블록 카탈로그
+    tx: STP9200R03
+    load: open
+    key: block_code
+    columns:
+      - {name: block_code, source: block_requests.block_code, format: code}
+      - {name: kind_name, label: 종류}
+      - {name: name, label: 이름}
+      - {name: spec, label: 명세 자리}
+      - {name: kinds, label: 전략 종류 수, format: number}
+      - {name: versions, label: 쓰는 버전, format: number}
+      - {name: active, label: 운용 중, format: number, help: "이 블록을 쓰는 운용 중인 전략 수"}
+      - {name: note, label: 설명}
+  - id: block_users
+    tab: blocks
+    title: 쓰는 전략
+    tx: STP9200R04
+    load: master
+    master: blocks
+    link: {block_code: block_code}
+    columns:
+      - {name: strategy_id, source: strategies.strategy_id, format: code}
+      - {name: name, source: strategies.name}
+      - {name: account_id, source: strategies.account_id, format: code}
+      - {name: version_text, label: 버전}
+      - {name: state, label: 상태, display: pill, color: status}
+  - id: requests
+    tab: requests
+    title: 블록 요청서
+    tx: STP9200R05
+    load: open
+    key: request_id
+    live: true
+    columns:
+      - {name: request_id, source: block_requests.request_id, format: code}
+      - {name: block_code, source: block_requests.block_code, format: code}
+      - {name: kind_name, label: 종류}
+      - {name: summary, source: block_requests.summary}
+      - {name: status, label: 상태, display: pill, color: status}
+      - {name: strategies, label: 기다리는 전략, format: number}
+      - {name: links, label: 문장 수, format: number}
+      - {name: note, label: 처리 메모}
+      - {name: created_by, source: block_requests.created_by}
+      - {name: created_at, source: block_requests.created_at, format: datetime}
+      - {name: acted_at, label: 처리 시각, format: datetime, hidden: true}
+    actions:
+      - id: status
+        label: 상태 수정
+        tx: STP9200U01
+        lock: lock
+        needs_row: true
+        shows: [request_id, block_code, summary]
+        note: 처리 결과를 이력으로 남겨요. 범위 밖·데이터 필요는 사유가 꼭 있어요. 완료로 두면 기다리던 전략을 다시 번역할 수 있다는 뜻이에요.
+        fields:
+          - {name: request_id, source: block_requests.request_id, column: request_id, readonly: true}
+          - {name: status, label: 상태, type: select, options: [검토 중, 데이터 필요, 범위 밖, 개발 중, 완료]}
+          - {name: note, source: block_request_events.note}
+  - id: links
+    tab: requests
+    title: 모인 문장
+    tx: STP9200R06
+    load: master
+    master: requests
+    link: {request_id: request_id}
+    weight: 2
+    columns:
+      - {name: strategy_id, source: block_request_links.strategy_id, format: code}
+      - {name: name, source: strategies.name}
+      - {name: job_date, source: block_request_links.job_date, format: date}
+      - {name: job_text, label: LLM 요청번호, format: code}
+      - {name: quote, source: block_request_links.quote}
+      - {name: linked_by, source: block_request_links.linked_by}
+      - {name: linked_at, source: block_request_links.linked_at, format: datetime}
+  - id: request_history
+    tab: requests
+    title: 처리 이력
+    tx: STP9200R07
+    load: master
+    master: requests
+    link: {request_id: request_id}
+    columns:
+      - {name: status, label: 상태, display: pill, color: status}
+      - {name: note, source: block_request_events.note}
+      - {name: acted_by, source: block_request_events.acted_by}
+      - {name: acted_at, source: block_request_events.acted_at, format: datetime}

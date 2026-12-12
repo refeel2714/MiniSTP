@@ -21,7 +21,7 @@ from ..ops import OpsError, load_books, resolve_break
 from ..queries import CHART_GROUP
 from ..recon import Cause
 from ..store import DEFAULT_ACCOUNT
-from .transactions import COERCE, parse_lines, picked_keys
+from .transactions import COERCE, order_date_lock, parse_lines, picked_keys, priced_lines
 
 
 class ActionError(ValueError):
@@ -168,6 +168,85 @@ def _company_profile(c: ActionContext, p) -> str:
                                biz_reg_no=p.get("biz_reg_no") or None, fiscal_end_month=p.get("fiscal_end_month"))
     return (f"법인 {p['company_id']}의 정보를 바꿨어요: {new.legal_name}, 결산 {new.fiscal_end_month}월 ({day}부터)."
             " 이전 정보는 이력에 남아 있어요.")
+
+
+# ---------- 매핑 관리 (STP-4420, R-125): 법인 | 전체 계좌 | 매핑 계좌, 계좌 | 전체 장부 | 매핑 장부 ----------
+
+def _moved(param: str, p, kind: str) -> list[str]:
+    """화살표로 옮길 행: 체크한 행의 키 (쉼표로 이음)."""
+    keys = picked_keys(p.get(param))
+    if not keys:
+        raise ActionError(f"옮길 {kind}를 체크하세요.")
+    return keys
+
+
+def _each(keys: list[str], do) -> list:
+    """Every checked row in the one transaction of the request: one refused leaves all of them as they were."""
+    done = []
+    for k in keys:
+        try:
+            done.append(do(k))
+        except (OpsError, ActionError) as e:
+            said = str(e) if k in str(e) else f"{k}: {e}"      # 어느 행에서 막혔는지
+            raise ActionError(said + (" 아무것도 바꾸지 않았어요." if len(keys) > 1 else "")) from None
+    return done
+
+
+def _accounts_map(c: ActionContext, p) -> str:
+    """→ 전체 계좌에서 체크한 계좌를 고른 법인에 매핑 (R-125). 다른 법인에 있던 계좌는 그 법인의 장부가 빠져요."""
+    from .. import allocation
+    done = _each(_moved("map_accounts", p, "계좌"),
+                 lambda a: accounts.set_company(c.conn, a, p["company_id"], today=c.today))
+    company = done[0].company_id
+    if len(done) == 1:
+        d = allocation.default_book(c.conn, done[0].account_id)
+        return (f"계좌 {done[0].account_id} {done[0].alias}를 법인 {company}에 매핑했어요"
+                + (f" (기본 장부 {d.book_id})" if d else "") + ". 거래가 생기면 법인은 그대로예요.")
+    return (f"계좌 {len(done)}개({', '.join(a.account_id for a in done)})를 법인 {company}에 매핑했어요."
+            " 계좌마다 기본 장부도 매핑했고, 거래가 생기면 법인은 그대로예요.")
+
+
+def _accounts_unmap(c: ActionContext, p) -> str:
+    """← 매핑 계좌에서 체크한 계좌를 법인에서 빼요. 그 법인의 장부도 계좌에서 빠지고, 다시 매핑하기 전까지 주문을 받지 않아요."""
+    def out(acct: str):
+        a = accounts.get_account(c.conn, acct)
+        if a.company_id != p["company_id"]:
+            raise ActionError(f"계좌 {acct}는 법인 {p['company_id']}에 매핑돼 있지 않아요.")
+        return accounts.set_company(c.conn, acct, None, today=c.today)
+    done = _each(_moved("unmap_accounts", p, "계좌"), out)
+    names = (f"계좌 {done[0].account_id} {done[0].alias}" if len(done) == 1
+             else f"계좌 {len(done)}개({', '.join(a.account_id for a in done)})")
+    return (f"{names}를 법인 {p['company_id']}에서 뺐어요. 그 법인의 장부도 계좌에서 빠졌고,"
+            " 다른 법인에 매핑하기 전까지 주문을 받지 않아요.")
+
+
+def _mapping_book_add(c: ActionContext, p) -> str:
+    from .. import allocation
+    a = accounts.get_account(c.conn, p["account_id"])
+    if a.company_id is None:
+        raise ActionError(f"계좌 {a.account_id}는 법인이 없어요. 법인·계좌 탭에서 먼저 법인에 매핑해요.")
+    b = allocation.create_book(c.conn, a.company_id, p["purpose"], p["name"], opened_on=c.today,
+                               fund_source=p.get("fund_source") or allocation.DEFAULT_SOURCE)
+    return (f"법인 {a.company_id} 아래 장부를 만들었어요: {b.book_id} {b.name} ({b.purpose}). 아직 어느 계좌에도 매핑되지 않았어요."
+            " 전체 장부에서 체크하고 → 로 계좌에 매핑해요.")
+
+
+def _books_map(c: ActionContext, p) -> str:
+    """→ 전체 장부에서 체크한 장부를 고른 계좌에 매핑 (같은 법인, 배분 여부 Y 계좌, 한 번에 계좌 하나)."""
+    from .. import allocation
+    done = _each(_moved("map_books", p, "장부"), lambda b: allocation.map_book(c.conn, p["account_id"], b))
+    names = (f"장부 {done[0].book_id} {done[0].name}" if len(done) == 1
+             else f"장부 {len(done)}개({', '.join(b.book_id for b in done)})")
+    return f"{names}를 계좌 {p['account_id']}에 매핑했어요. 이 계좌 주문의 장부 배분에 쓸 수 있어요."
+
+
+def _books_unmap(c: ActionContext, p) -> str:
+    """← 매핑 장부에서 체크한 장부를 계좌에서 빼요. 장부는 법인 아래 그대로 있어요."""
+    from .. import allocation
+    done = _each(_moved("unmap_books", p, "장부"), lambda b: allocation.unmap_book(c.conn, p["account_id"], b))
+    names = (f"장부 {done[0].book_id} {done[0].name}" if len(done) == 1
+             else f"장부 {len(done)}개({', '.join(b.book_id for b in done)})")
+    return f"{names}를 계좌 {p['account_id']}에서 뺐어요. 장부는 법인 {done[0].company_id} 아래 그대로 있어요."
 
 
 # ---------- 기관 정보 (STP-4700), 기관 외부 적재 (STP-4701): the `inst` command ----------
@@ -367,8 +446,30 @@ def _fix_decide(approve: bool):
     return run
 
 
-def _picked_lines(p) -> tuple[list, bool]:
-    drafts = {d.key: d for d in parse_lines(p["lines"])}
+def _book_move_request(c: ActionContext, p) -> str:
+    from .. import cash
+    r = cash.request_book_move(_books(c), c.today, p["from_book"], p["to_book"], p["amount"], p["memo"], c.today)
+    return (f"장부 간 대체 {r.label}을 요청했어요: {r.from_book} → {r.to_book} {r.amount:,}원. 요청한 사람이 아닌 승인 "
+            "권한자가 승인해야 장부에 반영되고, 결정 전에는 오늘 마감이 막혀요.")
+
+
+def _book_move_decide(approve: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import cash
+        r = cash.decide_book_move(_books(c), p["move_date"], p["move_no"], approve, p.get("reason"), c.today)
+        if approve:
+            return (f"장부 간 대체 {r.label}을 승인했어요. {r.from_book} → {r.to_book} {r.amount:,}원이 원장에 "
+                    f"BM-{r.move_id}로 기록됐어요. 계좌 예수금·기준가는 그대로예요.")
+        return f"장부 간 대체 {r.label}을 반려했어요. 장부는 그대로예요."
+    return run
+
+
+def _picked_lines(c: ActionContext, p) -> tuple[list, bool]:
+    from .transactions import TxError
+    try:
+        drafts = {d.key: d for d in priced_lines(_books(c), approval.account_state(_books(c), c.today), parse_lines(p["lines"]))}
+    except TxError as e:
+        raise ActionError(str(e)) from None
     keys = picked_keys(p["picked"])
     missing = [k for k in keys if k not in drafts]
     if missing:
@@ -389,9 +490,11 @@ def _numbers(keys) -> str:
 
 
 def _request(c: ActionContext, p, self_approve: bool) -> str:
-    lines, basket, allocs = _picked_lines(p)
     now = dt.datetime.combine(c.today, dt.datetime.now().time())
     day = approval.order_day(c.calendar, now)
+    if lock := order_date_lock(p.get("order_date"), day):
+        raise ActionError(lock)
+    lines, basket, allocs = _picked_lines(c, p)
     keys, result = approval.submit(_books(c), c.today, day, lines, basket=basket, self_approve=self_approve,
                                    now=now, allocations=allocs if any(allocs) else None, ratio=p.get("ratio"))
     warned = list(dict.fromkeys(w for ln in result.lines for w in ln.warnings))
@@ -411,6 +514,36 @@ def _request_send(c: ActionContext, p) -> str:
 
 def _request_only(c: ActionContext, p) -> str:
     return _request(c, p, False)
+
+
+def _group_request(c: ActionContext, p) -> str:
+    """STP-1320 그룹 공동 매수 결재 요청 (R-127): 계좌마다 바스켓 요청 한 건을 남기고 그룹 주문으로 묶어요.
+    화면의 주문안을 믿지 않고 같은 계산을 다시 해요. 하나라도 걸리면 아무 요청도 남기지 않아요."""
+    from .. import group_orders
+    from ..basket import BasketError, PriceBasis
+    from ..ledger import Side
+    from .transactions import BASKET_BASES, BASKET_SIDES, TxError, parse_basket
+    side = (p.get("side") or "BUY").upper()
+    basis = BASKET_BASES.get(p.get("basis") or "현재가 지정가")
+    if side not in BASKET_SIDES or basis is None:
+        raise ActionError("매매구분이나 주문가 기준이 이상해요. 조건을 다시 골라 주세요")
+    try:
+        targets = parse_basket(p["basket"])
+        amounts = group_orders.parse_amounts(p["accounts"])
+    except (TxError, group_orders.GroupOrderError) as e:
+        raise ActionError(str(e)) from e
+    if not [t for t in targets if t.weight > 0]:
+        raise ActionError("배분 비율이 있는 종목이 없어요")
+    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    day = approval.order_day(c.calendar, now)
+    try:
+        g = group_orders.submit(c.conn, c.calendar, c.fees, c.today, day, amounts, targets, Side(side),
+                                PriceBasis(basis), now)
+    except (group_orders.GroupOrderError, BasketError) as e:
+        raise ActionError(str(e)) from e
+    reqs = ", ".join(f"{m.account_id} 요청 {m.request_no}" for m in g.members)
+    return (f"그룹 주문 {g.label}을 만들었어요 ({day} 주문, {len(g.members)}개 계좌 {g.total_amount:,}원): {reqs}. "
+            "계좌마다 승인 권한자가 STP-5100에서 승인하고, 모두 승인되면 run이 함께 보내요.")
 
 
 def _picked_requests(c: ActionContext, p) -> list:
@@ -581,6 +714,194 @@ def _related_holding(c: ActionContext, p) -> str:
     return (f"{p['company_id']} {p['symbol']} 특별관계자 {p['holder']} {int(p['qty']):,}주를 넣었어요"
             f" ({p.get('effective_from') or c.today}부터). 지난 날이면 보고 사건의 '다시 찾기'로 그날을 다시 찾아요.")
 
+
+# ---------- 전략 운용 (STP-8100, STP-8300, R-128): the `strategy` command ----------
+SIDE_FIELD = {"사고팖": "BOTH", "사기만": "BUY", "팔기만": "SELL"}
+
+
+def _strategy_add(c: ActionContext, p) -> str:
+    from .. import strategy_ops as so
+    sid = so.add(c.conn, c.account_id, p["name"], c.today)
+    return f"전략 {sid} {p['name'].strip()}을 만들었어요. '버전 추가'로 원문과 명세를 넣어요."
+
+
+def _strategy_version(c: ActionContext, p) -> str:
+    from .. import strategy_ops as so
+    spec = so.from_fields(p["kind"], p["symbols"], p.get("cap"), p.get("buffer_pp"), p.get("band_pp"),
+                          SIDE_FIELD.get(p.get("side") or "사고팖", p.get("side")))
+    v = so.save_version(c.conn, p["strategy_id"], p["source_text"], spec, c.today, p.get("note") or "")
+    return (f"{v.strategy_id} v{v.version}을 저장했어요 ({so.KINDS[v.kind]}, 명세 해시 {v.short_hash}). 작성 중이에요."
+            " 확인했으면 '승인 요청'을 눌러요.")
+
+
+def _strategy_event(action: str):
+    def run(c: ActionContext, p) -> str:
+        from .. import strategy_ops as so
+        sid, ver, reason = p["strategy_id"], p.get("version"), p.get("reason") or ""
+        if action in ("REJECT", "STOP"):
+            v = {"REJECT": so.reject, "STOP": so.stop}[action](c.conn, sid, c.today, reason, version=ver)
+        else:
+            v = {"REQUEST": so.request, "APPROVE": so.approve}[action](c.conn, sid, c.today, version=ver, reason=reason)
+        tail = {"REQUESTED": " 그 버전을 쓴 사람이 아닌 승인권자가 승인해요.",
+                "ACTIVE": " 이제 이 버전만 오늘의 신호(STP-8300)에서 계산해요.",
+                "STOPPED": " 신호를 계산하지 않아요. 다시 쓰려면 승인 요청해요."}.get(v.status, "")
+        return f"{v.strategy_id} v{v.version}: {so.STATUSES[v.status]}.{tail}"
+    return run
+
+
+def _strategy_signal_request(c: ActionContext, p) -> str:
+    from .. import strategy_ops as so
+    from ..basket import load_portfolio
+    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    books = _books(c)
+    pf = load_portfolio(books, c.conn, c.today, now)
+    try:
+        keys, sig = so.request_signal(books, pf, p["strategy_id"], c.today, c.calendar, now)
+    except so.StrategyError as e:
+        raise ActionError(str(e)) from None
+    return (f"{sig.strategy.strategy_id} v{sig.version.version} 신호 {len(sig.orders)}줄을 바스켓 1건으로 결재 요청했어요"
+            f" ({keys[0].trade_date} 시가, 시장가): 요청 {_numbers(keys)}. 다른 승인자가 주문 승인(STP-5100)에서 승인하면"
+            " 그날 run이 보내요.")
+
+
+# ---------- AI 지원 (R-129~R-132): the `ai`, `block`, `mandate` and `strategy lab` commands ----------
+
+def _job_text(j) -> str:
+    return f"{j.job_date:%Y%m%d}-{j.label}"
+
+
+def _ai_submit(kind: str | None, screen: str):
+    """AI에게 일을 맡겨요. 처리는 따로 떠 있는 작업자(`ai worker`)가 해요. 화면은 기다리지 않아요."""
+    def run(c: ActionContext, p) -> str:
+        from .. import ai_ops
+        from .transactions import coded
+        k = kind or coded(ai_ops.KINDS, p.get("kind")) or ""
+        prompt = p.get("prompt") or p.get("source_text") or ""
+        j = ai_ops.submit(c.conn, k, prompt, c.today, account_id=c.account_id, strategy_id=p.get("strategy_id"),
+                          screen_id=screen)
+        tail = {"TRANSLATE": " 번역되면 '작성 중' 버전이 생기고, 모르는 말이 있으면 질문이 돌아와요(AI 작업함 STP-9100에서 답해요).",
+                "CHECK": " 운용 중인 전략 원문을 이 모델로 다시 번역해 명세가 같은지 봐요.",
+                "ASK": " 답은 주문을 만들지 않아요. 읽고 채택·보류·기각을 남겨요.",
+                "ACTION": " AI는 주문안만 내요. 주문안 표에서 수량·묶음 검증을 보고 '주문 줄로 보내기'로 STP-1210에서 결재 요청해요."
+                }.get(j.kind, "")
+        return f"{ai_ops.KINDS[j.kind]}을 {_job_text(j)}로 맡겼어요. AI 작업자가 차례로 처리해요.{tail}"
+    return run
+
+
+def _ai_answer(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    j = ai_ops.answer(c.conn, p["job_date"], p["job_no"], p["text"], c.today)
+    return f"답을 달아 {_job_text(j)}로 이어서 맡겼어요 ({j.parent_label}의 질문에 대한 답)."
+
+
+def _ai_cancel(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    j = ai_ops.cancel(c.conn, p["job_date"], p["job_no"], c.today)
+    return f"{_job_text(j)}을 거뒀어요 (취소)."
+
+
+def _ai_review(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    from .transactions import coded
+    j = ai_ops.review(c.conn, p["job_date"], p["job_no"], coded(ai_ops.REVIEWS, p["verdict"]) or "",
+                      p.get("note") or "", c.today)
+    return (f"{_job_text(j)}: {ai_ops.REVIEWS[j.verdict]}로 남겼어요."
+            + (" 주문은 사람이 따로 써요." if j.verdict == "ADOPT" else ""))
+
+
+def _block_status(c: ActionContext, p) -> str:
+    from .. import blocks
+    from .transactions import coded
+    r = blocks.set_status(c.conn, p["request_id"], coded(blocks.STATUSES, p["status"]) or "", p.get("note") or "",
+                          c.today)
+    return f"{r.request_id} {r.block_code}: {blocks.STATUSES[r.status]}로 남겼어요."
+
+
+SWITCHES = ("ai_enabled", "external_llm", "mask_accounts", "mask_names", "attach_files", "mandates_allowed")
+
+
+def _ai_setting(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    s = ai_ops.set_company(c.conn, p["company_id"], c.today, reason=p["reason"],
+                           **{k: bool(p.get(k, False)) for k in SWITCHES})
+    return (f"{s.company_id} AI 설정을 바꿨어요: AI 사용 {'Y' if s.ai_enabled else 'N'}, 외부 반출 "
+            f"{'Y' if s.external_llm else 'N'}, 위임 허용 {'Y' if s.mandates_allowed else 'N'}.")
+
+
+def _ai_kill(active: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import ai_ops
+        ai_ops.set_kill(c.conn, active, p["reason"], c.today)
+        return ("킬 스위치를 켰어요. 모든 AI 호출과 위임 자동 실행이 멈춰요 (사람 업무는 그대로)." if active
+                else "킬 스위치를 껐어요. AI 호출과 위임이 다시 돌아요 (정지된 위임은 상태가 다시 계산돼요).")
+    return run
+
+
+def _mandate_request(c: ActionContext, p) -> str:
+    from .. import mandates
+    m = mandates.request(c.conn, p["strategy_id"], c.today, daily_value=p["daily_value"],
+                         daily_orders=p["daily_orders"], valid_from=p.get("valid_from") or c.today,
+                         valid_to=p["valid_to"], note=p.get("note") or "")
+    return (f"{m.mandate_id}: {m.strategy_id} v{m.version} 위임을 요청했어요 ({m.period}). 요청자·버전 작성자가 아닌"
+            " 승인권자가 승인해요.")
+
+
+def _mandate_act(action: str):
+    def run(c: ActionContext, p) -> str:
+        from .. import mandates
+        fn = {"APPROVE": mandates.approve, "REJECT": mandates.reject, "REVOKE": mandates.revoke}[action]
+        m = fn(c.conn, p["mandate_id"], c.today, p.get("reason") or "") if action == "APPROVE" \
+            else fn(c.conn, p["mandate_id"], p.get("reason") or "", c.today)
+        tail = {"APPROVE": " 운용 중인 이 버전의 신호가 장 마감 뒤 당신 이름으로 결재까지 가요(한도 안). 다음 영업일에 사후 확인해요.",
+                "REVOKE": " 이제 신호는 사람이 결재 요청해요."}.get(action, "")
+        return f"{m.mandate_id}: {mandates.STATUSES[m.status]}.{tail}"
+    return run
+
+
+def _mandate_confirm(c: ActionContext, p) -> str:
+    from .. import mandates
+    from ..numbering import request_number
+    mandates.confirm(c.conn, p["trade_date"], p["request_no"], p.get("note") or "", c.today)
+    return f"{p['trade_date']:%Y%m%d} {request_number(p['request_no'])} 위임 주문을 사후 확인했어요."
+
+
+def _ai_model(c: ActionContext, p) -> str:
+    from .. import ai_ops
+    from .transactions import coded
+    m = ai_ops.set_model(c.conn, coded(ai_ops.KINDS, p["kind"]) or "", p["model"],
+                         coded(ai_ops.EFFORTS, p["effort"]) or "", p["max_tokens"], p["reason"], c.today)
+    return f"{ai_ops.KINDS[m.kind]}: {m.model} · {ai_ops.EFFORTS[m.effort]} · 출력 {m.max_tokens:,} 토큰으로 바꿨어요."
+
+
+def _ai_limit(clear: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import ai_ops
+        from .transactions import coded
+        scope = coded(ai_ops.LIMIT_SCOPES, p["scope"]) or ""
+        calls, won = (None, None) if clear else (p.get("daily_calls"), p.get("daily_cost_won"))
+        if not clear and calls is None and won is None:
+            raise ActionError("하루 호출 수나 비용(원) 한도를 넣어 주세요 (풀려면 '삭제')")
+        ai_ops.set_limit(c.conn, scope, p.get("scope_key") or "", calls, won, p["reason"], c.today)
+        name = ai_ops.LIMIT_SCOPES[scope] + (f" {p['scope_key']}" if p.get("scope_key") else "")
+        return f"{name} 한도를 풀었어요." if clear else f"{name} 하루 한도를 정했어요 (호출 {calls or '-'}, 비용 {won or '-'}원)."
+    return run
+
+
+def _lab_run(c: ActionContext, p) -> str:
+    from decimal import Decimal, InvalidOperation
+
+    from .. import strategy_lab as lab
+    try:
+        bps = Decimal(str(p.get("cost_bps") or "10"))
+    except InvalidOperation:
+        raise ActionError(f"거래 비용(bp)은 숫자예요: {p.get('cost_bps')}") from None
+    rid = lab.run(c.conn, p["strategy_id"], c.today, date_from=p["date_from"], date_to=p["date_to"],
+                  capital=p["capital"], version=p.get("version"), cost_bps=bps)
+    r = lab.get(c.conn, rid)[7]
+    return (f"실험 {rid}: {r['days']}일, 수익률 {r['return_pct']}%, 최대 낙폭 {r['max_drawdown_pct']}%, 체결 {r['trades']}건"
+            f" ({r['fill']}). 원장 종가로 돌린 것이라 실제 주문과 다를 수 있어요.")
+
+
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP2100U01", "불일치 원인 판단", {"result_id": "int", "cause": "text", "note": "text"}, _resolve,
            audit="RESOLVE", target=("result_id",)),
@@ -607,20 +928,36 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("reason",), audit="FIX_APPROVE", target=("fix_date", "fix_no"), writer=False),
     Action("STP1220U04", "배분 정정 반려", {"fix_date": "date", "fix_no": "int", "reason": "text"}, _fix_decide(False),
            audit="FIX_REJECT", target=("fix_date", "fix_no"), writer=False),
+    Action("STP3400U01", "장부 간 대체 요청", {"from_book": "text", "to_book": "text", "amount": "int", "memo": "text"},
+           _book_move_request, audit="BOOK_CASH_MOVE_REQUEST", target=("from_book", "to_book"), writer=False),
+    Action("STP3400U02", "장부 간 대체 승인", {"move_date": "date", "move_no": "int", "reason": "text"},
+           _book_move_decide(True), optional=("reason",), audit="BOOK_CASH_MOVE", target=("move_date", "move_no")),
+    Action("STP3400U03", "장부 간 대체 반려", {"move_date": "date", "move_no": "int", "reason": "text"},
+           _book_move_decide(False), audit="BOOK_CASH_MOVE_REJECT", target=("move_date", "move_no"), writer=False),
     Action("STP5300U06", "장부 지침 매핑", {"book_id": "text", "guide_id": "text", "effective_from": "date",
                                        "reason": "text"}, _book_guide, optional=("guide_id", "effective_from"),
            audit="BOOK_GUIDE", target=("book_id",), writer=False),
     Action("STP4410U05", "비율표 사용 중지", {"ratio_id": "text"}, _ratio_stop,
            audit="RATIO_STOP", target=("ratio_id",), writer=False),
-    Action("STP1400U01", "법인 등록", {"alias": "text", "erp_code": "text"}, _company_add,
+    Action("STP4420U01", "법인 등록", {"alias": "text", "erp_code": "text"}, _company_add,
            optional=("erp_code",), audit="COMPANY_ADD", target=("alias",)),
-    Action("STP1400U02", "ERP 회사코드 지정", {"company_id": "text", "erp_code": "text", "effective_from": "date",
+    Action("STP4420U02", "ERP 회사코드 지정", {"company_id": "text", "erp_code": "text", "effective_from": "date",
                                           "reason": "text"}, _company_erp_code, optional=("effective_from",),
            audit="COMPANY_ERP_CODE", target=("company_id",)),
-    Action("STP1400U03", "법인 정보 변경", {"company_id": "text", "legal_name": "text", "biz_reg_no": "text",
+    Action("STP4420U03", "법인 정보 변경", {"company_id": "text", "legal_name": "text", "biz_reg_no": "text",
                                        "fiscal_end_month": "int", "effective_from": "date", "reason": "text"},
            _company_profile, optional=("legal_name", "biz_reg_no", "fiscal_end_month", "effective_from"),
            audit="COMPANY_PROFILE", target=("company_id",)),
+    Action("STP4420U04", "계좌 법인 매핑", {"company_id": "text", "map_accounts": "text"}, _accounts_map,
+           audit="ACCOUNT_COMPANY", target=("map_accounts",)),
+    Action("STP4420U05", "계좌 법인 매핑 삭제", {"company_id": "text", "unmap_accounts": "text"}, _accounts_unmap,
+           audit="ACCOUNT_COMPANY", target=("unmap_accounts",)),
+    Action("STP4420U06", "법인 장부 추가", {"account_id": "text", "purpose": "text", "name": "text", "fund_source": "text"},
+           _mapping_book_add, optional=("fund_source",), audit="BOOK_ADD", target=("name",), writer=False),
+    Action("STP4420U07", "장부 계좌 매핑", {"account_id": "text", "map_books": "text"}, _books_map,
+           audit="BOOK_MAP", target=("map_books",), account="account_id", writer=False),
+    Action("STP4420U08", "장부 계좌 매핑 삭제", {"account_id": "text", "unmap_books": "text"}, _books_unmap,
+           audit="BOOK_MAP", target=("unmap_books",), account="account_id", writer=False),
     Action("STP4700U01", "기관 등록", {"inst_type": "text", "inst_class": "text", "name": "text", "role": "text",
                                    "effective_from": "date"},
            _inst_add, optional=("effective_from",), audit="INST_ADD", target=("name",), writer=False),
@@ -658,14 +995,16 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("english",), audit="CODE_ADD", target=("word",)),
     Action("STP4610U02", "용어 사전 단어 사용 여부", {"word": "text", "in_use": "text"}, _word_use,
            audit="CODE_USE", target=("word",)),
-    Action("STP1210U01", "결재 요청", {"lines": "text", "picked": "text"}, _request_only,
-           audit="ORDER_REQUEST", target=("picked",), writer=False),
-    Action("STP1210U02", "결재 요청하고 셀프 승인", {"lines": "text", "picked": "text"}, _request_send,
-           audit="ORDER_REQUEST", target=("picked",), writer=False),
-    Action("STP1230U01", "결재 요청 (장부 배분)", {"lines": "text", "picked": "text", "ratio": "text"}, _request_only,
-           optional=("ratio",), audit="ORDER_REQUEST", target=("picked",), writer=False),
-    Action("STP1230U02", "결재 요청하고 셀프 승인 (장부 배분)", {"lines": "text", "picked": "text", "ratio": "text"},
-           _request_send, optional=("ratio",), audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1320U01", "그룹 결재 요청", {"side": "text", "basis": "text", "basket": "text", "accounts": "text"},
+           _group_request, optional=("basis",), audit="GROUP_ORDER", target=("accounts",), writer=False),
+    Action("STP1210U01", "결재 요청", {"order_date": "date", "lines": "text", "picked": "text"}, _request_only,
+           optional=("order_date",), audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1210U02", "결재 요청하고 셀프 승인", {"order_date": "date", "lines": "text", "picked": "text"}, _request_send,
+           optional=("order_date",), audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1230U01", "결재 요청 (장부 배분)", {"order_date": "date", "lines": "text", "picked": "text", "ratio": "text"}, _request_only,
+           optional=("ratio", "order_date"), audit="ORDER_REQUEST", target=("picked",), writer=False),
+    Action("STP1230U02", "결재 요청하고 셀프 승인 (장부 배분)", {"order_date": "date", "lines": "text", "picked": "text", "ratio": "text"},
+           _request_send, optional=("ratio", "order_date"), audit="ORDER_REQUEST", target=("picked",), writer=False),
     Action("STP5100U01", "승인", {"picked": "text"}, _approve, audit="ORDER_APPROVE", target=("picked",), writer=False),
     Action("STP5100U02", "반려", {"picked": "text", "reason": "text"}, _reject,
            audit="ORDER_REJECT", target=("picked",), writer=False),
@@ -737,6 +1076,70 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("effective_from",), audit="TARGET_SET", target=("guide_id",), writer=False),
     Action("STP1120U01", "리밸런싱 결재 요청", {"scope": "text"}, _rebalance_request,
            optional=("scope",), audit="ORDER_REQUEST", writer=False),
+    Action("STP8100U01", "전략 추가", {"name": "text"}, _strategy_add, audit="STRATEGY_ADD", target=("name",),
+           writer=False),
+    Action("STP8100U02", "버전 추가", {"strategy_id": "text", "source_text": "text", "kind": "text", "symbols": "text",
+                                   "cap": "text", "buffer_pp": "text", "band_pp": "text", "side": "text", "note": "text"},
+           _strategy_version, optional=("cap", "buffer_pp", "band_pp", "side", "note"), audit="STRATEGY_VERSION",
+           target=("strategy_id",), writer=False),
+    Action("STP8100U03", "전략 승인 요청", {"strategy_id": "text", "version": "int"}, _strategy_event("REQUEST"),
+           optional=("version",), audit="STRATEGY_REQUEST", target=("strategy_id", "version"), writer=False),
+    Action("STP8100U04", "전략 승인", {"strategy_id": "text", "version": "int", "reason": "text"},
+           _strategy_event("APPROVE"), optional=("version", "reason"), audit="STRATEGY_APPROVE",
+           target=("strategy_id", "version"), writer=False),
+    Action("STP8100U05", "전략 반려", {"strategy_id": "text", "version": "int", "reason": "text"},
+           _strategy_event("REJECT"), optional=("version",), audit="STRATEGY_REJECT",
+           target=("strategy_id", "version"), writer=False),
+    Action("STP8100U06", "전략 중지", {"strategy_id": "text", "version": "int", "reason": "text"},
+           _strategy_event("STOP"), optional=("version",), audit="STRATEGY_STOP",
+           target=("strategy_id", "version"), writer=False),
+    Action("STP8300U01", "전략 신호 결재 요청", {"strategy_id": "text"}, _strategy_signal_request,
+           audit="STRATEGY_ORDER", target=("strategy_id",), writer=False),
+    Action("STP8100U07", "AI 번역 맡기기", {"strategy_id": "text", "source_text": "text"},
+           _ai_submit("TRANSLATE", "STP-8100"), audit="AI_REQUEST", target=("strategy_id",), writer=False),
+    Action("STP8200U01", "전략 실험", {"strategy_id": "text", "version": "int", "date_from": "date", "date_to": "date",
+                                   "capital": "int", "cost_bps": "text"}, _lab_run,
+           optional=("version", "cost_bps"), audit="STRATEGY_BACKTEST", target=("strategy_id",), writer=False),
+    Action("STP9100U01", "AI에게 맡기기", {"kind": "text", "prompt": "text", "strategy_id": "text"},
+           _ai_submit(None, "STP-9100"), optional=("strategy_id",), audit="AI_REQUEST", writer=False),
+    Action("STP9100U02", "AI 질문에 답 달기", {"job_date": "date", "job_no": "int", "text": "text"}, _ai_answer,
+           audit="AI_REQUEST", target=("job_date", "job_no"), writer=False),
+    Action("STP9100U03", "AI 작업 취소", {"job_date": "date", "job_no": "int"}, _ai_cancel,
+           audit="AI_CANCEL", target=("job_date", "job_no"), writer=False),
+    Action("STP9100U04", "AI 결과 검토", {"job_date": "date", "job_no": "int", "verdict": "text", "note": "text"},
+           _ai_review, optional=("note",), audit="AI_REVIEW", target=("job_date", "job_no"), writer=False),
+    Action("STP9200U01", "블록 요청 처리", {"request_id": "text", "status": "text", "note": "text"}, _block_status,
+           optional=("note",), audit="BLOCK_STATUS", target=("request_id",), writer=False),
+    Action("STP9300U01", "법인 AI 설정", {"company_id": "text", **{k: "bool" for k in SWITCHES}, "reason": "text"},
+           _ai_setting, optional=SWITCHES, audit="AI_SETTING", target=("company_id",), writer=False),
+    Action("STP9300U02", "킬 스위치 켜기", {"reason": "text"}, _ai_kill(True), audit="AI_KILL", writer=False),
+    Action("STP9300U03", "킬 스위치 끄기", {"reason": "text"}, _ai_kill(False), audit="AI_KILL", writer=False),
+    Action("STP9300U04", "위임 요청", {"strategy_id": "text", "daily_value": "int", "daily_orders": "int",
+                                   "valid_from": "date", "valid_to": "date", "note": "text"}, _mandate_request,
+           optional=("valid_from", "note"), audit="MANDATE_REQUEST", target=("strategy_id",), writer=False),
+    Action("STP9300U05", "위임 승인", {"mandate_id": "text", "reason": "text"}, _mandate_act("APPROVE"),
+           optional=("reason",), audit="MANDATE_APPROVE", target=("mandate_id",), writer=False),
+    Action("STP9300U06", "위임 반려", {"mandate_id": "text", "reason": "text"}, _mandate_act("REJECT"),
+           audit="MANDATE_REJECT", target=("mandate_id",), writer=False),
+    Action("STP9300U07", "위임 해제", {"mandate_id": "text", "reason": "text"}, _mandate_act("REVOKE"),
+           audit="MANDATE_REVOKE", target=("mandate_id",), writer=False),
+    Action("STP9300U08", "위임 주문 사후 확인", {"trade_date": "date", "request_no": "int", "note": "text"},
+           _mandate_confirm, optional=("note",), audit="MANDATE_CONFIRM", target=("trade_date", "request_no"),
+           writer=False),
+    Action("STP9400U01", "모델 변경", {"kind": "text", "model": "text", "effort": "text", "max_tokens": "int",
+                                   "reason": "text"}, _ai_model, audit="AI_MODEL", target=("kind",), writer=False),
+    Action("STP9400U02", "회귀 시험 맡기기", {"prompt": "text"}, _ai_submit("CHECK", "STP-9400"),
+           audit="AI_REQUEST", target=("prompt",), writer=False),
+    Action("STP9400U03", "AI 한도 추가", {"scope": "text", "scope_key": "text", "daily_calls": "int",
+                                      "daily_cost_won": "int", "reason": "text"}, _ai_limit(False),
+           optional=("scope_key", "daily_calls", "daily_cost_won"), audit="AI_LIMIT", target=("scope", "scope_key"),
+           writer=False),
+    Action("STP9400U04", "AI 한도 수정", {"scope": "text", "scope_key": "text", "daily_calls": "int",
+                                      "daily_cost_won": "int", "reason": "text"}, _ai_limit(False),
+           optional=("scope_key", "daily_calls", "daily_cost_won"), audit="AI_LIMIT", target=("scope", "scope_key"),
+           writer=False),
+    Action("STP9400U05", "AI 한도 풀기", {"scope": "text", "scope_key": "text", "reason": "text"}, _ai_limit(True),
+           optional=("scope_key",), audit="AI_LIMIT", target=("scope", "scope_key"), writer=False),
 ]}
 
 

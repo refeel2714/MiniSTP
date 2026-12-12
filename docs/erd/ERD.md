@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.26 · 스키마 해시: `c14f4f8c5787`
+ERD 버전: v2.36 · 스키마 해시: `9b5959a66c23`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -21,7 +21,7 @@ erDiagram
     }
     trading_accounts {
         text account_id PK "계좌 ID"
-        text company_id FK "법인 ID"
+        text company_id FK "법인 ID (비면 법인 미지정, 거래 전까지만 바꿈)"
         text alias "계좌 별칭"
         text broker "증권사 (KIS)"
         text env "환경 (PAPER 모의 / LIVE 실전)"
@@ -84,7 +84,7 @@ erDiagram
         bigint event_seq FK "원장 이벤트 순번"
         date trade_date "매매일"
         text symbol "종목코드"
-        text exec_id "체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드)"
+        text exec_id "체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드, 수량 변경 권리는 CA-권리번호)"
         bigint qty_delta "수량 증감"
         bigint cost_delta "장부금액 증감"
         bigint realized_pnl "실현손익"
@@ -131,13 +131,15 @@ erDiagram
     corporate_actions {
         bigint action_id PK "권리 번호"
         text symbol FK "종목코드"
-        text action_type "권리 유형 (CASH_DIVIDEND 현금배당 / CANCEL 취소)"
-        date record_date "배당기준일"
-        date pay_date "지급일"
+        text action_type "권리 유형 (CASH_DIVIDEND 현금배당 / SPLIT 분할·병합 / BONUS 무상증자·주식배당 / CANCEL 취소)"
+        date record_date "기준일 (배당기준일, 신주배정기준일. 분할·병합은 비움)"
+        date pay_date "지급일 (분할·병합은 효력일, 무상증자·주식배당은 신주 상장일)"
         numeric(18,2) amount_per_share "주당 배당금 (세전, 원)"
         bigint cancels_id FK,UK "취소 대상 권리 번호 (취소 행일 때)"
         text note "메모 (취소 행은 취소 사유)"
         timestamptz registered_at "등록 시각"
+        numeric(18,8) shares_from "기존 주식 수 (분할·병합: 이만큼이 shares_to주가 됨 / 무상증자·주식배당: 이만큼마다 shares_to주를 더 받음)"
+        numeric(18,8) shares_to "새 주식 수 (shares_from 참고)"
     }
     master_loads {
         bigint load_id PK "적재 번호"
@@ -176,6 +178,72 @@ erDiagram
         bigint load_id PK,FK "적재 번호"
         text symbol PK "종목코드"
         bigint prev_volume "전일 거래량 (주)"
+        bigint base_price "기준가 (원, v2.34 전 적재는 비어 있음)"
+        bigint market_cap_e8 "전일 기준 시가총액 (억 원, v2.34 전 적재는 비어 있음)"
+        text lock_code "락구분 (00 없음, 01 권리락, 02 배당락, 03 분배락, 04 권배락, 05 중간배당락, 06 권리중간배당락, 99 기타)"
+        integer margin_rate "증거금률 (%)"
+    }
+    instrument_master_details {
+        bigint detail_id PK "상세 이력 번호"
+        text symbol "종목코드"
+        date valid_from "적용 시작일 (적재 기준일)"
+        bigint load_id FK "적재 번호"
+        text cap_size "시가총액 규모 (KIS 코드)"
+        text sector_l "지수업종 대분류 (KIS 업종코드)"
+        text sector_m "지수업종 중분류 (KIS 업종코드)"
+        text sector_s "지수업종 소분류 (KIS 업종코드)"
+        boolean manufacturing "제조업 여부 (코스피만)"
+        boolean venture "벤처기업 여부 (코스닥만)"
+        text k200_sector "KOSPI200 섹터업종 (KIS 코드) (코스피만)"
+        text etp "ETP 상품 구분 (KIS 코드)"
+        text group_company "그룹사 코드 (KIS 코드)"
+        boolean kospi_member "KOSPI 편입 여부 (코스피만)"
+        boolean kospi100 "KOSPI100 편입 여부 (코스피만)"
+        boolean kospi50 "KOSPI50 편입 여부 (코스피만)"
+        boolean kosdaq150 "KOSDAQ150 편입 여부 (코스닥만)"
+        boolean krx "KRX 종목 여부"
+        boolean krx100 "KRX100 편입 여부"
+        boolean krx300 "KRX300 편입 여부"
+        boolean governance "지배구조지수 편입 여부 (코스피만)"
+        boolean sri "SRI 지수 편입 여부 (코스피만)"
+        boolean krx_auto "KRX 자동차 여부"
+        boolean krx_semi "KRX 반도체 여부"
+        boolean krx_bio "KRX 바이오 여부"
+        boolean krx_bank "KRX 은행 여부"
+        boolean krx_energy "KRX 에너지화학 여부"
+        boolean krx_steel "KRX 철강 여부"
+        boolean krx_media "KRX 미디어통신 여부"
+        boolean krx_construction "KRX 건설 여부"
+        boolean krx_securities "KRX 증권 여부"
+        boolean krx_ship "KRX 선박 여부"
+        boolean krx_insurance "KRX 보험 여부"
+        boolean krx_transport "KRX 운송 여부"
+        boolean low_liquidity "저유동성 여부"
+        text short_overheat "단기과열 구분 (0 해당 없음, 그 밖은 KIS 코드)"
+        boolean warning_notice "시장경고 예고 여부"
+        boolean unfaithful "불성실공시 여부"
+        boolean caution_alert "투자주의환기 여부 (코스닥만)"
+        boolean short_sell_overheat "공매도과열 여부"
+        boolean abnormal_surge "이상급등 여부"
+        boolean backdoor "우회상장 여부"
+        boolean elw_issuer "ELW 발행 여부 (코스피만)"
+        bigint odd_lot "시간외 매매수량단위 (주)"
+        boolean credit_ok "신용주문 가능 여부"
+        bigint credit_days "신용기간 (일)"
+        boolean credit_limit_over "회사신용한도 초과 여부"
+        boolean collateral_loan "담보대출 가능 여부"
+        boolean stock_lending "대주 가능 여부"
+        text par_change "액면변경 구분 (00 해당 없음, 01 액면분할, 02 액면병합, 99 기타)"
+        text capital_change "증자 구분 (00 해당 없음, 01 유상증자, 02 무상증자, 03 유무상증자, 99 기타)"
+        numeric(21,0) capital "자본금 (원, KIS 표기 그대로)"
+        bigint ipo_price "공모가 (원)"
+        text fiscal_month "결산월 (MM)"
+        text fin_base "재무 기준년월 (KIS 재무 요약의 기준, YYYYMM)"
+        bigint sales "매출액 (KIS 재무 요약, 억 원으로 보임, 실파일 확인 전)"
+        bigint op_profit "영업이익 (KIS 재무 요약)"
+        bigint ord_profit "경상이익 (KIS 재무 요약)"
+        bigint net_income "당기순이익 (KIS 재무 요약, 폭 5자리)"
+        numeric roe "ROE (KIS 재무 요약, %)"
     }
     institutions {
         text inst_id PK "기관 ID"
@@ -331,7 +399,7 @@ erDiagram
         bigint right_row_id PK "권한 행 번호"
         text user_id FK "사용자 ID"
         text account_id FK "계좌 ID (비어 있으면 모든 계좌)"
-        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리)"
+        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영)"
         boolean granted "부여 여부 (거짓이면 회수 행)"
         bigint max_order_value "1건 승인 한도 (원, 비어 있으면 한도 없음)"
         boolean self_approve "셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)"
@@ -428,15 +496,32 @@ erDiagram
     }
     ledger_books {
         text book_id PK "장부 ID (B와 숫자 4자리)"
-        text company_id FK "법인 ID (계좌의 법인과 같아야 함)"
-        text account_id FK,UK "거래 계좌 ID"
+        text company_id FK "법인 ID"
+        text account_id FK "처음 매핑한 계좌 ID (기본 장부는 그 계좌의 것, 지금 매핑은 ledger_books_v)"
         text purpose "보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함)"
         text fund_source "자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL)"
         text name "장부명"
-        boolean is_default "기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫)"
+        boolean is_default "기본 장부 여부 (계좌·법인마다 하나, 장부 배분 없는 줄의 몫)"
         date opened_on "개설일"
         text created_by "만든 사람"
         timestamptz created_at "기록 시각"
+    }
+    account_company_history {
+        bigint id PK "이력 순번"
+        text account_id FK "계좌 ID"
+        text company_id FK "법인 ID (비면 법인에서 뺌)"
+        text reason "사유"
+        text actor "한 사람"
+        timestamptz at "기록 시각"
+    }
+    account_book_maps {
+        bigint id PK "이력 순번"
+        text account_id FK "계좌 ID"
+        text book_id FK "장부 ID"
+        boolean mapped "매핑 여부 (거짓이면 매핑 해제)"
+        text reason "사유"
+        text actor "한 사람"
+        timestamptz at "기록 시각"
     }
     allocation_ratios {
         text ratio_id PK "비율표 ID (P와 숫자 4자리)"
@@ -507,6 +592,50 @@ erDiagram
         text assigned_by "장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움)"
         text assign_reason "지정 사유"
     }
+    cash_allocations {
+        bigint event_seq PK,FK "원장 이벤트 순번"
+        text account_id FK "계좌 ID"
+        text book_id FK "장부 ID"
+        bigint amount "예수금 증감 (들어오면 +, 나가면 −, 세금 뗀 뒤)"
+        boolean chosen "장부를 사람이 골랐는지 (false = 기본 장부나 조정의 장부로 자동)"
+        timestamptz recorded_at "기록 시각"
+    }
+    book_cash_move_requests {
+        date move_date PK "대체일"
+        integer move_no PK "대체 요청 번호 (대체일마다 1부터)"
+        text account_id FK "계좌 ID"
+        text from_book FK "보내는 장부"
+        text to_book FK "받는 장부"
+        bigint amount "금액"
+        text memo "적요"
+        text requested_by "요청한 사람"
+        timestamptz requested_at "요청 시각"
+    }
+    book_cash_move_decisions {
+        date move_date PK,FK "대체일"
+        integer move_no PK,FK "대체 요청 번호"
+        text decision "결정 (승인·반려)"
+        text decided_by "결정한 사람"
+        text reason "결정 사유 (반려는 필수)"
+        bigint move_id UK "원장 대체 번호 (승인하면 기록한 BookCashMoveEvent)"
+        timestamptz decided_at "결정 시각"
+    }
+    group_orders {
+        date group_date PK "그룹 주문일"
+        integer group_no PK "그룹 주문 번호 (그룹 주문일마다 1부터)"
+        text side "매매구분"
+        bigint total_amount "총 주문금액"
+        text created_by FK "작성자"
+        timestamptz created_at "작성 시각"
+    }
+    group_order_requests {
+        date trade_date PK,FK "주문일"
+        integer request_no PK,FK "요청 번호"
+        date group_date FK "그룹 주문일"
+        integer group_no FK "그룹 주문 번호"
+        text account_id FK "계좌 ID"
+        bigint amount "계좌 금액"
+    }
     unallocated_executions {
         bigint event_seq FK "원장 이벤트 순번"
         text account_id PK,FK "계좌 ID"
@@ -546,6 +675,29 @@ erDiagram
         text reason "사유"
         text set_by "정한 사람"
         timestamptz created_at "기록 시각"
+    }
+    book_journal_entries {
+        text account_id PK,FK "계좌 ID"
+        bigint event_seq PK,FK "원장 이벤트 순번"
+        integer entry_no PK "전표 차례 (그 이벤트가 만든 장부 전표 중 몇 번째, 1부터)"
+        text book_id FK "장부 ID"
+        date entry_date "회계일"
+        text kind "전표 유형"
+        text source_id "원천 참조 (체결번호 등)"
+        text symbol "종목코드 (종목과 무관한 전표는 빈 값)"
+        bigint reverses_seq FK "되돌리는 전표의 이벤트 순번 (평가 환입)"
+        integer reverses_no FK "되돌리는 전표의 차례"
+        date closed_on "확정한 마감일 (이 전표를 저장한 일 마감)"
+        timestamptz recorded_at "기록 시각"
+    }
+    book_journal_lines {
+        text account_id PK,FK "계좌 ID"
+        bigint event_seq PK,FK "원장 이벤트 순번"
+        integer entry_no PK,FK "전표 차례"
+        integer line_no PK "라인 번호"
+        text account_code FK "계정코드"
+        bigint debit "차변 금액"
+        bigint credit "대변 금액"
     }
     erp_exports {
         bigint export_id PK "내보내기 번호"
@@ -783,6 +935,43 @@ erDiagram
         text recorded_by "처리 주체"
         timestamptz recorded_at "기록 시각"
     }
+    strategies {
+        text strategy_id PK "전략 ID"
+        text account_id FK "계좌 ID"
+        text name "전략명"
+        text created_by "만든 사람"
+        timestamptz created_at "만든 시각"
+    }
+    strategy_versions {
+        text strategy_id PK,FK "전략 ID"
+        integer version PK "버전"
+        text kind "전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중)"
+        text source_text "원문 (운용역 문장)"
+        jsonb spec "명세 (검증한 규칙, JSON)"
+        text spec_hash "명세 해시 (SHA-256)"
+        text note "바뀐 점"
+        text written_by "작성자"
+        timestamptz written_at "작성 시각"
+    }
+    strategy_events {
+        bigint id PK "이력 번호"
+        text strategy_id FK "전략 ID"
+        integer version FK "버전"
+        text action "처리 (REQUEST 승인 요청 / APPROVE 승인 / REJECT 반려 / STOP 중지)"
+        text reason "사유"
+        text acted_by "처리자"
+        timestamptz acted_at "처리 시각"
+    }
+    strategy_orders {
+        date trade_date PK,FK "주문일"
+        integer request_no PK,FK "요청 번호"
+        text strategy_id FK "전략 ID"
+        integer version FK "버전"
+        text spec_hash "명세 해시"
+        date signal_date "신호일"
+        jsonb inputs "근거 (가격·보유·총자산·한도·계산)"
+        timestamptz created_at "기록 시각"
+    }
     code_groups {
         text group_id PK "코드 그룹 ID"
         text name "코드 그룹명"
@@ -799,6 +988,198 @@ erDiagram
         integer sort_order "표시 순서"
         boolean in_use "사용 여부"
         timestamptz updated_at "수정 시각"
+    }
+    ai_jobs {
+        date job_date PK "요청일"
+        integer job_no PK "LLM 요청번호"
+        text kind "작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청)"
+        text screen_id "출발 화면"
+        text account_id FK "계좌 ID"
+        text strategy_id FK "전략 ID"
+        text prompt "요청 (원문·질문)"
+        date parent_date FK "앞 작업 요청일"
+        integer parent_no FK "앞 LLM 요청번호"
+        text requested_by "요청자"
+        timestamptz requested_at "요청 시각"
+    }
+    ai_job_events {
+        bigint id PK "이력 번호"
+        date job_date FK "요청일"
+        integer job_no FK "LLM 요청번호"
+        text status "상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소)"
+        text message "메시지"
+        jsonb result "결과 (답·명세 초안·주문안·질문, JSON)"
+        text acted_by "처리자"
+        timestamptz acted_at "처리 시각"
+    }
+    ai_calls {
+        bigint id PK "호출 번호"
+        date job_date FK "요청일"
+        integer job_no FK "LLM 요청번호"
+        text model "모델"
+        text prompt_name "프롬프트"
+        text effort "노력 수준"
+        integer rounds "왕복 수"
+        text[] tools "도구 호출 (차례대로)"
+        jsonb sent "반출 내용 (마스킹 뒤, JSON)"
+        integer masked "마스킹 항목 수"
+        integer input_tokens "입력 토큰"
+        integer output_tokens "출력 토큰"
+        integer cache_read_tokens "캐시 읽기 토큰"
+        numeric(12,6) cost_usd "비용 (USD)"
+        integer cost_won "비용 (원, 추정 환율)"
+        integer elapsed_ms "걸린 시간 (ms)"
+        text outcome "결과 (OK 완료 / ERROR 오류 / REFUSED 모델 거절 / BLOCKED 통제로 막음)"
+        text error "오류"
+        text worker_id "작업자"
+        timestamptz called_at "호출 시각"
+    }
+    mcp_calls {
+        bigint id PK "호출 번호"
+        text session_id "MCP 세션"
+        text client "클라이언트"
+        text called_by "부른 사람"
+        text account_id FK "계좌 ID"
+        text tool "도구"
+        jsonb args "입력 (JSON)"
+        integer rows_out "내보낸 행 수"
+        integer masked "마스킹 항목 수"
+        text sent "반출 내용 (마스킹 뒤)"
+        integer elapsed_ms "걸린 시간 (ms)"
+        text outcome "결과 (OK 정상 / ERROR 오류 / BLOCKED 통제로 막음)"
+        text error "오류"
+        timestamptz called_at "호출 시각"
+    }
+    ai_job_reviews {
+        bigint id PK "검토 번호"
+        date job_date FK "요청일"
+        integer job_no FK "LLM 요청번호"
+        text verdict "판단 (ADOPT 채택 / HOLD 보류 / DISMISS 기각)"
+        text note "메모"
+        text reviewed_by "검토자"
+        timestamptz reviewed_at "검토 시각"
+    }
+    ai_company_settings {
+        bigint id PK "이력 번호"
+        text company_id FK "법인 ID"
+        boolean ai_enabled "AI 사용"
+        boolean external_llm "외부 LLM 반출"
+        boolean mask_accounts "계좌번호 가림"
+        boolean mask_names "이름 가림"
+        boolean attach_files "첨부 파일 반출"
+        boolean mandates_allowed "자동 실행 위임 허용"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz set_at "바꾼 시각"
+    }
+    ai_kill_switch {
+        bigint id PK "이력 번호"
+        boolean active "켬"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz set_at "바꾼 시각"
+    }
+    ai_model_settings {
+        bigint id PK "이력 번호"
+        text job_kind "작업 종류"
+        text model "모델"
+        text effort "노력 수준"
+        integer max_tokens "최대 출력 토큰"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz set_at "바꾼 시각"
+    }
+    ai_limits {
+        bigint id PK "이력 번호"
+        text scope "범위 (ALL 전체 / COMPANY 법인 / USER 사용자 / KIND 작업 종류)"
+        text scope_key "범위 키"
+        integer daily_calls "하루 호출 수"
+        integer daily_cost_won "하루 비용 (원)"
+        text reason "사유"
+        text set_by "바꾼 사람"
+        timestamptz set_at "바꾼 시각"
+    }
+    ai_worker_events {
+        bigint id PK "기록 번호"
+        text worker_id "작업자"
+        text host "PC"
+        text event "기록 (START 시작 / BEAT 살아 있음 / STOP 멈춤)"
+        text note "메모"
+        timestamptz at "시각"
+    }
+    block_requests {
+        text request_id PK "요청서 ID"
+        text block_code UK "블록"
+        text block_kind "블록 종류 (SOURCE 출처 / METRIC 지표 / CONDITION 조건 / ACTION 동작 / TIMING 실행 시점)"
+        text summary "내용"
+        text created_by "만든 사람"
+        timestamptz created_at "만든 시각"
+    }
+    block_request_links {
+        bigint id PK "번호"
+        text request_id FK "요청서 ID"
+        text strategy_id FK "전략 ID"
+        date job_date FK "요청일"
+        integer job_no FK "LLM 요청번호"
+        text quote "원문에서"
+        text linked_by "연결한 사람"
+        timestamptz linked_at "연결 시각"
+    }
+    block_request_events {
+        bigint id PK "이력 번호"
+        text request_id FK "요청서 ID"
+        text status "상태 (REVIEW 검토 / NEED_DATA 데이터 출처 결정 필요 / OUT_OF_SCOPE 범위 밖 / BUILDING 개발 중 / DONE 배포)"
+        text note "메모"
+        text acted_by "처리자"
+        timestamptz acted_at "처리 시각"
+    }
+    strategy_mandates {
+        text mandate_id PK "위임 ID"
+        text strategy_id FK "전략 ID"
+        integer version FK "버전"
+        text account_id FK "계좌 ID"
+        bigint daily_value "하루 주문금액 한도"
+        integer daily_orders "하루 주문 줄 한도"
+        date valid_from "시작일"
+        date valid_to "종료일"
+        text note "메모"
+        text requested_by "요청자"
+        timestamptz requested_at "요청 시각"
+    }
+    strategy_mandate_events {
+        bigint id PK "이력 번호"
+        text mandate_id FK "위임 ID"
+        text action "처리 (APPROVE 승인 / REJECT 반려 / REVOKE 해제)"
+        text reason "사유"
+        text acted_by "처리자"
+        timestamptz acted_at "처리 시각"
+    }
+    mandate_orders {
+        date trade_date PK,FK "주문일"
+        integer request_no PK,FK "요청 번호"
+        text mandate_id FK "위임 ID"
+        bigint amount "금액 (신호 종가 기준)"
+        text approved_by "위임 승인자"
+        timestamptz created_at "기록 시각"
+    }
+    mandate_confirmations {
+        date trade_date PK,FK "주문일"
+        integer request_no PK,FK "요청 번호"
+        text note "메모"
+        text confirmed_by "확인자"
+        timestamptz confirmed_at "확인 시각"
+    }
+    strategy_backtests {
+        text run_id PK "실험 ID"
+        text strategy_id FK "전략 ID"
+        integer version FK "버전"
+        text spec_hash "명세 해시"
+        date date_from "시작일"
+        date date_to "종료일"
+        bigint capital "시작 금액"
+        jsonb result "결과 (지표·일별 순자산·거래, JSON)"
+        text run_by "실행자"
+        timestamptz run_at "실행 시각"
     }
     schema_migrations {
         integer version PK "마이그레이션 번호"
@@ -824,6 +1205,7 @@ erDiagram
     corporate_actions ||--o{ corporate_actions : "cancels_id"
     master_loads ||--o{ instrument_master : "load_id"
     master_loads ||--o{ master_volumes : "load_id"
+    master_loads ||--o{ instrument_master_details : "load_id"
     institutions ||--o{ institution_profiles : "inst_id"
     institutions ||--o{ institution_roles : "inst_id"
     institution_loads ||--o{ institution_load_items : "load_id"
@@ -862,6 +1244,10 @@ erDiagram
     trading_accounts ||--o{ account_allocation_history : "account_id"
     companies ||--o{ ledger_books : "company_id"
     trading_accounts ||--o{ ledger_books : "account_id"
+    trading_accounts ||--o{ account_company_history : "account_id"
+    companies ||--o{ account_company_history : "company_id"
+    trading_accounts ||--o{ account_book_maps : "account_id"
+    ledger_books ||--o{ account_book_maps : "book_id"
     trading_accounts ||--o{ allocation_ratios : "account_id"
     allocation_ratios ||--o{ allocation_ratio_books : "ratio_id"
     ledger_books ||--o{ allocation_ratio_books : "book_id"
@@ -877,6 +1263,18 @@ erDiagram
     trading_accounts ||--o{ execution_allocations : "account_id"
     ledger_books ||--o{ execution_allocations : "book_id"
     order_request_lines ||--o{ execution_allocations : "trade_date, request_no, line_no"
+    ledger_events ||--o{ cash_allocations : "event_seq, account_id"
+    ledger_events ||--o{ cash_allocations : "event_seq"
+    trading_accounts ||--o{ cash_allocations : "account_id"
+    ledger_books ||--o{ cash_allocations : "book_id"
+    trading_accounts ||--o{ book_cash_move_requests : "account_id"
+    ledger_books ||--o{ book_cash_move_requests : "from_book"
+    ledger_books ||--o{ book_cash_move_requests : "to_book"
+    book_cash_move_requests ||--o{ book_cash_move_decisions : "move_date, move_no"
+    app_users ||--o{ group_orders : "created_by"
+    order_requests ||--o{ group_order_requests : "trade_date, request_no"
+    group_orders ||--o{ group_order_requests : "group_date, group_no"
+    trading_accounts ||--o{ group_order_requests : "account_id"
     ledger_events ||--o{ unallocated_executions : "event_seq, account_id"
     ledger_events ||--o{ unallocated_executions : "event_seq"
     trading_accounts ||--o{ unallocated_executions : "account_id"
@@ -886,6 +1284,12 @@ erDiagram
     allocation_fixes ||--o{ allocation_fix_decisions : "fix_date, fix_no"
     ledger_books ||--o{ book_guides : "book_id"
     investment_guides ||--o{ book_guides : "guide_id"
+    trading_accounts ||--o{ book_journal_entries : "account_id"
+    book_journal_entries ||--o{ book_journal_entries : "account_id, reverses_seq, reverses_no"
+    ledger_events ||--o{ book_journal_entries : "event_seq, account_id"
+    ledger_books ||--o{ book_journal_entries : "book_id"
+    book_journal_entries ||--o{ book_journal_lines : "account_id, event_seq, entry_no"
+    accounts_chart ||--o{ book_journal_lines : "account_code"
     trading_accounts ||--o{ erp_exports : "account_id"
     erp_exports ||--o{ erp_export_docs : "export_id"
     trading_accounts ||--o{ erp_export_docs : "account_id"
@@ -912,7 +1316,31 @@ erDiagram
     disclosure_dues ||--o{ disclosure_events : "due_id"
     disclosure_events ||--o{ disclosure_events : "supersedes_id"
     disclosure_events ||--o{ disclosure_filings : "event_id"
+    trading_accounts ||--o{ strategies : "account_id"
+    strategies ||--o{ strategy_versions : "strategy_id"
+    strategy_versions ||--o{ strategy_events : "strategy_id, version"
+    order_requests ||--o{ strategy_orders : "trade_date, request_no"
+    strategy_versions ||--o{ strategy_orders : "strategy_id, version"
     code_groups ||--o{ common_codes : "group_id"
+    trading_accounts ||--o{ ai_jobs : "account_id"
+    strategies ||--o{ ai_jobs : "strategy_id"
+    ai_jobs ||--o{ ai_jobs : "parent_date, parent_no"
+    ai_jobs ||--o{ ai_job_events : "job_date, job_no"
+    ai_jobs ||--o{ ai_calls : "job_date, job_no"
+    trading_accounts ||--o{ mcp_calls : "account_id"
+    ai_jobs ||--o{ ai_job_reviews : "job_date, job_no"
+    companies ||--o{ ai_company_settings : "company_id"
+    block_requests ||--o{ block_request_links : "request_id"
+    strategies ||--o{ block_request_links : "strategy_id"
+    ai_jobs ||--o{ block_request_links : "job_date, job_no"
+    block_requests ||--o{ block_request_events : "request_id"
+    strategy_versions ||--o{ strategy_mandates : "strategy_id, version"
+    trading_accounts ||--o{ strategy_mandates : "account_id"
+    strategy_mandates ||--o{ strategy_mandate_events : "mandate_id"
+    order_requests ||--o{ mandate_orders : "trade_date, request_no"
+    strategy_mandates ||--o{ mandate_orders : "mandate_id"
+    mandate_orders ||--o{ mandate_confirmations : "trade_date, request_no"
+    strategy_versions ||--o{ strategy_backtests : "strategy_id, version"
 ```
 
 ## 데이터 사전
@@ -939,7 +1367,7 @@ erDiagram
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `account_id` | 계좌 ID | text | Y | PK |
-| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `company_id` | 법인 ID (비면 법인 미지정, 거래 전까지만 바꿈) | text |  | FK → companies.company_id |
 | `alias` | 계좌 별칭 | text | Y |  |
 | `broker` | 증권사 (KIS) | text | Y |  |
 | `env` | 환경 (PAPER 모의 / LIVE 실전) | text | Y |  |
@@ -1023,7 +1451,7 @@ erDiagram
 | `event_seq` | 원장 이벤트 순번 | bigint | Y | FK → ledger_events.seq |
 | `trade_date` | 매매일 | date | Y |  |
 | `symbol` | 종목코드 | text | Y |  |
-| `exec_id` | 체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드) | text | Y |  |
+| `exec_id` | 체결 ID (계좌 안에서 유일, 기초 보유는 OPEN-종목코드, 수량 변경 권리는 CA-권리번호) | text | Y |  |
 | `qty_delta` | 수량 증감 | bigint | Y |  |
 | `cost_delta` | 장부금액 증감 | bigint | Y |  |
 | `realized_pnl` | 실현손익 | bigint |  |  |
@@ -1079,19 +1507,21 @@ erDiagram
 | `market` | 시장 (KOSPI / KOSDAQ) | text | Y |  |
 | `asset_type` | 자산 유형 (STOCK / ETF) | text | Y |  |
 
-### corporate_actions — 권리 원장 (종목에 생긴 현금배당과 그 취소, 수정·삭제 불가) (테이블)
+### corporate_actions — 권리 원장 (종목에 생긴 현금배당, 수량이 바뀌는 권리, 그 취소. 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `action_id` | 권리 번호 | bigint | Y | PK |
 | `symbol` | 종목코드 | text | Y | FK → instruments.symbol |
-| `action_type` | 권리 유형 (CASH_DIVIDEND 현금배당 / CANCEL 취소) | text | Y |  |
-| `record_date` | 배당기준일 | date |  |  |
-| `pay_date` | 지급일 | date |  |  |
+| `action_type` | 권리 유형 (CASH_DIVIDEND 현금배당 / SPLIT 분할·병합 / BONUS 무상증자·주식배당 / CANCEL 취소) | text | Y |  |
+| `record_date` | 기준일 (배당기준일, 신주배정기준일. 분할·병합은 비움) | date |  |  |
+| `pay_date` | 지급일 (분할·병합은 효력일, 무상증자·주식배당은 신주 상장일) | date |  |  |
 | `amount_per_share` | 주당 배당금 (세전, 원) | numeric(18,2) |  |  |
 | `cancels_id` | 취소 대상 권리 번호 (취소 행일 때) | bigint |  | UK, FK → corporate_actions.action_id |
 | `note` | 메모 (취소 행은 취소 사유) | text |  |  |
 | `registered_at` | 등록 시각 | timestamp with time zone | Y |  |
+| `shares_from` | 기존 주식 수 (분할·병합: 이만큼이 shares_to주가 됨 / 무상증자·주식배당: 이만큼마다 shares_to주를 더 받음) | numeric(18,8) |  |  |
+| `shares_to` | 새 주식 수 (shares_from 참고) | numeric(18,8) |  |  |
 
 ### master_loads — 종목 마스터 적재 기록 (KIS 마스터 파일을 DB에 넣은 날마다 한 행, 수정·삭제 불가) (테이블)
 
@@ -1132,13 +1562,82 @@ erDiagram
 | `managed` | 관리종목 여부 | boolean | Y |  |
 | `warning` | 시장경고 구분 (00 없음, 01 투자주의, 02 투자경고, 03 투자위험) | text | Y |  |
 
-### master_volumes — 적재별 종목 전일 거래량 (마스터 파일의 값, 수정·삭제 불가) (테이블)
+### master_volumes — 적재별 종목 일별 값 (마스터 파일의 전일 거래량·기준가·시가총액·락구분·증거금률, 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `load_id` | 적재 번호 | bigint | Y | PK, FK → master_loads.load_id |
 | `symbol` | 종목코드 | text | Y | PK |
 | `prev_volume` | 전일 거래량 (주) | bigint | Y |  |
+| `base_price` | 기준가 (원, v2.34 전 적재는 비어 있음) | bigint |  |  |
+| `market_cap_e8` | 전일 기준 시가총액 (억 원, v2.34 전 적재는 비어 있음) | bigint |  |  |
+| `lock_code` | 락구분 (00 없음, 01 권리락, 02 배당락, 03 분배락, 04 권배락, 05 중간배당락, 06 권리중간배당락, 99 기타) | text |  |  |
+| `margin_rate` | 증거금률 (%) | integer |  |  |
+
+### instrument_master_details — 종목 마스터 상세 이력 (KIS 마스터 파일의 나머지 항목, 바뀐 날에만 한 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `detail_id` | 상세 이력 번호 | bigint | Y | PK |
+| `symbol` | 종목코드 | text | Y |  |
+| `valid_from` | 적용 시작일 (적재 기준일) | date | Y |  |
+| `load_id` | 적재 번호 | bigint | Y | FK → master_loads.load_id |
+| `cap_size` | 시가총액 규모 (KIS 코드) | text |  |  |
+| `sector_l` | 지수업종 대분류 (KIS 업종코드) | text |  |  |
+| `sector_m` | 지수업종 중분류 (KIS 업종코드) | text |  |  |
+| `sector_s` | 지수업종 소분류 (KIS 업종코드) | text |  |  |
+| `manufacturing` | 제조업 여부 (코스피만) | boolean |  |  |
+| `venture` | 벤처기업 여부 (코스닥만) | boolean |  |  |
+| `k200_sector` | KOSPI200 섹터업종 (KIS 코드) (코스피만) | text |  |  |
+| `etp` | ETP 상품 구분 (KIS 코드) | text |  |  |
+| `group_company` | 그룹사 코드 (KIS 코드) | text |  |  |
+| `kospi_member` | KOSPI 편입 여부 (코스피만) | boolean |  |  |
+| `kospi100` | KOSPI100 편입 여부 (코스피만) | boolean |  |  |
+| `kospi50` | KOSPI50 편입 여부 (코스피만) | boolean |  |  |
+| `kosdaq150` | KOSDAQ150 편입 여부 (코스닥만) | boolean |  |  |
+| `krx` | KRX 종목 여부 | boolean |  |  |
+| `krx100` | KRX100 편입 여부 | boolean |  |  |
+| `krx300` | KRX300 편입 여부 | boolean |  |  |
+| `governance` | 지배구조지수 편입 여부 (코스피만) | boolean |  |  |
+| `sri` | SRI 지수 편입 여부 (코스피만) | boolean |  |  |
+| `krx_auto` | KRX 자동차 여부 | boolean |  |  |
+| `krx_semi` | KRX 반도체 여부 | boolean |  |  |
+| `krx_bio` | KRX 바이오 여부 | boolean |  |  |
+| `krx_bank` | KRX 은행 여부 | boolean |  |  |
+| `krx_energy` | KRX 에너지화학 여부 | boolean |  |  |
+| `krx_steel` | KRX 철강 여부 | boolean |  |  |
+| `krx_media` | KRX 미디어통신 여부 | boolean |  |  |
+| `krx_construction` | KRX 건설 여부 | boolean |  |  |
+| `krx_securities` | KRX 증권 여부 | boolean |  |  |
+| `krx_ship` | KRX 선박 여부 | boolean |  |  |
+| `krx_insurance` | KRX 보험 여부 | boolean |  |  |
+| `krx_transport` | KRX 운송 여부 | boolean |  |  |
+| `low_liquidity` | 저유동성 여부 | boolean |  |  |
+| `short_overheat` | 단기과열 구분 (0 해당 없음, 그 밖은 KIS 코드) | text |  |  |
+| `warning_notice` | 시장경고 예고 여부 | boolean |  |  |
+| `unfaithful` | 불성실공시 여부 | boolean |  |  |
+| `caution_alert` | 투자주의환기 여부 (코스닥만) | boolean |  |  |
+| `short_sell_overheat` | 공매도과열 여부 | boolean |  |  |
+| `abnormal_surge` | 이상급등 여부 | boolean |  |  |
+| `backdoor` | 우회상장 여부 | boolean |  |  |
+| `elw_issuer` | ELW 발행 여부 (코스피만) | boolean |  |  |
+| `odd_lot` | 시간외 매매수량단위 (주) | bigint |  |  |
+| `credit_ok` | 신용주문 가능 여부 | boolean |  |  |
+| `credit_days` | 신용기간 (일) | bigint |  |  |
+| `credit_limit_over` | 회사신용한도 초과 여부 | boolean |  |  |
+| `collateral_loan` | 담보대출 가능 여부 | boolean |  |  |
+| `stock_lending` | 대주 가능 여부 | boolean |  |  |
+| `par_change` | 액면변경 구분 (00 해당 없음, 01 액면분할, 02 액면병합, 99 기타) | text |  |  |
+| `capital_change` | 증자 구분 (00 해당 없음, 01 유상증자, 02 무상증자, 03 유무상증자, 99 기타) | text |  |  |
+| `capital` | 자본금 (원, KIS 표기 그대로) | numeric(21,0) |  |  |
+| `ipo_price` | 공모가 (원) | bigint |  |  |
+| `fiscal_month` | 결산월 (MM) | text |  |  |
+| `fin_base` | 재무 기준년월 (KIS 재무 요약의 기준, YYYYMM) | text |  |  |
+| `sales` | 매출액 (KIS 재무 요약, 억 원으로 보임, 실파일 확인 전) | bigint |  |  |
+| `op_profit` | 영업이익 (KIS 재무 요약) | bigint |  |  |
+| `ord_profit` | 경상이익 (KIS 재무 요약) | bigint |  |  |
+| `net_income` | 당기순이익 (KIS 재무 요약, 폭 5자리) | bigint |  |  |
+| `roe` | ROE (KIS 재무 요약, %) | numeric |  |  |
 
 ### institutions — 기관 (ID는 기관 구분 앞 글자 + 상세 분류 글자 + 순번 5자리, 수정·삭제 불가) (테이블)
 
@@ -1345,7 +1844,7 @@ erDiagram
 | `right_row_id` | 권한 행 번호 | bigint | Y | PK |
 | `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
 | `account_id` | 계좌 ID (비어 있으면 모든 계좌) | text |  | FK → trading_accounts.account_id |
-| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리) | text | Y |  |
+| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영) | text | Y |  |
 | `granted` | 부여 여부 (거짓이면 회수 행) | boolean | Y |  |
 | `max_order_value` | 1건 승인 한도 (원, 비어 있으면 한도 없음) | bigint |  |  |
 | `self_approve` | 셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음) | boolean | Y |  |
@@ -1467,20 +1966,43 @@ erDiagram
 | `actor` | 바꾼 사람 | text | Y |  |
 | `at` | 기록 시각 | timestamp with time zone | Y |  |
 
-### ledger_books — 배분 장부 (법인 × 보유 목적 × 자금 출처·사업부, 그 법인 계좌 하나로 거래, 수정·삭제 불가) (테이블)
+### ledger_books — 배분 장부 (법인 × 보유 목적 × 자금 출처·사업부, 그 법인 계좌 하나에 매핑해 거래, 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `book_id` | 장부 ID (B와 숫자 4자리) | text | Y | PK |
-| `company_id` | 법인 ID (계좌의 법인과 같아야 함) | text | Y | FK → companies.company_id |
-| `account_id` | 거래 계좌 ID | text | Y | UK, FK → trading_accounts.account_id |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `account_id` | 처음 매핑한 계좌 ID (기본 장부는 그 계좌의 것, 지금 매핑은 ledger_books_v) | text |  | FK → trading_accounts.account_id |
 | `purpose` | 보유 목적 (FVPL 당기손익 / FVOCI 기타포괄손익, 정한 뒤 바꾸지 못함) | text | Y |  |
 | `fund_source` | 자금 출처·사업부 (공통코드 FUND_SOURCE, 기본 GENERAL) | text | Y |  |
 | `name` | 장부명 | text | Y |  |
-| `is_default` | 기본 장부 여부 (계좌마다 하나, 장부 배분 없는 줄의 몫) | boolean | Y |  |
+| `is_default` | 기본 장부 여부 (계좌·법인마다 하나, 장부 배분 없는 줄의 몫) | boolean | Y |  |
 | `opened_on` | 개설일 | date | Y |  |
 | `created_by` | 만든 사람 | text | Y |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### account_company_history — 계좌 법인 매핑 이력 (마지막 행이 지금 법인, 거래 전까지만 바뀜, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 순번 | bigint | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `company_id` | 법인 ID (비면 법인에서 뺌) | text |  | FK → companies.company_id |
+| `reason` | 사유 | text |  |  |
+| `actor` | 한 사람 | text | Y |  |
+| `at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### account_book_maps — 장부 계좌 매핑 이력 (장부마다 마지막 행이 지금 상태, 한 번에 계좌 하나, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 순번 | bigint | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `book_id` | 장부 ID | text | Y | FK → ledger_books.book_id |
+| `mapped` | 매핑 여부 (거짓이면 매핑 해제) | boolean | Y |  |
+| `reason` | 사유 | text |  |  |
+| `actor` | 한 사람 | text | Y |  |
+| `at` | 기록 시각 | timestamp with time zone | Y |  |
 
 ### allocation_ratios — 배분 비율표 (계좌마다 여러 개, 장부를 정하지 않은 매수 줄을 기본 비율표로 나눔, 수정·삭제 불가) (테이블)
 
@@ -1575,6 +2097,65 @@ erDiagram
 | `assigned_by` | 장부를 지정한 사람 (미배분 체결을 지정했을 때만, 자동 배분은 비움) | text |  |  |
 | `assign_reason` | 지정 사유 | text |  |  |
 
+### cash_allocations — 입출금 장부 지정 (입금·출금·대체·조정 이벤트마다 어느 장부의 돈인지, 원장이 기록할 때 함께, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `event_seq` | 원장 이벤트 순번 | bigint | Y | PK, FK → ledger_events.seq |
+| `account_id` | 계좌 ID | text | Y | FK → ledger_events.account_id |
+| `book_id` | 장부 ID | text | Y | FK → ledger_books.book_id |
+| `amount` | 예수금 증감 (들어오면 +, 나가면 −, 세금 뗀 뒤) | bigint | Y |  |
+| `chosen` | 장부를 사람이 골랐는지 (false = 기본 장부나 조정의 장부로 자동) | boolean | Y |  |
+| `recorded_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### book_cash_move_requests — 장부 간 자금 대체 요청 (같은 계좌의 장부 사이에 예치금을 옮기자는 요청, 승인돼야 원장에 기록, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `move_date` | 대체일 | date | Y | PK |
+| `move_no` | 대체 요청 번호 (대체일마다 1부터) | integer | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `from_book` | 보내는 장부 | text | Y | FK → ledger_books.book_id |
+| `to_book` | 받는 장부 | text | Y | FK → ledger_books.book_id |
+| `amount` | 금액 | bigint | Y |  |
+| `memo` | 적요 | text | Y |  |
+| `requested_by` | 요청한 사람 | text | Y |  |
+| `requested_at` | 요청 시각 | timestamp with time zone | Y |  |
+
+### book_cash_move_decisions — 장부 간 자금 대체 결정 (승인은 요청한 사람이 아닌 승인 권한자, 요청마다 한 번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `move_date` | 대체일 | date | Y | PK, FK → book_cash_move_requests.move_date |
+| `move_no` | 대체 요청 번호 | integer | Y | PK, FK → book_cash_move_requests.move_no |
+| `decision` | 결정 (승인·반려) | text | Y |  |
+| `decided_by` | 결정한 사람 | text | Y |  |
+| `reason` | 결정 사유 (반려는 필수) | text |  |  |
+| `move_id` | 원장 대체 번호 (승인하면 기록한 BookCashMoveEvent) | bigint |  | UK |
+| `decided_at` | 결정 시각 | timestamp with time zone | Y |  |
+
+### group_orders — 그룹 공동 매수 (한 바스켓을 그룹 법인 계좌로 주문 전에 나눔, 계좌마다 바스켓 요청, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `group_date` | 그룹 주문일 | date | Y | PK |
+| `group_no` | 그룹 주문 번호 (그룹 주문일마다 1부터) | integer | Y | PK |
+| `side` | 매매구분 | text | Y |  |
+| `total_amount` | 총 주문금액 | bigint | Y |  |
+| `created_by` | 작성자 | text | Y | FK → app_users.user_id |
+| `created_at` | 작성 시각 | timestamp with time zone | Y |  |
+
+### group_order_requests — 그룹 주문의 계좌별 요청 (계좌마다 바스켓 요청 한 건, 모두 승인돼야 보냄, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK, FK → order_requests.trade_date |
+| `request_no` | 요청 번호 | integer | Y | PK, FK → order_requests.request_no |
+| `group_date` | 그룹 주문일 | date | Y | FK → group_orders.group_date |
+| `group_no` | 그룹 주문 번호 | integer | Y | FK → group_orders.group_no |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `amount` | 계좌 금액 | bigint | Y |  |
+
 ### unallocated_executions — 미배분 체결 (배분 계좌에서 결재 요청 없이 낸 주문의 체결, 승인 권한자가 장부를 지정할 때까지 마감이 막힘, 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -1626,6 +2207,35 @@ erDiagram
 | `reason` | 사유 | text | Y |  |
 | `set_by` | 정한 사람 | text | Y |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### book_journal_entries — 장부 전표 (일 마감 때 확정 저장한 장부별 분개, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `account_id` | 계좌 ID | text | Y | PK, FK → trading_accounts.account_id |
+| `event_seq` | 원장 이벤트 순번 | bigint | Y | PK, FK → ledger_events.seq |
+| `entry_no` | 전표 차례 (그 이벤트가 만든 장부 전표 중 몇 번째, 1부터) | integer | Y | PK |
+| `book_id` | 장부 ID | text | Y | FK → ledger_books.book_id |
+| `entry_date` | 회계일 | date | Y |  |
+| `kind` | 전표 유형 | text | Y |  |
+| `source_id` | 원천 참조 (체결번호 등) | text | Y |  |
+| `symbol` | 종목코드 (종목과 무관한 전표는 빈 값) | text | Y |  |
+| `reverses_seq` | 되돌리는 전표의 이벤트 순번 (평가 환입) | bigint |  | FK → book_journal_entries.event_seq |
+| `reverses_no` | 되돌리는 전표의 차례 | integer |  | FK → book_journal_entries.entry_no |
+| `closed_on` | 확정한 마감일 (이 전표를 저장한 일 마감) | date | Y |  |
+| `recorded_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### book_journal_lines — 장부 전표 명세 (차변·대변 라인, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `account_id` | 계좌 ID | text | Y | PK, FK → book_journal_entries.account_id |
+| `event_seq` | 원장 이벤트 순번 | bigint | Y | PK, FK → book_journal_entries.event_seq |
+| `entry_no` | 전표 차례 | integer | Y | PK, FK → book_journal_entries.entry_no |
+| `line_no` | 라인 번호 | integer | Y | PK |
+| `account_code` | 계정코드 | text | Y | FK → accounts_chart.code |
+| `debit` | 차변 금액 | bigint | Y |  |
+| `credit` | 대변 금액 | bigint | Y |  |
 
 ### erp_exports — ERP 전송 이력 (erp export가 만든 파일마다 한 행, 수정·삭제 불가) (테이블)
 
@@ -1926,6 +2536,55 @@ erDiagram
 | `recorded_by` | 처리 주체 | text | Y |  |
 | `recorded_at` | 기록 시각 | timestamp with time zone | Y |  |
 
+### strategies — 전략 (계좌 하나에 딸림, 전략 ID는 T + 순번 3자리, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `strategy_id` | 전략 ID | text | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `name` | 전략명 | text | Y |  |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 만든 시각 | timestamp with time zone | Y |  |
+
+### strategy_versions — 전략 버전 (원문·명세·명세 해시, 1부터 빈칸 없이, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `strategy_id` | 전략 ID | text | Y | PK, FK → strategies.strategy_id |
+| `version` | 버전 | integer | Y | PK |
+| `kind` | 전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중) | text | Y |  |
+| `source_text` | 원문 (운용역 문장) | text | Y |  |
+| `spec` | 명세 (검증한 규칙, JSON) | jsonb | Y |  |
+| `spec_hash` | 명세 해시 (SHA-256) | text | Y |  |
+| `note` | 바뀐 점 | text | Y |  |
+| `written_by` | 작성자 | text | Y |  |
+| `written_at` | 작성 시각 | timestamp with time zone | Y |  |
+
+### strategy_events — 전략 승인 이력 (승인 요청·승인·반려·중지, 마지막 행이 버전 상태, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `strategy_id` | 전략 ID | text | Y | FK → strategy_versions.strategy_id |
+| `version` | 버전 | integer | Y | FK → strategy_versions.version |
+| `action` | 처리 (REQUEST 승인 요청 / APPROVE 승인 / REJECT 반려 / STOP 중지) | text | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `acted_by` | 처리자 | text | Y |  |
+| `acted_at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### strategy_orders — 전략 주문 (결재 요청 한 건의 전략 버전·명세 해시·입력, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK, FK → order_requests.trade_date |
+| `request_no` | 요청 번호 | integer | Y | PK, FK → order_requests.request_no |
+| `strategy_id` | 전략 ID | text | Y | FK → strategy_versions.strategy_id |
+| `version` | 버전 | integer | Y | FK → strategy_versions.version |
+| `spec_hash` | 명세 해시 | text | Y |  |
+| `signal_date` | 신호일 | date | Y |  |
+| `inputs` | 근거 (가격·보유·총자산·한도·계산) | jsonb | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
 ### code_groups — 공통코드 그룹 (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -1949,6 +2608,252 @@ erDiagram
 | `in_use` | 사용 여부 | boolean | Y |  |
 | `updated_at` | 수정 시각 | timestamp with time zone | Y |  |
 
+### ai_jobs — AI 작업 (사람이 맡긴 일, 날마다 번호, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `job_date` | 요청일 | date | Y | PK |
+| `job_no` | LLM 요청번호 | integer | Y | PK |
+| `kind` | 작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청) | text | Y |  |
+| `screen_id` | 출발 화면 | text | Y |  |
+| `account_id` | 계좌 ID | text |  | FK → trading_accounts.account_id |
+| `strategy_id` | 전략 ID | text |  | FK → strategies.strategy_id |
+| `prompt` | 요청 (원문·질문) | text | Y |  |
+| `parent_date` | 앞 작업 요청일 | date |  | FK → ai_jobs.job_date |
+| `parent_no` | 앞 LLM 요청번호 | integer |  | FK → ai_jobs.job_no |
+| `requested_by` | 요청자 | text | Y |  |
+| `requested_at` | 요청 시각 | timestamp with time zone | Y |  |
+
+### ai_job_events — AI 작업 이력 (시작·완료·질문·실패·취소, 마지막 행이 상태, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `job_date` | 요청일 | date | Y | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
+| `status` | 상태 (RUNNING 처리 중 / DONE 완료 / QUESTION 질문 / FAILED 실패 / CANCELED 취소) | text | Y |  |
+| `message` | 메시지 | text | Y |  |
+| `result` | 결과 (답·명세 초안·주문안·질문, JSON) | jsonb | Y |  |
+| `acted_by` | 처리자 | text | Y |  |
+| `acted_at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### ai_calls — AI 호출 기록 (모델·도구·밖으로 나간 내용·토큰·비용, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 호출 번호 | bigint | Y | PK |
+| `job_date` | 요청일 | date | Y | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
+| `model` | 모델 | text | Y |  |
+| `prompt_name` | 프롬프트 | text | Y |  |
+| `effort` | 노력 수준 | text | Y |  |
+| `rounds` | 왕복 수 | integer | Y |  |
+| `tools` | 도구 호출 (차례대로) | text[] | Y |  |
+| `sent` | 반출 내용 (마스킹 뒤, JSON) | jsonb | Y |  |
+| `masked` | 마스킹 항목 수 | integer | Y |  |
+| `input_tokens` | 입력 토큰 | integer | Y |  |
+| `output_tokens` | 출력 토큰 | integer | Y |  |
+| `cache_read_tokens` | 캐시 읽기 토큰 | integer | Y |  |
+| `cost_usd` | 비용 (USD) | numeric(12,6) | Y |  |
+| `cost_won` | 비용 (원, 추정 환율) | integer | Y |  |
+| `elapsed_ms` | 걸린 시간 (ms) | integer | Y |  |
+| `outcome` | 결과 (OK 완료 / ERROR 오류 / REFUSED 모델 거절 / BLOCKED 통제로 막음) | text | Y |  |
+| `error` | 오류 | text | Y |  |
+| `worker_id` | 작업자 | text | Y |  |
+| `called_at` | 호출 시각 | timestamp with time zone | Y |  |
+
+### mcp_calls — MCP 도구 호출 기록 (부른 사람·계좌·도구·밖으로 나간 결과, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 호출 번호 | bigint | Y | PK |
+| `session_id` | MCP 세션 | text | Y |  |
+| `client` | 클라이언트 | text | Y |  |
+| `called_by` | 부른 사람 | text | Y |  |
+| `account_id` | 계좌 ID | text |  | FK → trading_accounts.account_id |
+| `tool` | 도구 | text | Y |  |
+| `args` | 입력 (JSON) | jsonb | Y |  |
+| `rows_out` | 내보낸 행 수 | integer | Y |  |
+| `masked` | 마스킹 항목 수 | integer | Y |  |
+| `sent` | 반출 내용 (마스킹 뒤) | text | Y |  |
+| `elapsed_ms` | 걸린 시간 (ms) | integer | Y |  |
+| `outcome` | 결과 (OK 정상 / ERROR 오류 / BLOCKED 통제로 막음) | text | Y |  |
+| `error` | 오류 | text | Y |  |
+| `called_at` | 호출 시각 | timestamp with time zone | Y |  |
+
+### ai_job_reviews — AI 의견 검토 (채택·보류·기각, 마지막 행이 판단, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 검토 번호 | bigint | Y | PK |
+| `job_date` | 요청일 | date | Y | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer | Y | FK → ai_jobs.job_no |
+| `verdict` | 판단 (ADOPT 채택 / HOLD 보류 / DISMISS 기각) | text | Y |  |
+| `note` | 메모 | text | Y |  |
+| `reviewed_by` | 검토자 | text | Y |  |
+| `reviewed_at` | 검토 시각 | timestamp with time zone | Y |  |
+
+### ai_company_settings — 법인별 AI 설정 이력 (마지막 행이 지금 값, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `company_id` | 법인 ID | text | Y | FK → companies.company_id |
+| `ai_enabled` | AI 사용 | boolean | Y |  |
+| `external_llm` | 외부 LLM 반출 | boolean | Y |  |
+| `mask_accounts` | 계좌번호 가림 | boolean | Y |  |
+| `mask_names` | 이름 가림 | boolean | Y |  |
+| `attach_files` | 첨부 파일 반출 | boolean | Y |  |
+| `mandates_allowed` | 자동 실행 위임 허용 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `set_at` | 바꾼 시각 | timestamp with time zone | Y |  |
+
+### ai_kill_switch — AI 킬 스위치 이력 (마지막 행이 지금 값, 켜지면 모든 AI 작업·위임 멈춤, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `active` | 켬 | boolean | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `set_at` | 바꾼 시각 | timestamp with time zone | Y |  |
+
+### ai_model_settings — AI 작업 종류별 모델 이력 (종류마다 마지막 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `job_kind` | 작업 종류 | text | Y |  |
+| `model` | 모델 | text | Y |  |
+| `effort` | 노력 수준 | text | Y |  |
+| `max_tokens` | 최대 출력 토큰 | integer | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `set_at` | 바꾼 시각 | timestamp with time zone | Y |  |
+
+### ai_limits — AI 하루 한도 이력 (범위마다 마지막 행, 빈 값은 한도 없음, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `scope` | 범위 (ALL 전체 / COMPANY 법인 / USER 사용자 / KIND 작업 종류) | text | Y |  |
+| `scope_key` | 범위 키 | text | Y |  |
+| `daily_calls` | 하루 호출 수 | integer |  |  |
+| `daily_cost_won` | 하루 비용 (원) | integer |  |  |
+| `reason` | 사유 | text | Y |  |
+| `set_by` | 바꾼 사람 | text | Y |  |
+| `set_at` | 바꾼 시각 | timestamp with time zone | Y |  |
+
+### ai_worker_events — AI 작업자 기록 (시작·살아 있음·멈춤, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 기록 번호 | bigint | Y | PK |
+| `worker_id` | 작업자 | text | Y |  |
+| `host` | PC | text | Y |  |
+| `event` | 기록 (START 시작 / BEAT 살아 있음 / STOP 멈춤) | text | Y |  |
+| `note` | 메모 | text | Y |  |
+| `at` | 시각 | timestamp with time zone | Y |  |
+
+### block_requests — 블록 요청서 (명세에 없는 블록, K + 순번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `request_id` | 요청서 ID | text | Y | PK |
+| `block_code` | 블록 | text | Y | UK |
+| `block_kind` | 블록 종류 (SOURCE 출처 / METRIC 지표 / CONDITION 조건 / ACTION 동작 / TIMING 실행 시점) | text | Y |  |
+| `summary` | 내용 | text | Y |  |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 만든 시각 | timestamp with time zone | Y |  |
+
+### block_request_links — 블록을 기다리는 전략 (원문에서 그 블록이 필요한 문장, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 번호 | bigint | Y | PK |
+| `request_id` | 요청서 ID | text | Y | FK → block_requests.request_id |
+| `strategy_id` | 전략 ID | text |  | FK → strategies.strategy_id |
+| `job_date` | 요청일 | date |  | FK → ai_jobs.job_date |
+| `job_no` | LLM 요청번호 | integer |  | FK → ai_jobs.job_no |
+| `quote` | 원문에서 | text | Y |  |
+| `linked_by` | 연결한 사람 | text | Y |  |
+| `linked_at` | 연결 시각 | timestamp with time zone | Y |  |
+
+### block_request_events — 블록 요청서 처리 이력 (마지막 행이 상태, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `request_id` | 요청서 ID | text | Y | FK → block_requests.request_id |
+| `status` | 상태 (REVIEW 검토 / NEED_DATA 데이터 출처 결정 필요 / OUT_OF_SCOPE 범위 밖 / BUILDING 개발 중 / DONE 배포) | text | Y |  |
+| `note` | 메모 | text | Y |  |
+| `acted_by` | 처리자 | text | Y |  |
+| `acted_at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### strategy_mandates — 자동 실행 위임 (전략 버전 하나, 하루 금액·건수 한도, 기간, M + 순번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `mandate_id` | 위임 ID | text | Y | PK |
+| `strategy_id` | 전략 ID | text | Y | FK → strategy_versions.strategy_id |
+| `version` | 버전 | integer | Y | FK → strategy_versions.version |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `daily_value` | 하루 주문금액 한도 | bigint | Y |  |
+| `daily_orders` | 하루 주문 줄 한도 | integer | Y |  |
+| `valid_from` | 시작일 | date | Y |  |
+| `valid_to` | 종료일 | date | Y |  |
+| `note` | 메모 | text | Y |  |
+| `requested_by` | 요청자 | text | Y |  |
+| `requested_at` | 요청 시각 | timestamp with time zone | Y |  |
+
+### strategy_mandate_events — 위임 승인 이력 (승인·반려·해제, 마지막 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 이력 번호 | bigint | Y | PK |
+| `mandate_id` | 위임 ID | text | Y | FK → strategy_mandates.mandate_id |
+| `action` | 처리 (APPROVE 승인 / REJECT 반려 / REVOKE 해제) | text | Y |  |
+| `reason` | 사유 | text | Y |  |
+| `acted_by` | 처리자 | text | Y |  |
+| `acted_at` | 처리 시각 | timestamp with time zone | Y |  |
+
+### mandate_orders — 위임 주문 (위임으로 결재까지 간 요청, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK, FK → order_requests.trade_date |
+| `request_no` | 요청 번호 | integer | Y | PK, FK → order_requests.request_no |
+| `mandate_id` | 위임 ID | text | Y | FK → strategy_mandates.mandate_id |
+| `amount` | 금액 (신호 종가 기준) | bigint | Y |  |
+| `approved_by` | 위임 승인자 | text | Y |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### mandate_confirmations — 위임 주문 사후 확인 (사람이 다음 영업일에 확인, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `trade_date` | 주문일 | date | Y | PK, FK → mandate_orders.trade_date |
+| `request_no` | 요청 번호 | integer | Y | PK, FK → mandate_orders.request_no |
+| `note` | 메모 | text | Y |  |
+| `confirmed_by` | 확인자 | text | Y |  |
+| `confirmed_at` | 확인 시각 | timestamp with time zone | Y |  |
+
+### strategy_backtests — 전략 실험 (버전 명세를 남은 종가로 돌린 결과, L + 순번, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `run_id` | 실험 ID | text | Y | PK |
+| `strategy_id` | 전략 ID | text | Y | FK → strategy_versions.strategy_id |
+| `version` | 버전 | integer | Y | FK → strategy_versions.version |
+| `spec_hash` | 명세 해시 | text | Y |  |
+| `date_from` | 시작일 | date | Y |  |
+| `date_to` | 종료일 | date | Y |  |
+| `capital` | 시작 금액 | bigint | Y |  |
+| `result` | 결과 (지표·일별 순자산·거래, JSON) | jsonb | Y |  |
+| `run_by` | 실행자 | text | Y |  |
+| `run_at` | 실행 시각 | timestamp with time zone | Y |  |
+
 ### schema_migrations — 스키마 마이그레이션 적용 기록 (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -1958,6 +2863,25 @@ erDiagram
 | `erd_version` | 적용 후 ERD 버전 | text |  |  |
 | `checksum` | 적용한 파일의 해시 | text | Y |  |
 | `applied_at` | 적용 시각 | timestamp with time zone | Y |  |
+
+### book_cash_move_requests_v — 장부 간 자금 대체 요청의 지금 상태 (결정이 없으면 요청) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `move_date` | 대체일 | date |  |  |
+| `move_no` | 대체 요청 번호 | integer |  |  |
+| `account_id` | 계좌 ID | text |  |  |
+| `from_book` | 보내는 장부 | text |  |  |
+| `to_book` | 받는 장부 | text |  |  |
+| `amount` | 금액 | bigint |  |  |
+| `memo` | 적요 | text |  |  |
+| `requested_by` | 요청한 사람 | text |  |  |
+| `requested_at` | 요청 시각 | timestamp with time zone |  |  |
+| `status` | 상태 (요청·승인·반려) | text |  |  |
+| `decided_by` | 결정한 사람 | text |  |  |
+| `decision_reason` | 결정 사유 | text |  |  |
+| `decided_at` | 결정 시각 | timestamp with time zone |  |  |
+| `move_id` | 원장 대체 번호 | bigint |  |  |
 
 ### allocation_fixes_v — 배분 정정의 지금 상태 (결정이 없으면 요청) (뷰)
 
@@ -2062,13 +2986,29 @@ erDiagram
 | `action_id` | 권리 번호 | bigint |  |  |
 | `symbol` | 종목코드 | text |  |  |
 | `action_type` | 권리 유형 | text |  |  |
-| `record_date` | 배당기준일 | date |  |  |
-| `pay_date` | 지급일 | date |  |  |
+| `record_date` | 기준일 (분할·병합은 비움) | date |  |  |
+| `pay_date` | 지급일 (분할·병합은 효력일, 무상증자·주식배당은 신주 상장일) | date |  |  |
 | `amount_per_share` | 주당 배당금 (세전, 원) | numeric(18,2) |  |  |
 | `note` | 메모 | text |  |  |
 | `registered_at` | 등록 시각 | timestamp with time zone |  |  |
 | `canceled_at` | 취소 시각 (취소되지 않았으면 비움) | timestamp with time zone |  |  |
 | `cancel_reason` | 취소 사유 | text |  |  |
+| `shares_from` | 기존 주식 수 | numeric(18,8) |  |  |
+| `shares_to` | 새 주식 수 | numeric(18,8) |  |  |
+
+### share_changes_v — 계좌별 수량 변경 권리 반영 내역 (분할·병합, 무상증자·주식배당) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `account_id` | 계좌 ID | text |  |  |
+| `action_id` | 권리 번호 | bigint |  |  |
+| `symbol` | 종목코드 | text |  |  |
+| `kind` | 권리 유형 (SPLIT 분할·병합 / BONUS 무상증자·주식배당) | text |  |  |
+| `effective` | 효력일 (새 수량으로 거래되기 시작한 날) | date |  |  |
+| `booked_on` | 원장에 반영한 날 | date |  |  |
+| `base_qty` | 권리 대상 수량 (분할·병합: 효력일 시작 때 보유 / 무상증자·주식배당: 기준일에 결제된 보유) | bigint |  |  |
+| `qty_delta` | 수량 증감 | bigint |  |  |
+| `event_seq` | 원장 이벤트 순번 | bigint |  |  |
 
 ### dividends_v — 계좌별 배당 현황 (인식, 입금, 취소) (뷰)
 
@@ -2289,6 +3229,23 @@ erDiagram
 | `ended_by` | 처리한 사람 | text |  |  |
 | `reason` | 사유 | text |  |  |
 
+### ledger_books_v — 장부와 지금 매핑된 계좌 (매핑 안 됐으면 계좌 비움) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `book_id` | 장부 ID | text |  |  |
+| `company_id` | 법인 ID | text |  |  |
+| `account_id` | 매핑 계좌 ID | text |  |  |
+| `purpose` | 보유 목적 | text |  |  |
+| `fund_source` | 자금 출처·사업부 | text |  |  |
+| `name` | 장부명 | text |  |  |
+| `is_default` | 기본 장부 여부 | boolean |  |  |
+| `opened_on` | 개설일 | date |  |  |
+| `created_by` | 만든 사람 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone |  |  |
+| `map_by` | 마지막 매핑 변경한 사람 | text |  |  |
+| `map_at` | 마지막 매핑 변경 시각 | timestamp with time zone |  |  |
+
 ### order_line_books_v — 요청 줄의 장부별 수량 (장부 배분이 없으면 계좌 기본 장부에 전부) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -2299,6 +3256,20 @@ erDiagram
 | `book_id` | 장부 ID | text |  |  |
 | `qty` | 배분 수량 | bigint |  |  |
 | `specified` | 장부 배분으로 정함 여부 (거짓이면 기본 장부) | boolean |  |  |
+
+### group_orders_v — 그룹 주문의 지금 상태 (승인 대기·전송 가능·전송·막힘) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `group_date` | 그룹 주문일 | date |  |  |
+| `group_no` | 그룹 주문 번호 | integer |  |  |
+| `side` | 매매구분 | text |  |  |
+| `total_amount` | 총 주문금액 | bigint |  |  |
+| `created_by` | 작성자 | text |  |  |
+| `created_at` | 작성 시각 | timestamp with time zone |  |  |
+| `requests` | 계좌 수 | integer |  |  |
+| `approved` | 승인 계좌 수 | integer |  |  |
+| `status` | 그룹 상태 | text |  |  |
 
 ### allocation_ratios_v — 배분 비율표의 지금 상태 (구성, 사용 여부, 계좌 기본 여부) (뷰)
 
@@ -2357,3 +3328,13 @@ erDiagram
 | v2.24 | 2026-12-01 | 배분 장부와 주문 줄 배분(스펙 R-120, 12/1 사용자 결정: 비금융 법인의 세 가지 활용(보유 목적별, 사업부·자금 출처별, 그룹 공동 매수)을 위한 배분 층, 그룹 공동 매수는 법인별 계좌로 주문 전 분할, 초안). 장부 `ledger_books`(장부 ID B+숫자 4자리, 법인, 거래 계좌, 보유 목적 FVPL·FVOCI, 자금 출처·사업부 코드, 장부명, 기본 장부 여부, 개설일: 장부 법인 = 계좌 법인은 트리거 `ministp_book_company`, 계좌마다 기본 장부 하나는 부분 유일 인덱스, 기본 장부는 FVPL)와 장부 배분 `order_request_allocations`(요청 줄 × 장부 × 수량: 요청 계좌의 장부만(`ministp_allocation_book`), 결재 요청 뒤에는 더하지 못함(줄과 같은 `ministp_order_lines_fixed`), 결재 요청 때 장부 배분이 있는 줄은 합계 = 줄 수량(`order_approvals`의 `ministp_allocation_complete`)) 신설, 체결 배분 `execution_allocations`(체결 × 장부: 수량·수수료·세금과 근거 요청 줄, 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로 남김) 신설, 배분 비율표 `allocation_ratios`(비율표 ID P+숫자 4자리, 계좌, 비율표명)와 비율표 장부별 비율 `allocation_ratio_books`(장부 × %: 비율표 계좌의 장부만(`ministp_ratio_book`), 합계 100%는 트랜잭션 끝에 확인하는 지연 트리거 `ministp_ratio_total`), 비율표 이력 `allocation_ratio_events`(DEFAULT 기본으로·NO_DEFAULT 기본 없앰·STOP 사용 중지, 그 계좌의 비율표만) 신설, 장부 배분에 근거 비율표 `ratio_id`(장부를 정하지 않은 매수 줄을 결재 요청 때 비율표로 나눠 수량을 고정한 줄). 계좌 배분 여부 이력 `account_allocation_history`(계좌 × Y/N × 사유: 행이 없으면 N, 마지막 행이 지금 값, 기본 장부가 아닌 장부와 비율표는 Y 계좌에만(`ministp_allocation_on`), 뷰 `account_allocation_v`) 신설. 일곱 테이블 모두 수정·삭제·비우기 금지(테이블 61개). 뷰 `order_line_books_v`(줄마다 실제로 나눌 장부별 수량, 장부 배분이 없으면 기본 장부에 전부)와 `allocation_ratios_v`(비율표 구성, 사용 여부, 계좌 기본 여부: 그 계좌의 마지막 DEFAULT·NO_DEFAULT 이벤트). 공통코드 그룹 BOOK_PURPOSE(보유 목적)와 FUND_SOURCE(자금 출처·사업부, 법인이 코드 관리에서 더하는 그룹, 시작은 GENERAL 일반 자금)와 RATIO_EVENT(비율표 이벤트), 감사 행위 `BOOK_ADD`·`RATIO_ADD`·`RATIO_DEFAULT`·`RATIO_STOP`·`ACCOUNT_ALLOCATION`. 마이그레이션 `0024_books`가 있는 계좌마다 기본 장부(B0001부터 계좌 ID 순)를 만든다. 장부별 보유·분개는 계좌 원장 이벤트와 체결 배분에서 다시 계산하는 보기라 테이블이 없다. 기존 행은 그대로. |
 | v2.25 | 2026-12-01 | 목표 자산배분(스펙 R-122, D10, 12/1 사용자 결정: 목표는 계좌의 투자 지침 단위, 자산군 안에서는 대표 종목, 파생은 공정가치 비중, 초안). 장부 배분과 다른 포트폴리오 층이다. 종목별 자산군 이력 `instrument_asset_classes`(종목, 자산군, 상세분류: 상세분류 코드는 자산군 코드와 밑줄로 시작, 적용 시작일, 사유, 정한 사람, 정하지 않은 주권은 국내주식으로 셈), 목표 한 벌 `allocation_target_sets`(지침, 적용 시작일, 사유, 지침 없음 G00 금지)와 자산군별 목표 `allocation_targets`(목표·하한·상한 %, 하한 ≤ 목표 ≤ 상한, 상한 초과 매수 NONE·WARN·BLOCK, 대표 종목, 한 벌의 목표 합계 100은 트랜잭션 끝 트리거 `ministp_target_total`) 신설, 셋 다 수정·삭제·비우기 금지(테이블 63개). 공통코드 그룹 셋(ASSET_CLASS 자산군 6개·ASSET_SUBCLASS 상세분류 27개는 법인이 더하는 그룹, TARGET_OVER_BUY)과 감사 행위 둘. 기존 행은 그대로(마이그레이션 `0025_asset_allocation`). |
 | v2.26 | 2026-12-01 | 공시 기준선과 보고 일정(R-123, 12/1 제도·컴플라이언스 C-2·C-3, 초안). 지분율 공시 기준선은 사용자가 만들고 바꾼다: `disclosure_rules`(기준선 코드, 계산 방식: 넘음·내려감 + 변동폭 / 넘음·내려감 + 수량 변동 / 넘을 때만), `disclosure_rule_versions`(적용시작일마다 이름·기준선 %·변동폭 %p·근거·사용·사유), `disclosure_dues`(기준선·보유 목적마다 기한 방식 N영업일·N일·다음 달 N일과 N). 법인 보유 목적 `company_hold_purposes`(법인 전체 또는 법인·종목)와 MiniSTP 밖 특별관계자 보유 `related_holdings`도 적용시작일 이력. 일 마감이 체결일 기준으로 찾은 보고 사건 `disclosure_events`(전후 수량·지분율, 상장주식수, 계산한 기준선·기한 행, 보고 기한, 같은 날을 다시 찾으면 앞 행을 대체)와 처리 기록 `disclosure_filings`(보고함 + DART 접수번호 14자리·제출일, 또는 보고 불필요 + 까닭). 일곱 다 수정·삭제 금지. 변동폭은 넘음·내려감 + 변동폭 기준선에만(트리거). 처음 기준선 셋(대량보유 5%·1%p, 주요주주 10%, 기업결합 15% 꺼 둠), 공통코드 그룹 다섯과 감사 행위 여덟. 주문은 막지 않는다(막는 한도는 R-107). 기존 행은 그대로. 마이그레이션 `0026_disclosures`. |
+| v2.27 | 2026-12-05 | 장부 전표 확정 저장(스펙 R-120 v1.79, 12/5 전체 리뷰 결함 3, 12/5 사용자 결정 '일 마감 때 확정 저장', 초안). 장부 배분 계좌의 공식 전표인 장부 전표는 저장하지 않고 볼 때마다 다시 계산해서 수정 금지와 저장 = 재생 대조의 밖이었다. 장부 전표 `book_journal_entries`(계좌 + 원장 이벤트 순번 + 전표 차례가 키이고 ERP 증빙번호 MSTP-<이벤트>-<차례>와 같음, 장부, 회계일, 전표 유형, 원천 참조, 종목, 되돌리는 전표, 확정한 마감일)와 명세 `book_journal_lines`(계정코드, 차변, 대변) 신설, 둘 다 수정·삭제·비우기 금지. 일 마감 이벤트를 기록하는 트랜잭션에서 그날까지의 장부 전표 가운데 아직 저장하지 않은 것을 넣는다(마감 전에는 지금처럼 다시 계산해 배분 정정·미배분 확정이 반영됨). 대차는 커밋 때 확인(`ministp_check_book_entry_balance`), 장부는 그 계좌의 장부이고 확정한 마감일은 그 계좌가 실제로 마감한 날(`ministp_book_entry_book`). 같이: 요청 줄 장부 배분 트리거 `ministp_allocation_book`이 FVOCI 장부로 사는 ETF 줄을 거부한다(FVOCI 지정은 주식만, 프로그램 검사는 v1.75). 적용 직후에는 표가 비어 있고 이미 마감한 날의 장부 전표는 다음 마감이나 ERP 내보내기 때 저장된다. 기존 행은 그대로. 마이그레이션 `0027_book_journal`. |
+| v2.28 | 2026-12-05 | 수량이 바뀌는 권리(스펙 R-126 v1.82, 12/5 전체 리뷰 결함 9, 12/5 사용자 결정 '수량만 바뀌는 권리 먼저', 초안). 권리 원장 `corporate_actions`의 권리 유형에 `SPLIT`(분할·병합)과 `BONUS`(무상증자·주식배당)를 더하고 비율 열 `shares_from`(기존 주식 수)·`shares_to`(새 주식 수)를 더함. 유형마다 채울 열은 CHECK 셋(비율은 두 유형에만, 분할·병합은 효력일만, 무상증자·주식배당은 기준일과 신주 상장일). 계좌의 반영은 원장 이벤트 `ShareChangeEvent`로 남고 분개가 없어 `position_ledger`에 수량 증감 한 행(`CA-권리번호`)만 는다. `ledger_events`에 부분 유일 인덱스(계좌마다 권리 하나에 한 번). 뷰 `corporate_actions_v`에 비율 열 둘, 새 뷰 `share_changes_v`(계좌별 반영 내역). 공통코드: 권리 유형 둘, 이벤트 유형 하나. 기존 행은 그대로(빈 열 둘이 늘 뿐). 마이그레이션 `0028_share_actions` |
+| v2.29 | 2026-12-05 | 입출금 장부 지정(스펙 R-120 v1.84, 12/5 전체 리뷰 결함 5, 12/5 사용자 결정 '입출금에 장부 지정', 마이그레이션 `0029_cash_allocations`). `cash_allocations` 신설: 입금·출금·계좌 간 대체·수동 조정과 그 취소 이벤트마다 어느 장부의 돈인지 한 행(event_seq, account_id, book_id, amount 예수금 증감, chosen 사람이 골랐는지). 원장이 그 이벤트를 기록하는 같은 트랜잭션에서 남기고 고치지 못한다. 고르지 않으면 계좌의 기본 장부, 조정 취소는 그 조정의 장부. 트리거 `cash_allocations_book`이 장부가 그 계좌의 장부인지, 이벤트가 입출금·대체·조정인지 본다. 행이 있는 이벤트는 장부별 원장에 계좌 전표와 같은 분개의 장부 전표를 만들어 장부별 시산표에 예치금·투자원금이 잡히고, 이미 기록된 입출금·대체·조정은 적용 때 기본 장부로 채운다(그 이벤트들에는 장부 전표가 없었으므로 확정 저장한 장부 전표는 그대로). 기존 행은 바뀌지 않는다. |
+| v2.30 | 2026-12-05 | 장부 간 자금 대체(스펙 R-120 v1.85, 결함 5의 다음 단계, 마이그레이션 `0030_book_cash_moves`). 원장 이벤트 `BookCashMoveEvent`(대체 번호 move_id, 보내는 장부, 받는 장부, 금액, 메모): 같은 계좌의 한 장부 예치금을 다른 장부로 옮긴다. 증권사에서는 움직이지 않아 계좌 전표·예수금·기준가는 그대로이고, 장부별 원장에 보내는 장부(차 3010 / 대 1010)와 받는 장부(차 1010 / 대 3010) 전표 한 쌍(분개 모형 JT-42·JT-43). 부분 유일 인덱스 `ledger_events_book_cash_move_key`(대체 번호 하나에 이벤트 하나), 트리거 `ledger_events_book_cash_move`(그 계좌의 서로 다른 두 장부, 금액 > 0). 공통코드 셋(EVENT_TYPE `BookCashMoveEvent`, JOURNAL_KIND `BOOK_CASH_MOVE`, AUDIT_ACTION `BOOK_CASH_MOVE`). 테이블 변경 없음. |
+| v2.31 | 2026-12-05 | 장부 간 자금 대체 승인(스펙 R-120 v1.87, 12/5 사용자 결정 '승인 거치기', 마이그레이션 `0031_book_cash_move_requests`). v2.30의 대체는 명령 한 번으로 원장에 바로 기록됐다. 이제 요청 `book_cash_move_requests`(대체일·대체 요청 번호(대체일마다 1부터, 화면 M0001), 계좌, 보내는 장부·받는 장부, 금액, 적요, 요청한 사람: 두 장부는 그 계좌의 서로 다른 장부(`ministp_book_cash_move_request`))와 결정 `book_cash_move_decisions`(승인·반려, 결정한 사람, 사유(반려는 필수), 승인이면 기록한 원장 대체 번호 `move_id`(유일): 승인은 요청한 사람이 아닌 사람만(`ministp_book_cash_move_decider`)) 신설, 둘 다 수정·삭제 금지(테이블 86개). 뷰 `book_cash_move_requests_v`(결정이 없으면 요청). 승인하는 트랜잭션에서 `BookCashMoveEvent`가 대체일 그대로 기록되고, 결정 전에는 그날 마감이 막힌다(MOVE_PENDING). 공통코드 그룹 BOOK_MOVE_STATUS와 감사 행위 `BOOK_CASH_MOVE_REQUEST`·`BOOK_CASH_MOVE_REJECT`(`BOOK_CASH_MOVE`는 이제 승인). 기존 행은 그대로. |
+| v2.32 | 2026-12-05 | 그룹 공동 매수(스펙 R-127 v1.88, 12/1 사용자 활용 ③, 12/5 사용자 결정 '전원 승인 뒤 함께 전송', 마이그레이션 `0032_group_orders`). 그룹 주문 `group_orders`(그룹 주문일·번호(화면 G0001), 매매구분, 총 주문금액, 작성자)와 계좌별 요청 `group_order_requests`(요청 키, 그룹, 계좌, 계좌 금액: 그룹·계좌마다 하나, 그 계좌의 바스켓 요청만(`ministp_group_order_request`)) 신설, 둘 다 수정·삭제 금지(테이블 88개). 뷰 `group_orders_v`(계좌 수, 승인 계좌 수, 그룹 상태: 반려·취소·만료가 있으면 막힘, 결재 대기가 있으면 승인 대기, 모두 보냈으면 전송, 그 밖은 전송 가능). 전송은 그룹이 전송 가능일 때만(프로그램). 공통코드 그룹 GROUP_ORDER_STATUS와 감사 행위 `GROUP_ORDER`. 기존 행은 그대로. |
+| v2.33 | 2026-12-10 | 법인·계좌·장부 매핑(R-125, 스펙 v1.89, 마이그레이션 `0033_book_maps`, 12/12 통합 때 v2.27에서 번호를 옮김. 리뷰 보완 0027~0032의 장부 확인 트리거와 장부 전표·입출금 장부 지정·장부 간 대체가 있는 장부의 매핑 해제 금지도 지금 매핑으로 맞춤, 12/5 사용자 결정 '매핑 테이블로 바꾸기', 초안). 계좌의 법인 `trading_accounts.company_id`는 비울 수 있고, 거래(원장 기록·주문 요청·주문)가 생기기 전까지만 바뀐다. 다른 칸은 늘 그대로, 행은 지우지 않는다(추가 전용 트리거를 `trading_accounts_guard`로 대체). 바뀔 때마다 `account_company_history`(계좌, 법인 또는 없음, 사유, 처리자, 시각)에 한 행. 장부 `ledger_books.account_id`도 비울 수 있고 처음 붙은 계좌로만 남는다. 지금 계좌는 `account_book_maps`(계좌, 장부, 매핑·해제, 사유, 처리자, 시각)의 마지막 행이 정하고 `ledger_books_v`가 보여 준다. 장부는 한 번에 계좌 하나, 같은 법인 계좌에만, 배분 여부 Y 계좌에만 붙는다. 기본 장부는 (계좌, 법인)마다 하나라 법인을 바꿨다 돌아오면 그 장부를 다시 쓴다. 주문 요청 배분·체결 배분·배분 정정·사용 중인 비율표가 있으면 빼지 못한다(트리거). 법인 없는 계좌는 주문 요청·주문을 받지 않는다. 두 테이블 다 수정·삭제 금지. 감사 행위 둘(계좌 법인 매핑, 장부 계좌 매핑). 기존 계좌·장부는 지금 매핑 그대로 첫 행을 넣는다. 마이그레이션 `0033_book_maps`. 테이블 83개(수정 금지 76개). |
+| v2.34 | 2026-12-10 | 종목 마스터 상세 이력(스펙 R-94 v1.90, 마이그레이션 `0034_master_details`, 12/12 통합 때 v2.27에서 번호를 옮김, 12/4 사용자: 종목정보 화면에 받을 수 있는 항목을 전부, 12/12 운영 적용 뒤). KIS 마스터 파일의 나머지 항목을 담는 `instrument_master_details`(종목마다 값이 바뀐 날에만 한 행: 시가총액 규모, 지수업종 대·중·소분류, 제조업·벤처기업, KOSPI200 섹터업종, ETP 구분, 그룹사 코드, 지수 편입(KOSPI·KOSPI100·KOSPI50·KOSDAQ150·KRX·KRX100·KRX300·지배구조·SRI), KRX 섹터지수 12개, 시장 조치(저유동성·단기과열·시장경고 예고·불성실공시·투자주의환기·공매도과열·이상급등·우회상장), 거래 조건(ELW 발행·시간외 매매수량단위·신용주문 가능·신용기간·회사신용한도 초과·담보대출·대주), 자본·재무(액면변경·증자 구분, 자본금, 공모가, 결산월, KIS 재무 요약: 기준년월·매출액·영업이익·경상이익·당기순이익·ROE), 그 시장에 없는 항목은 비움, 수정·삭제·비우기 금지) 신설. `master_volumes`에 기준가 `base_price`, 시가총액(억 원) `market_cap_e8`, 락구분 `lock_code`, 증거금률 `margin_rate` 추가(이 버전 전 적재는 비어 있음). 기존 행은 그대로. 마이그레이션 `0034_master_details`. |
+| v2.35 | 2026-12-10 | 전략 운용(스펙 R-128 v1.91, 마이그레이션 `0035_strategies`, 12/12 통합 때 v2.27에서 번호를 옮김, D11, 12/10 사용자 결정 'LLM 전략 매매 S1: 터미널 시험 뒤 바로 화면 생성', 초안). 운용역의 전략을 버전으로 쌓고 승인된 버전만 매일 신호를 계산한다. LLM은 이 층 밖이다. 전략 `strategies`(전략 ID T + 순번 3자리, 계좌 하나, 전략명), 버전 `strategy_versions`(원문, 전략 종류 MAX_WEIGHT·TARGET_WEIGHTS, 명세 JSON, 명세 해시 SHA-256, 바뀐 점, 작성자: 버전은 1부터 빈칸 없이 트리거 `ministp_strategy_version_next`, 명세의 kind = 전략 종류), 승인 이력 `strategy_events`(승인 요청·승인·반려·중지, 사유: 승인 요청 → 승인·반려, 승인 → 중지, 중지 → 승인 요청 차례와 승인·반려는 그 버전 작성자가 아닌 사람만을 트리거 `ministp_strategy_event_order`로, 반려·중지는 사유 필수), 전략 주문 `strategy_orders`(결재 요청 한 건 × 전략 버전 × 명세 해시 × 신호일 × 근거 JSON: 해시는 그 버전 것, 요청 계좌는 전략 계좌만 트리거 `ministp_strategy_order_match`) 신설, 넷 다 수정·삭제·비우기 금지(테이블 85개, 보호 79개). 공통코드 그룹 셋(STRATEGY_KIND, STRATEGY_EVENT, STRATEGY_STATUS)과 감사 행위 일곱. 기존 행은 그대로(마이그레이션 `0027_strategies`). |
+| v2.36 | 2026-12-10 | AI 지원(스펙 R-129~R-132 v1.92, 마이그레이션 `0036_ai_support`, 12/12 통합 때 v2.28에서 번호를 옮김, D11 S2·S3·S6, 12/10 사용자 '9천번대까지 이어서 쭉 진행', 초안). LLM은 매매 루프 밖에 둔다. AI 작업 `ai_jobs`(요청일 + 작업 번호 J0001, 종류 전략 번역·질문(사실·의견, 12/10 사용자: 추천 의견을 합침)·회귀 시험·실행 요청(12/10 사용자: 일회성 주문안, 주문은 사람이), 출발 화면, 계좌·전략, 요청 원문, 질문에 답을 달아 이어진 앞 작업)와 작업 이력 `ai_job_events`(처리 중 → 끝남·질문 있음·실패 한 번, 시작 전에만 취소: 트리거 `ministp_ai_job_event_order`), 호출 기록 `ai_calls`(모델 ID, 프롬프트 이름, 노력 수준, 도구 왕복, 부른 도구, 보낸 내용(마스킹 뒤), 마스킹 수, 토큰, 달러·원 비용, 걸린 시간, 결과 정상·오류·거절·막음), 결과 검토 `ai_job_reviews`(채택·보류·기각) 신설, MCP 도구 호출 기록 `mcp_calls`(12/10 사용자 'MCP 추가 개발 시작': 세션, 클라이언트, 부른 사람, 계좌, 도구, 입력, 내보낸 행 수, 마스킹 수, 반출 내용(마스킹 뒤), 걸린 시간, 결과 정상·오류·막음) 신설. MCP 서버도 AI 작업자와 같은 통제(계좌 권한, 킬 스위치, 법인 AI 사용·외부 반출)를 지나고 호출마다 기록을 남기며, 기록을 못 남기면 결과를 내보내지 않는다. 읽기 역할 `ministp_reader`가 있으면 `mcp_calls` 기록 권한을 준다. 통제는 법인 설정 `ai_company_settings`(AI 사용, 외부 반출, 계좌·이름 마스킹, 파일 첨부, 자동 실행 위임 허용, 사유)와 킬 스위치 `ai_kill_switch`, 운영은 작업 종류별 모델 `ai_model_settings`(정확한 모델 ID, 노력 수준, 출력 한도)·하루 한도 `ai_limits`(전체·법인·사용자·작업 종류별 호출 수·원)·작업자 기록 `ai_worker_events`. 블록 요청서 `block_requests`(K001, 블록 코드 유일, 블록 종류)·`block_request_links`(기다리는 전략·작업과 근거 문장)·`block_request_events`(처리 상태). 자동 실행 위임 `strategy_mandates`(M001, 전략 버전, 하루 금액·주문 수 한도, 기간 366일까지)와 `strategy_mandate_events`(승인·반려는 요청자·버전 작성자가 아닌 사람, 승인 뒤에만 해제: 트리거 `ministp_mandate_event_order`), 위임 주문 `mandate_orders`(승인자 = 위임 승인자, 계좌 일치: `ministp_mandate_order_match`)와 사후 확인 `mandate_confirmations`. 전략 실험 `strategy_backtests`(L0001, 버전·명세 해시·기간·시작 금액·결과). 열여덟 테이블 모두 수정·삭제·비우기 금지(테이블 103개). `user_rights.right_code`에 AI 운영 `AI_ADMIN`을 더함(모델·한도는 AI 운영, 위임·반출·킬 스위치는 권한 관리). 공통코드 그룹 열하나(AI 작업 종류·상태, 노력 수준, 호출 결과, 결과 검토, 한도 범위, 작업자 기록, 블록 종류, 블록 요청 상태, 위임 처리·상태)와 감사 행위 열여섯. 마이그레이션 `0028_ai_support`. 적용 직후에는 행이 없어 AI 작업자도 MCP 서버도 꺼져 있다(법인 설정 행이 생겨야 켜짐, MCP 서버는 그 전까지 막음으로 답함). |

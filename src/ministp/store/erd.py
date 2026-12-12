@@ -165,12 +165,14 @@ def generate(conn: psycopg.Connection, history: str, previous: str | None = None
 
 GROUPS = [
     ("법인과 계좌", "장부를 가진 법인(회사) 하나가 위탁계좌 여러 개를 가져요. 아래 모든 기록은 계좌 하나에 속해요. "
-     "법인 정보(법인명·사업자등록번호·결산월)와 ERP 회사코드는 바뀔 때마다 한 행씩 쌓여요. 계좌번호와 인증키는 DB에 없어요.",
-     ["companies", "company_profiles", "company_erp_codes", "trading_accounts", "account_status_history"]),
+     "법인 정보(법인명·사업자등록번호·결산월)와 ERP 회사코드는 바뀔 때마다 한 행씩 쌓여요. 계좌번호와 인증키는 DB에 없어요. "
+     "계좌의 법인은 거래 전까지만 바꾸고(법인 미지정도 됨), 바꿀 때마다 계좌 법인 매핑 이력에 한 행이 쌓여요.",
+     ["companies", "company_profiles", "company_erp_codes", "trading_accounts", "account_status_history",
+      "account_company_history"]),
     ("원장", "모든 기록의 원천. 이벤트가 쌓이면 분개·보유·예수금이 함께 남아요. 마감한 날로는 더 들어가지 않아요.",
      ["ledger_events", "journal_entries", "journal_lines", "position_ledger", "cash_ledger", "day_closes"]),
-    ("기준정보", "계정과목, 등록 종목, 종목에 생긴 권리(현금배당), 시장 전 종목의 마스터 이력(바뀐 날에만 한 행)과 적재마다 전일 거래량.",
-     ["accounts_chart", "instruments", "corporate_actions", "master_loads", "instrument_master", "master_volumes"]),
+    ("기준정보", "계정과목, 등록 종목, 종목에 생긴 권리(현금배당), 시장 전 종목의 마스터 이력과 상세 이력(바뀐 날에만 한 행), 적재마다 전일 거래량·기준가·시가총액.",
+     ["accounts_chart", "instruments", "corporate_actions", "master_loads", "instrument_master", "instrument_master_details", "master_volumes"]),
     ("주문", "주문 의도를 먼저 저장하고, 증권사 접수 결과를 따로 남겨요.", ["oms_orders", "oms_order_acks"]),
     ("증권사 응답과 대사", "증권사 응답 원본과 그 실행에서 나온 대사 결과.", ["broker_snapshots", "recon_results"]),
     ("공통코드", "코드와 코드명. 다른 테이블의 코드 컬럼은 여기를 FK로 묶지 않고, 점검(code check)이 어긋남을 찾아요.",
@@ -202,15 +204,17 @@ GROUPS = [
        "institution_industries", "instrument_issuers",
       "company_institutions", "institution_loads", "institution_load_items", "institution_load_ends"]),
     ("배분 장부", "법인 × 보유 목적(FVPL·FVOCI) × 자금 출처·사업부. 주문·체결·대사는 계좌 단위 그대로이고, 보유·평단·전표를 장부로 "
-     "나눠요. 장부는 그 법인 명의 계좌 하나로 거래하고 계좌마다 기본 장부가 하나 있어요. 결재 요청 줄마다 장부별 수량(장부 배분)을 "
+     "나눠요. 장부는 법인 아래 만들고 그 법인 명의 계좌 하나에 매핑해 거래해요(장부 계좌 매핑 이력, 거래 기록이 생기면 빼지 못함). 계좌마다 기본 장부가 하나 있어요. 결재 요청 줄마다 장부별 수량(장부 배분)을 "
      "남기고, 합계는 줄 수량과 같아야 하며 요청 뒤에는 바꾸지 못해요. 장부 배분이 없는 줄은 기본 장부 몫이에요. "
      "체결은 원장이 기록하는 순간 누적 목표 방식으로 장부에 나뉘어 체결 배분에 남아요. 배분 계좌에서 결재 요청 없이 낸 주문의 체결은 미배분 체결로 남고, 승인 권한자가 사유와 함께 장부를 지정하기 전엔 그날 마감이 막혀요. "
      "계좌 마스터에서 배분 여부를 Y로 정한 계좌만 장부를 더하고 비율표를 둬요. 배분 비율표(장부별 %, 합계 100)를 계좌 기본으로 두면 장부를 정하지 않은 매수 줄이 결재 요청 때 그 비율로 나뉘어 수량이 고정돼요. "
      "배분이 틀렸으면 마감 전에 배분 정정(체결의 장부 몫을 다른 장부로)을 사유와 함께 요청하고, 요청한 사람이 아닌 승인 권한자가 승인해야 장부에 반영돼요. FVOCI 장부로는 옮기지 못해요. "
-     "장부에도 투자 지침을 매핑하면(장부 예산) 투자 합계·하루 매수 한도를 장부별로 검사해요.",
-     ["account_allocation_history", "ledger_books", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
+     "장부에도 투자 지침을 매핑하면(장부 예산) 투자 합계·하루 매수 한도를 장부별로 검사해요. "
+     "장부별 분개(장부 전표)는 마감 전에는 다시 계산하는 값이고, 일 마감 때 그날까지의 전표를 장부 전표 표에 확정해 남겨요. "
+     "입금·출금·대체·조정은 기록할 때 장부 하나를 정해(고르지 않으면 기본 장부) 입출금 장부 지정에 남기고, 장부별 예치금이 거기서 나와요.",
+     ["account_allocation_history", "ledger_books", "account_book_maps", "allocation_ratios", "allocation_ratio_books", "allocation_ratio_events",
       "order_request_allocations", "execution_allocations", "unallocated_executions", "allocation_fixes",
-      "allocation_fix_decisions", "book_guides"]),
+      "allocation_fix_decisions", "book_guides", "book_journal_entries", "book_journal_lines", "cash_allocations"]),
     ("목표 자산배분", "장부 배분과 다른 포트폴리오 층(R-122). 자산군·상세분류는 법인이 정하는 공통코드이고, 종목마다 자산군을 "
      "적용 시작일과 함께 쌓아요(정하지 않은 주권은 국내주식). 목표는 계좌에 매핑된 투자 지침에 자산군별 목표·하한·상한과 대표 종목을 "
      "한 벌로 쌓아요(목표 합계 100). 현황은 보유 평가 + 예수금을 자산군으로 나눠 목표와 비교하고, 범위 밖 자산군의 목표까지 금액을 "
@@ -221,6 +225,20 @@ GROUPS = [
      "DART 접수번호를 적으면 닫혀요. 주문은 막지 않아요(막는 한도는 투자 지침).",
      ["disclosure_rules", "disclosure_rule_versions", "disclosure_dues", "company_hold_purposes",
       "related_holdings", "disclosure_events", "disclosure_filings"]),
+    ("전략 운용", "운용역의 전략(R-128, D11). 전략은 계좌 하나에 딸리고, 버전마다 원문(운용역 문장)과 검증한 명세(JSON), "
+     "명세 해시를 쌓아요. 승인 이력의 마지막 행이 버전 상태이고, 승인·반려는 그 버전을 쓴 사람이 아닌 승인권자만 해요. "
+     "승인된 최신 버전만 매일 신호를 계산하고, 신호는 결재 요청(바스켓)으로만 나가요. 전략 주문은 그 결재 요청이 어느 버전·명세 "
+     "해시·입력에서 나왔는지의 증빙이에요. LLM은 이 층 밖이에요.",
+     ["strategies", "strategy_versions", "strategy_events", "strategy_orders"]),
+    ("AI 지원", "LLM은 매매 루프 밖이에요(R-129~R-132). 사람이 맡긴 일(AI 작업, 날마다 J + 순번)을 별도 작업자 프로세스가 집어 "
+     "읽기 도구로 처리하고, 호출마다 보낸 내용(마스킹 뒤)·토큰·비용을 남겨요. 쓰기는 전략 번역의 초안 저장 하나뿐이고 승인은 사람이 "
+     "해요. 법인별 AI 사용·외부 반출·마스킹·위임 허용과 킬 스위치는 권한 관리가, 작업 종류별 모델·하루 한도는 AI 운영 권한이 "
+     "이력으로 쌓아요. 명세에 없는 블록은 블록 요청서로 모아 기다리는 전략 수가 우선순위가 되고, 전략 버전 단위 자동 실행 위임은 "
+     "작성자가 아닌 승인권자가 한도·기간을 붙여 승인하고 다음 영업일에 사후 확인해요. 전략 실험은 원장 종가로 돌린 결과만 남겨요.",
+     ["ai_jobs", "ai_job_events", "ai_calls", "ai_job_reviews", "ai_company_settings", "ai_kill_switch",
+      "ai_model_settings", "ai_limits", "ai_worker_events", "block_requests", "block_request_links",
+      "block_request_events", "strategy_mandates", "strategy_mandate_events", "mandate_orders",
+      "mandate_confirmations", "strategy_backtests"]),
 ]
 
 
@@ -232,13 +250,14 @@ def _esc(s: str) -> str:
 
 # Bands of the diagram, each a list of four columns of tables (left to right = data flow).
 LAYOUT = [
-    ("법인과 계좌", [["companies"], ["company_profiles", "company_erp_codes", "trading_accounts"], ["account_status_history"], []]),
+    ("법인과 계좌", [["companies"], ["company_profiles", "company_erp_codes", "trading_accounts"],
+                  ["account_status_history", "account_company_history"], []]),
     ("원장 · 기준정보", [["ledger_events"], ["journal_entries", "position_ledger", "cash_ledger", "day_closes"],
                      ["journal_lines"], ["accounts_chart"]]),
     ("주문 · 권리", [["instruments"], ["oms_orders", "corporate_actions"], ["oms_order_acks"], []]),
     ("증권사 응답과 대사", [["broker_snapshots"], ["recon_results"], [], []]),
     ("공통코드 · 감사 로그", [["code_groups"], ["common_codes"], ["audit_log"], []]),
-    ("종목 마스터 이력", [["master_loads"], ["instrument_master", "master_volumes"], [], []]),
+    ("종목 마스터 이력", [["master_loads"], ["instrument_master", "master_volumes"], ["instrument_master_details"], []]),
     ("주문 결재", [["app_users"], ["user_rights"], ["order_requests", "order_request_lines"], ["order_approvals", "order_sends"]]),
     ("ERP 전송", [["erp_exports"], ["erp_export_docs"], ["erp_export_voids"], []]),
     ("마감 점검", [["close_steps"], ["close_checks"], ["close_check_steps"], []]),
@@ -250,14 +269,21 @@ LAYOUT = [
              ["institution_profiles", "institution_roles", "institution_ids", "institution_listings",
               "institution_industries"],
              ["institution_loads", "institution_load_items", "institution_load_ends"]]),
-    ("배분 장부", [["trading_accounts", "account_allocation_history"], ["ledger_books", "allocation_ratios", "book_guides"],
+    ("배분 장부", [["trading_accounts", "account_allocation_history"], ["ledger_books", "account_book_maps", "allocation_ratios", "book_guides"],
                ["order_request_allocations", "execution_allocations", "allocation_ratio_books"],
                ["order_request_lines", "allocation_ratio_events", "unallocated_executions", "allocation_fixes",
-                "allocation_fix_decisions"]]),
+                "allocation_fix_decisions"], ["book_journal_entries", "book_journal_lines", "cash_allocations"]]),
     ("목표 자산배분", [["investment_guides"], ["allocation_target_sets"], ["allocation_targets"],
                  ["instrument_asset_classes"]]),
     ("공시 보고", [["disclosure_rules"], ["disclosure_rule_versions", "disclosure_dues"],
                 ["disclosure_events", "company_hold_purposes"], ["disclosure_filings", "related_holdings"]]),
+    ("전략 운용", [["trading_accounts"], ["strategies"], ["strategy_versions", "strategy_events"],
+                ["strategy_orders", "order_requests"]]),
+    ("AI 작업", [["ai_jobs"], ["ai_job_events", "ai_job_reviews"], ["ai_calls"], ["ai_worker_events"]]),
+    ("AI 통제 · 운영", [["companies"], ["ai_company_settings"], ["ai_kill_switch", "ai_model_settings"], ["ai_limits"]]),
+    ("블록 요청서", [["block_requests"], ["block_request_links", "block_request_events"], ["strategies"], []]),
+    ("자동 실행 위임 · 실험", [["strategy_versions"], ["strategy_mandates", "strategy_backtests"],
+                         ["strategy_mandate_events", "mandate_orders"], ["mandate_confirmations"]]),
 ]
 BOX_W, COL_GAP, MARGIN = 232, 84, 28
 HEAD_H, ROW_H, MORE_H, BOX_GAP, BAND_TOP, BAND_PAD = 54, 40, 28, 28, 44, 22

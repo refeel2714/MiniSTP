@@ -13,6 +13,7 @@
     python -m ministp account list                # 계좌 목록. open/run/order/daily/status는 --account 계좌ID
     python -m ministp code list                   # 공통코드 그룹. code list 그룹ID는 그 그룹의 코드와 코드명
     python -m ministp dividend list               # 현금배당 권리와 계좌별 인식·입금 현황 (등록은 dividend add)
+    python -m ministp share-change list           # 분할·병합, 무상증자·주식배당 권리와 계좌별 반영 (등록은 split, bonus)
     python -m ministp cash list                   # 입출금·대체 내역과 출금가능금액 (기록은 cash deposit | withdraw | transfer)
     python -m ministp adjust list                 # 수동 조정 내역 (예탁금 이용료, 수수료·세금·배당 차이. 기록은 adjust add)
     python -m ministp audit                       # 감사 로그: 누가 언제 무엇을 했고 어떻게 끝났는지 (거부·실패 포함)
@@ -90,12 +91,16 @@ def since_start(nav) -> float:
     return float(nav.nav_per_1000 / INITIAL_NAV - 1) * 100
 
 
-def database_url(environ) -> str:
+def database_url(environ, cmd: str | None = None) -> str:
+    """DB 주소. MINISTP_DATABASE_URL이 있으면 그대로, 없으면 비밀번호를 물어요. 평소 명령은 MINISTP_DB_USER에 적은
+    앱 전용 계정(`db-role`로 만든 계정, 스펙 v1.81)으로, 스키마를 바꾸는 명령은 언제나 postgres 계정으로 접속해요."""
+    from .store.roles import ADMIN_COMMANDS
     url = environ.get("MINISTP_DATABASE_URL")
     if url:
         return url
-    pw = getpass.getpass("PostgreSQL postgres 계정 비밀번호 (화면에 표시되지 않아요): ").strip()
-    return f"postgresql://postgres:{urllib.parse.quote(pw, safe='')}@localhost:5432/{DB_NAME}"
+    user = "postgres" if cmd in ADMIN_COMMANDS else (environ.get("MINISTP_DB_USER") or "postgres")
+    pw = getpass.getpass(f"PostgreSQL {user} 계정 비밀번호 (화면에 표시되지 않아요): ").strip()
+    return f"postgresql://{urllib.parse.quote(user, safe='')}:{urllib.parse.quote(pw, safe='')}@localhost:5432/{DB_NAME}"
 
 
 def _broker(environ, client_factory, acct, others=()):
@@ -132,6 +137,13 @@ DISCLOSE_ACTIONS = {"rule-add": "DISCLOSE_RULE_ADD", "rule-set": "DISCLOSE_RULE_
 CASH_ACTIONS = {"deposit": "CASH_DEPOSIT", "withdraw": "CASH_WITHDRAW", "transfer": "CASH_TRANSFER"}
 CODE_ACTIONS = {"rename": "CODE_RENAME", "group-add": "CODE_GROUP_ADD", "add": "CODE_ADD", "use": "CODE_USE"}
 REQUEST_ACTIONS = {"approve": "ORDER_APPROVE", "reject": "ORDER_REJECT", "cancel": "ORDER_REQUEST_CANCEL"}
+STRATEGY_ACTIONS = {"add": "STRATEGY_ADD", "save": "STRATEGY_VERSION", "request": "STRATEGY_REQUEST",
+                    "approve": "STRATEGY_APPROVE", "reject": "STRATEGY_REJECT", "stop": "STRATEGY_STOP",
+                    "signal": "STRATEGY_ORDER"}
+AI_ACTIONS = {"submit": "AI_REQUEST", "answer": "AI_REQUEST", "cancel": "AI_CANCEL", "review": "AI_REVIEW",
+              "setting": "AI_SETTING", "kill": "AI_KILL", "model": "AI_MODEL", "limit": "AI_LIMIT"}
+MANDATE_ACTIONS = {"request": "MANDATE_REQUEST", "approve": "MANDATE_APPROVE", "reject": "MANDATE_REJECT",
+                   "revoke": "MANDATE_REVOKE", "confirm": "MANDATE_CONFIRM", "run": "MANDATE_ORDER"}
 INST_ACTIONS = {"add": "INST_ADD", "rename": "INST_PROFILE", "role": "INST_ROLE", "id": "INST_ID", "issuer": "INST_LINK",
                 "listing": "INST_LISTING", "industry": "INST_INDUSTRY",
                 "stage": "INST_LOAD", "apply": "INST_LOAD_APPLY", "discard": "INST_LOAD_DISCARD"}
@@ -166,6 +178,11 @@ def audited(args, today: dt.date):
     if cmd == "book" and what == "add":
         return "BOOK_ADD", args.account, args.book_id, {"purpose": args.purpose, "name": args.name,
                                                        "fund_source": args.source}
+    if cmd == "book" and what == "create":
+        return "BOOK_ADD", None, args.book_id, {"company_id": args.company_id, "purpose": args.purpose,
+                                               "name": args.name, "fund_source": args.source}
+    if cmd == "book" and what in ("map", "unmap"):
+        return "BOOK_MAP", args.account, args.book_id, {"mapped": what == "map", "reason": args.reason}
     if cmd == "book" and what == "ratio-add":
         return "RATIO_ADD", args.account, None, {"name": args.name, "books": args.spec, "default": args.default}
     if cmd == "book" and what == "ratio-default":
@@ -177,6 +194,13 @@ def audited(args, today: dt.date):
     if cmd == "book" and what == "fix":
         return "FIX_REQUEST", args.account, args.exec_id, {"from": args.from_book, "to": args.to_book, "qty": args.qty,
                                                            "reason": args.reason}
+    if cmd == "book" and what == "cash-move":
+        return "BOOK_CASH_MOVE_REQUEST", args.account, None, {"date": args.date or today, "from_book": args.from_book,
+                                                              "to_book": args.to_book, "amount": args.amount,
+                                                              "memo": args.memo}
+    if cmd == "book" and what in ("cash-move-approve", "cash-move-reject"):
+        return ("BOOK_CASH_MOVE" if what == "cash-move-approve" else "BOOK_CASH_MOVE_REJECT"), args.account, \
+            f"{args.move_date:%Y%m%d}-{args.move_no}", {"reason": args.reason}
     if cmd == "book" and what == "guide":
         return "BOOK_GUIDE", args.account, args.book_id, {"guide_id": args.guide_id, "effective_from": args.effective_from,
                                                          "reason": args.reason}
@@ -189,6 +213,8 @@ def audited(args, today: dt.date):
     if cmd == "account" and what == "allocation":
         return "ACCOUNT_ALLOCATION", args.account_id, args.account_id, {"uses_books": args.uses.upper(),
                                                                        "reason": args.reason}
+    if cmd == "account" and what == "company":
+        return "ACCOUNT_COMPANY", args.account_id, args.account_id, {"company_id": args.company_id, "reason": args.reason}
     if cmd == "account" and what == "status":
         return "ACCOUNT_STATUS", args.account_id, args.account_id, {"to": args.status, "reason": args.reason,
                                                                    "effective_from": args.effective_from}
@@ -197,17 +223,29 @@ def audited(args, today: dt.date):
                                                     "pay_date": args.pay, "amount_per_share": args.per_share}
     if cmd == "dividend" and what == "cancel":
         return "CORPORATE_ACTION_CANCEL", None, f"CA-{args.action_id}", {"reason": args.reason}
+    if cmd == "share-change" and what == "split":
+        return "CORPORATE_ACTION_ADD", None, None, {"symbol": args.symbol, "action_type": "SPLIT", "pay_date": args.date,
+                                                    "shares_from": args.shares_from, "shares_to": args.shares_to}
+    if cmd == "share-change" and what == "bonus":
+        return "CORPORATE_ACTION_ADD", None, None, {"symbol": args.symbol, "action_type": "BONUS",
+                                                    "record_date": args.record, "pay_date": args.listing,
+                                                    "shares_from": args.per, "shares_to": args.per_share}
+    if cmd == "share-change" and what == "cancel":
+        return "CORPORATE_ACTION_CANCEL", None, f"CA-{args.action_id}", {"reason": args.reason}
     if cmd == "dividend" and what == "pay":
         return "DIVIDEND_PAY", args.account, f"CA-{args.action_id}", {"gross": args.gross, "tax": args.tax,
                                                                       "date": args.date or today}
     if cmd == "cash" and what in CASH_ACTIONS:
         return CASH_ACTIONS[what], args.account, None, {"date": args.date or today, "amount": args.amount,
-                                                       "to": getattr(args, "to", None), "memo": args.memo or None}
+                                                       "to": getattr(args, "to", None), "memo": args.memo or None,
+                                                       "book": getattr(args, "book", None),
+                                                       "from_book": getattr(args, "from_book", None),
+                                                       "to_book": getattr(args, "to_book", None)}
     if cmd == "adjust" and what == "add":
         return "ADJUSTMENT_ADD", args.account, None, {"date": args.date or today, "reason": args.reason,
                                                       "amount": args.amount, "tax": args.tax or None,
                                                       "recon_result_id": args.result_id, "memo": args.memo,
-                                                      "confirmed": args.confirm or None}
+                                                      "confirmed": args.confirm or None, "book": args.book}
     if cmd == "adjust" and what == "cancel":
         return "ADJUSTMENT_CANCEL", args.account, f"ADJ-{args.adjustment_id}", {"date": args.date or today,
                                                                                 "why": args.reason}
@@ -241,6 +279,21 @@ def audited(args, today: dt.date):
                                                    "effective_from": args.effective_from}
     if cmd == "alloc" and what == "rebalance" and args.request:
         return "ORDER_REQUEST", args.account, None, {"rebalance": True, "all": args.all or None}
+    if cmd == "strategy" and what in STRATEGY_ACTIONS and (what != "signal" or args.request):
+        target = args.request if what == "signal" else getattr(args, "strategy_id", None)
+        return STRATEGY_ACTIONS[what], getattr(args, "account", None), target, {
+            k: v for k, v in vars(args).items() if k in ("name", "note", "reason", "version") and v not in (None, "")}
+    if cmd == "strategy" and what == "lab":
+        return "STRATEGY_BACKTEST", None, args.strategy_id, {"from": args.date_from, "to": args.date_to}
+    if cmd == "ai" and what in AI_ACTIONS:
+        return AI_ACTIONS[what], getattr(args, "account", None), getattr(args, "job", None) or getattr(
+            args, "company_id", None), {k: v for k, v in vars(args).items()
+                                         if k in ("kind", "model", "scope", "key", "reason", "verdict") and v}
+    if cmd == "mandate" and what in MANDATE_ACTIONS:
+        return MANDATE_ACTIONS[what], getattr(args, "account", None), getattr(args, "mandate_id", None) or getattr(
+            args, "strategy_id", None) or getattr(args, "request", None), None
+    if cmd == "block" and what == "status":
+        return "BLOCK_STATUS", None, args.request_id, {"status": args.status}
     if cmd == "inst" and what in INST_ACTIONS:
         target = {"add": None, "issuer": getattr(args, "inst_id", None)}.get(what, getattr(args, "inst_id", None))
         if what in ("apply", "discard"):
@@ -344,6 +397,58 @@ def _inst_fetch(args, environ, started: dt.datetime, download=None, connect=None
     return 0
 
 
+def _logo_fetch(conn, args, today: dt.date, environ) -> int:
+    """`inst logos`: 등록 종목의 로고를 Logo.dev에서 받아 이 PC의 로고 폴더에 (DB는 읽기만)."""
+    from . import institutions as inst
+    from . import dart, logos
+    root = inst.logo_dir(environ)
+    domains = logos.parse_domains(args.domain)
+    if args.dry_run:
+        meta = logos.read_meta(root)
+        known = {**meta.get(logos.DOMAINS, {}), **domains}
+        ts = logos.targets(conn, today, args.symbols, args.master)
+        for t in ts[:200]:
+            t.domain = known.get(t.key) or next((known[s] for s, *_ in t.symbols if s in known), None)
+            have = logos.existing(root, t.key)
+            state = ("사람이 넣은 그림" if t.key not in meta else "받아 둠") if have else "받을 것"
+            codes = ", ".join(s for s, *_ in t.symbols[:3]) + (f" 외 {len(t.symbols) - 3}" if len(t.symbols) > 3 else "")
+            print(f"  {t.key:8} {state:8} {codes} · 찾기: "
+                  + (", ".join(v for _, v in t.queries()) or "물어볼 값 없음"))
+        todo = sum(not logos.existing(root, t.key) for t in ts)
+        if len(ts) > 200:
+            print(f"  ... (앞 200곳만 보였어요)")
+        print(f"대상 {len(ts)}곳, 아직 그림 없는 곳 {todo}곳 (로고 한 장 약 $0.02, 성공한 것만). 로고 폴더 {root}. 홈페이지 도메인은 실행할 때 DART 기업개황에서 찾아요"
+              f"({dart.KEY_ENV} 있을 때). 받으려면 --dry-run 없이 다시 돌려 주세요.")
+        return 0
+    dart_key = environ.get(dart.KEY_ENV, "")
+    homepage = logos.dart_homepage(conn, today, dart_key, dart.default_dir(environ), today) if dart_key else None
+    if not dart_key:
+        print(f"{dart.KEY_ENV}가 없어서 홈페이지 도메인은 --domain으로 적은 것만 써요. 나머지는 티커·이름으로 찾아요.")
+    limit = args.limit if args.limit is not None else (logos.MASTER_LIMIT if args.master else None)
+    out = logos.fetch(conn, root, today, environ.get(logos.KEY_ENV, ""), symbols=args.symbols, master=args.master,
+                      limit=limit, refresh=args.refresh, domains=domains, homepage=homepage)
+    names = {"GOT": "받음", "KEPT": "이미 있음", "SKIP": "사람이 넣은 그림 그대로", "MISS": "못 찾음", "LATER": "다음에"}
+    for o in out:
+        if o.state in ("KEPT", "LATER") and args.master:
+            continue                       # 종목정보 전체: 이번에 물어본 곳만 줄로
+        codes = ", ".join(f"{s} {n}" for s, n, *_ in o.target.symbols[:2]) + (
+            f" 외 {len(o.target.symbols) - 2}" if len(o.target.symbols) > 2 else "")
+        print(f"  {names[o.state]:6} {o.target.key:8} {codes}" + (f" · {o.query}" if o.query else "")
+              + (f" · {o.note}" if o.note else ""))
+    asked = [o for o in out if o.state in ("GOT", "MISS")]
+    hit = sum(o.state == "GOT" for o in asked)
+    print(f"대상 {len(out)}곳: " + ", ".join(f"{names[k]} {n}" for k in names if (n := sum(o.state == k for o in out)))
+          + (f". 이번에 물어본 {len(asked)}곳 중 {hit}곳 찾음 ({hit / len(asked):.0%})" if asked else "")
+          + f". 로고 폴더 {root}. 화면을 다시 열면 보여요.")
+    if any(o.state == "MISS" for o in out):
+        print("못 찾은 곳은 글자 배지 그대로예요.")
+    if any(o.state == "LATER" for o in out):
+        print(f"한 번에 {limit}곳까지만 물었어요. 다시 돌리면 받아 둔 곳은 건너뛰고 이어서 받아요 (--limit으로 조절).")
+    print("엉뚱한 회사면 --domain 기관ID=홈페이지도메인 으로 다시, 모양이 마음에 안 들면 회사 공식 CI 파일을 "
+          "inst logo 기관ID 파일 로 넣어 주세요 (사람이 넣은 그림은 이 명령이 바꾸지 않아요).")
+    return 0
+
+
 def _institutions(conn, args, today: dt.date, environ) -> int:
     """`inst list | show | add | rename | role | id | listing | industry | logo | issuer | stage | loads | apply | discard` (R-113, R-114)."""
     from . import institutions as inst
@@ -381,6 +486,8 @@ def _institutions(conn, args, today: dt.date, environ) -> int:
         f = inst.set_logo(conn, inst.logo_dir(environ), args.inst_id, Path(args.file))
         print(f"기관 {args.inst_id.upper()} 로고: {f} (이 PC에만 있어요. 화면을 다시 열면 보여요)")
         return 0
+    if args.what == "logos":
+        return _logo_fetch(conn, args, today, environ)
     if args.what == "rename":
         inst.set_name(conn, args.inst_id, args.name, day, args.reason)
         print(f"기관 {args.inst_id.upper()} 이름: {args.name} ({day}부터). 이전 이름은 이력에 남아 있어요.")
@@ -808,7 +915,7 @@ def _erp_export(url: str, connect, args, today: dt.date) -> int:
                 conn.rollback()
             else:
                 done = erp.deliver(conn, result, args.out or erp.default_out(date_from, date_to, args.by, account_id),
-                                   date_from, date_to, new_only=args.new_only)
+                                   date_from, date_to, new_only=args.new_only, ledger_of=_ledger_of(conn))
                 result, path = done.result, done.csv
     except erp.ErpError as e:
         print(f"내보내지 않았어요: {e}")
@@ -998,6 +1105,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     found.add_argument("--not-placed", action="store_true", help="증권사에 그런 주문이 없음 (그 줄은 전송 실패로 닫혀요)")
     p = sub.add_parser("daily", parents=[by_account])
     p.add_argument("--date", type=dt.date.fromisoformat, help="지난 영업일을 다시 대사할 때")
+    p.add_argument("--close", action="append", default=[], metavar="종목=종가", dest="closes",
+                   help="지난 날짜를 그 뒤 장이 열린 다음에 돌릴 때 그날 종가 (종목마다 한 번씩, 예: --close 069500=80540)")
     p = sub.add_parser("close", parents=[by_account],
                        help="장부 마감: 불일치가 있던 날을 원인 판단(resolve) 뒤에 직접 마감 (깨끗한 날은 daily가 마감해요)")
     p.add_argument("--date", type=dt.date.fromisoformat, help="마감할 영업일 (기본: 오늘)")
@@ -1051,6 +1160,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q = what.add_parser("allocation", help="계좌 배분 여부 Y/N: Y인 계좌만 장부를 더하고 비율표를 둬요 (R-120)")
     q.add_argument("account_id", metavar="계좌ID"), q.add_argument("uses", choices=["Y", "N", "y", "n"], metavar="Y|N")
     q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("company", help="계좌를 법인에 매핑하거나(none이면) 빼요. 거래 전까지만 돼요 (R-125)")
+    q.add_argument("account_id", metavar="계좌ID"), q.add_argument("company_id", metavar="법인ID|none")
+    q.add_argument("--reason", metavar="사유")
     p = sub.add_parser("user", help="사용자 목록·등록 (주문을 쓰고 승인하는 사람, 지금은 PC 로그인 이름이 ID)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -1149,6 +1261,16 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
     q = what.add_parser("logo", help="로고 그림(png, svg, jpg, webp, 512KB 이하)을 이 PC의 로고 폴더에 넣어요 (DB·저장소에는 안 들어가요)")
     q.add_argument("inst_id", metavar="기관ID"), q.add_argument("file", metavar="파일")
+    q = what.add_parser("logos", help="등록 종목의 로고를 Logo.dev API에서 받아 이 PC의 로고 폴더에 넣어요 "
+                                      "(비밀 키 MINISTP_LOGO_DEV_KEY, 성공한 조회만 크레딧 차감, DB는 읽기만)")
+    q.add_argument("symbols", metavar="종목코드", nargs="*", help="이 종목만 (기본 등록 종목 모두)")
+    q.add_argument("--refresh", action="store_true", help="Logo.dev에서 받아 둔 그림도 다시 물어봐요 (사람이 넣은 그림은 그대로)")
+    q.add_argument("--dry-run", action="store_true", help="받지 않고 대상과 찾을 값만 보여요 (키 필요 없음)")
+    q.add_argument("--master", action="store_true",
+                   help="종목정보(종목 마스터)의 상장 회사 전부와 ETF 브랜드(운용사)까지 (거래 많은 순, 한 번에 --limit곳)")
+    q.add_argument("--limit", type=int, metavar="N", help="이번에 Logo.dev에 물어볼 최대 곳 수 (--master 기본 240, 무료 크레딧 $5에 맞춤)")
+    q.add_argument("--domain", action="append", metavar="기관ID=도메인",
+                   help="이 회사는 이 홈페이지 도메인으로 찾아요 (예 FA00002=miraeasset.com, 로고 폴더에 기억, 여러 번 가능)")
     q = what.add_parser("issuer", help="등록 종목을 발행사(ETF는 운용사) 기관에 연결해요")
     q.add_argument("symbol", metavar="종목코드"), q.add_argument("inst_id", metavar="기관ID"), q.add_argument("reason", metavar="사유")
     q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
@@ -1166,6 +1288,23 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list")
     q.add_argument("--account", help="이 계좌의 장부만 (기본: 모든 계좌)")
+    what.add_parser("cash", parents=[by_account],
+                    help="장부별 예치금: 그 장부로 기록한 입출금·대체·조정, 결제, 배당 (합계 + 장부 미지정 = 계좌 예치금)")
+    q = what.add_parser("cash-move", parents=[by_account],
+                        help="장부 간 자금 대체 요청: 한 장부의 예치금을 같은 계좌의 다른 장부로 (증권사에서는 움직이지 않아요)."
+                             " 요청한 사람이 아닌 승인 권한자가 승인해야 기록돼요")
+    q.add_argument("amount", type=int, metavar="금액")
+    q.add_argument("--from", dest="from_book", required=True, metavar="장부", help="보내는 장부")
+    q.add_argument("--to", dest="to_book", required=True, metavar="장부", help="받는 장부")
+    q.add_argument("--memo", required=True, metavar="메모", help="왜 옮기는지")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="대체일 (기본: 오늘)")
+    what.add_parser("cash-moves", parents=[by_account], help="장부 간 자금 대체 요청과 결정 (승인을 기다리는 것이 먼저)")
+    for name, said in (("cash-move-approve", "장부 간 자금 대체 승인 (요청한 사람이 아닌 승인 권한자, 승인하면 원장에 기록)"),
+                       ("cash-move-reject", "장부 간 자금 대체 반려 (사유 필수)")):
+        q = what.add_parser(name, parents=[by_account], help=said)
+        q.add_argument("move_date", metavar="대체일", type=dt.date.fromisoformat)
+        q.add_argument("move_no", metavar="대체요청번호", help="M0001 또는 1")
+        q.add_argument("--reason", required=name == "cash-move-reject", metavar="사유")
     q = what.add_parser("add", parents=[by_account])
     q.add_argument("purpose", choices=["FVPL", "FVOCI", "fvpl", "fvoci"], metavar="보유목적",
                    help="FVPL 또는 FVOCI. 정한 뒤에는 바꾸지 못해요 (FVOCI 최초 지정은 취소 불가)")
@@ -1173,6 +1312,18 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--source", default="GENERAL", metavar="코드", help="자금 출처·사업부 코드 (기본 GENERAL, 예: DIV_NEW)")
     q.add_argument("--id", dest="book_id", metavar="장부ID", help="B와 숫자 4자리 (기본: 다음 번호)")
     q.add_argument("--from", dest="opened_on", type=dt.date.fromisoformat, help="개설일 (기본 오늘)")
+    q = what.add_parser("create", help="법인 아래 장부를 만들어요(계좌에는 아직 매핑 안 됨, book map으로 붙여요, R-125)")
+    q.add_argument("company_id", metavar="법인ID")
+    q.add_argument("purpose", choices=["FVPL", "FVOCI", "fvpl", "fvoci"], metavar="보유목적")
+    q.add_argument("name", metavar="장부명")
+    q.add_argument("--source", default="GENERAL", metavar="코드", help="자금 출처·사업부 코드 (기본 GENERAL)")
+    q.add_argument("--id", dest="book_id", metavar="장부ID", help="B와 숫자 4자리 (기본: 다음 번호)")
+    q.add_argument("--from", dest="opened_on", type=dt.date.fromisoformat, help="개설일 (기본 오늘)")
+    for name, said in (("map", "장부를 같은 법인 계좌에 매핑 (한 번에 계좌 하나, 기본 장부 아닌 장부는 배분 여부 Y 계좌에만)"),
+                       ("unmap", "장부를 계좌에서 빼요 (그 계좌에 배분·정정 기록이 없고 사용 중인 비율표에 없을 때만)")):
+        q = what.add_parser(name, parents=[by_account], help=said)
+        q.add_argument("book_id", metavar="장부ID")
+        q.add_argument("--reason", metavar="사유")
     what.add_parser("ratios", parents=[by_account], help="계좌의 배분 비율표 (장부별 %%, 사용 여부, 계좌 기본)")
     q = what.add_parser("ratio-add", parents=[by_account],
                         help="배분 비율표 등록: 장부를 정하지 않은 매수 줄을 이 비율로 나눠요 (합계 100%%)")
@@ -1233,7 +1384,123 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                         help="범위 밖 자산군의 목표까지 금액을 대표 종목 주문안으로. --request면 결재 요청(바스켓)으로 올려요")
     q.add_argument("--all", action="store_true", help="범위 안 자산군도 목표로 맞춰요")
     q.add_argument("--request", action="store_true", help="주문안을 결재 요청(바스켓) 한 건으로 올려요")
-    p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%·10% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
+    p = sub.add_parser("strategy", help="전략 운용: 전략·버전(원문·명세)·승인, 오늘 신호와 결재 요청 (R-128)")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list", parents=[by_account], help="계좌의 전략과 버전 상태")
+    q = what.add_parser("add", parents=[by_account], help="계좌에 전략을 만들어요 (전략 ID는 T + 순번, 버전은 save로)")
+    q.add_argument("name", metavar="전략명")
+    q = what.add_parser("save", help="원문과 명세를 새 버전으로 쌓아요 (명세를 검증하고 해시를 남겨요)")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--source", required=True, metavar="원문", help="운용역 문장. @파일이면 그 파일(UTF-8)에서 읽어요")
+    q.add_argument("--spec", required=True, metavar="명세",
+                   help="YAML·JSON 글자 또는 @파일. 예: \"{kind: MAX_WEIGHT, symbol: '005930', cap: GUIDE, buffer_pp: 0.5}\","
+                        " \"{kind: TARGET_WEIGHTS, weights: '005930=20/069500=30', band_pp: 2}\"")
+    q.add_argument("--note", default="", metavar="바뀐 점")
+    q = what.add_parser("show", help="전략의 버전, 규칙 표, 승인 이력, 전략 주문")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--version", type=int, metavar="버전", help="규칙 표를 볼 버전 (기본 가장 새 버전)")
+    for name, text in (("request", "가장 새 버전을 승인권자에게 올려요 (처음 또는 중지 뒤)"),
+                       ("approve", "승인 요청한 버전을 승인해요 (그 버전을 쓴 사람은 못 해요)"),
+                       ("reject", "승인 요청한 버전을 반려해요 (사유 필수)"),
+                       ("stop", "운용 중인 버전을 멈춰요 (사유 필수, 다시 승인 요청할 수 있어요)")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("strategy_id", metavar="전략ID")
+        q.add_argument("--version", type=int, metavar="버전", help="맞는지 확인할 버전 (기본: 처리할 수 있는 버전)")
+        q.add_argument("--reason", required=name in ("reject", "stop"), default="", metavar="사유")
+    q = what.add_parser("signal", parents=[by_account],
+                        help="운용 중인 전략의 오늘 신호 (계산만). --request 전략ID면 결재 요청(바스켓, 다음 영업일 시가)으로")
+    q.add_argument("--request", metavar="전략ID")
+    q = what.add_parser("lab", help="전략 실험: 버전의 명세를 원장 종가로 돌려 보고 결과를 남겨요 (R-131, 실험 ID L + 순번)")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--from", dest="date_from", required=True, type=dt.date.fromisoformat, metavar="시작일")
+    q.add_argument("--to", dest="date_to", required=True, type=dt.date.fromisoformat, metavar="끝일")
+    q.add_argument("--capital", type=int, default=100_000_000, metavar="원", help="시작 금액 (기본 1억)")
+    q.add_argument("--cost-bps", type=float, default=10, metavar="bp", help="매매 금액에 매기는 거래 비용 (기본 10bp)")
+    q.add_argument("--version", type=int, metavar="버전", help="돌릴 버전 (기본 가장 새 버전)")
+    p = sub.add_parser("ai", help="AI 지원: 작업 맡기기·작업자·통제·모델·한도 (R-129, R-130). LLM은 매매 루프 밖")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("worker", help="AI 작업자: 대기 작업을 하나씩 Claude에게 보내고 결과를 남겨요 (Ctrl+C로 멈춤)")
+    q.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
+    q.add_argument("--once", action="store_true", help="지금 쌓인 작업만 처리하고 끝내기")
+    q.add_argument("--replay", metavar="파일", help="녹화한 답(JSON)으로 처리 (밖으로 보내지 않아요, 시험용)")
+    q.add_argument("--poll", type=float, default=5.0, metavar="초", help="대기 작업을 보는 간격 (기본 5초)")
+    q = what.add_parser("submit", parents=[by_account], help="AI에게 일을 맡겨요 (처리는 작업자가 따로)")
+    q.add_argument("kind", choices=["TRANSLATE", "ASK", "CHECK", "ACTION"], type=str.upper, metavar="종류",
+                   help="TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험(문장 자리에 모델 ID)"
+                        " / ACTION 실행 요청(일회성 주문안, 결재 요청은 사람이 STP-1210에서)")
+    q.add_argument("text", metavar="문장", help="원문·질문. @파일이면 그 파일(UTF-8)에서 읽어요")
+    q.add_argument("--strategy", metavar="전략ID", help="전략 번역은 전략 ID가 있어야 해요")
+    q = what.add_parser("answer", help="AI가 되물은 작업에 답을 달아 이어서 맡겨요")
+    q.add_argument("job", metavar="작업", help="J0001(오늘) 또는 20261120-J0001")
+    q.add_argument("text", metavar="답")
+    for name, text in (("cancel", "대기 중인 작업을 거둬요"), ("show", "작업의 요청·결과·호출 기록")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("job", metavar="작업", help="J0001(오늘) 또는 20261120-J0001")
+    q = what.add_parser("review", help="끝난 질문·실행 요청을 채택·보류·기각해요 (주문은 사람이 따로)")
+    q.add_argument("job", metavar="작업")
+    q.add_argument("verdict", choices=["ADOPT", "HOLD", "DISMISS"], type=str.upper, metavar="판단")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("jobs", help="작업 목록 (기본 오늘)")
+    q.add_argument("--date", type=dt.date.fromisoformat, metavar="요청일")
+    q = what.add_parser("calls", help="호출 기록: 모델·토큰·비용·결과 (기본 오늘)")
+    q.add_argument("--date", type=dt.date.fromisoformat, metavar="요청일")
+    what.add_parser("status", help="킬 스위치·법인 설정·모델·한도·작업자·키 상태 (키 값은 보지 않아요)")
+    onoff = {"type": lambda v: {"on": True, "off": False}[v.lower()], "metavar": "on|off"}
+    q = what.add_parser("setting", help="법인의 AI 사용·외부 반출·마스킹·위임 허용 (권한 관리)")
+    q.add_argument("company_id", metavar="법인ID")
+    q.add_argument("--ai", dest="ai_enabled", **onoff)
+    q.add_argument("--external", dest="external_llm", **onoff, help="Claude API 등 밖으로 보내도 되는지")
+    q.add_argument("--mask-accounts", **onoff)
+    q.add_argument("--mask-names", **onoff)
+    q.add_argument("--files", dest="attach_files", **onoff)
+    q.add_argument("--mandates", dest="mandates_allowed", **onoff, help="자동 실행 위임 허용")
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("kill", help="킬 스위치: 모든 AI 호출과 위임 자동 실행을 멈추거나 다시 켬 (권한 관리)")
+    q.add_argument("state", choices=["on", "off"])
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("model", help="작업 종류의 모델·노력 수준·출력 한도 (AI 운영)")
+    q.add_argument("kind", type=str.upper, metavar="종류")
+    q.add_argument("model", metavar="모델ID")
+    q.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
+    q.add_argument("--max-tokens", type=int, default=16000)
+    q.add_argument("--reason", required=True, metavar="사유")
+    q = what.add_parser("limit", help="하루 호출 수·비용(원) 한도 (AI 운영). 둘 다 비우면 풀어요")
+    q.add_argument("scope", type=str.upper, choices=["ALL", "COMPANY", "USER", "KIND"], metavar="범위")
+    q.add_argument("key", nargs="?", default="", metavar="대상", help="법인 ID·사용자 ID·작업 종류 (전체는 비움)")
+    q.add_argument("--calls", type=int, metavar="회")
+    q.add_argument("--won", type=int, metavar="원")
+    q.add_argument("--reason", required=True, metavar="사유")
+    p = sub.add_parser("mandate", help="자동 실행 위임: 전략 버전 단위, 다른 승인권자, 한도·기간, 사후 확인 (R-132)")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list", parents=[by_account], help="계좌의 위임과 사후 확인 안 한 위임 주문")
+    q = what.add_parser("request", help="운용 중인 전략 버전에 위임을 요청해요 (주문 작성 권한)")
+    q.add_argument("strategy_id", metavar="전략ID")
+    q.add_argument("--value", type=int, required=True, metavar="원", help="하루 금액 한도")
+    q.add_argument("--orders", type=int, default=1, metavar="건", help="하루 주문 수 한도 (기본 1)")
+    q.add_argument("--from", dest="valid_from", type=dt.date.fromisoformat, metavar="시작일", help="기본 오늘")
+    q.add_argument("--to", dest="valid_to", type=dt.date.fromisoformat, required=True, metavar="끝일")
+    q.add_argument("--note", default="", metavar="메모")
+    for name, text in (("approve", "위임을 승인해요 (요청자·버전 작성자가 아닌 주문 승인권자)"),
+                       ("reject", "위임을 반려해요 (사유 필수)"), ("revoke", "위임을 해제해요 (사유 필수)")):
+        q = what.add_parser(name, help=text)
+        q.add_argument("mandate_id", metavar="위임ID")
+        q.add_argument("--reason", required=name != "approve", default="", metavar="사유")
+    q = what.add_parser("confirm", help="위임으로 나간 주문을 사후 확인해요 (주문 승인 권한)")
+    q.add_argument("request", metavar="요청", help="20261123-1 (주문일-요청 번호)")
+    q.add_argument("--note", default="", metavar="메모")
+    what.add_parser("run", parents=[by_account],
+                    help="위임 중인 전략의 오늘 신호를 결재 요청하고 한도 안이면 위임 승인자 이름으로 승인 (장 마감 뒤)")
+    p = sub.add_parser("block", help="블록 카탈로그와 블록 요청서: 명세에 없는 블록을 모아 우선순위로 (R-131)")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list", help="카탈로그(쓰는 전략 수)와 요청서(기다리는 전략 수 순)")
+    q = what.add_parser("show", help="요청서의 근거 문장과 처리 이력")
+    q.add_argument("request_id", metavar="요청ID")
+    q = what.add_parser("status", help="요청서 처리 상태 (AI 운영)")
+    q.add_argument("request_id", metavar="요청ID")
+    q.add_argument("status", type=str.upper, choices=["REVIEW", "NEED_DATA", "OUT_OF_SCOPE", "BUILDING", "DONE"],
+                   metavar="상태")
+    q.add_argument("--note", default="", metavar="메모")
+    p = sub.add_parser("disclose", help="공시 보고 일정: 지분율 기준선(5%%·10%% 등)을 넘은 날과 보고 기한, DART 접수번호 (R-123)")
     what = p.add_subparsers(dest="what", required=True)
     q = what.add_parser("list", help="보고 대기 사건 (--all이면 처리한 사건까지)")
     q.add_argument("--all", action="store_true")
@@ -1346,6 +1613,24 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("action_id", type=int, metavar="권리번호")
     q.add_argument("--gross", type=int, metavar="세전금액"), q.add_argument("--tax", type=int, metavar="세금")
     q.add_argument("--date", type=dt.date.fromisoformat, help="기록할 날짜 (기본: 오늘)")
+    p = sub.add_parser("share-change", help="수량이 바뀌는 권리(액면분할·병합, 무상증자·주식배당): 권리 등록·취소, 계좌별 반영 현황")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("list")
+    q = what.add_parser("split", help="액면분할·병합 등록. 효력일의 첫 주문·체결 전에(늦어도 그날 daily가) 보유 수량에 반영해요")
+    q.add_argument("symbol", metavar="종목코드")
+    q.add_argument("--date", required=True, type=dt.date.fromisoformat, metavar="효력일", help="새 수량으로 거래되는 첫날 (변경상장일)")
+    q.add_argument("--from", required=True, dest="shares_from", metavar="기존주식수", help="예: 1 (1주가 5주로), 10 (10주가 1주로)")
+    q.add_argument("--to", required=True, dest="shares_to", metavar="새주식수")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("bonus", help="무상증자·주식배당 등록. 기준일에 결제된 보유에 비례한 신주를 상장일에 보유 수량에 더해요")
+    q.add_argument("symbol", metavar="종목코드")
+    q.add_argument("--record", required=True, type=dt.date.fromisoformat, metavar="기준일", help="신주배정기준일")
+    q.add_argument("--listing", required=True, type=dt.date.fromisoformat, metavar="신주상장일")
+    q.add_argument("--per-share", required=True, metavar="주당신주수", help="1주당 받는 신주 수. 예: 0.2")
+    q.add_argument("--per", default="1", metavar="기존주식수", help="--per-share를 기존 몇 주당으로 셀지 (기본 1)")
+    q.add_argument("--note", default="", metavar="메모")
+    q = what.add_parser("cancel", help="잘못 등록했거나 취소된 권리를 무효로 (어느 계좌에도 반영되기 전에만)")
+    q.add_argument("action_id", type=int, metavar="권리번호"), q.add_argument("reason", metavar="사유")
     p = sub.add_parser("cash", help="입출금·대체: 증권사에서 넣거나 뺀 돈, 내 계좌끼리 옮긴 돈을 원장에 기록")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list", parents=[by_account], help="입출금·대체 내역과 출금가능금액")
@@ -1355,6 +1640,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         q.add_argument("amount", type=int, metavar="금액")
         if name == "transfer":
             q.add_argument("--to", required=True, metavar="받는계좌")
+            q.add_argument("--from-book", metavar="장부", help="보내는 계좌의 어느 장부 돈인지 (기본: 기본 장부)")
+            q.add_argument("--to-book", metavar="장부", help="받는 계좌의 어느 장부로 들어가는지 (기본: 기본 장부)")
+        else:
+            q.add_argument("--book", metavar="장부", help="어느 장부의 돈인지 (기본: 계좌의 기본 장부, book cash로 장부별 예치금)")
         q.add_argument("--date", type=dt.date.fromisoformat, help="돈이 실제로 움직인 날짜 (기본: 오늘)")
         q.add_argument("--memo", default="", metavar="메모")
     p = sub.add_parser("adjust", help="수동 조정: 예탁금 이용료, 증권사와의 수수료·세금·배당 차이를 사유와 함께 기록")
@@ -1369,6 +1658,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--confirm", action="store_true",
                    help=f"차이 사유로 {adjustments.CONFIRM_ABOVE:,}원을 넘는 금액일 때: 증권사 거래내역과 같은 금액임을 확인했다는 뜻")
     q.add_argument("--date", type=dt.date.fromisoformat, help="기록할 날짜 (기본: 오늘)")
+    q.add_argument("--book", metavar="장부", help="어느 장부의 조정인지 (기본: 계좌의 기본 장부. 취소는 그 조정의 장부를 따라가요)")
     q = what.add_parser("cancel", parents=[by_account], help="조정을 반대 전표로 되돌림 (지우지 않아요)")
     q.add_argument("adjustment_id", type=int, metavar="조정번호"), q.add_argument("reason", metavar="사유")
     q.add_argument("--date", type=dt.date.fromisoformat, help="기록할 날짜 (기본: 오늘)")
@@ -1388,7 +1678,14 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p = sub.add_parser("db-migrate", help="기존 DB를 다음 ERD 버전으로 (기본은 상태와 계획만 보여줘요)")
     how = p.add_mutually_exclusive_group()
     how.add_argument("--dry-run", action="store_true", help="적용해 보고 전부 되돌려요 (리허설)")
-    how.add_argument("--apply", action="store_true", help="실제로 적용해요. 먼저 pg_dump로 백업하세요")
+    how.add_argument("--apply", action="store_true", help="실제로 적용해요. 리허설이 통과하면 pg_dump 백업을 뜬 뒤에 적용해요")
+    p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)에 실행 (백업하지 않아요)")
+    p.add_argument("--backup-dir", default="backup", metavar="폴더", help="--apply 전 백업을 둘 폴더 (기본 backup, 실제 데이터가 들어 있어요)")
+    p.add_argument("--no-backup", action="store_true", help="--apply 전 백업을 건너뛰어요 (이미 따로 백업했을 때만)")
+    p.add_argument("--pg-bin", help=r"pg_dump가 있는 폴더 (예: C:\Program Files\PostgreSQL\18\bin)")
+    p = sub.add_parser("db-role", help="앱 전용 DB 계정을 만들고 권한을 맞춰요 (조회·추가만, 트리거를 끌 수 없는 계정). postgres 계정으로 실행")
+    p.add_argument("--name", default="ministp_app", help="계정 이름 (기본 ministp_app)")
+    p.add_argument("--new-password", action="store_true", help="이미 있는 계정의 비밀번호를 바꿔요")
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)에 실행")
     p = sub.add_parser("db-rehearse", help="운영 적용 리허설: 운영 DB를 복사본으로 떠서 복사본에만 마이그레이션을 적용해 보고 보고서를 남겨요. 운영 DB는 읽기만 해요")
     p.add_argument("--target", default="ministp_rehearsal", help="복사본 DB 이름 ('rehearsal'이 들어가야 해요)")
@@ -1467,6 +1764,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
     p.add_argument("--mapping", help="ERP 계정 매핑 파일 (erp_preview에 씀, 없으면 MiniSTP 계정 그대로)")
     p.add_argument("--list", action="store_true", help="도구 목록만 보여 주고 끝내기")
+    p.add_argument("--account", help="도구가 account_id를 비웠을 때 볼 계좌 (없으면 기본 계좌)")
+    p.add_argument("--calls", action="store_true", help="서버를 띄우지 않고 오늘 MCP 호출 기록만 보여 주기 (STP-9310 MCP 탭)")
     args = ap.parse_args(argv)
 
     started = now()
@@ -1475,15 +1774,20 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     fees = FeeSchedule.kis_paper()
     if args.cmd == "mcp":
         return _mcp(environ, calendar, fees, args)
+    if args.cmd == "ai" and args.what == "worker":
+        return _ai_worker(environ, calendar, fees, args, connect)
     if args.cmd == "master" and (args.action == "fetch" or (args.no_db and args.action == "check")):
         return _master(args, environ, None, connect, calendar, fees, started, master_download)
     if args.cmd == "upload" and args.what == "template" and not args.current:
         return _upload(None, args, today)
     if args.cmd == "inst" and args.what == "fetch":
         return _inst_fetch(args, environ, started, inst_download, connect)
-    url = database_url(environ)
+    url = database_url(environ, args.cmd)
 
     try:
+        if args.cmd == "db-role":
+            return _db_role(url, connect, args)
+
         if args.cmd == "master" and args.action != "load":
             return _master(args, environ, url, connect, calendar, fees, started, master_download)
 
@@ -1505,7 +1809,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.sample:
                 target = (environ.get("MINISTP_SAMPLE_DATABASE_URL")
                           or psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB))
-            return _db_migrate(target, connect, calendar, fees, dry_run=args.dry_run, apply=args.apply)
+            backup = None if args.sample or args.no_backup else (args.backup_dir, args.pg_bin)
+            return _db_migrate(target, connect, calendar, fees, dry_run=args.dry_run, apply=args.apply,
+                               backup=backup, environ=environ)
 
         if args.cmd == "db-rehearse":
             return _db_rehearse(url, environ, connect, args)
@@ -1569,9 +1875,17 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _guides(conn, args, today)
 
-            if args.cmd == "book":
+            if args.cmd == "book" and args.what not in ("cash-move-approve", "cash-move-reject"):
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _books(conn, args, today, calendar, fees)
+
+            if args.cmd in ("ai", "block") or (args.cmd == "mandate" and args.what != "run"):
+                require_current_schema(conn)    # AI 작업·통제·위임은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _ai(conn, args, today)
+
+            if args.cmd == "strategy" and args.what != "signal":
+                require_current_schema(conn)    # 전략은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _strategy(conn, args, today)
 
             if args.cmd == "alloc" and args.what in ("classes", "set", "target", "targets"):
                 require_current_schema(conn)    # 자산군·목표는 원장에 쓰지 않아요: run이 떠 있어도 돼요
@@ -1582,7 +1896,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 return _approval(conn, args, today, order_day(calendar, started))
 
             if args.cmd in ("open", "order", "cancel", "confirm", "daily", "close", "run", "resolve", "cost-fix") or (
-                    args.cmd in ("dividend", "cash", "adjust") and args.what != "list") or (
+                    args.cmd in ("dividend", "share-change", "cash", "adjust") and args.what != "list") or (
+                    args.cmd == "book" and args.what in ("cash-move-approve", "cash-move-reject")) or (
                     args.cmd in ("account", "company") and args.what != "list") or (
                     args.cmd == "code" and args.what not in ("list", "check")) or (
                     args.cmd == "close-step" and args.what == "set"):
@@ -1604,6 +1919,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)
                 return _dividends(conn, args, calendar)
 
+            if args.cmd == "share-change":
+                require_current_schema(conn)
+                return _share_changes(conn, args)
+
             if args.cmd == "resolve":
                 rid = resolve_break(conn, args.result_id, Cause(args.cause), args.note)
                 print(f"판단 기록 완료 (행 {rid}).")
@@ -1620,6 +1939,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "request":     # add: 이 계좌의 지금 모습으로 묶음 검증 (R-98)
                 return _request_add(books, args, calendar, started)
+
+            if args.cmd == "strategy":    # signal: 바스켓과 같은 계좌의 지금 모습으로
+                return _strategy_signal(conn, books, args, calendar, started)
+
+            if args.cmd == "mandate":     # run: 신호와 같은 계좌의 지금 모습으로
+                return _mandate_run(conn, books, calendar, started)
 
             if args.cmd == "alloc":       # status · rebalance: 바스켓과 같은 계좌의 지금 모습으로
                 return _alloc_account(conn, books, args, calendar, started)
@@ -1648,6 +1973,15 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "adjust":
                 return _adjust(conn, args, books, today)
+
+            if args.cmd == "book":       # cash-move-approve/reject: 승인하면 원장 이벤트를 쓰니 쓰기 잠금 뒤에서
+                no = int(str(args.move_no).upper().lstrip("M") or 0)
+                r = cash.decide_book_move(books, args.move_date, no, args.what == "cash-move-approve", args.reason,
+                                          today)
+                print(f"장부 간 자금 대체 {r.move_date} {r.label} {cash.MOVE_STATUSES[r.status]}: {r.from_book} → "
+                      f"{r.to_book} {r.amount:,}원" + (f". 원장에 BM-{r.move_id}로 기록했어요. 계좌 예수금·기준가는 그대로예요."
+                                                     if r.status == "APPROVED" else ". 장부는 그대로예요."))
+                return 0
 
             if args.cmd == "dividend":   # pay: one account's books
                 day = args.date or today
@@ -1758,7 +2092,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                     return _not_now(conn, args, today, f"{day}는 영업일이 아니에요.")
                 if args.date is None and started.time() < DAILY_FROM:
                     return _not_now(conn, args, today, "장 마감 후(15:40 이후)에 실행해 주세요.")
-                report = daily_close(books, broker, day)
+                given = {}
+                for part in args.closes:
+                    sym, _, price = part.partition("=")
+                    if not sym.strip() or not price.strip().replace(",", "").isdigit():
+                        raise OpsError(f"--close는 종목=종가 형식이에요 (예: 069500=80540): {part}")
+                    given[sym.strip()] = int(price.strip().replace(",", ""))
+                report = daily_close(books, broker, day, now=started, closes=given)
                 print(f"[{day}] 결제 {len(report.settled)}건, 신규 체결 {len(report.booked)}건")
                 if report.nav:
                     print(f"순자산 {report.nav.net_assets:,} (설정 이후 수익률 {since_start(report.nav):+.2f}%)")
@@ -1771,7 +2111,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 if report.closed:
                     print(f"장부 마감: {day}까지. 이 날짜로는 더 기록되지 않아요.")
                 _close_check(conn, calendar, fees, today, day, args.account, "daily", quiet=True)
-                return 0 if report.clean else 3
+                return 0 if report.clean and not report.needs_closes else 3
     except (OpsError, KisError, CalendarNotLoadedError, SchemaError, mg.MigrationError) as e:
         print(f"오류: {e}")
         return 1
@@ -1891,6 +2231,14 @@ def _accounts(conn, args, today: dt.date) -> int:
               + ("장부 배분 주문(STP-1230)으로 주문하고, book add로 장부를 더해요." if on else
                  "주식 주문(STP-1210)으로 주문하고, 매수는 모두 기본 장부 몫이에요."))
         return 0
+    if args.what == "company":
+        from . import accounts as acc, allocation
+        to = None if args.company_id.lower() == "none" else args.company_id
+        a = acc.set_company(conn, args.account_id, to, reason=args.reason, today=today)
+        d = allocation.default_book(conn, a.account_id)
+        print(f"계좌 {a.account_id} 법인: " + (f"{a.company_id} (기본 장부 {d.book_id if d else '-'}). 거래가 생기면 법인은 그대로예요."
+                                              if a.company_id else "없음. 법인에 매핑하기 전까지 주문을 받지 않아요."))
+        return 0
     if args.what == "status":
         a = set_status(conn, args.account_id, args.status, args.effective_from or today, args.reason)
         print(f"계좌 {a.account_id} 상태: {a.status} ({a.status_from}부터). 이전 상태는 이력에 남아 있어요.")
@@ -1899,7 +2247,7 @@ def _accounts(conn, args, today: dt.date) -> int:
         n, cash = conn.execute(
             "select (select count(*) from ledger_events where account_id = %(a)s),"
             " (select balance from cash_balance_v where account_id = %(a)s)", {"a": a.account_id}).fetchone()
-        print(f"{a.account_id} {a.alias}: 법인 {a.company_id}, {a.broker} {a.env}, {a.status} ({a.status_from}부터), "
+        print(f"{a.account_id} {a.alias}: 법인 {a.company_id or '없음'}, {a.broker} {a.env}, {a.status} ({a.status_from}부터), "
               f"이벤트 {n:,}건, 예수금 {int(cash):,}원, 환경변수 {a.env_prefix}_*")
     return 0
 
@@ -2003,8 +2351,302 @@ def _alloc_account(conn, books, args, calendar, started: dt.datetime) -> int:
     return 0
 
 
+def _text_arg(value: str) -> str:
+    """`@파일`이면 그 파일(UTF-8)의 글자, 아니면 그대로."""
+    if value.startswith("@"):
+        with open(value[1:], encoding="utf-8") as f:
+            return f.read()
+    return value
+
+
+def _strategy(conn, args, today: dt.date) -> int:
+    """`strategy list | add | save | show | request | approve | reject | stop` (R-128)."""
+    from . import strategy_ops as so
+    if args.what == "list":
+        found = so.load(conn, account_id=args.account)
+        if not found:
+            print(f"계좌 {args.account}에 전략이 없어요. strategy add로 만들어요.")
+        for s in found:
+            act = s.active
+            print(f"{s.strategy_id} {s.name} · {so.STATUSES[s.status]}"
+                  + (f" · 운용 v{act.version} ({so.KINDS[act.kind]}, 해시 {act.short_hash})" if act else "")
+                  + (f" · 최근 v{s.latest.version} {so.STATUSES[s.latest.status]}" if s.latest and s.latest is not act else ""))
+        for problem in so.check(conn):
+            print(f"점검: {problem}")
+        return 0
+    if args.what == "lab":
+        from decimal import Decimal
+
+        from . import strategy_lab
+        rid = strategy_lab.run(conn, args.strategy_id, today, date_from=args.date_from, date_to=args.date_to,
+                               capital=args.capital, version=args.version, cost_bps=Decimal(str(args.cost_bps)))
+        r = strategy_lab.get(conn, rid)[7]
+        print(f"실험 {rid}: {r['days']}일, 수익률 {r['return_pct']}%, 최대 낙폭 {r['max_drawdown_pct']}%, 매매 {r['trades']}건,"
+              f" 비용 {r['fees']:,}원 ({r['fill']}). 주문·원장과는 상관없어요.")
+        return 0
+    if args.what == "add":
+        sid = so.add(conn, args.account, args.name, today)
+        print(f"전략 {sid} {args.name.strip()}을 만들었어요 (계좌 {args.account}). strategy save로 원문과 명세를 넣어요.")
+        return 0
+    if args.what == "save":
+        v = so.save_version(conn, args.strategy_id, _text_arg(args.source), _text_arg(args.spec), today, args.note)
+        print(f"{v.strategy_id} v{v.version} 저장 ({so.KINDS[v.kind]}, 명세 해시 {v.spec_hash}). 작성 중이에요."
+              " strategy request로 승인 요청해요.")
+        return 0
+    if args.what == "show":
+        s = so.get(conn, args.strategy_id)
+        print(f"{s.strategy_id} {s.name} · 계좌 {s.account_id} · {so.STATUSES[s.status]} · 만든 사람 {s.created_by}")
+        for v in s.versions:
+            print(f"  v{v.version} {so.STATUSES[v.status]:5} {so.KINDS[v.kind]} · 해시 {v.short_hash} · {v.written_by}"
+                  + (f" · 승인 {v.approved_by}" if v.approved_by else "") + (f" · {v.note}" if v.note else ""))
+        if s.versions:
+            v = s.version(args.version)
+            print(f"v{v.version} 원문: {v.source_text}")
+            for block, item, value in so.rules(v.spec):
+                print(f"  {block:6} {item:8} {value}")
+        for _, no, action, reason, by, at in so.events(conn, s.strategy_id):
+            print(f"  {at:%Y-%m-%d %H:%M} v{no} {so.EVENTS[action]} · {by}" + (f" · {reason}" if reason else ""))
+        for row in so.orders(conn, strategy_id=s.strategy_id):
+            print(f"  전략 주문 {row[0]} 요청 {row[1]} · v{row[3]} · 신호일 {row[5]} · {row[6]} · {row[7]}줄")
+        return 0
+    fn = {"request": so.request, "approve": so.approve, "reject": so.reject, "stop": so.stop}[args.what]
+    if args.what in ("reject", "stop"):
+        v = fn(conn, args.strategy_id, today, args.reason, version=args.version)
+    else:
+        v = fn(conn, args.strategy_id, today, version=args.version, reason=args.reason)
+    tail = {"REQUESTED": " 그 버전을 쓴 사람이 아닌 승인권자가 strategy approve로 승인해요.",
+            "ACTIVE": " 이제 이 버전만 매일 신호를 계산해요 (strategy signal).",
+            "STOPPED": " 신호를 계산하지 않아요. 다시 쓰려면 strategy request."}.get(v.status, "")
+    print(f"{v.strategy_id} v{v.version}: {so.STATUSES[v.status]}.{tail}")
+    return 0
+
+
+def _job_key(text: str, today: dt.date) -> tuple[dt.date, int]:
+    """`J0001`(오늘) 또는 `20261120-J0001` → (요청일, 작업 번호)."""
+    t = (text or "").strip().upper()
+    day, _, no = t.rpartition("-")
+    try:
+        return (dt.datetime.strptime(day, "%Y%m%d").date() if day else today), int(no.lstrip("J"))
+    except ValueError:
+        raise OpsError(f"작업은 J0001 또는 20261120-J0001 모양이에요: {text}") from None
+
+
+def _ai(conn, args, today: dt.date) -> int:
+    """`ai …`(작업·통제·운영), `mandate …`(run 말고), `block …` (R-129~R-132)."""
+    from . import ai_ops, blocks, mandates
+    if args.cmd == "block":
+        if args.what == "list":
+            use = blocks.usage(conn)
+            print("블록 카탈로그 (쓰는 버전 수 / 운용 중인 전략 수)")
+            for b in blocks.CATALOG:
+                print(f"  {b.code:22} {blocks.KINDS[b.kind]:5} {b.name} · {use[b.code][0]} / {use[b.code][1]} · {b.spec}")
+            reqs = blocks.requests(conn)
+            print("블록 요청서 (기다리는 전략이 많은 것부터)" if reqs else "블록 요청서 없음")
+            for r in reqs:
+                print(f"  {r.request_id} {r.block_code} ({blocks.KINDS[r.block_kind]}) · {blocks.STATUSES[r.status]}"
+                      f" · 전략 {r.strategies} · 문장 {r.links} · {r.summary}")
+            return 0
+        if args.what == "show":
+            r = blocks.get(conn, args.request_id)
+            print(f"{r.request_id} {r.block_code} ({blocks.KINDS[r.block_kind]}) · {blocks.STATUSES[r.status]} · {r.summary}")
+            for sid, name, jd, jn, quote, by, _ in blocks.links(conn, r.request_id):
+                print(f"  {sid or '-'} {name or ''} · {f'{jd:%Y%m%d}-J{jn:04d}' if jn else ''} · {by} · \"{quote}\"")
+            for status, note, by, at in blocks.history(conn, r.request_id):
+                print(f"  {at:%Y-%m-%d %H:%M} {blocks.STATUSES[status]} · {by}" + (f" · {note}" if note else ""))
+            return 0
+        r = blocks.set_status(conn, args.request_id, args.status, args.note, today)
+        print(f"{r.request_id} {r.block_code}: {blocks.STATUSES[r.status]}.")
+        return 0
+    if args.cmd == "mandate":
+        if args.what == "list":
+            for m in mandates.load(conn, today, account_id=args.account):
+                print(f"{m.mandate_id} {m.strategy_id} v{m.version} · {mandates.STATUSES[m.status]}"
+                      + (f" ({m.why})" if m.why else "") + f" · 하루 {m.daily_value:,}원 {m.daily_orders}건 · {m.period}"
+                      f" · 요청 {m.requested_by}" + (f" · 승인 {m.approved_by}" if m.approved_by else "")
+                      + f" · 위임 주문 {m.orders} (확인 안 함 {m.unconfirmed})")
+            for row in mandates.orders(conn, today, account_id=args.account, unconfirmed_only=True):
+                print(f"  사후 확인 대기: {row[0]:%Y%m%d}-{row[1]} · {row[2]} {row[3]} v{row[4]} · 승인 {row[5]} · {row[6]}")
+            return 0
+        if args.what == "request":
+            m = mandates.request(conn, args.strategy_id, today, daily_value=args.value, daily_orders=args.orders,
+                                 valid_from=args.valid_from or today, valid_to=args.valid_to, note=args.note)
+            print(f"위임 {m.mandate_id}을 요청했어요 ({m.strategy_id} v{m.version}, {m.period}). 요청자·버전 작성자가 아닌"
+                  " 주문 승인권자가 mandate approve로 승인해요.")
+            return 0
+        if args.what == "confirm":
+            from .approval import parse_key
+            key = parse_key(args.request, today)
+            mandates.confirm(conn, key.trade_date, key.request_no, args.note, today)
+            print(f"위임 주문 {key}을 사후 확인했어요.")
+            return 0
+        fn = {"approve": mandates.approve, "reject": mandates.reject, "revoke": mandates.revoke}[args.what]
+        m = fn(conn, args.mandate_id, today, args.reason) if args.what == "approve" else fn(
+            conn, args.mandate_id, args.reason, today)
+        print(f"{m.mandate_id}: {mandates.STATUSES[m.status]}" + (f" ({m.why})" if m.why else "") + ".")
+        return 0
+    if args.what == "submit":
+        j = ai_ops.submit(conn, args.kind, _text_arg(args.text), today, account_id=args.account,
+                          strategy_id=args.strategy)
+        print(f"{j.job_date:%Y%m%d}-{j.label} {ai_ops.KINDS[j.kind]}을 맡겼어요. 작업자(ai worker)가 처리해요.")
+        return 0
+    if args.what == "answer":
+        j = ai_ops.answer(conn, *_job_key(args.job, today), args.text, today)
+        print(f"답을 달아 {j.job_date:%Y%m%d}-{j.label}로 이어서 맡겼어요.")
+        return 0
+    if args.what in ("cancel", "show", "review"):
+        day, no = _job_key(args.job, today)
+        if args.what == "cancel":
+            j = ai_ops.cancel(conn, day, no, today)
+        elif args.what == "review":
+            j = ai_ops.review(conn, day, no, args.verdict, args.note, today)
+        else:
+            j = ai_ops.get_job(conn, day, no)
+        print(f"{j.job_date:%Y%m%d}-{j.label} {ai_ops.KINDS[j.kind]} · {ai_ops.STATUSES[j.status]} · 요청 {j.requested_by}"
+              + (f" · 계좌 {j.account_id}" if j.account_id else "") + (f" · 전략 {j.strategy_id}" if j.strategy_id else "")
+              + (f" · 검토 {ai_ops.REVIEWS[j.verdict]}" if j.verdict else ""))
+        if args.what == "show":
+            print(f"요청: {j.prompt}")
+            if j.message:
+                print(f"결과: {j.message}")
+            if j.result.get("plan"):
+                from . import strategy_ops as so
+                print(f"주문안: {so.plan_text(j.result['plan'])} (수량·묶음 검증은 STP-9100 주문안 표, 결재 요청은 STP-1210)")
+            if j.result.get("text"):
+                print(j.result["text"])
+            for c in ai_ops.calls(conn, job=(day, no)):
+                print(f"  호출 {c[6]} {c[8]} · 왕복 {c[9]} · 도구 {', '.join(c[10]) or '-'} · 토큰 {c[12]:,}+{c[13]:,}"
+                      f" · {c[16]:,}원 · {ai_ops.OUTCOMES[c[18]]}" + (f" · {c[19]}" if c[19] else ""))
+        return 0
+    if args.what in ("jobs", "calls"):
+        day = args.date or today
+        if args.what == "jobs":
+            found = ai_ops.jobs(conn, day_from=day, day_to=day)
+            print(f"{day} AI 작업 {len(found)}건")
+            for j in found:
+                print(f"  {j.label} {ai_ops.KINDS[j.kind]:5} {ai_ops.STATUSES[j.status]:5} · {j.requested_by}"
+                      f" · {j.prompt[:40]}" + (f" → {j.message[:60]}" if j.message else ""))
+        else:
+            rows = ai_ops.calls(conn, day_from=day, day_to=day)
+            print(f"{day} 호출 {len(rows)}건, {sum(r[16] for r in rows):,}원 (추정 환율 {ai_ops.USD_KRW}원/달러)")
+            for c in rows:
+                print(f"  J{c[2]:04d} {c[6]} · {c[12]:,}+{c[13]:,} 토큰 · {c[16]:,}원 · 마스킹 {c[11]} · "
+                      f"{ai_ops.OUTCOMES[c[18]]}" + (f" · {c[19]}" if c[19] else ""))
+        return 0
+    if args.what == "status":
+        kill = ai_ops.kill_switch(conn)
+        print(f"킬 스위치: {'켜짐 (' + kill.reason + ')' if kill.active else '꺼짐'}")
+        for s in ai_ops.company_settings(conn):
+            yn = lambda v: "Y" if v else "N"  # noqa: E731
+            print(f"  {s.company_id} AI {yn(s.ai_enabled)} · 외부 반출 {yn(s.external_llm)} · 계좌 가림 {yn(s.mask_accounts)}"
+                  f" · 이름 가림 {yn(s.mask_names)} · 위임 {yn(s.mandates_allowed)}" + ("" if s.stored else " (설정 없음)"))
+        for m in ai_ops.model_settings(conn):
+            print(f"  {ai_ops.KINDS[m.kind]:5} {m.model} · {ai_ops.EFFORTS[m.effort]} · 출력 {m.max_tokens:,} · {m.reason}")
+        for lim in ai_ops.limits(conn):
+            print(f"  한도 {ai_ops.LIMIT_SCOPES[lim.scope]} {lim.scope_key} · 하루 {lim.daily_calls or '-'}회 · "
+                  f"{lim.daily_cost_won or '-'}원")
+        for wid, host, start, last, ev, alive, done in ai_ops.workers(conn):
+            print(f"  작업자 {wid} · {'살아 있음' if alive else '멈춤'} · 마지막 {last:%m-%d %H:%M} · 처리 {done}건")
+        for item, state, note in ai_ops.key_status():
+            print(f"  {item}: {state} · {note}")
+        return 0
+    if args.what == "setting":
+        s = ai_ops.set_company(conn, args.company_id, today, reason=args.reason, ai_enabled=args.ai_enabled,
+                               external_llm=args.external_llm, mask_accounts=args.mask_accounts,
+                               mask_names=args.mask_names, attach_files=args.attach_files,
+                               mandates_allowed=args.mandates_allowed)
+        print(f"{s.company_id}: AI {'켬' if s.ai_enabled else '끔'}, 외부 반출 {'허용' if s.external_llm else '막음'},"
+              f" 위임 {'허용' if s.mandates_allowed else '막음'}.")
+        return 0
+    if args.what == "kill":
+        k = ai_ops.set_kill(conn, args.state == "on", args.reason, today)
+        print("킬 스위치를 켰어요: AI 호출과 위임 자동 실행이 멈춰요." if k.active else "킬 스위치를 껐어요.")
+        return 0
+    if args.what == "model":
+        m = ai_ops.set_model(conn, args.kind, args.model, args.effort, args.max_tokens, args.reason, today)
+        print(f"{ai_ops.KINDS[m.kind]}: {m.model} · {ai_ops.EFFORTS[m.effort]} · 출력 {m.max_tokens:,}.")
+        return 0
+    ai_ops.set_limit(conn, args.scope, args.key, args.calls, args.won, args.reason, today)
+    print(f"{ai_ops.LIMIT_SCOPES[args.scope]} {args.key} 한도: 하루 {args.calls or '-'}회, {args.won or '-'}원.")
+    return 0
+
+
+def _ai_worker(environ, calendar, fees, args, connect) -> int:
+    """`ai worker` (R-129): 화면·주문과 따로 도는 작업자. 키는 이 PC의 로그인(ant auth login)이나 ANTHROPIC_API_KEY."""
+    from . import ai_worker
+    from .agent_tools import ReadTools
+    from .ui.app import sample_today
+    dsn = mcp_database_url(environ, args.sample) if args.sample else database_url(environ)
+    if not dsn:
+        print("오류: 샘플 DB 주소가 없어요. MINISTP_SAMPLE_DATABASE_URL을 넣어 주세요.")
+        return 1
+    if args.replay:
+        provider = ai_worker.ReplayProvider.from_file(args.replay)
+    else:
+        try:
+            provider = ai_worker.AnthropicProvider()
+        except ImportError:
+            print("오류: Anthropic SDK가 없어요. pip install -e .[ai] 로 설치해 주세요.")
+            return 1
+        except Exception as e:      # 인증 정보가 없을 때 SDK가 내는 오류 (키 값은 담기지 않아요)
+            print(f"오류: Claude API에 연결할 준비가 안 됐어요 ({type(e).__name__}). ant auth login으로 로그인하거나"
+                  " 이 창에 ANTHROPIC_API_KEY를 넣어 주세요.")
+            return 1
+    today = sample_today(dsn) if args.sample else dt.date.today
+    tools = ReadTools(dsn, calendar, fees, today=today)
+    print(f"AI 작업자 시작 ({provider.name}, {'샘플 DB' if args.sample else '운영 DB'}). 끝낼 때 Ctrl+C")
+    with connect(dsn, autocommit=True) as conn:
+        require_current_schema(conn)
+        done = ai_worker.serve(conn, provider, read_tools=tools, once=args.once, poll_seconds=args.poll, today=today)
+    print(f"처리한 작업 {done}건.")
+    return 0
+
+
+def _mandate_run(conn, books, calendar, started: dt.datetime) -> int:
+    """`mandate run` (R-132): 위임 중인 전략의 오늘 신호 → 결재 요청 → 한도 안이면 위임 승인자 이름으로 승인."""
+    from . import basket, mandates
+    today = started.date()
+    pf = basket.load_portfolio(books, conn, today, started)
+    found = mandates.run(books, pf, today, calendar, started)
+    if not found:
+        print(f"계좌 {books.account_id}에 위임 중인 전략이 없어요.")
+    for r in found:
+        print(f"{r.mandate_id} {r.strategy_id}: {r.outcome} · {r.message}"
+              + (f" (요청 {', '.join(str(k) for k in r.keys)})" if r.keys else ""))
+    return 0
+
+
+def _strategy_signal(conn, books, args, calendar, started: dt.datetime) -> int:
+    """`strategy signal [--request 전략ID]` (R-128): 운용 중인 전략의 오늘 신호, 또는 그 신호를 결재 요청으로."""
+    from . import basket
+    from . import strategy_ops as so
+    today = started.date()
+    pf = basket.load_portfolio(books, conn, today, started)
+    if args.request:
+        keys, sig = so.request_signal(books, pf, args.request, today, calendar, started)
+        print(f"{sig.strategy.strategy_id} v{sig.version.version} 신호를 결재 요청했어요: {keys[0].trade_date} 주문"
+              f" 바스켓 요청 {keys[0].request_no} ({len(sig.orders)}줄, 시장가). 다른 승인자가 승인하면 run이 보내요.")
+        return 0
+    found = so.signals(books, pf, today, calendar, started)
+    if not found:
+        print(f"계좌 {books.account_id}에 운용 중인 전략이 없어요.")
+        return 0
+    print(f"계좌 {books.account_id} 오늘 신호 ({today}, 계산 기준 {pf.price_basis or '가격 없음'}, 총자산 {pf.total_assets:,})"
+          + (" · 장중이라 결재 요청은 장 마감 뒤에" if found[0].intraday else ""))
+    sides = {"BUY": "매수", "SELL": "매도", None: "-"}
+    for sig in found:
+        print(f"{sig.strategy.strategy_id} {sig.strategy.name} v{sig.version.version}: {sig.summary}"
+              + (f" · 묶음 검증 {sig.check}" if sig.check else "") + (f" · 이미 요청 {sig.requested}" if sig.requested else ""))
+        for ln in sig.lines:
+            print(f"  {sides[ln.side]} {ln.symbol} {ln.name} {ln.qty:,}주 × {ln.price or 0:,} · 비중 {ln.weight}% → {ln.after}%"
+                  f" (목표 {ln.target}%)" + (f" · {ln.note}" if ln.note else ""))
+    if any(s.can_request for s in found):
+        print("결재 요청으로 올리려면 strategy signal --request 전략ID")
+    return 0
+
+
 def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
-    """`book list | add | ratio-* | unassigned | assign | fixes | fix | fix-approve | fix-reject | guide | budgets` (R-120)."""
+    """`book list | add | ratio-* | unassigned | assign | fixes | fix | fix-approve | fix-reject | guide | budgets |
+    cash | cash-move | cash-moves` (R-120)."""
     from . import allocation
     if args.what == "unassigned":
         rows = allocation.unallocated(conn, args.account)
@@ -2014,6 +2656,19 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
             print(f"{u.exec_id} {u.trade_date} {u.symbol} {'매수' if u.side == 'BUY' else '매도'} {u.qty:,}주"
                   " · 결재 요청 없이 낸 주문 (book assign으로 규칙대로 확정)")
         return 0
+    if args.what == "cash":
+        books = load_books(conn, calendar, fees, args.account)
+        bl = allocation.book_ledger(conn, books.ledger, args.account)
+        c = allocation.book_cash(books.ledger, bl)
+        for b, amt in sorted(c.books.items()):
+            print(f"{b} {bl.books[b].name}: 예치금 {amt:,}원")
+        if c.unassigned:
+            print(f"장부 미지정: {c.unassigned:,}원 (장부를 남기기 전에 기록한 입출금·대체·조정)")
+        print(f"계좌 {args.account} 예치금 {c.account:,}원" + ("" if c.ok else
+              f" · 장부 합계 {sum(c.books.values()) + c.unassigned:,}원과 달라요. verify로 확인해 주세요."))
+        for m in books.ledger.book_cash_moves().values():
+            print(f"  {m.date} BM-{m.move_id} {m.from_book} → {m.to_book} {m.amount:,}원 ({m.memo})")
+        return 0 if c.ok else 1
     if args.what == "guide":
         allocation.assign_book_guide(conn, args.book_id, args.guide_id, args.effective_from or today, args.reason, today)
         gid, since = allocation.book_guide_on(conn, args.book_id, args.effective_from or today)
@@ -2025,6 +2680,25 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
             lim = (f"투자 합계 {x.used:,} / {x.total_limit:,}원" if x.total_limit is not None else f"투자 합계 {x.used:,}원 (한도 없음)")
             day = (f" · 오늘 매수 {x.bought_today + x.pending_buy:,} / {x.daily_limit:,}원" if x.daily_limit is not None else "")
             print(f"{x.book_id} 지침 {x.guide_id} {x.guide_name} · {lim}{day}")
+        return 0
+    if args.what == "cash-move":
+        from . import cash
+        books = load_books(conn, calendar, fees, args.account)
+        r = cash.request_book_move(books, args.date or today, args.from_book, args.to_book, args.amount, args.memo,
+                                   today)
+        print(f"장부 간 자금 대체 요청: {r.move_date} {r.label} {r.from_book} → {r.to_book} {r.amount:,}원. "
+              "요청한 사람이 아닌 승인 권한자가 승인해야 기록되고, 결정 전에는 그날 마감이 막혀요.")
+        return 0
+    if args.what == "cash-moves":
+        from . import cash
+        rows = cash.book_move_requests(conn, args.account)
+        if not rows:
+            print(f"계좌 {args.account}에 장부 간 자금 대체 요청이 없어요.")
+        for r in sorted(rows, key=lambda r: (r.status != "PENDING", r.move_date, r.move_no)):
+            tail = f" · {r.decided_by} {r.decision_reason or ''}".rstrip() if r.decided_by else ""
+            done = f" · BM-{r.move_id}" if r.move_id else ""
+            print(f"{r.move_date} {r.label} {cash.MOVE_STATUSES[r.status]} · {r.from_book} → {r.to_book} {r.amount:,}원"
+                  f" · {r.requested_by}: {r.memo}{tail}{done}")
         return 0
     if args.what == "fixes":
         rows = allocation.fixes(conn, args.account)
@@ -2063,6 +2737,20 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
               f"{b.purpose} {allocation.PURPOSES[b.purpose]}, 자금 출처 {b.fund_source}, {b.opened_on}부터)")
         print("보유 목적은 바꾸지 못해요. 주문 요청 때 request add --alloc 으로 이 장부 몫을 적어요.")
         return 0
+    if args.what == "create":
+        b = allocation.create_book(conn, args.company_id.upper(), args.purpose, args.name,
+                                   opened_on=args.opened_on or today, fund_source=args.source, book_id=args.book_id)
+        print(f"장부 등록: {b.book_id} {b.name} (법인 {b.company_id}, {b.purpose} {allocation.PURPOSES[b.purpose]}, "
+              f"자금 출처 {b.fund_source}, {b.opened_on}부터). 계좌에는 book map {b.book_id} --account 계좌ID 로 매핑해요.")
+        return 0
+    if args.what == "map":
+        b = allocation.map_book(conn, args.account, args.book_id, args.reason)
+        print(f"장부 매핑: {b.book_id} {b.name} → 계좌 {b.account_id}. 이 계좌 주문의 장부 배분에 쓸 수 있어요.")
+        return 0
+    if args.what == "unmap":
+        b = allocation.unmap_book(conn, args.account, args.book_id, args.reason)
+        print(f"장부 매핑 해제: {b.book_id} {b.name}는 계좌 {args.account}에서 빠지고 법인 {b.company_id} 아래 그대로 있어요.")
+        return 0
     if args.what == "ratio-add":
         r = allocation.add_ratio(conn, args.account, args.name, allocation.parse_ratio(args.spec),
                                  make_default=args.default)
@@ -2091,7 +2779,7 @@ def _books(conn, args, today: dt.date, calendar=None, fees=None) -> int:
     if not rows:
         print("장부가 없어요.")
     for b in rows:
-        print(f"{b.book_id} {b.name}: 계좌 {b.account_id}, 법인 {b.company_id}, {b.purpose}, 자금 출처 {b.fund_source}, "
+        print(f"{b.book_id} {b.name}: 계좌 {b.account_id or '매핑 안 됨'}, 법인 {b.company_id}, {b.purpose}, 자금 출처 {b.fund_source}, "
               f"{b.opened_on}부터" + (" · 기본 장부" if b.is_default else ""))
     return 0
 
@@ -2166,6 +2854,37 @@ def _dividends(conn, args, calendar) -> int:
     return 0
 
 
+def _share_changes(conn, args) -> int:
+    """`share-change list | split | bonus | cancel` (R-126)."""
+    if args.what == "split":
+        a = rights.add_split(conn, args.symbol, args.date, args.shares_from, args.shares_to, args.note)
+        print(f"권리 등록 {a.ref}: {a.symbol} 분할·병합 {a.ratio_text}, 효력일 {a.pay_date}")
+        print("각 계좌가 효력일의 첫 주문·체결 전에(늦어도 그날 daily에서) 보유 수량을 바꿔요. 장부금액은 그대로예요.")
+        return 0
+    if args.what == "bonus":
+        a = rights.add_bonus(conn, args.symbol, args.record, args.listing, args.per_share, args.note, per=args.per)
+        print(f"권리 등록 {a.ref}: {a.symbol} 무상증자·주식배당 {a.ratio_text}, 기준일 {a.record_date}, 신주 상장일 {a.pay_date}")
+        print("각 계좌가 상장일에 기준일 결제 보유분에 비례한 신주를 보유 수량에 더해요. 장부금액은 그대로예요.")
+        return 0
+    if args.what == "cancel":
+        a = rights.cancel_action(conn, args.action_id, args.reason)
+        print(f"권리 취소 {a.ref}: {a.symbol} {rights.SHARE_ACTION_NAMES.get(a.action_type, a.action_type)}. "
+              "등록 행은 그대로 두고 취소 행을 더했어요.")
+        return 0
+    actions, booked = rights.list_share_actions(conn), rights.account_share_changes(conn)
+    names = dict(conn.execute("select symbol, name from instruments").fetchall())
+    for a in actions:
+        when = f"효력일 {a.pay_date}" if a.action_type == "SPLIT" else f"기준일 {a.record_date}, 신주 상장일 {a.pay_date}"
+        print(f"{a.ref}  {a.symbol} {names.get(a.symbol, '')}: {rights.SHARE_ACTION_NAMES[a.action_type]} {a.ratio_text}, "
+              f"{when}" + (f"  [취소: {a.cancel_reason}]" if a.canceled else "") + (f"  ({a.note})" if a.note else ""))
+        for acct, _, _, _, _, booked_on, base, delta in (r for r in booked if r[1] == a.action_id):
+            print(f"    {acct}: 대상 {base:,}주에 {delta:+,}주 ({booked_on} 반영)")
+    if not actions:
+        print("등록된 수량 변경 권리가 없어요. share-change split 종목코드 --date 효력일 --from 1 --to 5, "
+              "share-change bonus 종목코드 --record 기준일 --listing 신주상장일 --per-share 0.2")
+    return 0
+
+
 CASH_KIND_NAMES = {"DEPOSIT": "입금", "WITHDRAWAL": "출금", "TRANSFER_IN": "대체 입금", "TRANSFER_OUT": "대체 출금"}
 
 
@@ -2190,15 +2909,15 @@ def _cash(conn, args, books, calendar, fees, today: dt.date) -> int:
     day = args.date or today
     if args.what == "transfer":
         to = load_books(conn, calendar, fees, args.to)
-        t, sent, got = cash.transfer(books, to, day, args.amount, args.memo, today)
+        t, sent, got = cash.transfer(books, to, day, args.amount, args.memo, today, args.from_book, args.to_book)
         print(f"[{day}] 대체 {t.ref}: {t.from_account} → {t.to_account} {t.amount:,}원")
         print(f"  {t.from_account}: 예수금 {led.cash_balance():,}원, {units(sent)}")
         print(f"  {t.to_account}: 예수금 {to.ledger.cash_balance():,}원, {units(got)}")
     elif args.what == "deposit":
-        m = cash.deposit(books, day, args.amount, args.memo, today)
+        m = cash.deposit(books, day, args.amount, args.memo, today, args.book)
         print(f"[{day}] 입금 {args.amount:,}원 ({acct}): 예수금 {led.cash_balance():,}원, {units(m)}")
     else:
-        m = cash.withdraw(books, day, args.amount, args.memo, today)
+        m = cash.withdraw(books, day, args.amount, args.memo, today, args.book)
         print(f"[{day}] 출금 {args.amount:,}원 ({acct}): 예수금 {led.cash_balance():,}원, "
               f"출금가능 {led.withdrawable():,}원, {units(m)}")
     print("증권사 잔고와는 다음 daily의 대사에서 맞춰 봐요. 오늘 기준가를 이미 산출했다면 daily가 다시 산출해요.")
@@ -2226,7 +2945,7 @@ def _adjust(conn, args, books, today: dt.date) -> int:
     day = args.date or today
     if args.what == "add":
         a = adjustments.add(books, day, args.reason, args.amount, args.tax, args.memo, args.result_id, today,
-                            confirmed=args.confirm)
+                            confirmed=args.confirm, book=args.book)
         print(f"[{day}] 조정 {said(a)} ({books.account_id})")
     else:
         a = adjustments.cancel(books, args.adjustment_id, day, args.reason, today)
@@ -2361,6 +3080,32 @@ def _print_checks(checks) -> None:
         print(f"  {'OK  ' if c.ok else '문제'}  {who}{c.title}: {c.detail}")
 
 
+def _db_role(url: str, connect, args) -> int:
+    """`db-role`: 앱 전용 계정을 만들거나 권한을 다시 맞춰요. 비밀번호는 숨김 입력으로만 받아요."""
+    from .store import roles
+    target = psycopg.conninfo.make_conninfo(url, dbname=SAMPLE_DB) if args.sample else url
+    try:
+        with connect(target, autocommit=True) as conn:
+            exists = conn.execute("select 1 from pg_roles where rolname = %s", (args.name,)).fetchone() is not None
+            password = None
+            if not exists or args.new_password:
+                password = getpass.getpass(f"{args.name} 계정에 쓸 새 비밀번호 (화면에 표시되지 않아요): ").strip()
+                if password != getpass.getpass("한 번 더: ").strip():
+                    print("오류: 두 번 입력한 비밀번호가 달라요.")
+                    return 1
+            for line in roles.grant_app_role(conn, args.name, password):
+                print(line)
+    except roles.RoleError as e:
+        print(f"오류: {e}")
+        return 1
+    except psycopg.errors.InsufficientPrivilege:
+        print("오류: 계정을 만들 권한이 없어요. postgres 계정으로 실행해 주세요.")
+        return 1
+    print(f"이제 평소 명령은 이 계정으로 접속해요. PowerShell: setx MINISTP_DB_USER {args.name} (새 창부터 적용). "
+          "db-init, db-migrate, db-rehearse, sample-db, db-role은 계속 postgres 계정 비밀번호를 물어요.")
+    return 0
+
+
 def _verify(url: str, connect, calendar, fees) -> int:
     """Print the integrity report. Takes no writer lock and writes nothing, so it can run beside `run`."""
     from .ops import load_instruments
@@ -2377,6 +3122,8 @@ def _verify(url: str, connect, calendar, fees) -> int:
         checks = integrity_report(conn, calendar, fees, load_instruments(conn))
         print(f"DB '{conn.info.dbname}' 원장 무결성 점검 (읽기만 해요)")
         _print_checks(checks)
+        from .store import roles
+        print(roles.connection_note(conn))
         bad = [c for c in checks if not c.ok]
         if bad:
             print(f"문제 {len(bad)}건. 원장을 쓰는 명령(run, order, daily)을 멈추고 원인을 먼저 확인해 주세요.")
@@ -2481,8 +3228,11 @@ def _master(args, environ, url, connect, calendar, fees, started, download=None)
     return 1 if rep.level == master.BAD else 0
 
 
-def _db_migrate(url: str, connect, calendar, fees, *, dry_run: bool, apply: bool) -> int:
+def _db_migrate(url: str, connect, calendar, fees, *, dry_run: bool, apply: bool, backup=None, environ=None) -> int:
     """Status and plan by default; `--dry-run` rehearses and rolls back; `--apply` rehearses, then applies.
+
+    `backup`: (folder, pg_bin) to dump the database into before `--apply` changes it (v1.83), once the
+    rehearsal has passed. No dump, no apply. None: no backup (the sample database, or `--no-backup`).
 
     A rehearsal also runs the ledger integrity checks on the migrated state, so `--apply`
     never changes a database whose ledger would not verify afterwards."""
@@ -2516,7 +3266,7 @@ def _db_migrate(url: str, connect, calendar, fees, *, dry_run: bool, apply: bool
                 print("적용할 마이그레이션이 없어요.")
                 return 0
             if not (dry_run or apply):
-                print("리허설은 --dry-run (적용해 보고 되돌려요), 실제 적용은 --apply 예요. 적용 전에 pg_dump로 백업해 주세요.")
+                print("리허설은 --dry-run (적용해 보고 되돌려요), 실제 적용은 --apply 예요. --apply는 적용 직전에 pg_dump 백업을 떠요.")
                 return 0
             acquire_writer(conn)
             verified = []
@@ -2534,6 +3284,20 @@ def _db_migrate(url: str, connect, calendar, fees, *, dry_run: bool, apply: bool
             print("리허설 통과: DB는 바뀌지 않았어요.")
             if dry_run:
                 return 0
+            if backup is not None:   # v1.83: 적용 직전의 DB를 덤프로. 덤프가 없으면 적용하지 않아요
+                from pathlib import Path
+
+                from . import rehearse as rh
+                try:
+                    dump = rh.backup(url, Path(backup[0]), environ=environ or os.environ, connect=connect,
+                                     pg_bin=backup[1], label=f"before_{todo[0].version:04d}")
+                except rh.RehearsalError as e:
+                    raise OpsError(f"적용 전 백업을 만들지 못해서 적용하지 않았어요. {e} "
+                                   "이미 따로 백업했다면 --no-backup으로 적용할 수 있어요.") from None
+                print(f"백업: {dump} ({dump.stat().st_size:,}바이트). 되돌릴 일이 생기면 pg_restore로 복원해요. "
+                      "실제 데이터가 들어 있으니 확인이 끝나면 안전한 곳으로 옮기거나 지워 주세요.")
+            else:
+                print("백업은 건너뛰었어요 (샘플 DB이거나 --no-backup).")
             for r in mg.migrate(conn, migrations):
                 print(f"적용: {r.migration.label}")
             print(f"  적용된 DB에서 {ledger_still_verifies(conn)}")
@@ -2666,7 +3430,7 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
     """stdout belongs to the MCP protocol: every message for the person goes to stderr."""
     from pathlib import Path
 
-    from .agent_tools import ReadTools, describe
+    from .agent_tools import ATTACH_ENV, ReadTools, describe
     if args.list:
         print(describe())
         return 0
@@ -2677,10 +3441,16 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
         return 1
     from .ui.app import sample_today
     from . import dart
+    from .mcp_guard import McpGuard
     tools = ReadTools(dsn, calendar, fees, today=sample_today(dsn) if args.sample else dt.date.today,
                       master_dir=None if args.sample else _master_dir(environ),
                       mapping_path=Path(args.mapping) if args.mapping else None,
-                      dart_key=environ.get(dart.KEY_ENV, ""), dart_dir=dart.default_dir(environ))
+                      dart_key=environ.get(dart.KEY_ENV, ""), dart_dir=dart.default_dir(environ),
+                      attach_dir=Path(environ.get(ATTACH_ENV) or Path("data") / "attachments"))
+    if getattr(args, "calls", False):
+        return _mcp_calls(dsn, tools.today())
+    # R-130: 도구마다 부른 사람의 계좌 권한·킬 스위치·법인 AI 설정을 보고, 마스킹하고, mcp_calls에 남겨요
+    guard = McpGuard(tools, default_account=getattr(args, "account", None) or None, environ=environ)
     if serve is None:
         try:
             import mcp  # noqa: F401  (optional: uv sync --extra mcp)
@@ -2688,9 +3458,27 @@ def _mcp(environ, calendar, fees, args, serve=None) -> int:
             print("오류: MCP SDK가 없어요. uv sync --extra mcp 로 설치해 주세요.", file=sys.stderr)
             return 1
         from .mcp_server import serve
-    print("MiniSTP MCP 서버 (읽기 전용, " + ("샘플 DB" if args.sample else "운영 DB") + "). 끝낼 때 Ctrl+C",
-          file=sys.stderr)
-    serve(tools)
+    print("MiniSTP MCP 서버 (읽기 전용, " + ("샘플 DB" if args.sample else "운영 DB")
+          + f", 부른 사람 {guard.user}, 기본 계좌 {guard.default_account or DEFAULT_ACCOUNT}, 호출은 STP-9310에 기록)."
+          " 끝낼 때 Ctrl+C", file=sys.stderr)
+    serve(guard)
+    return 0
+
+
+def _mcp_calls(dsn: str, today: dt.date) -> int:
+    """`mcp --calls`: 오늘 MCP 호출 기록 (새 것부터 50건). 같은 것을 STP-9310 MCP 탭에서 봐요."""
+    from .mcp_guard import OUTCOMES, calls
+    seoul = dt.timezone(dt.timedelta(hours=9))
+    with psycopg.connect(dsn) as conn:
+        found = calls(conn, day_from=today, day_to=today)
+    if not found:
+        print(f"{today} MCP 호출 기록이 없어요.")
+        return 0
+    print(f"{today} MCP 호출 {len(found):,}건 (새 것부터 50건)")
+    for cid, _, client, by, acct, tool, _, rows, masked, ms, outcome, error, at, _ in found[:50]:
+        print(f"  {cid:>6} {at.astimezone(seoul):%H:%M:%S} {by} {acct or '-'} {tool} {OUTCOMES[outcome]}"
+              f" {rows:,}행 마스킹 {masked} {ms:,}ms" + (f" {client}" if client else "")
+              + (f" — {' '.join(error.split())[:120]}" if error else ""))
     return 0
 
 

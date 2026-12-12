@@ -51,9 +51,9 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "75개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "106개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -128,7 +128,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 18 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 19 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -311,6 +311,48 @@ def _an_allocation_flow(conn, tmp):
         allocation.request_fix(conn, t.books(conn).ledger, "A0001", x, "B0001", "B0003", 2, "자금 출처 정정", DAY)
     with as_("kim"):
         allocation.decide_fix(conn, t.books(conn).ledger, "A0001", DAY, 1, True, "확인함", DAY)
+    from ministp import cash                                          # 장부 간 자금 대체 요청·승인 (v2.31)
+    with as_("park"):
+        cash.request_book_move(t.books(conn), DAY, "B0001", "B0003", 1_000, "예산 배정", DAY)
+    with as_("kim"):
+        cash.decide_book_move(t.books(conn), DAY, 1, True, None, DAY)
+
+
+def _a_group_order(conn, tmp):
+    """그룹 공동 매수 (R-127): 배분 흐름 뒤 다른 법인 계좌 하나를 열고 두 계좌로 바스켓을 나눠 요청해요."""
+    from decimal import Decimal
+
+    from db import test_ops as t
+    from db.test_approval import DAY, NOW, as_
+    from ministp import accounts, group_orders
+    from ministp.basket import PriceBasis, Target
+    from ministp.ledger import Side
+    from ministp.ops import load_books, open_books
+    _an_allocation_flow(conn, tmp)
+    with as_("kim"):
+        accounts.add_company(conn, "C0002", "한빛소재")
+        accounts.add_account(conn, "A0002", "C0002", "소재 계좌", credential_ref="KIS_2", opened_on=DAY)
+    b2 = t.SimBroker(cash=50_000_000)
+    b2.set_day(DAY)
+    open_books(load_books(conn, t.CAL, t.FEES, "A0002"), b2, DAY)
+    with as_("park"):
+        group_orders.submit(conn, t.CAL, t.FEES, DAY, DAY, {"A0001": 2_000_000, "A0002": 1_000_000},
+                            [Target("069500", Decimal(100), 80_540)], Side.BUY, PriceBasis.CURRENT, now=NOW)
+
+
+def _a_book_journal(conn, tmp):
+    """장부 전표 확정 저장 (R-120 v1.79): 배분 흐름 뒤 미배분 체결을 확정하고 그날을 마감하면 장부 전표가 저장돼요."""
+    from db import test_ops as t
+    from db.test_approval import DAY, as_
+    from ministp import allocation
+    _an_allocation_flow(conn, tmp)
+    with as_("kim"):
+        for u in allocation.unallocated(conn, "A0001"):
+            allocation.assign_execution(conn, t.books(conn).ledger, "A0001", u.exec_id, "점검용 확정", DAY)
+    led = t.books(conn).ledger
+    led.revalue(DAY, {"069500": 80_600})
+    led.nav(DAY, {"069500": 80_600})
+    led.close_day(DAY)
 
 
 def _an_asset_allocation(conn, tmp):
@@ -324,6 +366,98 @@ def _an_asset_allocation(conn, tmp):
         symbol = conn.execute("select min(symbol) from instruments").fetchone()[0]
         aa.set_class(conn, symbol, "KR_EQ", None, day, "점검용", day)
         aa.set_targets(conn, "G07", aa.parse_targets("KR_EQ=60:50:70:WARN,CASH=40:30:50"), day, "점검용", day)
+
+
+def _a_strategy_order(conn, tmp):
+    """전략 운용 (R-128): lee가 쓰고 park이 승인한 전략 버전과, 그 버전을 근거로 남긴 결재 요청 한 건."""
+    from ministp import approval, audit
+    from ministp import strategy_ops as so
+    from ministp.ledger import Side
+    from ministp.ticks import tick_size
+    books = load_books(conn, CAL, FEES)
+    day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+    admin = conn.execute("select user_id from user_rights where right_code = 'RIGHTS_ADMIN' limit 1").fetchone()
+    with audit.acting_as("CLI", admin[0] if admin else "kim"):
+        if not admin:
+            approval.add_user(conn, "kim", "김", day)
+            approval.grant(conn, "kim", "RIGHTS_ADMIN", day)
+        for user, right in (("lee", "ORDER_WRITE"), ("park", "ORDER_APPROVE")):
+            if not conn.execute("select 1 from app_users where user_id = %s", (user,)).fetchone():
+                approval.add_user(conn, user, user, day)
+            approval.grant(conn, user, right, day)
+    sym, price = min(approval.account_state(books, day).prices.items())
+    with audit.acting_as("CLI", "lee"):
+        sid = so.add(conn, books.account_id, "점검용", day)
+        v = so.save_version(conn, sid, "점검용 문장", {"kind": "MAX_WEIGHT", "symbol": sym, "cap": 30}, day)
+        so.request(conn, sid, day)
+    with audit.acting_as("CLI", "park"):
+        so.approve(conn, sid, day)
+    with audit.acting_as("CLI", "lee"):
+        tick = tick_size(price, books.instruments[sym].asset_type)
+        [key], _ = approval.submit(books, day, day, [approval.Line(sym, Side.BUY, 1, price // tick * tick)],
+                                   basket=True, now=dt.datetime.combine(day, dt.time(16)))
+    conn.execute("insert into strategy_orders (trade_date, request_no, strategy_id, version, spec_hash, signal_date, inputs)"
+                 " values (%s, %s, %s, %s, %s, %s, '{}')", (key.trade_date, key.request_no, sid, v.version, v.spec_hash, day))
+
+
+def _an_ai_flow(conn, tmp):
+    """AI 지원 (R-129~R-132): 통제·모델·한도, 녹화 답으로 처리한 작업 셋(번역 → 블록 요청, 의견 → 검토), 위임과 위임 주문·
+    사후 확인, 실험 하나. 전략은 _a_strategy_order가 만든 운용 중인 버전을 써요."""
+    from ministp import ai_ops, ai_worker, approval, audit, mandates, strategy_lab
+    from ministp import strategy_ops as so
+    from ministp.ledger import Side
+    from ministp.ticks import tick_size
+    if not conn.execute("select count(*) from strategy_orders").fetchone()[0]:
+        _a_strategy_order(conn, tmp)
+    books = load_books(conn, CAL, FEES)
+    day = conn.execute("select max(date) from journal_entries").fetchone()[0]
+    sid = so.load(conn)[0].strategy_id
+    admin = conn.execute("select user_id from user_rights where right_code = 'RIGHTS_ADMIN' limit 1").fetchone()[0]
+    with audit.acting_as("CLI", admin):
+        approval.grant(conn, admin, "AI_ADMIN", day)
+        company = ai_ops.company_of(conn, books.account_id)
+        ai_ops.set_company(conn, company, day, reason="점검", ai_enabled=True, mandates_allowed=True)
+        ai_ops.set_kill(conn, True, "점검", day)
+        ai_ops.set_kill(conn, False, "점검 끝", day)
+        ai_ops.set_model(conn, "ASK", "claude-sonnet-5-5", "low", 4000, "점검", day)
+        ai_ops.set_limit(conn, "ALL", "", 1000, None, "점검", day)
+    with audit.acting_as("CLI", "lee"):
+        ai_ops.submit(conn, "TRANSLATE", "괴리가 1% 넘으면 롱숏", day, strategy_id=sid)
+        opinion = ai_ops.submit(conn, "ASK", "보유 점검", day, account_id=books.account_id)
+    script = [{"content": [{"type": "tool_use", "id": "t1", "name": "submit_translation", "input": {
+        "status": "blocked", "missing_blocks": [{"block_code": "pair_spread", "block_kind": "METRIC",
+                                                "quote": "괴리가 1% 넘으면"}]}}]},
+              {"content": [{"type": "text", "text": "의견 없음"}]}]
+    provider = ai_worker.ReplayProvider(script)
+    ai_worker.serve(conn, provider, once=True, wid="check", today=lambda: day, log=lambda *_: None)
+    from ministp import blocks
+    with audit.acting_as("CLI", admin):     # 샘플이 이미 검토 중으로 둔 요청서일 수 있어요
+        blocks.set_status(conn, "K001", "BUILDING" if blocks.get(conn, "K001").status != "BUILDING" else "REVIEW",
+                          "", day)
+    with audit.acting_as("CLI", "park"):
+        ai_ops.review(conn, opinion.job_date, opinion.job_no, "HOLD", "", day)
+        strategy_lab.run(conn, sid, day, date_from=day - dt.timedelta(days=10), date_to=day, capital=10_000_000)
+    found = [x for x in mandates.load(conn, day, strategy_id=sid) if x.status in mandates.OPEN]   # 샘플의 M001
+    if found:
+        m = found[0]
+    else:
+        with audit.acting_as("CLI", "lee"):
+            m = mandates.request(conn, sid, day, daily_value=10_000_000, daily_orders=5, valid_from=day,
+                                 valid_to=day + dt.timedelta(days=30))
+    if m.approved_by is None:
+        with audit.acting_as("CLI", admin if admin != "lee" else "park"):
+            mandates.approve(conn, m.mandate_id, day)
+    approver = mandates.get(conn, m.mandate_id, day).approved_by
+    sym, price = min(approval.account_state(books, day).prices.items())
+    with audit.acting_as("CLI", "lee"):
+        tick = tick_size(price, books.instruments[sym].asset_type)
+        [key], _ = approval.submit(books, day, day, [approval.Line(sym, Side.BUY, 1, price // tick * tick)],
+                                   basket=True, now=dt.datetime.combine(day, dt.time(16)))
+    conn.execute("insert into mandate_orders (trade_date, request_no, mandate_id, amount, approved_by)"
+                 " values (%s, %s, %s, %s, %s)", (key.trade_date, key.request_no, m.mandate_id, price, approver))
+    with audit.acting_as("CLI", approver):
+        mandates.confirm(conn, key.trade_date, key.request_no, "점검", day)
+        mandates.revoke(conn, m.mandate_id, "점검 끝", day)
 
 
 # guarded tables the six-day sample never writes: rows from the table's own operation
@@ -340,10 +474,20 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
                        **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
-                                        "unallocated_executions", "allocation_fixes", "allocation_fix_decisions"),
+                                        "unallocated_executions", "allocation_fixes", "allocation_fix_decisions",
+                                        "book_cash_move_requests", "book_cash_move_decisions"),
                                        _an_allocation_flow),
+                       **dict.fromkeys(("group_orders", "group_order_requests"), _a_group_order),
+                       **dict.fromkeys(("book_journal_entries", "book_journal_lines"), _a_book_journal),
                        **dict.fromkeys(("instrument_asset_classes", "allocation_target_sets", "allocation_targets"),
-                                       _an_asset_allocation)}
+                                       _an_asset_allocation),
+                       **dict.fromkeys(("strategies", "strategy_versions", "strategy_events", "strategy_orders"),
+                                       _a_strategy_order),
+                       **dict.fromkeys(("ai_jobs", "ai_job_events", "ai_calls", "ai_job_reviews", "ai_company_settings",
+                                        "ai_kill_switch", "ai_model_settings", "ai_limits", "ai_worker_events",
+                                        "block_requests", "block_request_links", "block_request_events",
+                                        "strategy_mandates", "strategy_mandate_events", "mandate_orders",
+                                        "mandate_confirmations", "strategy_backtests"), _an_ai_flow)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)

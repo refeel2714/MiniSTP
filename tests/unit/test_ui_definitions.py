@@ -334,6 +334,8 @@ def test_badge_draws_its_code_inside_and_the_code_keeps_no_column_of_its_own():
     ([Column("trend", label="추세", format="series")], "추세선(display: spark)으로만"),
     ([Column("trend", label="추세", format="number", display="spark")], "표시 유형 spark의 형식"),
     ([Column("st", label="상태", format="code", display="pill")], "색 규칙이 있어야"),
+    ([Column("st", label="상태", format="code", working=["처리 중"])], "상태 표시(display: pill) 열에"),   # AI가 일하는 중
+    ([Column("st", label="상태", format="code", color="status", display="pill", working=[""])], "상태 표시(display: pill) 열에"),
     ([Column("qty", "positions_v.qty", format="number", code="symbol")], "배지(display: badge)에만"),
     (badge_columns(code="nope"), "이 그리드의 다른 열이 아니에요"),
     (badge_columns(code="name"), "이 그리드의 다른 열이 아니에요"),
@@ -523,7 +525,8 @@ def test_the_jump_box_offers_a_code_for_every_screen_that_takes_it():
     assert jump_targets(screen([], [Condition("day", "date", label="기준일")]), CATALOG, {"symbol": lk}) == []
 
     real = {j["name"]: [t["id"] for t in j["into"]] for j in jump_targets(load_screens(), CATALOG, load_lookups())}
-    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"]}    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회 (a tab condition is not offered)
+    # a 종목 opens 주문가능 조회, 원장 조회 and 분개 조회 (a tab condition and a jump: false list are not offered)
+    assert real == {"symbol": ["STP-1300", "STP-3100", "STP-3200"]}
 
 
 # ---------- 화면 분류 (menu.yaml): 화면번호의 첫 자리 대분류, 둘째 자리까지 중분류 ----------
@@ -537,15 +540,18 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     menu, screens = load_menu(), load_screens()
     assert menu_problems(menu, screens) == []
     tree = menu_tree(menu, screens)
-    assert [(a["id"], a["name"]) for a in tree] == [("1", "주문·잔고"), ("2", "대사·평가"), ("3", "원장·회계"),
-                                                    ("4", "기준정보"), ("7", "시장 데이터"), ("5", "운용 통제"), ("6", "성과")]
+    assert [(a["id"], a["name"]) for a in tree] == [("1", "주문·잔고"), ("8", "전략 운용"), ("2", "대사·평가"), ("3", "원장·회계"),
+                                                    ("4", "기준정보"), ("7", "시장 데이터"), ("5", "운용 통제"), ("6", "성과"),
+                                                    ("9", "AI 지원")]
     # the order a trade flows in; 7 sits next to 4: what I set (4) and what the market sets (7) are both inputs
+    # 8 전략 운용 sits right after 1: a strategy's signal becomes an order request there (R-128)
+    # 9 AI 지원 comes last: the work given to AI and its controls, outside the trade flow (R-129~R-132)
     placed = [s["id"] for a in tree for g in a["groups"] for s in g["screens"]]
     subs = [x["id"] for a in tree for g in a["groups"] for s in g["screens"] for x in s["subs"]]
     assert sorted(placed) == sorted(i for i in screens if i.endswith("0")) and len(placed) == len(set(placed))  # once each
-    assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-1401", "STP-3301", "STP-4701", "STP-5101", "STP-7101"]   # 딸린 화면 under their parent
+    assert sorted(subs) == sorted(i for i in screens if not i.endswith("0")) == ["STP-3301", "STP-4421", "STP-4701", "STP-5101", "STP-7101"]   # 딸린 화면 under their parent
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
-    assert placed[:7] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
+    assert placed[:8] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1320", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
     for a in tree:
         for g in a["groups"]:                                                    # the number says where a screen is
             assert g["id"].startswith(a["id"]) and all(s["id"][4:6] == g["id"] for s in g["screens"])
@@ -795,7 +801,86 @@ def test_a_cell_opens_the_screen_of_what_it_holds():
                                                          "from": "account_id"}
     assert link("STP-1400", "units", "book_name") == {"kind": "장부", "screen": "STP-4410", "by": "row", "from": "book_id",
                                                      "account": "account_id"}
-    assert link("STP-1400", "units", "company_alias")["screen"] == "STP-1401"
+    assert link("STP-1400", "units", "company_alias")["screen"] == "STP-4421"
     assert link("STP-1400", "units", "cost") is None                       # 금액은 그리드의 drill
     assert link("STP-4400", "accounts", "account_id") is None              # 자기 화면: 그리드의 drill(계좌정보)
     assert link("STP-3100", "events", "seq")["screen"] == "STP-3200" and link("STP-3200", "events", "seq") is None
+
+
+def test_an_arrow_moves_checked_rows_between_neighbouring_grids_of_a_row_tab():
+    """화살표 (12/5 사용자 STP-4420): 가로 칸에서 바로 왼쪽 그리드와 이 그리드 사이 → ←. 두 그리드 다 체크박스가 있고,
+    처리는 체크한 행과 그리드가 열린 값만 받아요 (입력 창이 없어요)."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _transfer_problems, transfer_actions
+    s = load_screens()["STP-4420"]
+    g = {x.id: x for x in s.grids}
+    assert _transfer_problems(g["mapped_accounts"], s, "w") == [] and _transfer_problems(g["mapped_books"], s, "w") == []
+    assert transfer_actions(s, g["all_accounts"]) == ["STP4420U04"] and transfer_actions(s, g["mapped_accounts"]) == ["STP4420U05"]
+
+    def problems(grid_id, **change):
+        changed = replace(g[grid_id], **change)
+        return _transfer_problems(changed, replace(s, grids=[changed if x.id == grid_id else x for x in s.grids]), "w")
+
+    t = g["mapped_accounts"].transfer
+    assert "from(바로 왼쪽 그리드)" in problems("mapped_accounts", transfer={"from": "all_accounts", "add": "STP4420U04"})[0]
+    assert "바로 왼쪽 그리드여야" in problems("mapped_accounts", transfer={**t, "from": "companies"})[0]
+    assert "pick이 있어야" in problems("mapped_accounts", pick=None)[0]
+    assert any("다른 화면 것" in e for e in problems("mapped_accounts", transfer={**t, "add": "STP4400U01"}))
+    # 매핑 삭제가 받는 건 매핑 계좌에서 체크한 행이에요
+    assert any("체크한 행(map_accounts)을 받지 않아요" in e
+               for e in problems("mapped_accounts", transfer={**t, "add": "STP4420U05"}))
+    # 입력 창이 없으니 법인 장부 추가처럼 칸을 채워야 하는 처리는 화살표가 못 불러요
+    assert any("필수 입력 purpose" in e for e in problems("mapped_accounts", transfer={**t, "add": "STP4420U06"}))
+    assert "맨 왼쪽" in problems("companies", transfer=t)[0]
+    stacked = replace(s, tabs=[{**x, "layout": "stack"} for x in s.tabs])
+    assert "가로 칸 탭" in _transfer_problems(g["mapped_accounts"], stacked, "w")[0]
+
+
+def test_compose_box_needs_a_new_work_button_and_a_textarea():
+    """요청 상자(12/10 사용자): 행을 고르지 않는 버튼 하나를 그리드 위 큰 글 상자로, 줄글 항목은 textarea."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _compose_problems
+    g = load_screens()["STP-9100"].grids[0]
+    assert _compose_problems(g, "g") == []
+    assert "없는 버튼" in _compose_problems(replace(g, compose={"button": "nope", "text": "prompt"}), "g")[0]
+    assert any("행을 고르는 버튼" in e for e in _compose_problems(replace(g, compose={"button": "answer", "text": "text"}), "g"))
+    ask = next(b for b in g.actions if b.id == "ask")
+    plain = replace(ask, fields=[replace(f, type="text") if f.name == "prompt" else f for f in ask.fields])
+    assert any("type: textarea" in e for e in _compose_problems(replace(g, actions=[plain]), "g"))
+    assert "형식은" in _compose_problems(replace(g, compose={"button": "ask"}), "g")[0]
+    assert any("rows" in e for e in _compose_problems(replace(g, compose={**g.compose, "rows": 50}), "g"))
+    assert g.compose["ai"] is True                                                    # AI에게 맡기는 상자: ✦와 AI 색
+    assert any("ai는 true" in e for e in _compose_problems(replace(g, compose={**g.compose, "ai": "yes"}), "g"))
+
+
+def test_doc_view_shows_writing_not_a_table_and_picks_no_rows():
+    """문서 보기(12/10 사용자: 결과는 LLM이 답하듯 줄글로, 문서화는 내보내기): 누가·글 열이 있어야 하고 행을 고르지 않아요."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _doc_problems
+    screens = load_screens()
+    s = screens["STP-9100"]
+    g = next(x for x in s.grids if x.id == "result")
+    assert g.view == "doc" and _doc_problems(g, s, "g") == []
+    assert "who(누가" in _doc_problems(replace(g, doc={"text": "text"}), s, "g")[0]
+    assert "열 nope가 이 그리드에 없어요" in _doc_problems(replace(g, doc={**g.doc, "head": "nope"}), s, "g")[0]
+    assert any("합계" in e for e in _doc_problems(replace(g, totals=["text"]), s, "g"))
+    assert any("행을 고르지 않아요" in e for e in _doc_problems(replace(g, id="jobs"), s, "g"))   # 상세의 목록이 될 수 없어요
+    assert "문서 보기(view: doc)에만" in _doc_problems(replace(g, view="grid"), s, "g")[0]
+
+
+def test_right_tabs_show_one_detail_at_a_time_instead_of_stacking():
+    """오른쪽 탭(12/10 사용자: 결과 문서·주문안·호출처럼 성격이 다른 표는 위아래로 쌓지 않고 탭으로)."""
+    from dataclasses import replace
+
+    from ministp.ui.definitions import _layout_problems
+    screens = load_screens()
+    s = screens["STP-9100"]
+    assert s.right == "tabs" and _layout_problems(s, "s") == []
+    assert "right(오른쪽 상세)는" in _layout_problems(replace(s, right="side"), "s")[0]
+    assert "좌우 구성(layout: split)에만" in _layout_problems(replace(s, layout="stack"), "s")[0]
+    one = replace(s, grids=[g for g in s.grids if g.id in ("jobs", "result")])
+    assert any("둘 이상일 때" in e for e in _layout_problems(one, "s"))
+    assert all(x.right == "stack" for k, x in screens.items() if k != "STP-9100")

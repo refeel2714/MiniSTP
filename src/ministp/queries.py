@@ -1116,7 +1116,7 @@ def account_list(conn: psycopg.Connection) -> Dataset:
         select t.account_id, t.alias, t.company_id, c.alias as company_alias, t.broker, t.env,
                t.account_type, s.status, s.effective_from as status_from, t.opened_on, t.credential_ref
           from trading_accounts t
-          join companies c using (company_id)
+          left join companies c on c.company_id = t.company_id
           join account_status_v s using (account_id)
          order by t.company_id, t.account_id""")
 
@@ -1162,25 +1162,93 @@ def company_list(conn: psycopg.Connection) -> Dataset:
          order by c.company_id""")
 
 
-def company_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
-    """One company's accounts with their status, cash, holdings at book cost, 배분 여부 and how many books."""
-    return _q(conn, """
-        select t.account_id, t.alias, s.status,
-               (select balance from cash_balance_v b where b.account_id = t.account_id) as cash_d0,
-               (select coalesce(sum(p.book_cost), 0) from positions_v p where p.account_id = t.account_id) as book_cost,
-               case when ministp_account_uses_books(t.account_id) then 'Y' else 'N' end as uses_books,
-               (select count(*) from ledger_books b where b.account_id = t.account_id) as books
-          from trading_accounts t join account_status_v s using (account_id)
-         where t.company_id = %s
-         order by t.account_id""", (company_id,))
-
-
 def company_profiles(conn: psycopg.Connection, company_id: str) -> Dataset:
     """One company's 법인 정보, newest first (a change is a new row holding the whole profile)."""
     return _q(conn, "select id, legal_name, regexp_replace(biz_reg_no, '^(...)(..)(.....)$', '\\1-\\2-\\3') as biz_reg_no,"
                     " fiscal_end_month, effective_from, reason, created_at"
                     " from company_profiles where company_id = %s order by effective_from desc, id desc",
               (company_id,))
+
+
+# ---------- STP-4420 매핑 관리 (R-125, 12/5 사용자): 법인 | 전체 계좌 | 매핑 계좌, 계좌 | 전체 장부 | 매핑 장부 ----------
+
+def mapping_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
+    """전체 계좌: 모든 계좌와 지금 매핑된 법인, 거래 여부(거래가 있으면 법인을 바꾸지 못해요). 고른 법인에 이미 매핑된 계좌는
+    매핑 여부 Y예요. can_pick: 화살표(→)로 고른 법인에 넣을 수 있는 계좌 (거래 없음, 해지 아님, 아직 이 법인 아님)."""
+    return _q(conn, """
+        select t.account_id, t.alias, s.status, t.company_id as now_company_id,
+               coalesce(c.alias, '없음') as now_company_alias,
+               case when t.company_id = %s then 'Y' else 'N' end as here,
+               case when ministp_account_traded(t.account_id) then 'Y' else 'N' end as traded,
+               not ministp_account_traded(t.account_id) and s.status <> 'CLOSED'
+                   and t.company_id is distinct from %s as can_pick
+          from trading_accounts t join account_status_v s using (account_id)
+          left join companies c on c.company_id = t.company_id
+         order by t.account_id""", (company_id, company_id))
+
+
+def mapped_accounts(conn: psycopg.Connection, company_id: str) -> Dataset:
+    """매핑 계좌: 법인 하나에 매핑된 계좌와 배분 여부, 매핑된 장부 수, 거래 여부. can_pick: 화살표(←)로 뺄 수 있는 계좌."""
+    return _q(conn, """
+        select t.account_id, t.alias, s.status,
+               case when ministp_account_uses_books(t.account_id) then 'Y' else 'N' end as uses_books,
+               (select count(*) from ledger_books_v b where b.account_id = t.account_id) as books,
+               case when ministp_account_traded(t.account_id) then 'Y' else 'N' end as traded,
+               not ministp_account_traded(t.account_id) and s.status <> 'CLOSED' as can_pick
+          from trading_accounts t join account_status_v s using (account_id)
+         where t.company_id = %s
+         order by t.account_id""", (company_id,))
+
+
+def mapping_account_list(conn: psycopg.Connection) -> Dataset:
+    """계좌·장부 탭의 계좌: 모든 계좌와 법인, 배분 여부, 매핑된 장부 수 (법인 없는 계좌는 장부를 매핑하지 못해요)."""
+    return _q(conn, """
+        select t.account_id, t.alias, s.status, t.company_id, coalesce(c.alias, '없음') as company_alias,
+               case when ministp_account_uses_books(t.account_id) then 'Y' else 'N' end as uses_books,
+               (select count(*) from ledger_books_v b where b.account_id = t.account_id) as books
+          from trading_accounts t join account_status_v s using (account_id)
+          left join companies c on c.company_id = t.company_id
+         order by t.company_id nulls last, t.account_id""")
+
+
+def company_books(conn: psycopg.Connection, account_id: str) -> Dataset:
+    """전체 장부: 계좌의 법인에 속한 모든 장부와 지금 매핑된 계좌 (매핑 안 됐으면 비움), 그리고 이 계좌에 매핑할 수 있는지.
+    기본 장부는 처음 붙은 계좌의 것이라 다른 계좌에 매핑하지 못해요. 법인 없는 계좌는 비어요."""
+    return _q(conn, """
+        select b.book_id, b.name, b.purpose, b.fund_source, b.is_default, b.opened_on,
+               b.account_id as now_account_id, coalesce(a.alias, '없음') as now_account_alias,
+               case when b.account_id = %(a)s then '이 계좌'
+                    when b.account_id is not null then '다른 계좌'
+                    when b.is_default then '다른 계좌 기본 장부'
+                    else '매핑 가능' end as state,
+               b.account_id is null and not b.is_default as can_pick
+          from ledger_books_v b
+          left join trading_accounts a on a.account_id = b.account_id
+         where b.company_id = (select company_id from trading_accounts where account_id = %(a)s)
+         order by b.is_default desc, b.book_id""", {"a": account_id})
+
+
+def account_books(conn: psycopg.Connection, account_id: str) -> Dataset:
+    """매핑 장부: 계좌에 지금 매핑된 장부, 매핑한 때, 빼지 못하게 하는 기록이 있는지 (주문 요청 배분·체결 배분·배분 정정·
+    사용 중인 비율표). can_pick: 화살표(←)로 뺄 수 있는 장부 (기록 N)."""
+    return _q(conn, """
+        select x.*, x.fixed = 'N' as can_pick from (
+        select b.book_id, b.account_id, b.name, b.purpose, b.fund_source, b.is_default, b.map_at, b.map_by,
+               case when b.is_default
+                      or exists (select 1 from order_request_allocations x join order_requests q
+                                  using (trade_date, request_no) where x.book_id = b.book_id and q.account_id = b.account_id)
+                      or exists (select 1 from execution_allocations x where x.book_id = b.book_id
+                                    and x.account_id = b.account_id)
+                      or exists (select 1 from allocation_fixes f where f.account_id = b.account_id
+                                    and b.book_id in (f.from_book, f.to_book))
+                      or exists (select 1 from allocation_ratio_books x join allocation_ratios r using (ratio_id)
+                                  where x.book_id = b.book_id and r.account_id = b.account_id
+                                    and not exists (select 1 from allocation_ratio_events e
+                                                     where e.ratio_id = r.ratio_id and e.event = 'STOP'))
+                    then 'Y' else 'N' end as fixed
+          from ledger_books_v b
+         where b.account_id = %s) x
+         order by x.is_default desc, x.book_id""", (account_id,))
 
 
 # ---------- STP-4700 기관 정보, STP-4701 기관 외부 적재 (R-113, R-114) ----------
@@ -1308,11 +1376,11 @@ CHART_GROUP = "accounts_chart"
 
 
 def code_group_list(conn: psycopg.Connection) -> Dataset:
-    """코드 그룹: 계정과목(전용 테이블)과 공통코드 그룹, 그리고 그룹마다 코드를 더하면 무엇이 되나(쓰임, 12/4)."""
+    """코드 그룹: 계정과목(전용 테이블)과 공통코드 그룹, 그리고 그룹마다 목적과 활용(12/4, 12/5 두 열로)."""
     from .codes import usage
     chart = conn.execute("select count(*) from accounts_chart").fetchone()[0]
-    rows = [(CHART_GROUP, "계정과목", "전용 테이블", chart, "journal_lines.account_code", "계정과목",
-             "원장 분개가 직접 참조해서 화면에서 늘리지 않아요. 계정을 늘리는 건 분개 모형과 함께 개발로 해요.")]
+    rows = [(CHART_GROUP, "계정과목", "전용 테이블", chart, "journal_lines.account_code", "개발 필요",
+             "원장 분개가 참조해요. 분개 모형과 함께 개발로 늘려요.")]
     for gid, name, used_by, fixed, n in conn.execute(
             "select g.group_id, g.name, g.used_by, g.fixed, count(c.code) from code_groups g"
             " left join common_codes c using (group_id) group by g.group_id order by g.group_id").fetchall():
@@ -1359,7 +1427,7 @@ def instrument_master(books) -> Dataset:
     fees = books.ledger.fees
     rows = []
     for sym, inst in sorted(books.instruments.items()):
-        tx, rural = fees.sell_tax_rates[(inst.market, inst.asset_type)]
+        tx, rural = fees.sell_tax_on(None)[(inst.market, inst.asset_type)]      # 지금 세율 (R-21 이력의 가장 최근)
         rows.append((sym, inst.name, inst.market.value, inst.asset_type.value, _pct(tx + rural)))
     return Dataset(("symbol", "instrument_name", "market", "asset_type", "sell_tax"), tuple(rows))
 
@@ -1538,7 +1606,7 @@ def sell_tax_text(fees) -> str:
     def pct(x):
         return f"{float(x) * 100:.2f}".rstrip("0").rstrip(".") + "%"
     parts = []
-    for (market, asset), (tx, rural) in fees.sell_tax_rates.items():
+    for (market, asset), (tx, rural) in fees.sell_tax_on(None).items():
         what = f"{MARKET_NAMES.get(market.value, market.value)} {ASSET_NAMES.get(asset.value, asset.value)}"
         parts.append(f"{what} 없음(줄 빠짐)" if not tx and not rural
                      else f"{what} 거래세 {pct(tx)}" + (f" + 농특세 {pct(rural)}" if rural else ""))
@@ -1782,24 +1850,114 @@ FORM_FIRST = ("종목명", "시장", "증권그룹 구분", "거래 상태", "�
 _STATE_ITEMS = ("상장 여부", "거래정지", "정리매매", "관리종목", "시장경고")
 
 
+# 상세 항목(v2.34, KIS 마스터 파일의 나머지 항목)의 코드 이름. 모르는 코드는 코드 그대로 보여요.
+DETAIL_CODES = {
+    "cap_size": {"0": "제외", "1": "대형주", "2": "중형주", "3": "소형주"},
+    "short_overheat": {"0": "해당 없음", "1": "지정 예고", "2": "지정", "3": "지정 연장"},
+    "par_change": {"00": "해당 없음", "01": "액면분할", "02": "액면병합", "99": "기타"},
+    "capital_change": {"00": "해당 없음", "01": "유상증자", "02": "무상증자", "03": "유무상증자", "99": "기타"},
+}
+LOCKS = {"00": "없음", "01": "권리락", "02": "배당락", "03": "분배락", "04": "권배락", "05": "중간배당락",
+         "06": "권리중간배당락", "99": "기타"}
+_DETAIL_UNITS = {"capital": "원", "ipo_price": "원", "odd_lot": "주", "credit_days": "일"}
+
+
+def _detail_text(col: str, kind: str, v) -> str:
+    if v is None:
+        return "-"
+    if kind == "flag":
+        return "예" if v else "아니오"
+    if kind == "code":
+        name = DETAIL_CODES.get(col, {}).get(v)
+        return f"{name} ({v})" if name else v
+    if kind == "month":
+        return f"{v[:4]}-{v[4:6]}" if len(v) >= 6 and v[:6].isdigit() else v
+    if kind == "num":
+        return f"{v:,}"
+    return f"{v:,}{_DETAIL_UNITS.get(col, '')}"
+
+
+# 예/아니오 항목은 하나씩 줄을 세우지 않고 구분마다 한 줄로, 해당하는 것만 이름을 늘어놓아요 (12/4 사용자:
+# 삼성전자의 지수 편입은 'KOSPI, KOSPI100, KRX300'). 하나도 없으면 '없음'이에요.
+FLAG_ROWS = {"업종·규모": "업종 특성", "지수 편입": "편입 지수", "KRX 섹터지수": "편입 섹터지수",
+             "시장 조치": "지정된 조치", "거래 조건": "해당 조건"}
+
+
+def _flag_name(section: str, label: str) -> str:
+    if section == "지수 편입":
+        return label.removesuffix(" 편입").removesuffix(" 종목")
+    if section == "KRX 섹터지수":
+        return label.removeprefix("KRX ")
+    return label
+
+
+def market_instrument_details(conn: psycopg.Connection, symbol: str, market: str,
+                              day: dt.date | None) -> list[tuple[str, list[tuple]]]:
+    """STP-7100 (v2.34): the rest of the master file's items of one code on `day`, by section:
+    (section, [(item, value text, since, load_id)]). Items the code's market does not have are left out.
+    Empty before the first load of v2.34 or on a database without the table."""
+    from .master import DETAILS
+    if not conn.execute("select to_regclass('instrument_master_details') is not null").fetchone()[0]:
+        return []
+    cols = ", ".join(d[0] for d in DETAILS)
+    cur = conn.execute(f"select valid_from, load_id, {cols} from instrument_master_details"
+                       " where symbol = %s and (%s::date is null or valid_from <= %s) order by valid_from",
+                       (symbol, day, day))
+    names_ = [c.name for c in cur.description]
+    rows = [dict(zip(names_, r)) for r in cur.fetchall()]
+    out: dict[str, list] = {}
+    flags: dict[str, list] = {}
+    if rows:
+        for col, label, kind, kospi, kosdaq, section in DETAILS:
+            if (kospi if market == "KOSPI" else kosdaq) is None:
+                continue
+            since, load = rows[0]["valid_from"], rows[0]["load_id"]
+            for prev, row in zip(rows, rows[1:]):
+                if row[col] != prev[col]:
+                    since, load = row["valid_from"], row["load_id"]
+            if kind == "flag" and section in FLAG_ROWS:
+                flags.setdefault(section, []).append((_flag_name(section, label), rows[-1][col], since, load))
+                continue
+            out.setdefault(section, []).append((label, _detail_text(col, kind, rows[-1][col]), since, load))
+        for section, items in flags.items():
+            on = [name for name, v, _, _ in items if v]
+            since, load = max((s_, l_) for _, _, s_, l_ in items)
+            out.setdefault(section, []).insert(0, (FLAG_ROWS[section], ", ".join(on) or "없음", since, load))
+    daily = conn.execute(
+        "select l.base_date, v.load_id, v.prev_volume, v.base_price, v.market_cap_e8, v.lock_code, v.margin_rate"
+        "  from master_volumes v join master_loads l using (load_id)"
+        " where v.symbol = %s and (%s::date is null or l.base_date <= %s) and v.base_price is not null"
+        " order by l.base_date desc limit 1", (symbol, day, day)).fetchone()
+    if daily:
+        on, load, volume, price, cap, lock, margin = daily
+        out["적재일 값"] = [(label, text, on, load) for label, text in (
+            ("기준가", f"{price:,}원"), ("시가총액", f"{cap:,}억 원"), ("전일 거래량", f"{volume:,}주"),
+            ("락구분", f"{LOCKS[lock]} ({lock})" if lock in LOCKS else lock or "-"),
+            ("증거금률", f"{margin}%" if margin is not None else "-"))]
+    order = ("적재일 값", "업종·규모", "지수 편입", "KRX 섹터지수", "시장 조치", "거래 조건", "자본·재무")
+    return [(sec, out[sec]) for sec in order if sec in out]
+
+
 def market_instrument_form(conn: psycopg.Connection, symbol: str, day: dt.date | None = None) -> Dataset:
-    """STP-7100: the attributes of `market_instrument` as a two-column form, two attributes a row, the main ones
-    first. Each value has the day it took that value under it; `load_id` is the load that last changed the code
-    (the row opens that load in STP-7101). KeyError if unknown."""
+    """STP-7100: the attributes of `market_instrument`, one item a row (구분 · 항목 · 값 · 이 값이 된 날), the main ones
+    first, then the rest of the master file's items by section (v2.34). Yes/no items are one row per section that
+    names the ones that apply (12/4). `load_id` is the load that last changed the row (it opens that load in
+    STP-7101). KeyError if unknown."""
+    cols = ("section", "item", "value", "since", "load_id")
     attrs = {r[0]: (r[1], r[2]) for r in market_instrument(conn, symbol, day).rows}
     rows = _master_rows(conn, symbol, _as_of(conn, day))
     if not attrs:
-        return Dataset(("item_l", "value_l", "since_l", "item_r", "value_r", "since_r", "load_id"), ())
+        return Dataset(cols, ())
     flags = [i for i in _STATE_ITEMS[1:] if attrs[i][0] not in ("아니오",) and not attrs[i][0].startswith("없음")]
     listed = attrs["상장 여부"][0] == "상장"
     state = ", ".join(([] if listed else ["상장폐지"]) + [attrs[i][0].split(" (")[0] if i == "시장경고" else i
                                                           for i in flags]) or "정상"
     attrs["거래 상태"] = (state, max(attrs[i][1] for i in _STATE_ITEMS))
-    items = [(i, *attrs[i]) for i in FORM_FIRST]
     last_load = rows[-1]["load_id"]
-    pairs = [items[k:k + 2] for k in range(0, len(items), 2)]
-    return Dataset(("item_l", "value_l", "since_l", "item_r", "value_r", "since_r", "load_id"),
-                   tuple((*a, *(b[0] if b else (None, None, None)), last_load) for a, *b in pairs))
+    out = [("기본", i, *attrs[i], last_load) for i in FORM_FIRST]
+    for section, items in market_instrument_details(conn, symbol, rows[-1]["market"], _as_of(conn, day)):
+        out += [(section, *item) for item in items]
+    return Dataset(cols, tuple(out))
 
 
 def market_instrument_history(conn: psycopg.Connection, symbol: str, day: dt.date | None = None) -> Dataset:
@@ -1880,7 +2038,8 @@ def fvpl_subledger(ledger: Ledger, conn: psycopg.Connection, day: dt.date,
     events = [ev for ev in ledger.events if _event_day(ev) <= day]
 
     def replay(evs):
-        return Ledger.replay(evs, ledger.calendar, ledger.fees, ledger.instruments, ledger.settlement_cycle).positions()
+        return Ledger.replay(evs, ledger.calendar, ledger.fees, ledger.instruments, ledger.settlement_cycle,
+                             ledger.sell_cost_v2_from).positions()
 
     last = max((n for n, ev in enumerate(events) if isinstance(ev, RevaluationEvent)), default=None)
     at_val: dict[str, tuple[int, int, int]] = {}

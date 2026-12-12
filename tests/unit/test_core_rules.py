@@ -30,6 +30,39 @@ def test_kosdaq_tax_single_rate():
     assert (c.commission, c.tx_tax, c.rural_tax) == (185, 2_469, 0)
 
 
+def test_a_tax_rate_change_applies_from_its_date_and_leaves_earlier_sells_as_they_were(ledger, calendar, instruments):
+    """R-21 (v1.77, 12/5 리뷰 결함 6): 세율은 적용시작일이 있는 이력이에요. 새 세율 한 줄을 더해도 그 전 매매일의
+    매도는 재생할 때 같은 세금이라 저장된 전표와 어긋나지 않아요(기본 세율을 고치면 과거 전표가 달라져 명령이 멈춰요)."""
+    from decimal import Decimal
+    from ministp.ledger import Ledger, Side
+    inst = Instrument("S", "S", Market.KOSPI, AssetType.STOCK)
+    base = FeeSchedule.spec_v1()
+    cut = d("11-10")
+    new = base.with_tax_rules([(cut, {(Market.KOSPI, AssetType.STOCK): (Decimal("0.0003"), Decimal("0.0015"))})])
+    before, after = d("11-09"), cut
+    assert base.costs(inst, True, 1_000_000, before).taxes == new.costs(inst, True, 1_000_000, before).taxes == 2_000
+    assert (new.costs(inst, True, 1_000_000, after).tx_tax, new.costs(inst, True, 1_000_000, after).rural_tax) == (300, 1_500)
+    assert new.costs(inst, True, 1_000_000).taxes == 1_800                   # 날짜 없는 추정은 가장 최근 세율
+    kosdaq = Instrument("K", "K", Market.KOSDAQ, AssetType.STOCK)             # 표에 없는 조합은 그 전 세율 그대로
+    assert new.costs(kosdaq, True, 1_000_000, after).taxes == base.costs(kosdaq, True, 1_000_000, after).taxes
+    flat = new.on(after)                                                      # 화면용 납작한 표도 그날 세율
+    assert flat.sell_tax_rules == () and flat.costs(inst, True, 1_000_000, before).taxes == 1_800
+    with pytest.raises(ValueError, match="one tax table per effective date"):
+        base.with_tax_rules([(cut, {}), (cut, {})])
+
+    def replayed(fees):
+        led = Ledger(calendar, fees, {"S": inst})
+        led.deposit(d("11-02"), 10_000_000)
+        led.execute("B1", d("11-02"), "S", Side.BUY, 20, 50_000)
+        led.execute("S1", d("11-04"), "S", Side.SELL, 10, 50_000)             # 세율이 바뀌기 전
+        led.execute("S2", d("11-10"), "S", Side.SELL, 10, 50_000)             # 바뀐 날
+        return led
+    old_books, new_books = replayed(base), replayed(new)
+    tax = lambda led, x: led.execution_result(x).tx_tax + led.execution_result(x).rural_tax  # noqa: E731
+    assert tax(old_books, "S1") == tax(new_books, "S1") == 1_000              # 과거 매도의 전표는 그대로
+    assert (tax(old_books, "S2"), tax(new_books, "S2")) == (1_000, 900)
+
+
 def test_short_sell_rejected(ledger):
     ledger.deposit(d("11-02"), 1_000_000)
     ledger.execute("X1", d("11-02"), "A", Side.BUY, 1, 10_000)

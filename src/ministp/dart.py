@@ -260,6 +260,27 @@ def watch(holdings: list[tuple[str, str, str]], key: str, root: Path, date_from:
     return result
 
 
+def corp_code_by_name(root: Path, name: str) -> str | None:
+    """고유번호 of the one company (listed or not) whose DART name is exactly `name` (㈜·(주)·주식회사 aside), from
+    the newest kept list; None when there is no kept list, no such company or more than one. For an 운용사 or
+    another unlisted institution, whose code `parse_corp_codes` leaves out."""
+    kept = sorted((p for p in root.glob(f"*/{CORP_FILE}") if _is_day(p.parent.name)), key=lambda p: p.parent.name)
+    if not kept or not name:
+        return None
+    want = _bare(name)
+    try:
+        tree = ET.fromstring(kept[-1].read_bytes())
+    except ET.ParseError:
+        return None
+    found = {(el.findtext("corp_code") or "").strip() for el in tree.iter("list")
+             if _bare(el.findtext("corp_name") or "") == want}
+    return found.pop() if len(found) == 1 else None
+
+
+def _bare(name: str) -> str:
+    return re.sub(r"\s+|㈜|\(주\)|주식회사", "", name)
+
+
 def corp_code_of(symbol: str, key: str, root: Path, today: dt.date,
                  download: Download = urllib_download) -> tuple[str, str]:
     """종목코드 -> (고유번호, 회사명)."""
@@ -359,6 +380,36 @@ def financials(corp_code: str, key: str, today: dt.date, download: Download = ur
                          "change_rate": (this - last) / abs(last) if this is not None and last else None})
         return Financials(year, fs, rows)
     return None
+
+
+# 주식의 총수 현황(stockTotqySttus, 사업보고서): 주당 지표의 분모. 보통주 행의 발행주식 총수·자기주식·유통주식 수.
+@dataclass(frozen=True)
+class Shares:
+    year: int
+    issued: int | None         # istc_totqy 발행주식의 총수
+    treasury: int | None       # tesstk_co 자기주식수
+    floating: int | None       # distb_stock_co 유통주식수
+
+    @property
+    def count(self) -> int | None:
+        """주당 지표에 쓰는 수: 유통주식 수, 없으면 발행주식 총수 - 자기주식."""
+        if self.floating:
+            return self.floating
+        if self.issued:
+            return self.issued - (self.treasury or 0)
+        return None
+
+
+def shares(corp_code: str, key: str, year: int, download: Download = urllib_download) -> Shares | None:
+    """그해 사업보고서의 보통주 주식 수 (없으면 None)."""
+    b = get_json("stockTotqySttus.json", {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": ANNUAL},
+                 key, download)
+    rows = (b or {}).get("list") or []
+    r = next((r for r in rows if (r.get("se") or "").replace(" ", "") == "보통주"), None)
+    if r is None:
+        return None
+    got = Shares(year, _amount(r.get("istc_totqy")), _amount(r.get("tesstk_co")), _amount(r.get("distb_stock_co")))
+    return got if got.count else None
 
 
 def _day(s) -> str | None:

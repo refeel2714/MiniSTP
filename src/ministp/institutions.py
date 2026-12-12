@@ -1112,6 +1112,62 @@ def logo_file(root: Path, inst_id: str) -> Path | None:
     return None
 
 
+SYMBOL_LOGO_RE = re.compile(r"^[0-9A-Z]{6}$")
+
+
+def symbol_logo_file(root: Path, symbol: str) -> Path | None:
+    """A logo kept under an instrument code in `symbols/` (`logos.fetch`, when no institution shows the
+    instrument), or None. Only well-formed codes are looked up."""
+    symbol = (symbol or "").strip().upper()
+    if not SYMBOL_LOGO_RE.match(symbol):
+        return None
+    for ext in LOGO_TYPES:
+        f = root / "symbols" / f"{symbol}{ext}"
+        if f.is_file():
+            return f
+    return None
+
+
+BRAND_LOGO_RE = re.compile(r"^E-[0-9A-Z]{1,15}$")     # ETF 브랜드 (KODEX, TIGER ...): brands/<브랜드>.png
+
+
+def brand_logo_file(root: Path, key: str) -> Path | None:
+    """The logo of an ETF brand (its 운용사's), kept as brands/<브랜드> under the key 'E-<브랜드>', or None."""
+    key = (key or "").strip().upper()
+    if not BRAND_LOGO_RE.match(key):
+        return None
+    for ext in LOGO_TYPES:
+        f = root / "brands" / f"{key[2:]}{ext}"
+        if f.is_file():
+            return f
+    return None
+
+
+def etf_brand(name: str) -> str:
+    """'KODEX 200' → 'KODEX', 'KoAct 배당성장액티브' → 'KOACT': the first word of an ETF's name."""
+    word = (name or "").strip().split(" ", 1)[0].upper()
+    return word if re.fullmatch(r"[0-9A-Z]{1,15}", word) else ""
+
+
+def common_code(symbol: str, preferred) -> str:
+    """우선주는 보통주 코드의 그림을 같이 써요 (005935 → 005930). `preferred`: 마스터의 우선주 구분 ('0' 보통주)."""
+    pref = str(preferred or "0").strip() not in ("0", "", "False")
+    return symbol[:5] + "0" if pref and len(symbol) == 6 else symbol
+
+
+def any_logo_file(root: Path, key: str) -> Path | None:
+    """`/logo/<key>`: an institution's logo, an instrument code's own, or an ETF brand's."""
+    return logo_file(root, key) or symbol_logo_file(root, key) or brand_logo_file(root, key)
+
+
+def _stems(folder: Path) -> set[str]:
+    """File names (without extension) of the pictures in a folder: one listing instead of a look-up per code."""
+    try:
+        return {f.stem.upper() for f in folder.iterdir() if f.suffix.lower() in LOGO_TYPES and f.is_file()}
+    except OSError:
+        return set()
+
+
 def set_logo(conn: psycopg.Connection, root: Path, inst_id: str, source: Path) -> Path:
     """Copy `source` into the logo folder as the institution's logo, replacing any earlier one."""
     inst_id = _known(conn, inst_id)
@@ -1138,7 +1194,18 @@ def logo_map(conn: psycopg.Connection, root: Path | None, day: dt.date) -> dict:
     if root is None or not root.is_dir():
         return {"inst": [], "symbol": {}}
     have = sorted(i for (i,) in conn.execute("select inst_id from institutions") if logo_file(root, i))
-    if not have:
+    pics, brands = _stems(root / "symbols"), _stems(root / "brands")
+    own: dict[str, str] = {}
+    if pics or brands:     # 종목정보(마스터)의 종목도: 종목코드 그림(우선주는 보통주 것), ETF는 브랜드 그림
+        for sym, name, group, preferred in conn.execute(
+                "select symbol, name, sec_group, preferred from instrument_master_current_v where listed"):
+            code = common_code(sym, preferred)
+            if code in pics:
+                own[sym] = code
+            elif group == "EF" and etf_brand(name) in brands:
+                own[sym] = "E-" + etf_brand(name)
+    own |= {s: s for (s,) in conn.execute("select symbol from instruments") if s in pics}
+    if not have and not own:
         return {"inst": [], "symbol": {}}
     symbol = dict(conn.execute("""
         select s.symbol, coalesce(
@@ -1149,4 +1216,5 @@ def logo_map(conn: psycopg.Connection, root: Path | None, day: dt.date) -> dict:
                                           order by inst_id, effective_from desc, id desc) l
                    where l.stock_code = s.symbol and l.event <> 'DELISTED' limit 1)) as inst_id
           from instruments s""", {"d": day}).fetchall())
-    return {"inst": have, "symbol": {k: v for k, v in symbol.items() if v in set(have)}}
+    linked = {k: v for k, v in symbol.items() if v in set(have)}
+    return {"inst": have, "symbol": own | linked}     # 기관 로고가 있으면 그것, 없으면 종목코드로 받아 둔 그림

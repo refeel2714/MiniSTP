@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ministp import __main__ as cli
+from ministp import ai_ops
 from ministp.sample import build_sample
 from ministp.store import erd
 from ministp.ui import app as ui_app
@@ -50,9 +51,12 @@ def test_shipped_definitions_match_the_schema(conn):
 
 def test_every_grid_column_comes_from_its_transaction(conn, sample, tmp_path):
     from fake_dart import FakeDart, filings_near
+    from ministp import audit
     ctx = TxContext(conn, CAL, FEES, sample.last_day, dart_key="K", dart_dir=tmp_path,
                     dart_download=FakeDart(filings_near(sample.last_day)))
-    assert output_problems(load_screens(), ctx) == []
+    # 계좌가 하나인 샘플에는 그룹 주문이 없어요 (그 그리드는 test_ui_accounts의 세 계좌 샘플에서 확인)
+    with audit.acting_as("UI"):     # 화면 서버처럼 이 PC 사용자로 (AI 작업함은 보는 사람의 권한만큼 보여요)
+        assert output_problems(load_screens(), ctx) == ["STP-1320 members: 마스터 groups에 행이 없어 확인하지 못했어요"]
 
 
 def test_committed_screen_docs_are_current(conn):
@@ -323,6 +327,17 @@ def test_db_head_moves_when_the_writer_records(sample, conn):
         conn.execute("insert into oms_orders (client_id, trade_date, symbol, side, qty, account_id)"
                      " values ('LIVE-1', %s, 'LIVE01', 'BUY', 1, 'A0001')", (sample.last_day,))
         assert ui_app.read_head(ro)["orders"] == before["orders"] + 1
+        # AI 작업자는 화면과 따로 돌아요: 일이 집히거나 끝나면 head가 움직여 STP-9100이 저절로 답을 보여요
+        ai = ui_app.read_head(ro)["ai"]
+        conn.execute("insert into ai_jobs (job_date, job_no, kind, screen_id, account_id, prompt, requested_by) values"
+                     " (%s, (select coalesce(max(job_no), 0) + 1 from ai_jobs where job_date = %s), 'ASK', 'STP-9100',"
+                     " 'A0001', '시험', 'x')", (sample.last_day, sample.last_day))
+        job = ai_ops.jobs(conn, status="QUEUED")[0]
+        assert ui_app.read_head(ro)["ai"] != ai
+        ai = ui_app.read_head(ro)["ai"]
+        assert ai_ops.claim(conn, "live-test").job_no == job.job_no
+        assert ui_app.read_head(ro)["ai"] != ai
+        ai_ops.finish(conn, ai_ops.get_job(conn, job.job_date, job.job_no), "FAILED", "시험", {}, "live-test")
 
 
 def test_live_endpoint_is_an_event_stream(client):
@@ -744,13 +759,20 @@ def test_market_master_screens_show_the_history_the_sample_loaded(client, sample
         ("시장경고", "없음 (00)", "투자주의 (01)"), ("상장주수", "18,000천 주", "19,500천 주"),
         ("관리종목", "아니오", "예"), ("(첫 적재)", None, "전 항목")]
     assert client.post("/api/tx/STP7100R04", json={"params": {"symbol": "999999"}}).status_code == 400
-    # 화면은 두 줄 양식: 주요 항목 먼저, 상태 표시 다섯 개는 '거래 상태' 한 줄
+    # 화면은 한 줄에 항목 하나 (구분 · 항목 · 값 · 이 값이 된 날): 주요 항목 먼저, 상태 표시 다섯 개는 '거래 상태' 한 줄
     form, _ = _rows(client, "STP7100R06", {"symbol": "900010"})
-    assert [(r["item_l"], r["item_r"]) for r in form[:2]] == [("종목명", "시장"), ("증권그룹 구분", "거래 상태")]
-    assert form[1]["value_r"] == "관리종목, 투자주의" and form[1]["since_r"] == sample.last_day.isoformat()
-    assert form[-1]["item_r"] is None and len({r["load_id"] for r in form}) == 1
+    assert [r["item"] for r in form[:4]] == ["종목명", "시장", "증권그룹 구분", "거래 상태"]
+    assert (form[3]["value"], form[3]["since"]) == ("관리종목, 투자주의", sample.last_day.isoformat())
+    basic = [r for r in form if r["section"] == "기본"]
+    assert len(basic) == 11 and len({r["load_id"] for r in basic}) == 1
+    # v2.34: 그 아래로 마스터 파일의 나머지 항목이 묶음별로 (코스닥 종목: 코스피 항목은 빠짐). 예/아니오 항목은
+    # 구분마다 한 줄로 해당하는 것만 (12/4 사용자)
+    rest = {r["item"]: r["value"] for r in form if r["section"] != "기본"}
+    assert rest["단기과열 구분"] == "지정 (2)" and "공매도과열" in rest["지정된 조치"] and rest["기준가"] == "13,100원"
+    assert "KOSPI100" not in rest["편입 지수"] and "공매도과열" not in rest and "KOSDAQ150 편입" not in rest
+    assert len({r["item"] for r in form}) == len(form)
     calm, _ = _rows(client, "STP7100R06", {"symbol": "005930"})
-    assert calm[1]["value_r"] == "정상"
+    assert calm[3]["value"] == "정상"
     # a code the books do not hold still has the rules it would trade under, if it is a 주권 or an ETF
     unbooked, _ = _rows(client, "STP7100R02", {"symbol": "900010"})
     assert {r["item"]: r["value"] for r in unbooked}["증권거래세율"] == "0.2%"          # 코스닥 주권: 거래세만

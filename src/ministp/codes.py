@@ -49,6 +49,7 @@ class CodeGroup:
 # 0016 the investment limit measures and the guide actions (v2.16), 0017 one more measure (v2.17),
 # 0023 the institution groups and actions (v2.23).
 # 0026 the disclosure groups and actions (v2.26).
+# 0033 two mapping actions (v2.33), 0035·0036 the strategy and AI groups and actions (v2.35, v2.36).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -140,7 +141,9 @@ SEED: tuple[CodeGroup, ...] = (
                   ("TransferOutEvent", "대체 출금", "같은 고객의 다른 계좌로 보냄"),
                   ("TransferInEvent", "대체 입금", "같은 고객의 다른 계좌에서 받음"),
                   ("AdjustmentEvent", "수동 조정", "원장이 계산할 수 없는 예수금 변동을 사유와 함께 기록"),
-                  ("AdjustmentCancelEvent", "수동 조정 취소", "조정을 반대 전표로 되돌림"))),
+                  ("AdjustmentCancelEvent", "수동 조정 취소", "조정을 반대 전표로 되돌림"),
+                  ("ShareChangeEvent", "수량 변경 권리", "분할·병합, 무상증자·주식배당으로 보유 수량만 바뀜 (R-126)"),
+                  ("BookCashMoveEvent", "장부 간 자금 대체", "같은 계좌의 장부 사이에 예치금을 옮김, 계좌 전표 없음 (R-120)"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
         ("DEPOSIT", "입금", ""),
         ("OPENING", "시작 보유", ""),
@@ -157,7 +160,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("TRANSFER_OUT", "대체 출금", "다른 계좌로 보낸 돈"),
         ("TRANSFER_IN", "대체 입금", "다른 계좌에서 받은 돈"),
         ("ADJUSTMENT", "수동 조정", "사유 코드가 정한 계정으로 기록"),
-        ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정 전표의 반대 전표"))),
+        ("ADJUSTMENT_CANCEL", "수동 조정 취소", "조정 전표의 반대 전표"),
+        ("BOOK_CASH_MOVE", "장부 간 자금 대체", "장부별 원장에만, 보내는 장부와 받는 장부의 전표 한 쌍"))),
     CodeGroup("CASH_REASON", "예수금 변동 사유", "예수금이 움직인 이유. 예수금은 결제일에만 변해요 (R-13).",
               "cash_ledger.reason", (
                   ("DEPOSIT", "입금", ""),
@@ -173,7 +177,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("C", "대변", "부채, 자본, 수익"))),
     CodeGroup("CORPORATE_ACTION_TYPE", "권리 유형", "종목에 생긴 권리의 종류.", "corporate_actions.action_type", (
         ("CASH_DIVIDEND", "현금배당", "주식 배당금과 ETF 분배금"),
-        ("CANCEL", "취소", "앞서 등록한 권리를 무효로 하는 행"))),
+        ("CANCEL", "취소", "앞서 등록한 권리를 무효로 하는 행"),
+        ("SPLIT", "분할·병합", "액면분할과 병합. 효력일에 가진 주식 수가 비율대로 바뀜"),
+        ("BONUS", "무상증자·주식배당", "기준일 보유에 비례해 신주를 더 받음"))),
     CodeGroup("DIVIDEND_STATUS", "배당 상태", "계좌에서 배당이 어디까지 진행됐는지.", "dividends_v.status", (
         ("ACCRUED", "인식", "미수배당금으로 잡혀 있고 아직 입금 전"),
         ("PAID", "입금", "배당금이 예수금으로 들어옴"),
@@ -198,7 +204,8 @@ SEED: tuple[CodeGroup, ...] = (
     CodeGroup("USER_RIGHT", "결재 권한", "사용자가 주문에 대해 할 수 있는 일 (R-99).", "user_rights.right_code", (
         ("ORDER_WRITE", "주문 작성", "주문 요청을 쓰고 결재를 요청함"),
         ("ORDER_APPROVE", "주문 승인", "요청을 승인·반려함. 1건 한도와 셀프 승인 허용을 함께 둠"),
-        ("RIGHTS_ADMIN", "권한 관리", "사용자를 등록하고 권한을 주거나 거둠"))),
+        ("RIGHTS_ADMIN", "권한 관리", "사용자를 등록하고 권한을 주거나 거둠"),
+        ("AI_ADMIN", "AI 운영", "AI 모델·노력 수준·호출·비용 한도를 정함 (R-130). 업무 통제(위임·반출·킬 스위치)는 권한 관리가 해요"))),
     CodeGroup("APPROVAL_ACTION", "결재 행위", "주문 요청에 일어난 일. 순서는 DB가 지켜요 (R-100).",
               "order_approvals.action", (
                   ("REQUEST", "결재 요청", "작성자가 요청을 올림"),
@@ -367,6 +374,18 @@ SEED: tuple[CodeGroup, ...] = (
         ("PENDING", "요청", "승인을 기다림. 그날 마감이 막혀요"),
         ("APPROVED", "승인", "장부별 원장에 반영됨"),
         ("REJECTED", "반려", "반영하지 않음"))),
+    CodeGroup("BOOK_MOVE_STATUS", "장부 간 대체 상태",
+              "장부 간 자금 대체 요청의 진행 (R-120). 요청한 사람이 아닌 승인 권한자가 마감 전에 승인하거나 반려해요.",
+              "book_cash_move_requests_v.status", (
+        ("PENDING", "요청", "승인을 기다림. 그날 마감이 막혀요"),
+        ("APPROVED", "승인", "원장에 장부 간 대체로 기록됨"),
+        ("REJECTED", "반려", "기록하지 않음"))),
+    CodeGroup("GROUP_ORDER_STATUS", "그룹 주문 상태", "그룹 공동 매수의 진행 (R-127). 묶인 계좌 요청이 모두 승인돼야 보내요.",
+              "group_orders_v.status", (
+        ("WAITING", "승인 대기", "결재를 기다리는 계좌가 있어 아무 계좌도 보내지 않아요"),
+        ("READY", "전송 가능", "모든 계좌가 승인해 계좌마다 보내요"),
+        ("SENT", "전송", "모든 계좌 요청을 보냄"),
+        ("BLOCKED", "막힘", "한 계좌라도 반려·취소·만료되어 나머지도 보내지 않아요"))),
     CodeGroup("ASSET_CLASS", "자산군", "목표 자산배분의 자산군 (R-122, D10). 법인이 정하는 값이라 코드 관리(STP-4600)에서"
               " 더하고 이름을 바꿔요. 예수금은 늘 현금성(CASH)이고, 정하지 않은 주권은 국내주식(KR_EQ)으로 세요.",
               "instrument_asset_classes.class_code", (
@@ -486,7 +505,36 @@ SEED: tuple[CodeGroup, ...] = (
         ("RELATED_HOLDING_SET", "특별관계자 보유 입력", "법인의 특별관계자 보유 수량에 새 행을 더함"),
         ("DISCLOSE_SCAN", "공시 사건 찾기", "체결에서 기준선을 넘은 날을 찾아 보고 사건을 남김"),
         ("DISCLOSE_FILE", "공시 보고 기록", "찾은 사건에 보고함(DART 접수번호)을 적음"),
-        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"))),
+        ("DISCLOSE_SKIP", "공시 보고 불필요 기록", "찾은 사건을 보고 불필요로 닫음 (까닭)"),
+        ("BOOK_CASH_MOVE", "장부 간 자금 대체", "같은 계좌의 한 장부에서 다른 장부로 예치금을 옮김"),
+        ("BOOK_CASH_MOVE_REQUEST", "장부 간 자금 대체 요청", "장부 사이에 예치금을 옮기자고 요청함 (승인 전에는 장부 그대로)"),
+        ("BOOK_CASH_MOVE_REJECT", "장부 간 자금 대체 반려", "장부 간 자금 대체 요청을 사유와 함께 반려함"),
+        ("GROUP_ORDER", "그룹 공동 매수 요청", "한 바스켓을 그룹 법인 계좌로 나눠 계좌마다 바스켓 결재 요청을 남김"),
+        ("ACCOUNT_COMPANY", "계좌 법인 매핑", "거래 전 계좌를 법인에 매핑하거나 뺌 (장부 매핑도 함께 바뀜)"),
+        ("BOOK_MAP", "장부 계좌 매핑", "법인 장부를 같은 법인 계좌에 매핑하거나 뺌"),
+        ("STRATEGY_ADD", "전략 등록", "계좌에 전략을 만듦 (전략 ID는 T + 순번)"),
+        ("STRATEGY_VERSION", "전략 버전 저장", "원문과 명세를 새 버전으로 쌓음 (명세 해시와 함께)"),
+        ("STRATEGY_REQUEST", "전략 승인 요청", "전략 버전을 승인권자에게 올림"),
+        ("STRATEGY_APPROVE", "전략 승인", "작성자가 아닌 승인권자가 전략 버전을 승인"),
+        ("STRATEGY_REJECT", "전략 반려", "전략 버전을 승인하지 않음 (사유)"),
+        ("STRATEGY_STOP", "전략 중지", "운용 중인 전략 버전을 멈춤 (사유)"),
+        ("STRATEGY_ORDER", "전략 신호 결재 요청", "승인된 전략 버전의 신호를 바스켓 결재 요청으로 올리고 근거를 남김"),
+        ("AI_REQUEST", "AI 작업 요청", "사람이 AI에게 일을 맡김 (LLM 요청번호는 날마다 J + 순번)"),
+        ("AI_CANCEL", "AI 작업 취소", "작업자가 시작하기 전에 맡긴 일을 거둠"),
+        ("AI_REVIEW", "AI 결과 검토", "AI의 답·주문안을 채택·보류·기각함"),
+        ("AI_SETTING", "AI 법인 설정", "법인의 AI 사용·외부 반출·마스킹·위임 허용을 바꿈 (사유)"),
+        ("AI_KILL", "AI 킬 스위치", "모든 AI 호출과 자동 실행을 멈추거나 다시 켬 (사유)"),
+        ("AI_MODEL", "AI 모델 지정", "작업 종류별 모델·노력 수준·출력 한도를 바꿈 (사유)"),
+        ("AI_LIMIT", "AI 한도 지정", "하루 호출 수·비용 한도를 바꿈 (사유)"),
+        ("BLOCK_REQUEST", "블록 요청", "명세에 없는 블록을 요청서로 모으거나 문장을 잇댐"),
+        ("BLOCK_STATUS", "블록 요청 처리", "블록 요청서의 검토 결과를 남김"),
+        ("MANDATE_REQUEST", "자동 실행 위임 요청", "승인된 전략 버전에 한도·기간을 붙여 위임을 올림"),
+        ("MANDATE_APPROVE", "자동 실행 위임 승인", "요청자·버전 작성자가 아닌 승인권자가 위임함"),
+        ("MANDATE_REJECT", "자동 실행 위임 반려", "위임하지 않음 (사유)"),
+        ("MANDATE_REVOKE", "자동 실행 위임 해제", "위임을 거둠 (사유)"),
+        ("MANDATE_ORDER", "위임 결재", "위임된 전략 신호를 위임 승인자 이름으로 결재까지 올림"),
+        ("MANDATE_CONFIRM", "위임 주문 사후 확인", "위임으로 나간 주문을 다음 영업일에 사람이 확인함"),
+        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -534,6 +582,92 @@ SEED: tuple[CodeGroup, ...] = (
     CodeGroup("FILING_STATUS", "공시 처리", "찾은 사건을 어떻게 닫았나 (R-123).", "disclosure_filings.status", (
         ("FILED", "보고함", "DART 접수번호와 제출일을 적음"),
         ("NOT_REQUIRED", "보고 불필요", "보고하지 않아도 되는 까닭을 적음"))),
+    CodeGroup("STRATEGY_KIND", "전략 종류", "전략 명세가 고르는 계산 (R-128). 계산이 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요.",
+              "strategy_versions.kind", (
+        ("MAX_WEIGHT", "최대 편입", "한 종목을 한도(지침 종목 비중 또는 직접 정한 %)에서 여유만큼 아래까지 채우고, 넘으면 다음 영업일 시가에 팔아요"),
+        ("TARGET_WEIGHTS", "목표 비중", "여러 종목을 목표 비중(%)에 맞추고, 허용 폭을 벗어난 종목만 다음 영업일 시가에 사고팔아요"))),
+    CodeGroup("STRATEGY_EVENT", "전략 처리", "전략 버전의 승인 이력 (R-128). 승인·반려는 그 버전을 쓴 사람이 아닌 승인권자만 해요.",
+              "strategy_events.action", (
+        ("REQUEST", "승인 요청", "버전을 승인권자에게 올림 (처음 또는 중지 뒤)"),
+        ("APPROVE", "승인", "그 버전을 쓴 사람이 아닌 승인권자가 승인. 이 버전만 신호를 계산해요"),
+        ("REJECT", "반려", "승인하지 않음 (사유). 고쳐서 새 버전으로 올려요"),
+        ("STOP", "중지", "운용 중인 버전을 멈춤 (사유). 다시 승인 요청할 수 있어요"))),
+    CodeGroup("STRATEGY_STATUS", "전략 상태", "전략 버전의 지금 상태 (R-128). 승인 이력의 마지막 행과 더 새 승인 버전에서 정해져요.",
+              None, (
+        ("DRAFT", "작성 중", "아직 승인 요청하지 않은 버전"),
+        ("REQUESTED", "승인 요청", "승인권자의 승인·반려를 기다림"),
+        ("ACTIVE", "운용 중", "승인된 최신 버전. 매일 신호를 계산해요"),
+        ("REJECTED", "반려", "승인하지 않은 버전"),
+        ("STOPPED", "중지", "운용하다 멈춘 버전"),
+        ("SUPERSEDED", "끝남", "더 새 버전이 승인되어 물러난 버전"))),
+    CodeGroup("AI_JOB_KIND", "AI 작업 종류", "사람이 AI에게 맡기는 일 (R-129). 처리는 프로그램에 있어 코드는 더하지 않고 이름·설명만 고쳐요.",
+              "ai_jobs.kind", (
+        ("TRANSLATE", "전략 번역", "운용역 문장을 전략 명세 초안으로 옮김. 모르는 말은 질문으로 돌려주고, 없는 블록은 요청서로 모아요"),
+        ("ASK", "질문", "원장·대사·보유·지침을 읽기 도구로 찾아 답함. 사실도 판단(의견)도 묻고, 주문은 만들지 않아요. 사람이 채택·보류·기각해요"),
+        ("CHECK", "회귀 시험", "모델을 바꾸기 전 승인된 원문을 다시 번역해 명세가 같은지 봄"),
+        ("ACTION", "실행 요청", "일회성 주문·편입비 조정을 주문안으로 옮김. 수량·지침 검사는 시스템이 하고, 사람이 주문 화면으로 넘겨 결재 요청해요"))),
+    CodeGroup("AI_JOB_STATUS", "AI 작업 상태", "AI 작업의 지금 상태 (R-129). 작업 이력의 마지막 행이고, 행이 없으면 대기예요.",
+              None, (
+        ("QUEUED", "대기", "작업자가 아직 집지 않음"),
+        ("RUNNING", "처리 중", "작업자가 처리하고 있음"),
+        ("DONE", "완료", "결과가 나옴"),
+        ("QUESTION", "질문 있음", "문장이 모호해 AI가 되물음. 답을 달면 이어서 새 작업이 돼요"),
+        ("FAILED", "실패", "호출 오류, 한도 초과, 킬 스위치 등으로 끝내지 못함"),
+        ("CANCELED", "취소", "시작 전에 맡긴 사람이 거둠"))),
+    CodeGroup("AI_EFFORT", "AI 노력 수준", "모델이 얼마나 깊이 생각할지 (R-130). 높을수록 느리고 비싸요.", "ai_calls.effort", (
+        ("low", "낮음", "짧은 요약·분류"),
+        ("medium", "보통", "질문 답 (기본)"),
+        ("high", "높음", "전략 번역·실행 요청"),
+        ("xhigh", "매우 높음", "어려운 번역"),
+        ("max", "최대", "가장 어려운 일. 비용이 가장 커요"))),
+    CodeGroup("AI_CALL_OUTCOME", "AI 호출 결과", "모델 호출 한 번의 결과 (R-129).", "ai_calls.outcome", (
+        ("OK", "정상", "답을 받음"),
+        ("ERROR", "오류", "연결·한도·서버 오류로 답을 못 받음"),
+        ("REFUSED", "거절", "모델이 안전 사유로 답하지 않음"),
+        ("BLOCKED", "막음", "보내기 전에 우리 통제(킬 스위치·법인 설정·한도)가 막음. 밖으로 나간 것 없음"))),
+    CodeGroup("AI_REVIEW", "AI 결과 검토", "AI의 답·주문안에 대한 사람의 판단 (R-129).", "ai_job_reviews.verdict", (
+        ("ADOPT", "채택", "의견대로 하기로 함 (주문은 사람이 따로 써요)"),
+        ("HOLD", "보류", "더 보기로 함"),
+        ("DISMISS", "기각", "받아들이지 않음"))),
+    CodeGroup("AI_LIMIT_SCOPE", "AI 한도 범위", "하루 호출 수·비용 한도를 거는 범위 (R-130). 걸린 한도 중 하나라도 넘으면 막아요.",
+              "ai_limits.scope", (
+        ("ALL", "전체", "모든 호출 합계"),
+        ("COMPANY", "법인", "법인 하나의 호출 합계"),
+        ("USER", "사용자", "사용자 한 명이 맡긴 일의 호출 합계"),
+        ("KIND", "작업 종류", "작업 종류 하나의 호출 합계"))),
+    CodeGroup("AI_WORKER_EVENT", "AI 작업자 기록", "작업자 프로세스의 시작·살아 있음·멈춤 (R-130).", "ai_worker_events.event", (
+        ("START", "시작", "작업자가 떴음"),
+        ("BEAT", "살아 있음", "1분마다 남기는 신호"),
+        ("STOP", "멈춤", "작업자가 내려감"))),
+    CodeGroup("BLOCK_KIND", "블록 종류", "전략 명세를 이루는 블록의 갈래 (R-131).", "block_requests.block_kind", (
+        ("SOURCE", "데이터 출처", "가격·재무·외부 파일 같은 입력"),
+        ("METRIC", "지표", "입력으로 계산하는 값 (비중, 괴리율, PER 등)"),
+        ("CONDITION", "조건", "지표를 비교하는 규칙"),
+        ("ACTION", "동작", "사기·팔기·맞추기"),
+        ("TIMING", "실행 시점", "언제 계산하고 언제 주문하나"))),
+    CodeGroup("BLOCK_REQUEST_STATUS", "블록 요청 상태", "블록 요청서의 지금 상태 (R-131). 처리 이력의 마지막 행이고, 행이 없으면 접수예요.",
+              None, (
+        ("OPEN", "접수", "아직 검토 전"),
+        ("REVIEW", "검토 중", "만들지 보는 중"),
+        ("NEED_DATA", "데이터 필요", "데이터를 먼저 들여야 함"),
+        ("OUT_OF_SCOPE", "범위 밖", "규제·구조상 만들지 않음 (사유)"),
+        ("BUILDING", "개발 중", "사람이 만들고 리뷰하는 중"),
+        ("DONE", "완료", "블록이 생겨 기다리던 전략을 다시 번역할 수 있음"))),
+    CodeGroup("MANDATE_EVENT", "위임 처리", "자동 실행 위임의 승인 이력 (R-132). 요청자·버전 작성자가 아닌 승인권자만 승인·반려해요.",
+              "strategy_mandate_events.action", (
+        ("APPROVE", "승인", "위임함. 이 버전의 신호가 승인자 이름으로 결재까지 가요"),
+        ("REJECT", "반려", "위임하지 않음 (사유)"),
+        ("REVOKE", "해제", "위임을 거둠 (사유)"))),
+    CodeGroup("MANDATE_STATUS", "위임 상태", "자동 실행 위임의 지금 상태 (R-132). 승인 이력·기간·전략 버전·사후 확인에서 정해져요.",
+              None, (
+        ("REQUESTED", "승인 대기", "승인권자의 승인·반려를 기다림"),
+        ("PENDING", "시작 전", "승인됐지만 시작일 전"),
+        ("ACTIVE", "위임 중", "신호가 결재까지 자동으로 가요"),
+        ("SUSPENDED", "정지", "사후 확인 안 한 위임 주문이 쌓였거나 법인이 위임을 껐거나 킬 스위치가 켜짐"),
+        ("RELEASED", "버전 바뀜", "위임한 버전이 운용 중이 아님. 새 버전은 다시 위임받아요"),
+        ("EXPIRED", "만료", "끝일이 지남"),
+        ("REVOKED", "해제", "승인권자가 거둠"),
+        ("REJECTED", "반려", "승인하지 않음"))),
 )
 
 
@@ -579,7 +713,7 @@ def program_codes() -> dict[str, set[str]]:
     from .accounts import STATUSES
     from .instruments import AssetType, Market
     from .ledger import ADJUSTMENT_ACCOUNTS, DIVIDEND_STATUSES, Side
-    from . import closeboard, erp
+    from . import cash, closeboard, erp, group_orders
     from .master_db import MATCH_STATUSES
     from .rights import ACTION_TYPES
     from .oms import OrderStatus
@@ -587,7 +721,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import allocation, asset_allocation, disclosures, upload
+    from . import ai_ops, allocation, asset_allocation, blocks, disclosures, mandates, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -622,12 +756,28 @@ def program_codes() -> dict[str, set[str]]:
         "BOOK_PURPOSE": set(allocation.PURPOSES),
         "RATIO_EVENT": set(allocation.RATIO_EVENTS),
         "ALLOC_FIX_STATUS": set(allocation.FIX_STATUSES),
+        "BOOK_MOVE_STATUS": set(cash.MOVE_STATUSES),
+        "GROUP_ORDER_STATUS": set(group_orders.STATUSES),
         "TARGET_OVER_BUY": set(asset_allocation.OVER_BUY),
         "DISCLOSE_METHOD": set(disclosures.METHODS),
         "DUE_KIND": set(disclosures.DUE_KINDS),
         "HOLD_PURPOSE": set(disclosures.PURPOSES) | {"ANY"},
         "DISCLOSE_KIND": set(disclosures.KINDS),
         "FILING_STATUS": set(disclosures.FILING_STATUSES),
+        "STRATEGY_KIND": set(strategy_ops.KINDS),
+        "STRATEGY_EVENT": set(strategy_ops.EVENTS),
+        "STRATEGY_STATUS": set(strategy_ops.STATUSES),
+        "AI_JOB_KIND": set(ai_ops.KINDS),
+        "AI_JOB_STATUS": set(ai_ops.STATUSES),
+        "AI_EFFORT": set(ai_ops.EFFORTS),
+        "AI_CALL_OUTCOME": set(ai_ops.OUTCOMES),
+        "AI_REVIEW": set(ai_ops.REVIEWS),
+        "AI_LIMIT_SCOPE": set(ai_ops.LIMIT_SCOPES),
+        "AI_WORKER_EVENT": set(ai_ops.WORKER_EVENTS),
+        "BLOCK_KIND": set(blocks.KINDS),
+        "BLOCK_REQUEST_STATUS": set(blocks.STATUSES),
+        "MANDATE_EVENT": set(mandates.EVENTS),
+        "MANDATE_STATUS": set(mandates.STATUSES),
     }
 
 
@@ -735,7 +885,7 @@ def add_code(conn: psycopg.Connection, group_id: str, code: str, name: str, desc
                      detail={"name": name.strip(), "description": description.strip() or None})
 
 
-# ---------- 쓰임 (STP-4600, 12/4 사용자): 코드를 더하면 무엇이 달라지나 ----------
+# ---------- 목적·활용 (STP-4600, 12/4 사용자, 12/5 두 열로): 코드를 더하면 무엇이 달라지나 ----------
 # 공통코드는 이름표예요. 코드를 더해도 프로그램이 그 값을 다르게 계산하지는 않아요. 그래서 그룹마다 코드를 더한 뒤
 # 무엇이 되고 무엇은 개발이 따로 있어야 하는지를 화면에 적어요.
 
@@ -749,21 +899,18 @@ TERM_GROUP = "TERM"   # 용어 사전 (terms.py, STP-4610)
 
 
 def usage(group_id: str, used_by: str | None, fixed: bool) -> tuple[str, str]:
-    """(쓰임, 코드를 더하면) 한 그룹의."""
+    """(목적, 활용) 한 그룹의. 12/5 사용자: 목적(개발 필요 · 바로 사용 · 정보성 · 용어 사전)과 활용을 나눠 짧게."""
     if fixed:
-        return ("프로그램 코드", "화면에서 더할 수 없어요. 새 코드는 프로그램이 그 값을 알아야 해서 개발"
-                                  "(로직·스키마 제약·마이그레이션)로 더해요. 코드명은 바꿔도 돼요.")
+        return ("개발 필요", "코드명만 바꿔요. 새 코드는 개발로 더해요.")
     if group_id == TERM_GROUP:
-        return ("용어 사전", "단어는 용어 사전(STP-4610)에서 더해요. 앞으로 만드는 영어 코드에 써요.")
+        return ("용어 사전", "영어 코드를 만드는 단어예요. 용어 사전(STP-4610)에서 더해요.")
     if used_by:
-        return ("운영 코드", f"더하면 {USED_ON.get(used_by, used_by)}에서 바로 골라요. 값은 구분·묶음에만 쓰고,"
-                             " 코드마다 계산이 달라지게 하려면 개발이 따로 있어야 해요.")
-    return ("연결 안 됨", "더해도 이 목록에만 있어요. 화면에서 고르거나 계산에 쓰려면 개발 요청이 따로 있어야 해요"
-                          " (저장할 컬럼, 고를 화면, 값마다 다른 처리).")
+        return ("바로 사용", f"{USED_ON.get(used_by, used_by)}에서 골라요.")
+    return ("정보성", "목록에만 있어요. 쓰려면 개발 요청이 필요해요.")
 
 
 def effect(conn: psycopg.Connection, group_id: str) -> str:
-    """코드를 더한 뒤 화면에 보이는 한 문장."""
+    """코드를 더한 뒤 화면에 보이는 한 문장 (활용)."""
     row = conn.execute("select used_by, fixed from code_groups where group_id = %s", (group_id,)).fetchone()
     return usage(group_id, row[0], row[1])[1] if row else ""
 
@@ -790,14 +937,18 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"instrument_master.market": "MARKET", "order_request_lines.side": "ORDER_SIDE",
-              "unallocated_executions.side": "ORDER_SIDE",
+              "unallocated_executions.side": "ORDER_SIDE", "group_orders.side": "ORDER_SIDE",
               "close_steps.asset_type": "ASSET_TYPE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",
-              "allocation_targets.class_code": "ASSET_CLASS"}
+              "allocation_targets.class_code": "ASSET_CLASS",
+              "ai_model_settings.job_kind": "AI_JOB_KIND", "ai_model_settings.effort": "AI_EFFORT"}
 # Columns that hold only part of a group (보유 목적: 'ANY'는 기한 행에만): only a value missing from the group is a problem.
-SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE"}
+# 상태 그룹의 '대기'·'접수'는 이력 행이 없을 때라 이력 컬럼에는 없어요.
+SUBSET_CODES = {"company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",
+                "ai_job_events.status": "AI_JOB_STATUS", "block_request_events.status": "BLOCK_REQUEST_STATUS",
+                "mcp_calls.outcome": "AI_CALL_OUTCOME"}
 
 
 def check(conn: psycopg.Connection) -> list[str]:

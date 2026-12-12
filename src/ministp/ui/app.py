@@ -74,8 +74,11 @@ HEAD_SQL = """select (select coalesce(max(seq), 0) from ledger_events),
                      + (select count(*) from company_erp_codes) + (select count(*) from company_profiles)
                      + (select count(*) from guide_limits) + (select count(*) from account_guides)
                      + (select count(*) from investment_guides)
-                         + (select count(*) from code_groups)"""
-HEAD_NAMES = ("ledger_seq", "orders", "acks", "snapshot", "recon", "codes", "registry")
+                         + (select count(*) from code_groups),
+                     (select count(*) from ai_jobs) || ':' || (select coalesce(max(id), 0) from ai_job_events)
+                         || ':' || (select count(*) from ai_job_reviews)"""
+# ai: AI 작업이 맡겨지고·집히고·끝나고·검토되면 움직여요 (작업자는 화면과 따로 돌아서, 답이 오면 STP-9100이 저절로 다시 읽어요)
+HEAD_NAMES = ("ledger_seq", "orders", "acks", "snapshot", "recon", "codes", "registry", "ai")
 
 
 def read_head(conn: psycopg.Connection) -> dict:
@@ -182,7 +185,11 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             # 계좌가 쓰는 기능 (definitions.FEATURES): 배분 장부는 계좌 마스터의 배분 여부가 Y일 때
             using = {a for (a,) in conn.execute("select account_id from account_allocation_v where uses_books")} \
                 if conn.execute("select to_regclass('account_allocation_v')").fetchone()[0] else set()
-            return [r | {"features": {"allocation": r["account_id"] in using}} for r in rows]
+            # 이 화면 서버를 띄운 사람(PC 로그인 이름)이 계좌마다 가진 결재 권한 (12/6: 주문 계좌 콤보는 권한 있는 계좌만)
+            from .. import approval
+            uid, day = audit.os_user(), business_day()
+            return [r | {"features": {"allocation": r["account_id"] in using},
+                         "rights": sorted(approval.rights_of(conn, uid, r["account_id"], day))} for r in rows]
 
     def code_names() -> dict[str, dict[str, str]]:
         """공통코드 as the page shows it: group -> code -> name, read when the page is made so a renamed code
@@ -213,7 +220,10 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         return {"id": pid, "title": screens[pid].title} if pid in screens else None
 
     def shell_data(screen_id: str | None) -> str:
-        data = {"menu": menu, "jump": jump, "today": business_day().isoformat(), "db": db_name, "label": label,
+        from .. import approval
+        day = business_day()   # 주문일 기본값(12/6): 장 마감 전이면 오늘, 뒤면 다음 영업일
+        data = {"menu": menu, "jump": jump, "today": day.isoformat(), "db": db_name, "label": label,
+                "order_day": approval.order_day(calendar, dt.datetime.combine(day, dt.datetime.now().time())).isoformat(),
                 "accounts": accounts(), "default_account": DEFAULT_ACCOUNT, "codes": code_names(), "user": who(),
                 "logos": logos(),
                 "tree": tree, "path": menu_path(classes, screen_id) if screen_id else [],   # 화면 분류
@@ -230,7 +240,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
 
     @app.get("/logo/{inst_id}")
     def logo(inst_id: str):
-        f = institutions.logo_file(Path(logo_dir), inst_id) if logo_dir is not None else None
+        f = institutions.any_logo_file(Path(logo_dir), inst_id) if logo_dir is not None else None
         if f is None:
             return PlainTextResponse("로고가 없어요", status_code=404)
         return FileResponse(f, media_type=institutions.LOGO_TYPES[f.suffix.lower()])

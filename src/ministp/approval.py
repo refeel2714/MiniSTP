@@ -24,13 +24,14 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import audit
-from .allocation import apply_ratio, check_allocations, check_book_budgets, insert_allocations, resolve_sells
+from .allocation import (apply_ratio, budget_overs, check_allocations, check_book_budgets, check_fvoci_eligible, insert_allocations,
+                         resolve_sells)
 from .ledger import Side
 from .ops import Books, OpsError, refuse_halted, register_from_master
 from .precheck import AccountState, Proposed, SetCheck, check_set, issue_text
 from .risk import RiskLimits
 
-RIGHTS = {"ORDER_WRITE": "주문 작성", "ORDER_APPROVE": "주문 승인", "RIGHTS_ADMIN": "권한 관리"}
+RIGHTS = {"ORDER_WRITE": "주문 작성", "ORDER_APPROVE": "주문 승인", "RIGHTS_ADMIN": "권한 관리", "AI_ADMIN": "AI 운영"}
 ACTIONS = {"REQUEST": "결재 요청", "APPROVE": "승인", "REJECT": "반려", "CANCEL": "요청 취소", "EXPIRE": "만료"}
 STATUSES = {"PENDING": "결재 대기", "APPROVED": "승인", "REJECTED": "반려", "CANCELED": "취소",
             "SENT": "전송", "SEND_FAILED": "전송 실패", "EXPIRED": "만료", "SEND_UNKNOWN": "결과 미확인"}
@@ -348,6 +349,9 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
     if not lines:
         raise ApprovalError("요청할 주문 줄이 없어요")
     conn, user = books.conn, actor()
+    if conn.execute("select company_id from trading_accounts where account_id = %s",
+                    (books.account_id,)).fetchone()[0] is None:      # R-125: 법인 미지정 계좌는 주문을 받지 않아요
+        raise ApprovalError(f"계좌 {books.account_id}는 법인이 없어요. 매핑 관리(STP-4420)에서 법인에 매핑한 뒤 주문해요.")
     with conn.transaction():
         _lock(conn, books.account_id)
         require(conn, user, "ORDER_WRITE", books.account_id, today)
@@ -358,6 +362,7 @@ def submit(books: Books, today: dt.date, trade_date: dt.date, lines: list[Line],
         check_allocations(conn, books.account_id, lines, allocations)
         allocs = resolve_sells(conn, books.ledger, books.account_id, lines, allocations)
         allocs, by_ratio = apply_ratio(conn, books.account_id, lines, allocs, ratio)
+        check_fvoci_eligible(conn, books.account_id, lines, allocs, books.instruments, by_ratio)
         live = requests(conn, account_id=books.account_id, from_date=today, statuses=LIVE)
         state = account_state(books, today, now, prices)
         selected = [_proposed(state, ln.symbol, ln.side, ln.qty, ln.limit_price, f"#{i}", "new" if basket else "")
@@ -447,11 +452,29 @@ def approve(books: Books, today: dt.date, keys, *, limits: RiskLimits = RiskLimi
         result = check_set(state, selected, _held(state, approved), limits, weight_limit)
         if not result.ok:
             raise ApprovalError(f"묶음 검증에 걸려 승인하지 않았어요: {describe(result)}")
+        lines, allocs, labels = _budget_lines(conn, [(r, r.lines) for r in reqs])
+        over = check_book_budgets(conn, books.ledger, books.account_id, today, lines, allocs, state.prices,
+                                  exclude=frozenset(r.key for r in reqs), labels=labels, statuses=("APPROVED",))
+        if over:   # v1.86: 요청한 뒤 다른 주문이 장부 예산을 썼을 수 있어요
+            raise ApprovalError("장부 예산(장부 투자 지침)에 걸려 승인하지 않았어요: " + "; ".join(over))
         for r in reqs:
             _approval_row(conn, r, "APPROVE", user, check=snapshot(result))
         audit.record(conn, "ORDER_APPROVE", account_id=books.account_id, target=",".join(str(r.key) for r in reqs),
                      detail={"self": [str(r.key) for r in reqs if r.created_by == user] or None})
     return result
+
+
+def _budget_lines(conn, groups) -> tuple[list, list, list[str]]:
+    """장부 예산 검사에 넘길 (줄, 장부 몫, 이름): 요청마다 고른 줄과 그 줄의 고정된 장부 배분 (v1.86)."""
+    from .allocation import line_books
+    lines, allocs, labels = [], [], []
+    for r, chosen in groups:
+        fixed = line_books(conn, r.trade_date, r.request_no)
+        for ln in chosen:
+            lines.append(ln)
+            allocs.append(fixed.get(ln.line_no))
+            labels.append(f"요청 {r.request_no}-{ln.line_no}")
+    return lines, allocs, labels
 
 
 def reject(conn: psycopg.Connection, account_id: str, today: dt.date, keys, reason: str) -> None:
@@ -533,6 +556,9 @@ def send_approved(books: Books, session, day: dt.date, *, keys=None, limits: Ris
     try:
         reqs = [r for r in requests(conn, account_id=books.account_id, trade_date=day, statuses=("APPROVED",))
                 if keys is None or r.key in keys]
+        from .group_orders import held_back      # R-127: 그룹 주문은 묶인 요청이 모두 승인돼야 함께 보내요
+        waiting = held_back(conn, [r.key for r in reqs])
+        reqs = [r for r in reqs if r.key not in waiting]
         todo = [(r, ln) for r in reqs for ln in r.unsent]
         if not todo:
             return []
@@ -544,6 +570,16 @@ def send_approved(books: Books, session, day: dt.date, *, keys=None, limits: Ris
                 pass
         state = account_state(books, day, now, quoted)
         result = check_set(state, [_from_line(state, r, ln) for r, ln in todo], [], limits, weight_limit)
+        # v1.86: 장부 예산도 보내기 직전에 다시 봐요(승인 뒤 체결·가격이 바뀌었을 수 있어요). 걸린 요청은 남은 줄을 모두
+        # 보내지 않아요(바스켓은 통째로). 보내지 않은 줄만 다시 더하고, 이미 나간 줄은 '오늘 나간 매수'로 들어 있어요.
+        groups = [(r, [ln for rr, ln in todo if rr.key == r.key]) for r in reqs if r.unsent]
+        b_lines, b_allocs, b_labels = _budget_lines(conn, groups)
+        owner = [r.key for r, chosen in groups for _ in chosen]
+        budget_stop: dict[Key, list[str]] = {}
+        for i, why in budget_overs(conn, books.ledger, books.account_id, day, b_lines, b_allocs, state.prices,
+                                   exclude=frozenset(r.key for r, _ in groups), labels=b_labels,
+                                   statuses=("APPROVED",)):
+            budget_stop.setdefault(owner[i - 1], []).append(why)
         out: list[Sent] = []
         current: list = []
         orig = session.on_submit
@@ -603,6 +639,9 @@ def send_approved(books: Books, session, day: dt.date, *, keys=None, limits: Ris
                     if r.key not in recalled:
                         why += f". {recall(r)}"
                     failed(r, ln, why)
+                    continue
+                if r.key in budget_stop:
+                    failed(r, ln, "보내기 직전 장부 예산: " + "; ".join(budget_stop[r.key]), refused=True)
                     continue
                 if lc.blocked or hard:
                     failed(r, ln, f"보내기 직전 묶음 검증: {issue_text(hard + lc.together)}", refused=True)

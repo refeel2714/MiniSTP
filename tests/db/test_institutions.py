@@ -411,3 +411,154 @@ def test_the_commands_end_to_end(conn, tmp_path, capsys):
     assert cli._run(["inst", "role", "BK00001", "NOPE", "on", "x"], environ=env, now=now) == 1
     refused = conn.execute("select action, outcome from audit_log order by id desc limit 1").fetchone()
     assert refused == ("INST_ROLE", "REFUSED")
+
+
+# ---------- 로고 한 번에 받기 (Logo.dev) ----------
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+
+
+class FakeLogoDev:
+    """Logo.dev's brand logo API and its signed download URLs: `known` maps a query value to an etag."""
+
+    def __init__(self, known):
+        self.known, self.asked, self.downloads = dict(known), [], 0
+
+    def __call__(self, url, headers):
+        from urllib.parse import parse_qsl, urlsplit
+        parts = urlsplit(url)
+        q = dict(parse_qsl(parts.query))
+        if parts.netloc == "api.logo.dev":
+            assert headers["Authorization"] == "Bearer sk_test"
+            value = q.get("domain") or q.get("ticker") or q.get("name")
+            self.asked.append(value)
+            if value not in self.known:
+                return 404, {}, b'{"data": {"status": "not_found"}}'
+            return 200, {}, json.dumps({"data": {"url": f"https://files.example/{value}.svg?sig=1",
+                                                 "etag": self.known[value]}}).encode()
+        assert (q["sig"], q["format"], q["size"]) == ("1", "png", "128")
+        self.downloads += 1
+        return 200, {}, PNG_BYTES
+
+
+def test_logos_come_by_ticker_then_name_into_the_institution_or_the_code(conn, tmp_path):
+    from ministp import logos
+    samsung = inst.add(conn, "BIZ", "BC", "삼성전자㈜", "ISSUER", DAY)
+    inst.set_listing(conn, samsung, "KOSPI", "005930", DAY, "상장")
+    am = inst.add(conn, "FIN", "FA", "삼성자산운용", "ASSET_MANAGER", DAY)
+    inst.link_issuer(conn, "069500", am, DAY, "운용사")
+    root = tmp_path / "logos"
+    api = FakeLogoDev({"005930.KS": "e1", "삼성자산운용": "e2", "000660.KS": "e3"})
+    out = logos.fetch(conn, root, DAY, "sk_test", http=api, wait=lambda s: None)
+    state = {o.target.key: (o.state, o.query) for o in out}
+    assert state == {samsung: ("GOT", "ticker=005930.KS"), am: ("GOT", "name=삼성자산운용"),
+                     "000660": ("GOT", "ticker=000660.KS"), "999990": ("MISS", "")}
+    assert (root / f"{samsung}.png").read_bytes() == PNG_BYTES
+    assert (root / "symbols" / "000660.png").is_file()
+    # 화면: 기관 로고는 발행사·상장으로, 기관 없는 종목은 종목코드 그림으로
+    assert inst.logo_map(conn, root, DAY) == {"inst": [samsung, am],
+                                              "symbol": {"000660": "000660", "005930": samsung, "069500": am}}
+    assert inst.any_logo_file(root, "000660") == root / "symbols" / "000660.png"
+    # 다시 돌리면 받아 둔 곳은 묻지 않아요 (크레딧), 못 찾은 곳만 다시
+    api.asked.clear()
+    again = {o.target.key: o.state for o in logos.fetch(conn, root, DAY, "sk_test", http=api, wait=lambda s: None)}
+    assert again[samsung] == "KEPT" and api.asked == ["999990.KQ"]
+    # --refresh: 그림이 같으면(etag) 받지 않고, 사람이 넣은 그림은 바꾸지 않아요
+    src = tmp_path / "hand.svg"
+    src.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+    (root / "symbols" / "000660.png").unlink()
+    hand = inst.add(conn, "BIZ", "BC", "SK하이닉스㈜", "ISSUER", DAY)
+    inst.set_listing(conn, hand, "KOSPI", "000660", DAY, "상장")
+    inst.set_logo(conn, root, hand, src)
+    n = api.downloads
+    again = {o.target.key: o.state for o in logos.fetch(conn, root, DAY, "sk_test", refresh=True, http=api,
+                                                         wait=lambda s: None)}
+    assert again[samsung] == "KEPT" and again[hand] == "SKIP" and api.downloads == n
+    assert (root / f"{hand}.svg").is_file()
+
+
+def test_logos_need_the_secret_key_and_say_when_it_is_wrong(conn, tmp_path):
+    from ministp import logos
+    with pytest.raises(OpsError, match="MINISTP_LOGO_DEV_KEY"):
+        logos.fetch(conn, tmp_path, DAY, "")
+    with pytest.raises(OpsError, match="비밀 키"):
+        logos.fetch(conn, tmp_path, DAY, "pk_x", http=lambda u, h: (401, {}, b""), symbols=["005930"])
+    with pytest.raises(OpsError, match="등록 종목이 아니에요"):
+        logos.fetch(conn, tmp_path, DAY, "sk_test", http=lambda u, h: (404, {}, b""), symbols=["123456"])
+    # 202 = 아직 색인 중: 기다렸다 다시 물어요
+    answers = iter([(202, {"Retry-After": "30"}, b""), (404, {}, b"")])
+    waited = []
+    out = logos.fetch(conn, tmp_path, DAY, "sk_test", http=lambda u, h: next(answers), wait=waited.append,
+                      symbols=["005930"])
+    assert waited == [30.0] and out[0].state == "MISS"
+
+
+def test_a_homepage_domain_is_asked_first_and_a_written_one_is_remembered(conn, tmp_path):
+    from ministp import logos
+    am = inst.add(conn, "FIN", "FA", "미래에셋자산운용", "ASSET_MANAGER", DAY)
+    inst.link_issuer(conn, "069500", am, DAY, "운용사")
+    root = tmp_path / "logos"
+    api = FakeLogoDev({"samsung.com": "s1", "miraeasset.com": "m1", "005930.KS": "t1", "미래에셋자산운용": "wrong"})
+    homes = {"005930": "https://www.samsung.com/sec/"}
+    seen = []
+
+    def homepage(t):
+        seen.append(t.key)
+        return logos.domain_of(homes.get(t.key, ""))
+    out = {o.target.key: o.query for o in logos.fetch(conn, root, DAY, "sk_test", symbols=["005930", "069500"],
+                                                       domains={am: "https://miraeasset.com"}, homepage=homepage,
+                                                       http=api, wait=lambda s: None)}
+    assert out == {"005930": "domain=samsung.com", am: "domain=miraeasset.com"}
+    assert seen == ["005930"]                       # 적어 준 도메인이 있으면 DART를 묻지 않아요
+    assert logos.read_meta(root)[logos.DOMAINS] == {am: "miraeasset.com"}
+    # 다음에 돌릴 때도 기억한 도메인으로 (dry-run이 보여 주는 값도 같아요)
+    t = next(t for t in logos.targets(conn, DAY, ["069500"]))
+    assert t.queries()[-1] == ("name", "미래에셋자산운용")
+    with pytest.raises(OpsError, match="도메인은"):
+        logos.parse_domains(["FA00001=not a domain"])
+    assert logos.parse_domains(["005930=www.Samsung.com/sec"]) == {"005930": "samsung.com"}
+
+
+def _master(conn, *rows):
+    """A 종목 마스터 load with (code, name, market, group, preferred, 전일 거래량) rows."""
+    load = conn.execute("insert into master_loads (base_date, fetched_at, kospi_sha256, kosdaq_sha256, rows_total,"
+                        " rows_new, rows_changed, rows_delisted) values (%s, now(), %s, %s, %s, 0, 0, 0)"
+                        " returning load_id", (DAY, "a" * 64, "b" * 64, len(rows))).fetchone()[0]
+    for code, name, market, group, pref, volume in rows:
+        conn.execute("insert into instrument_master (symbol, valid_from, load_id, listed, isin, name, market, sec_group,"
+                     " lot, par_value, listed_shares_k, preferred, spac, halted, liquidation, managed, warning)"
+                     " values (%s, %s, %s, true, %s, %s, %s, %s, 1, 100, 1, %s, false, false, false, false, '')",
+                     (code, DAY, load, f"KR7{code}00".ljust(12, "0")[:12], name, market, group, pref))
+        conn.execute("insert into master_volumes (load_id, symbol, prev_volume) values (%s, %s, %s)", (load, code, volume))
+
+
+def test_the_whole_master_comes_most_traded_first_by_company_and_etf_brand(conn, tmp_path):
+    from ministp import logos
+    _master(conn, ("005930", "삼성전자", "KOSPI", "ST", "0", 9), ("005935", "삼성전자우", "KOSPI", "ST", "1", 8),
+            ("035720", "카카오", "KOSPI", "ST", "0", 5), ("012345", "작은회사", "KOSPI", "ST", "0", 50),
+            ("247540", "에코프로비엠", "KOSDAQ", "ST", "0", 900),
+            ("069500", "KODEX 200", "KOSPI", "EF", "0", 7), ("102110", "TIGER 200", "KOSPI", "EF", "0", 6),
+            ("379800", "KODEX 미국S&P500", "KOSPI", "EF", "0", 3), ("999001", "ZETA 어느ETF", "KOSPI", "EF", "0", 1),
+            ("580001", "어느 ETN", "KOSPI", "EN", "0", 1))
+    ts = logos.targets(conn, DAY, master=True)
+    keys = [t.key for t in ts]
+    # 등록 종목 먼저(KODEX 200은 기관이 없어 브랜드로), 그다음 ETF 브랜드, 코스피 거래 많은 순, 코스닥
+    assert keys == ["000660", "005930", "999990", "E-KODEX", "E-TIGER", "012345", "035720", "247540"]
+    kodex = next(t for t in ts if t.key == "E-KODEX")
+    assert [s for s, *_ in kodex.symbols] == ["069500", "379800"] and kodex.queries() == [("name", "삼성자산운용")]
+    root = tmp_path / "logos"
+    api = FakeLogoDev({"삼성자산운용": "k", "005930.KS": "s", "012345.KS": "x", "000660.KS": "h"})
+    out = logos.fetch(conn, root, DAY, "sk_test", master=True, limit=4, http=api, wait=lambda s: None)
+    assert [(o.target.key, o.state) for o in out] == [
+        ("000660", "GOT"), ("005930", "GOT"), ("999990", "MISS"), ("E-KODEX", "GOT"),
+        ("E-TIGER", "LATER"), ("012345", "LATER"), ("035720", "LATER"), ("247540", "LATER")]
+    assert (root / "brands" / "KODEX.png").is_file()
+    # 화면: 우선주는 보통주 그림, ETF는 브랜드 그림, 브랜드 표에 없는 ETF·ETN은 글자 배지
+    m = inst.logo_map(conn, root, DAY)["symbol"]
+    assert {k: m.get(k) for k in ("005935", "069500", "379800", "102110", "999001", "580001")} == {
+        "005935": "005930", "069500": "E-KODEX", "379800": "E-KODEX", "102110": None, "999001": None, "580001": None}
+    assert inst.any_logo_file(root, "E-KODEX") == root / "brands" / "KODEX.png"
+    assert inst.any_logo_file(root, "E-../x") is None
+    # 이어서: 받아 둔 곳은 건너뛰고 다음 곳부터
+    out = logos.fetch(conn, root, DAY, "sk_test", master=True, limit=2, http=api, wait=lambda s: None)
+    assert [o.target.key for o in out if o.state not in ("KEPT", "LATER")] == ["999990", "E-TIGER"]

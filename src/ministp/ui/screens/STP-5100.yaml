@@ -27,8 +27,8 @@ guide:
 layout: split
 left: 60
 conditions:
+  - {name: trade_date, type: date, source: order_requests.trade_date, label: 주문일, default: order_day}
   - {name: status, type: select, source: order_requests_v.status, options: [PENDING, APPROVED, REJECTED, CANCELED, SENT, SEND_FAILED, EXPIRED], default: PENDING}
-  - {name: trade_date, type: date, source: order_requests.trade_date}
 grids:
   - id: requests
     title: 결재할 요청
@@ -56,6 +56,8 @@ grids:
       - {name: together, label: 묶음, display: pill, color: check}
       - {name: status, source: order_requests_v.status, display: pill, color: status}
       - {name: fvoci, label: FVOCI 포함, format: code, feature: allocation}
+      - {name: group_label, label: 그룹 주문, format: code, sub: group_progress, help: "그룹 공동 매수(STP-1320)로 묶인 요청이에요. 묶인 계좌가 모두 승인돼야 함께 나가요(R-127)."}
+      - {name: group_progress, label: 그룹 승인}
       - {name: created_by, source: order_requests.created_by, sub: approved_by}
       - {name: approved_by, source: order_requests_v.approved_by}
       - {name: last_reason, source: order_requests_v.last_reason, hidden: true}

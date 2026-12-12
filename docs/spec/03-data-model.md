@@ -35,7 +35,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 | settlement_events | settlement_id, status(SETTLED/FAILED), occurred_at | |
 | cash_ledger | date, reason(SETTLEMENT/DEPOSIT/WITHDRAWAL/DIVIDEND/ADJUSTMENT), amount, ref_type, ref_id | 예수금 변동만 |
 | position_ledger | trade_date, symbol, qty_delta, cost_delta, realized_pnl, ref_exec_id | R-30~34 |
-| corporate_actions | action_id, symbol, action_type(CASH_DIVIDEND/CANCEL), record_date, pay_date, amount_per_share, cancels_id | v1.17에서 구현. 아래 "권리처리" 절 |
+| corporate_actions | action_id, symbol, action_type(CASH_DIVIDEND/SPLIT/BONUS/CANCEL), record_date, pay_date, amount_per_share, cancels_id, shares_from, shares_to | v1.17에서 구현, v1.82에 수량이 바뀌는 권리. 아래 "권리처리" 절 |
 
 현재 잔고는 뷰로 계산한다: `positions_v`(종목별 Σqty_delta, Σcost_delta), `cash_balance_v`(Σamount).
 
@@ -79,6 +79,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 9. (v1.12) `schema.sql`로 만든 새 DB와 마이그레이션으로 올린 기존 DB는 스키마가 같아야 한다(컬럼 순서, 제약 이름, 인덱스, 트리거, 뷰, 한글 주석까지). v1.1 DB의 덤프(`tests/db/fixtures/sample_v1_1.sql`)에 마이그레이션을 적용해 새 DB와 비교하는 테스트가 이를 강제한다.
 10. (v1.12) 리허설은 지문 비교에 더해, 적용한 상태에서 원장 무결성 점검(아래)을 실행한다. 하나라도 어긋나면 실패다. `--apply`는 항상 리허설을 먼저 하고, 통과하지 못하면 아무것도 적용하지 않는다.
 11. (v1.49) 4의 복사본 리허설은 `db-rehearse`로 한 번에 한다. 운영 DB는 pg_dump로 읽기만 하고, 이름에 `rehearsal`이 들어간 복사본 DB에만 복원·적용한다. 복원 뒤 모든 테이블의 행 수가 원본과 같은지 대조하고, `db-migrate` 상태 → `--dry-run` → `--apply` → `verify`(→ `--then` 명령)를 차례로 돌려 단계별 결과·걸린 시간·행 수를 보고서로 남긴다. 단계가 실패하면 거기서 멈춘다. 증권사에 닿는 명령(buy, sell, run, cancel, daily)은 복사본으로도 돌리지 않는다. 덤프와 보고서에는 실제 데이터가 있으므로 저장소 밖 `rehearsal/`에 둔다.
+12. (v1.83, 12/5 리뷰) `db-migrate --apply`는 리허설이 통과하면 적용 직전의 DB를 pg_dump(custom 형식)로 `--backup-dir`(기본 `backup`)에 `DB이름_날짜_시각_before_번호.dump`로 뜬 뒤에 적용한다. 서버와 같은 버전의 pg_dump를 찾고(`--pg-bin`으로 지정 가능), 덤프를 만들지 못하면 적용하지 않는다. 이미 따로 백업했을 때만 `--no-backup`. 샘플 DB(`--sample`)와 `db-rehearse`의 복사본은 뜨지 않는다. 되돌리기는 지금처럼 덤프 복원(pg_restore)이고, 덤프에는 실제 데이터가 있으므로 저장소 밖에 둔다(`backup/`은 .gitignore).
 
 ## 다계좌 (v1.12, ERD v2.0, 스펙 D7)
 
@@ -89,7 +90,7 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 | companies (v2.14, 예전 customers) | company_id(`C0001` 형식, C는 Company), alias | 법인 1 : 계좌 N. 장부를 가진 회사(계열사마다 하나) |
 | company_profiles (v2.15) | company_id, legal_name, biz_reg_no, fiscal_end_month, effective_from, reason | 법인 정보(법인명, 사업자등록번호 숫자 10자리, 결산월). 법인 행은 별칭만 두고 고치지 않으므로, 바뀌는 정보는 여기에 새 행으로 쌓는다. 행마다 그날의 전체 정보를 담고(넣지 않은 값은 앞 행 그대로), 화면과 명령은 그날 적용되는 법인명을, 없으면 별칭을 쓴다 |
 | company_erp_codes (v2.14) | company_id, erp_company_code, effective_from, reason | 법인의 ERP 회사코드. 바꿀 때는 새 행을 더하고, 날짜마다 그날 적용되는 코드를 쓴다. 두 법인이 같은 날 같은 코드를 쓰지 않는다 |
-| trading_accounts | account_id(`A0001` 형식), company_id, alias, broker(KIS), env(PAPER/LIVE), account_type(GENERAL), credential_ref, opened_on | 계좌번호와 인증키는 두지 않는다. `credential_ref`는 PC 환경변수 묶음의 이름표일 뿐이고, 같은 증권사·환경에서 한 계좌만 쓸 수 있다 |
+| trading_accounts | account_id(`A0001` 형식), company_id, alias, broker(KIS), env(PAPER/LIVE), account_type(GENERAL), credential_ref, opened_on | 계좌번호와 인증키는 두지 않는다. `credential_ref`는 PC 환경변수 묶음의 이름표일 뿐이고, 같은 증권사·환경에서 한 계좌만 쓸 수 있다. 행은 고치지 않지만 법인(company_id)은 거래 전에만 바꾸거나 비울 수 있다(v2.33, R-125, 이력 `account_company_history`) |
 | account_status_history | account_id, status(OPEN/SUSPENDED/CLOSED), effective_from, reason | 상태는 행을 고치지 않고 이력을 쌓는다. 현재 상태는 `account_status_v` |
 
 1. `ledger_events`, `journal_entries`, `position_ledger`, `cash_ledger`, `oms_orders`, `broker_snapshots`, `recon_results`에 `account_id`가 있다.
@@ -169,6 +170,11 @@ Phase 2 구현(v1.4)은 위 설계를 단순화했다. 주문 생성 정보는 `
 4. **daily의 순서** (R-75의 ②와 ③ 사이): 권리 원장을 번호 순으로 읽어 ① 취소된 권리의 인식 되돌리기 ② 인식일이 된 권리의 인식(기준일 보유가 있을 때만) ③ 지급일이 된 권리의 입금(R-23 세금). 그 뒤에 평가와 기준가를 산출하므로 미수배당금이 그날 순자산에 들어간다(R-60).
 5. **명령**: `dividend add 종목 --record 기준일 --pay 지급일 --per-share 주당배당금`, `dividend cancel 권리번호 사유`, `dividend list`, `dividend pay 권리번호 [--gross 세전] [--tax 세금] [--date 날짜] [--account 계좌]`(증권사가 실제로 준 금액이 예상과 다르거나 원장 시작 전 보유분일 때). 모두 감사 로그에 남는다.
 6. **한계**: 인식한 뒤에 기준일 이전 매매일의 체결이 뒤늦게 들어오면(R-78) 권리 수량이 달라질 수 있다. 자동으로 고치지 않으므로 취소 후 다시 등록해 인식을 새로 한다. 증권사 권리 내역 조회로 자동 등록하는 것과 권리 화면은 다음 PR.
+7. **수량이 바뀌는 권리 (v1.82, ERD v2.28, R-126)**: 권리 원장에 유형 둘(`SPLIT` 분할·병합, `BONUS` 무상증자·주식배당)과 비율 열 둘(`shares_from`, `shares_to`, 소수 여덟째 자리까지)을 더했다. 분할·병합은 `pay_date`가 효력일이고 `record_date`는 비운다. 무상증자·주식배당은 `record_date`가 기준일, `pay_date`가 신주 상장일이다. 유형마다 채울 열은 CHECK 제약이 지킨다. 계좌의 반영은 원장 이벤트 `ShareChangeEvent`이고 분개가 없어서 `position_ledger`에 수량 증감 한 행(`exec_id = CA-권리번호`, 장부금액 증감 0)만 는다. 계좌마다 권리 하나에 이벤트 하나(부분 유일 인덱스 `ledger_events_share_change_key`). 뷰 `share_changes_v`(계좌, 권리 번호, 종목, 유형, 효력일, 반영한 날, 대상 수량, 수량 증감)가 이벤트에서 바로 읽는다. 무결성 점검 '권리'가 이 뷰를 권리 원장과 대조한다. 명령 `share-change split 종목 --date 효력일 --from 1 --to 5`, `share-change bonus 종목 --record 기준일 --listing 신주상장일 --per-share 0.2`, `share-change cancel 권리번호 사유`, `share-change list`.
+8. **입출금 장부 지정 (v1.84, ERD v2.29, R-120)**: `cash_allocations` 신설(`0029_cash_allocations`). 기존 행은 바뀌지 않고 원장 이벤트·전표도 그대로다. 이미 기록된 입출금·대체·조정은 계좌의 기본 장부로 채운다(chosen = false, 금액은 그 이벤트의 1010 증감). 그 이벤트들에는 장부 전표가 없었으므로 확정 저장한 장부 전표의 번호·내용은 그대로이고, 마감한 날에 새로 생긴 장부 전표는 다음 마감 때 저장된다.
+9. **장부 간 자금 대체 (v1.85, ERD v2.30, R-120)**: `0030_book_cash_moves`. 테이블 변경 없음. 원장 이벤트 유형 `BookCashMoveEvent`(payload: date, move_id, from_book, to_book, amount, memo), 대체 번호 부분 유일 인덱스, 두 장부 확인 트리거, 공통코드 셋. 기존 행은 바뀌지 않는다.
+10. **장부 간 자금 대체 승인 (v1.87, ERD v2.31, R-120)**: `0031_book_cash_move_requests`. 요청 `book_cash_move_requests`(PK 대체일 + 대체 요청 번호)와 결정 `book_cash_move_decisions`(승인이면 원장 대체 번호 `move_id`, 유일), 뷰 `book_cash_move_requests_v`, 두 장부 확인과 요청자 승인 금지 트리거, 둘 다 수정·삭제 금지. 공통코드 그룹 BOOK_MOVE_STATUS와 감사 행위 둘. 기존 행은 바뀌지 않는다.
+11. **그룹 공동 매수 (v1.88, ERD v2.32, R-127)**: `0032_group_orders`. 그룹 주문 `group_orders`와 계좌별 요청 `group_order_requests`(바스켓 요청만, 트리거), 뷰 `group_orders_v`(그룹 상태), 둘 다 수정·삭제 금지. 공통코드 그룹 GROUP_ORDER_STATUS와 감사 행위 하나. 기존 행은 바뀌지 않는다.
 
 ## 입출금·대체 (v1.18, ERD v2.5)
 
@@ -325,7 +331,9 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | 뷰 | 주요 컬럼 | 비고 |
 |---|---|---|
 | institution_loads_v | load_id, source, as_of, status, new_count, change_count, unmatched_count, … | 상태는 끝 행이 없으면 PREVIEW |
-| ledger_books | book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by, created_at | R-120. 배분 장부(법인 × 보유 목적 FVPL·FVOCI × 자금 출처). 장부 법인 = 계좌 법인(트리거), 계좌마다 기본 장부 하나(FVPL). 수정·삭제 금지 |
+| ledger_books | book_id, company_id, account_id, purpose, fund_source, name, is_default, opened_on, created_by, created_at | R-120, R-125. 배분 장부(법인 × 보유 목적 FVPL·FVOCI × 자금 출처). 법인 아래 만들고 같은 법인 계좌에 매핑(`account_book_maps`), account_id는 처음 매핑한 계좌(법인 아래 만든 장부는 비움). 기본 장부는 계좌·법인마다 하나(FVPL). 수정·삭제 금지. 뷰 `ledger_books_v`가 지금 매핑 계좌를 보여 줌 |
+| account_book_maps | id, account_id, book_id, mapped, reason, actor, at | R-125. 장부 계좌 매핑 이력(매핑·해제, 장부마다 마지막 행이 지금 상태, 한 번에 계좌 하나, 같은 법인 계좌만, 기록이 생기면 해제 거부, DB 트리거). 수정·삭제 금지 |
+| account_company_history | id, account_id, company_id, reason, actor, at | R-125. 계좌 법인 매핑 이력(마지막 행이 지금 법인, 비면 법인 미지정). 계좌의 법인 칸은 거래 전에만 바뀜(`trading_accounts_guard`). 수정·삭제 금지 |
 | account_allocation_history | id, account_id, uses_books, reason, actor, at | R-120. 계좌 배분 여부 이력(행이 없으면 N, 마지막 행이 지금 값). Y 계좌만 기본 장부가 아닌 장부와 비율표를 둠(DB 트리거). 수정·삭제 금지. 뷰 `account_allocation_v` |
 | allocation_ratios | ratio_id, account_id, name, created_by, created_at | R-120. 배분 비율표(계좌마다 여러 개). 수정·삭제 금지. 뷰 `allocation_ratios_v`가 구성·사용 여부·계좌 기본 여부를 보여 줌 |
 | allocation_ratio_books | ratio_id, book_id, pct | R-120. 비율표의 장부별 비율. 비율표 계좌의 장부만, 합계 100%(트랜잭션 끝에 확인). 수정·삭제 금지 |
@@ -333,9 +341,46 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | order_request_allocations | trade_date, request_no, line_no, book_id, qty, ratio_id | R-120. 장부 배분(요청 줄마다 장부별 수량). 요청 계좌의 장부만, 결재 요청 때 합계 = 줄 수량, 요청 뒤에는 더하지 못함. 비율표로 나눈 줄은 근거 비율표. 수정·삭제 금지. 뷰 `order_line_books_v`는 장부 배분이 없으면 기본 장부에 전부 |
 | execution_allocations | event_seq, account_id, exec_id, book_id, qty, commission, taxes, trade_date, request_no, line_no, assigned_by, assign_reason | R-120. 체결 배분(체결 × 장부). 원장이 체결 이벤트를 기록하는 같은 트랜잭션에서 누적 목표 방식으로. 요청 없이 낸 주문은 요청 줄이 비고, 배분 여부 N 계좌는 기본 장부, Y 계좌는 미배분 체결로 남았다가 승인 권한자가 지정한 행(지정자·사유)으로 들어옴. 수정·삭제 금지 |
 | unallocated_executions | event_seq, account_id, exec_id, trade_date, symbol, side, qty, created_at | R-120 (12/2). 미배분 체결: 배분 계좌에서 결재 요청 줄을 찾지 못한 체결. 지정되면 체결 배분에 행이 생기고, 지정 전엔 그날 마감이 막힘. 수정·삭제 금지 |
+| cash_allocations | event_seq, account_id, book_id, amount, chosen, recorded_at | R-120 (v1.84, ERD v2.29). 입출금 장부 지정: 입금·출금·대체·조정 이벤트마다 장부 하나(PK event_seq). 원장이 이벤트를 기록하는 트랜잭션에서, 고르지 않으면 기본 장부. amount는 예수금 증감(+ 들어옴). 수정·삭제 불가, 트리거가 계좌의 장부인지·입출금 이벤트인지 확인 |
 | instrument_asset_classes | id, symbol, class_code, subclass_code, effective_from, reason, set_by, created_at | R-122. 종목별 자산군 이력. 상세분류는 자산군 코드로 시작(CHECK), 정하지 않은 주권은 국내주식. 수정·삭제 금지 |
 | allocation_target_sets | set_id, guide_id, effective_from, reason, set_by, created_at | R-122. 지침의 목표 한 벌(적용 시작일). G00 금지. 수정·삭제 금지 |
 | allocation_targets | set_id, class_code, target_pct, lower_pct, upper_pct, over_buy, rep_symbol | R-122. 자산군별 목표·하한·상한, 상한 초과 매수, 대표 종목. 한 벌 합계 100(트랜잭션 끝 트리거). 수정·삭제 금지 |
+
+## 전략 운용 (v1.91, ERD v2.35, 초안)
+
+R-128, D11. 넷 다 수정·삭제 금지(이력으로만 쌓음).
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| strategies | strategy_id, account_id, name, created_by, created_at | 전략. ID는 T + 숫자 3자리(저장할 때 다음 번호), 계좌 하나에 딸림, 이름 60자 이내 |
+| strategy_versions | strategy_id, version, kind, source_text, spec, spec_hash, note, written_by, written_at | 버전. 번호는 전략마다 1부터 다음 번호(트리거). 종류(공통코드 STRATEGY_KIND: MAX_WEIGHT 최대 편입 · TARGET_WEIGHTS 목표 비중) = 명세의 kind(CHECK). 원문 2,000자 이내, 명세는 JSON 객체, 해시는 소문자 16진 64자 |
+| strategy_events | id, strategy_id, version, action, reason, acted_by, acted_at | 승인 이력(공통코드 STRATEGY_EVENT: REQUEST · APPROVE · REJECT · STOP). 순서(요청은 처음이나 중지 뒤, 승인·반려는 요청 뒤, 중지는 승인 뒤)와 승인·반려자 ≠ 버전 작성자는 트리거. 반려·중지는 사유 필수(CHECK). 상태(STRATEGY_STATUS)는 저장하지 않고 이력에서 계산 |
+| strategy_orders | trade_date, request_no, strategy_id, version, spec_hash, signal_date, inputs | 전략 주문 근거: 결재 요청(`order_requests`) 하나에 한 행. 해시 = 그 버전의 해시, 요청 계좌 = 전략 계좌(트리거), 신호일 ≤ 주문일(CHECK). inputs는 계산에 쓴 가격·보유·총자산·한도·결과 |
+
+## AI 지원 (v1.92, ERD v2.36, 초안)
+
+R-129~R-132, D11. 열일곱 다 수정·삭제 금지(이력으로만 쌓음). 상태는 저장하지 않고 이력의 마지막 행에서 계산한다.
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| ai_jobs | job_date, job_no, kind, screen_id, account_id, strategy_id, prompt, parent_date, parent_no, requested_by, requested_at | AI 작업(R-129). 번호는 요청일마다 1부터(J + 4자리). 종류 공통코드 AI_JOB_KIND(TRANSLATE · ASK · CHECK · ACTION). 실행 요청의 주문안은 작업 결과(`ai_job_events.result`)에만 남음. 회귀 시험만 계좌 없음(CHECK). 내용 4,000자 이내. 질문에 단 답은 앞 작업(parent)을 가리킴 |
+| ai_job_events | id, job_date, job_no, status, message, result, acted_by, acted_at | 작업 이력(AI_JOB_STATUS, 행이 없으면 대기). 순서는 트리거(처리 중은 대기에서, 끝은 처리 중에서, 취소는 대기에서). result는 명세·대응표·질문·블록 요청·답 |
+| ai_calls | id, job_date, job_no, model, prompt_name, effort, rounds, tools, sent, masked, input_tokens, output_tokens, cache_read_tokens, cost_usd, cost_won, elapsed_ms, outcome, error, worker_id, called_at | 모델 호출 기록. 결과 AI_CALL_OUTCOME(OK · ERROR · REFUSED · BLOCKED). sent는 마스킹한 뒤 밖으로 나간 내용 |
+| mcp_calls | id, session_id, client, called_by, account_id, tool, args, rows_out, masked, sent, elapsed_ms, outcome, error, called_at | MCP 도구 호출 기록(R-116·R-130). 결과 AI_CALL_OUTCOME 중 OK · ERROR · BLOCKED. sent는 마스킹한 뒤 클라이언트에 넘긴 결과. 읽기 역할 ministp_reader가 있으면 insert 권한을 줌 |
+| ai_job_reviews | id, job_date, job_no, verdict, note, reviewed_by, reviewed_at | 질문·실행 요청 검토(AI_REVIEW: ADOPT · HOLD · DISMISS, 기각은 사유 CHECK) |
+| ai_company_settings | id, company_id, ai_enabled, external_llm, mask_accounts, mask_names, attach_files, mandates_allowed, reason, set_by, set_at | 법인 AI 설정(R-130). AI를 끄면 외부 반출도 끔(CHECK). 행이 없으면 꺼짐 |
+| ai_kill_switch | id, active, reason, set_by, set_at | 킬 스위치 이력 |
+| ai_model_settings | id, job_kind, model, effort, max_tokens, reason, set_by, set_at | 작업 종류별 모델·노력 수준(AI_EFFORT)·출력 한도(1,024~64,000) |
+| ai_limits | id, scope, scope_key, daily_calls, daily_cost_won, reason, set_by, set_at | 하루 한도(AI_LIMIT_SCOPE: ALL · COMPANY · USER · KIND). 전체는 대상 빈 글자(CHECK), 둘 다 비면 한도를 푼 행 |
+| ai_worker_events | id, worker_id, host, event, note, at | 작업자 시작·살아 있음·멈춤(AI_WORKER_EVENT) |
+| block_requests | request_id, block_code, block_kind, summary, created_by, created_at | 블록 요청서(R-131). ID K + 3자리, 블록 코드 하나에 한 장(UNIQUE), 종류 BLOCK_KIND |
+| block_request_links | id, request_id, strategy_id, job_date, job_no, quote, linked_by, linked_at | 요청서에 모인 문장(전략·작업) |
+| block_request_events | id, request_id, status, note, acted_by, acted_at | 처리 이력(BLOCK_REQUEST_STATUS, 없으면 접수). 범위 밖·데이터 필요는 사유(CHECK) |
+| strategy_mandates | mandate_id, strategy_id, version, account_id, daily_value, daily_orders, valid_from, valid_to, note, requested_by, requested_at | 자동 실행 위임(R-132). ID M + 3자리. 계좌 = 전략 계좌(트리거), 기간 1년 이내, 하루 주문 1~50 |
+| strategy_mandate_events | id, mandate_id, action, reason, acted_by, acted_at | 위임 이력(MANDATE_EVENT: APPROVE · REJECT · REVOKE). 순서와 승인자 ≠ 요청자·버전 작성자는 트리거, 반려·해제는 사유 |
+| mandate_orders | trade_date, request_no, mandate_id, amount, approved_by, created_at | 위임으로 승인까지 간 주문지. 전략 주문이 있어야 하고 위임 승인자와 같은 이름(트리거) |
+| mandate_confirmations | trade_date, request_no, note, confirmed_by, confirmed_at | 위임 주문 사후 확인(주문지 하나에 한 번) |
+| strategy_backtests | run_id, strategy_id, version, spec_hash, date_from, date_to, capital, result, run_by, run_at | 실험(R-131). ID L + 4자리, 해시 = 그 버전 해시(트리거), 결과 JSON |
 
 ## 원장 무결성 점검 (v1.11)
 
@@ -357,8 +402,9 @@ R-109. 원장은 MiniSTP 계정으로 분개하고, ERP 전표·3자 대사·화
 | 배당 (v1.17) | `dividends_v`가 재생 결과와 같고, 미수배당금 잔액이 입금 전 인식 금액의 합과 같다 (R-57) |
 | 입출금 (v1.18) | `cash_movements_v`가 재생 결과와 같고, 투자원금 잔액이 입금·대체 입금·시작 보유의 합에서 출금·대체 출금을 뺀 값과 같다 (R-56) |
 | 조정 (v1.19) | `adjustments_v`가 재생 결과와 같고, 조정이 가리키는 대사 불일치 행이 같은 계좌의 불일치다 (R-66) |
-| 계정과 원장 맞물림 (v1.71) | 1100 FVPL 주식 = 보유 종목 장부금액 합계(`positions_v`), 1010 예수금 = 현금 원장 합계(`cash_balance_v`), 2010 매수미지급금·1020 매도미수금 = 결제 전 매수·매도의 정산금액 합계, 1110 평가조정 = 마지막 평가 전표 금액(앞 평가는 모두 되돌림) |
+| 계정과 원장 맞물림 (v1.71) | 1100 FVPL 주식 = 보유 종목 장부금액 합계(`positions_v`), 1010 예수금 = 현금 원장 합계(`cash_balance_v`), 2010 매수미지급금·1020 매도미수금 = 결제 전 매수·매도의 정산금액 합계, 1110 평가조정 = 마지막 평가 전표 금액(앞 평가는 모두 되돌림) v1.84: 입출금에 장부를 남긴 계좌는 1010 = 장부별 예치금 합 + 장부 미지정, 남긴 금액 합 = 그 이벤트들이 움직인 예수금 합 |
 | 매도원가 규칙 R-32 v2 (v1.71) | 보유 종목마다 장부금액이 R-32 v2를 처음부터 적용한 결과와 같다. 다르면 `cost-fix` 대상이다. 장부의 마지막 기록이 v2 적용일(2026-12-02) 전이면 그때 규칙대로라 맞는 것으로 보고 차이는 설명에만 적는다 |
+| 장부 전표 확정 (v1.79) | 일 마감 때 확정 저장한 장부 전표(`book_journal_entries`·`book_journal_lines`)가 장부별 원장을 처음부터 다시 계산한 값과 전표마다 같다 (R-120). 장부 배분 계좌가 아니면 계좌 전표가 공식 전표라 볼 것이 없고, 마감한 날의 전표 중 아직 저장 전인 것은 설명에만 적는다(다음 마감 때 저장). 어긋나도 명령은 막지 않고 다음 마감과 ERP 장부 전표가 멈춘다 |
 
 위 표에서 v1.71의 두 가지(계정과 원장 맞물림, 매도원가 규칙)를 뺀 나머지는 저장이 이벤트와 같은지, 그 두 가지는 이벤트로 만든 장부가 스스로 맞물리는지 본다. 저장이 맞아도 규칙 코드가 계정과 원장을 따로 움직이면 뒤의 두 가지에서 드러난다. 뒤의 두 가지는 보여 주기만 하고 명령을 막지 않는다(STP-2110 원장 내부 대사, STP-2400 마감 점검의 원장 내부 대사 단계).
 
