@@ -3,7 +3,7 @@ import pytest
 
 from conftest import d
 from ministp.accounting import Account
-from ministp.ledger import (CLOSE_BLOCKERS, CannotCloseError, ClosedDayError, DayClosedEvent, DepositEvent,
+from ministp.ledger import (BehindBooksError, CLOSE_BLOCKERS, CannotCloseError, ClosedDayError, DayClosedEvent, DepositEvent,
                             LateExecutionEvent, Ledger, NavEvent, Side, book_date)
 from ministp.store import from_payload, to_payload
 from ministp.store.postgres import close_row, position_row
@@ -59,8 +59,13 @@ def test_a_day_is_closed_only_as_the_last_word_on_it(ledger):
     assert ledger.close_blocker(d("11-02")) is None
 
     ledger.execute("X3", d("11-03"), "A", Side.BUY, 1, 10_100)
-    day_end(ledger, d("11-02"), {"A": 10_100})                        # even with a fresh NAV of 11-02 ...
-    assert ledger.close_blocker(d("11-02")) == "LATER_ENTRIES"        # ... 11-03 has begun: its close covers 11-02
+    assert ledger.close_blocker(d("11-02")) == "LATER_ENTRIES"        # 11-03 has begun: its close covers 11-02
+    events, journal = ledger.events, ledger.journal
+    with pytest.raises(BehindBooksError):                             # and 11-02 is not valued again (v1.93): what is
+        ledger.revalue(d("11-02"), {"A": 10_100})                     # held now holds X3, which 11-02 never held
+    with pytest.raises(BehindBooksError):
+        ledger.nav(d("11-02"), {"A": 10_100})
+    assert (ledger.events, ledger.journal) == (events, journal)       # a refusal leaves no trace
     day_end(ledger, d("11-03"), {"A": 10_100})
     ledger.close_day(d("11-03"))
     assert ledger.closed_through == d("11-03") and list(ledger.closed_days()) == [d("11-03")]

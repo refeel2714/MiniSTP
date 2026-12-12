@@ -10,7 +10,7 @@ import datetime as dt
 from dataclasses import dataclass, field
 
 from .broker.base import BrokerBalance, BrokerGateway, OrderAck, OrderRejected, recon_items
-from .ledger import ExecutionEvent, LateExecutionEvent, Ledger, Side
+from .ledger import ExecutionEvent, LateExecutionEvent, Ledger, LedgerHaltedError, Side
 from .oms import InvalidTransition, OrderManager, OrderStatus, OverfillError
 from .recon import ReconItem, ReconResult, reconcile
 from .capacity import OpenOrder, capacity, check
@@ -33,6 +33,7 @@ class Anomaly:
     day: dt.date
     kind: str      # UNKNOWN_ORDER | AVERAGED_FILL | NOTICE_MISMATCH | BROKER_REJECTED | SUBMIT_FAILED | OVERFILL | LATE_FILL
                    # | UNACKED_ORDER (R-103: sent, no answer) | UNACKED_FOUND (found in the broker's list)
+                   # | BOOK_FAILED (R-76 v1.93: the ledger refused the fill; nothing was booked, tried again next sync)
     ref: str
     detail: str
 
@@ -313,13 +314,18 @@ class TradingSession:
             if n.qty > dq:
                 waiting.add(n.order_no)                 # the query has not caught up yet
                 continue
-            self._pending_notices.remove(n)
             rest_q, rest_a = dq - n.qty, da - n.qty * n.price
             if n.qty <= 0 or n.price <= 0 or rest_a < 0 or (rest_q == 0) != (rest_a == 0) or rest_a < rest_q:
+                self._pending_notices.remove(n)
                 self.anomalies.append(Anomaly(day, "NOTICE_MISMATCH", b.order_no,
                                               f"notice {n.qty}@{n.price} vs +{dq} shares for {da} won"))
                 continue
-            booked.append(self._book(day, t, b, n.qty, n.price))
+            exec_id = self._book(day, t, b, n.qty, n.price)
+            if exec_id is None:                         # the ledger refused it: the notice waits with its order
+                waiting.add(n.order_no)
+                continue
+            self._pending_notices.remove(n)
+            booked.append(exec_id)
         for b in self._broker_orders:
             t = self._by_broker_no.get(b.order_no)
             if t is None:
@@ -342,13 +348,15 @@ class TradingSession:
                                                           f"+{dq} shares for {da} won cannot be booked"))
                     elif odd:
                         # several prices inside one increase and no notice to tell them apart
-                        booked.append(self._book(day, t, b, dq - odd, price))
-                        booked.append(self._book(day, t, b, odd, price + 1))
-                        self.anomalies.append(Anomaly(
-                            day, "AVERAGED_FILL", b.order_no,
-                            f"+{dq} shares for {da} won booked as {dq - odd}@{price} + {odd}@{price + 1}"))
-                    else:
-                        booked.append(self._book(day, t, b, dq, price))
+                        first = self._book(day, t, b, dq - odd, price)
+                        second = self._book(day, t, b, odd, price + 1) if first else None
+                        booked += [x for x in (first, second) if x]
+                        if first:
+                            self.anomalies.append(Anomaly(
+                                day, "AVERAGED_FILL", b.order_no,
+                                f"+{dq} shares for {da} won booked as {dq - odd}@{price} + {odd}@{price + 1}"))
+                    elif (exec_id := self._book(day, t, b, dq, price)):
+                        booked.append(exec_id)
             done = b.filled_qty + b.canceled_qty + b.rejected_qty
             if b.canceled_qty and done == o.qty and o.status is not OrderStatus.CANCELED \
                     and t.booked_qty == b.filled_qty:
@@ -360,15 +368,34 @@ class TradingSession:
                 self.anomalies.append(Anomaly(day, "BROKER_REJECTED", b.order_no, "rejected by exchange"))
         return booked
 
-    def _book(self, day: dt.date, t: "_Tracked", b, qty: int, price: int) -> str:
+    def _book(self, day: dt.date, t: "_Tracked", b, qty: int, price: int) -> str | None:
+        """Book one fill in the ledger and then in the order's history. Returns its execution id, or None when
+        the ledger refused it (R-76, v1.93).
+
+        The ledger comes first. Before v1.93 the order's history took the fill first, so a fill the ledger
+        refused (a settlement date past the verified holiday calendar, an instrument it does not know, a sell
+        of shares it does not hold) stayed in the history unbooked, and the next sync saw the same fill again
+        as an overfill and engaged the kill switch. Now a refused fill changes nothing: it is flagged
+        `BOOK_FAILED` once, the day's recon shows the missing quantity, and every sync tries it again."""
+        o = self.oms.orders[t.client_id]
+        if o.filled_qty + qty > o.qty or o.status in (OrderStatus.NEW, OrderStatus.REJECTED, OrderStatus.REPLACED):
+            try:                                   # a real overfill (R-42) or a fill of an order that is not live:
+                self.oms.on_fill(t.client_id, qty)  # the order's history refuses it, and nothing reaches the ledger
+            except OverfillError as exc:
+                self.anomalies.append(Anomaly(day, "OVERFILL", b.order_no, str(exc)))
+                raise
+        exec_id = f"{exec_prefix(day, b.order_no)}{t.fills + 1}"
         try:
-            self.oms.on_fill(t.client_id, qty)
-        except OverfillError as exc:
-            self.anomalies.append(Anomaly(day, "OVERFILL", b.order_no, str(exc)))
+            self.ledger.execute(exec_id, day, b.symbol, Side(b.side), qty, price)
+        except LedgerHaltedError:                  # the event is in memory but not stored: the process must stop
             raise
+        except (ValueError, LookupError) as exc:   # a rule of the ledger said no before anything was booked
+            detail = f"{exec_id} {b.side} {b.symbol} {qty}@{price} 원장 반영 실패: {exc}"
+            if not any(a.kind == "BOOK_FAILED" and a.detail == detail for a in self.anomalies):
+                self.anomalies.append(Anomaly(day, "BOOK_FAILED", b.order_no, detail))
+            return None
+        self.oms.on_fill(t.client_id, qty)
         t.fills += 1
-        exec_id = f"{exec_prefix(day, b.order_no)}{t.fills}"
-        self.ledger.execute(exec_id, day, b.symbol, Side(b.side), qty, price)
         late = self.ledger.events[-1]
         if isinstance(late, LateExecutionEvent):   # R-78: kept in the recon snapshot with the run
             self.anomalies.append(Anomaly(day, "LATE_FILL", b.order_no,

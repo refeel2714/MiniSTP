@@ -75,6 +75,11 @@ class AdjustmentError(ValueError):
     """R-66: an adjustment the rules do not allow (an unknown reason, no memo, cancelled twice, ...)."""
 
 
+class BehindBooksError(ValueError):
+    """R-55, R-57 (v1.93): a valuation, a NAV or a dividend dated before the last entry of the books. The books
+    have moved on: what is held now is not what was held that day, and the NAVs struck since did not know it."""
+
+
 class LedgerHaltedError(RuntimeError):
     """A listener (e.g. the DB store) failed; this in-memory ledger may no longer
     match the durable record and must be rebuilt from it."""
@@ -471,6 +476,7 @@ class _State:
     summed: int = 0
     # R-110: symbol -> book cost − broker 매입금액 still held (an opening at a company book value)
     opening_gaps: dict[str, int] = field(default_factory=dict)
+    last_entry: dt.date | None = None    # the latest book date of any event, kept as events are recorded
 
 
 class Ledger:
@@ -626,12 +632,24 @@ class Ledger:
             self._record(CostCorrectionEvent(date, sym, amount, note.strip()))
         return gaps
 
+    def check_not_behind(self, date: dt.date, what: str) -> None:
+        """Raise unless `date` is on or after the last entry (v1.93). A valuation or a NAV values what is held
+        now, so on an earlier date it would count later trades into that day and reverse a later valuation;
+        a dividend moves 미수배당금 and cash the later NAVs did not know (the rule cash already had, R-56)."""
+        if self.is_closed(date):   # the stronger rule first (R-78)
+            raise ClosedDayError(f"{what} dated {date}: the books are closed through {self._s.closed_through}")
+        last = self.last_entry_date()
+        if last is not None and date < last:
+            raise BehindBooksError(f"{what} dated {date} is behind the books: the last entry is dated {last}")
+
     def revalue(self, date: dt.date, closes: dict[str, int]) -> None:
-        """R-55: reverse yesterday's valuation entry, book today's."""
+        """R-55: reverse yesterday's valuation entry, book today's. Not behind the last entry."""
+        self.check_not_behind(date, "a valuation")
         self._record(RevaluationEvent(date, tuple(sorted(closes.items()))))
 
     def nav(self, date: dt.date, closes: dict[str, int]) -> NavRow:
-        """R-60~63: strike the day's NAV (recorded, used for later unit issuance)."""
+        """R-60~63: strike the day's NAV (recorded, used for later unit issuance). Not behind the last entry."""
+        self.check_not_behind(date, "a NAV")
         self._record(NavEvent(date, tuple(sorted(closes.items()))))
         return self._nav_row(date, closes)
 
@@ -643,6 +661,7 @@ class Ledger:
             raise ValueError(f"unknown instrument {symbol}")
         if qty <= 0 or gross <= 0:
             raise ValueError("qty and gross must be positive")
+        self.check_not_behind(date, "a dividend")
         self._record(DividendAccrualEvent(date, action_id, symbol, qty, gross))
 
     def pay_dividend(self, date: dt.date, action_id: int, symbol: str | None = None, gross: int | None = None,
@@ -665,6 +684,7 @@ class Ledger:
         tax = dividend_withholding(gross, self.instruments[symbol].asset_type) if tax is None else tax
         if gross <= 0 or not 0 <= tax < gross:
             raise ValueError("gross must be positive and the tax smaller than it")
+        self.check_not_behind(date, "a dividend")
         self._record(DividendPaymentEvent(date, action_id, symbol, gross, tax))
         return self._s.dividends[action_id]
 
@@ -673,6 +693,7 @@ class Ledger:
         d = self._s.dividends.get(action_id)
         if d is None or d.status != "ACCRUED":
             raise DividendError(f"corporate action {action_id} has no open accrual to cancel")
+        self.check_not_behind(date, "a dividend")
         self._record(DividendCancelEvent(date, action_id, d.symbol))
 
     def change_shares(self, date: dt.date, action_id: int, symbol: str, kind: str, effective: dt.date,
@@ -775,7 +796,7 @@ class Ledger:
 
     def last_entry_date(self) -> dt.date | None:
         """The latest date anything is booked on. Cash is not booked behind it (R-56)."""
-        return max((book_date(e) for e in self._events), default=None)
+        return self._s.last_entry
 
     def open_day(self) -> dt.date | None:
         """The date a correction is booked on (R-78): the business day after the last close,
@@ -945,8 +966,19 @@ class Ledger:
             raise ClosedDayError(f"{type(ev).__name__} dated {book_date(ev)}: the books are closed "
                                  f"through {self._s.closed_through}")
         n = len(self._s.journal)
-        self._apply(ev)
+        try:
+            self._apply(ev)
+        except Exception as exc:
+            # An event is applied whole or not at all (R-04). Every rule is checked before the first change,
+            # so a refusal leaves no trace; if one ever leaves an entry behind, the books in memory are no
+            # longer what the stored events say, and nothing more may be written on top of them.
+            if len(self._s.journal) != n:
+                self._halted = f"{type(ev).__name__} was applied in part: {exc!r}"
+                raise LedgerHaltedError(self._halted) from exc
+            raise
         self._events.append(ev)
+        if self._s.last_entry is None or book_date(ev) > self._s.last_entry:
+            self._s.last_entry = book_date(ev)
         new_entries = tuple(self._s.journal[n:])
         for listener in self._listeners:
             try:
@@ -1162,6 +1194,10 @@ class Ledger:
 
     def _apply_revaluation(self, ev: RevaluationEvent) -> None:
         closes = dict(ev.closes)
+        held = self.positions()
+        missing = sorted(set(held) - set(closes))
+        if missing:   # before the reversal below: a refused revaluation must leave the last one standing
+            raise ValueError(f"no close for {', '.join(missing)}: every holding is valued or none is (R-55)")
         prev = self._s.last_valuation
         if prev is not None:
             swapped = tuple(Dr(ln.account, ln.credit) if ln.credit else Cr(ln.account, ln.debit)
@@ -1169,7 +1205,6 @@ class Ledger:
             self._s.journal.append(entry(ev.date, "VALUATION_REVERSAL", prev.source_id, *swapped,
                                          reverses=prev))
             self._s.last_valuation = None
-        held = self.positions()
         diff = sum(p.qty * closes[sym] - p.book_cost for sym, p in held.items())
         if diff:
             if diff > 0:

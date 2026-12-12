@@ -99,7 +99,7 @@ def test_the_income_follows_what_was_actually_paid(held):
     held.accrue_dividend(d("11-05"), 3, "A", 10, 3_610)                # recognised on an expected amount
     held.pay_dividend(d("11-20"), 3, gross=3_700, tax=569)            # the broker paid a little more
     assert lines(held.journal[-1]) == [("1010", 3_131, 0), ("1030", 0, 3_610), ("1040", 569, 0), ("4030", 0, 90)]
-    held.accrue_dividend(d("11-05"), 4, "A", 10, 5_000)
+    held.accrue_dividend(d("11-20"), 4, "A", 10, 5_000)
     held.pay_dividend(d("11-20"), 4, gross=4_000)                     # and here less: income comes back down
     assert lines(held.journal[-1]) == [("1010", 4_000, 0), ("1030", 0, 5_000), ("4030", 1_000, 0)]   # 주식: 원천징수 없음
     assert held.account_balance(INCOME) == 3_700 + 4_000 and held.account_balance(RECV) == 0
@@ -114,7 +114,7 @@ def test_the_income_follows_what_was_actually_paid(held):
                   lambda: held.pay_dividend(d("11-20"), 6, symbol="Z", gross=100)):
         with pytest.raises(ValueError):
             wrong()
-    held.accrue_dividend(d("11-05"), 7, "A", 10, 100)
+    held.accrue_dividend(d("11-20"), 7, "A", 10, 100)
     with pytest.raises(DividendError, match="is of A, not E"):
         held.pay_dividend(d("11-20"), 7, symbol="E")
 

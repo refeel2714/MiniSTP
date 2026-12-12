@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.36  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.37  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -84,6 +84,12 @@ create unique index if not exists ledger_events_share_change_key on ledger_event
 -- 장부 간 자금 대체(ERD v2.30, R-120 v1.85): 대체 번호 하나에 이벤트 하나.
 create unique index if not exists ledger_events_book_cash_move_key on ledger_events ((payload ->> 'move_id'))
     where event_type = 'BookCashMoveEvent';
+
+-- 결제와 배당 이벤트는 계좌마다 한 번 (ERD v2.37, R-04 v1.94): 체결 하나에 결제 하나, 권리 하나에 인식·입금·취소 하나씩.
+create unique index if not exists ledger_events_settlement_key on ledger_events (account_id, (payload ->> 'exec_id'))
+    where event_type = 'SettlementEvent';
+create unique index if not exists ledger_events_dividend_key on ledger_events (account_id, (payload ->> 'action_id'), event_type)
+    where event_type in ('DividendAccrualEvent', 'DividendPaymentEvent', 'DividendCancelEvent');
 
 create table if not exists journal_entries (
     entry_id          bigserial primary key,
