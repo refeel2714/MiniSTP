@@ -155,6 +155,12 @@ ACTIONS = {
     "USER_PASSWORD": "비밀번호 설정",
     "USER_UNLOCK": "로그인 잠금 해제",
     "ANNOUNCE_RULE": "공지 규칙 저장",
+    "DEV_REQUEST": "개발 요청",
+    "DEV_EDIT": "개발 요청 수정",
+    "DEV_STEP": "개발 요청 단계",
+    "DEV_EVIDENCE": "개발 증적",
+    "DEV_DEPLOY": "운영 배포 기록",
+    "AI_SOURCE": "AI 소스 반출 설정",
 }
 MESSAGE_MAX = 500
 

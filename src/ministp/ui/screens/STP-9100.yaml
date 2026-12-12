@@ -35,7 +35,7 @@ right: tabs
 conditions:
   - {name: date_from, type: date, label: 시작일, default: today}
   - {name: date_to, type: date, label: 종료일, default: today}
-  - {name: kind, type: select, label: 종류, options: [질문, 실행 요청, 전략 번역, 회귀 시험]}
+  - {name: kind, type: select, label: 종류, options: [질문, 실행 요청, 전략 번역, 회귀 시험, 개발 해석]}
   - {name: status, type: select, label: 상태, options: [대기, 처리 중, 완료, 질문 있음, 실패, 취소]}
 grids:
   - id: jobs

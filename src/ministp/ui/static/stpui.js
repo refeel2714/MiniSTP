@@ -65,6 +65,8 @@
     "운영": "ok", "있음": "ok", "없음": "miss", "설치됨": "ok", "같음": "ok", "다름": "bad", "건너뜀": "miss",
     "접수": "info", "검토 중": "info", "데이터 필요": "warn", "범위 밖": "miss", "개발 중": "info",   // 블록 요청서 (R-131)
     "승인 대기": "info", "시작 전": "info", "위임 중": "ok", "정지": "warn", "버전 바뀜": "miss", "해제": "miss",   // 위임 (R-132)
+    "보완해 주세요": "warn", "테스트해 주세요": "warn", "확인해 주세요": "warn",   // 개발 요청 '지금' (R-158): 노란색은 내 차례
+    "IT 확인 대기": "info", "IT 검토 중": "info", "요청자 보완 중": "info", "테스트 중": "info", "배포 대기": "info", "배포됨": "ok",
   };
   // 검사 칸(check): 통과는 초록, 걸린 사유는 빨강, 아직 볼 것이 없는 칸은 색 없이
   const CHECK_QUIET = new Set(["", "선택 안 함", "보낸 요청", "없음"]);
@@ -2982,7 +2984,8 @@
         return [tr, more].filter(Boolean);
       });
     }
-    const hasInlineAdd = (g.actions || []).some(b => !b.needs_row && /(^| )추가$/.test(b.label) && b.fields.length);
+    // 문서 보기(view: doc)에는 새 행이 없어요: '증적 추가' 같은 추가는 입력 창으로 열려서 저장·초기화를 붙이지 않아요
+    const hasInlineAdd = g.view !== "doc" && (g.actions || []).some(b => !b.needs_row && /(^| )추가$/.test(b.label) && b.fields.length);
     const saveBtn = hasInlineAdd ? h("button", { type: "button", class: "act save", title: "새 행을 저장해요 (Enter)", onclick: () => saveFresh() }, "저장") : null;
     // 새 행을 쓰는 처리 그리드의 초기화: 저장하지 않은 새 행을 모두 비워요 (쓴 줄·바스켓은 제 초기화가 있어요)
     const freshReset = hasInlineAdd && !dr && !ed ? h("button", { type: "button", class: "act", title: "저장하지 않은 새 행을 모두 비워요",
