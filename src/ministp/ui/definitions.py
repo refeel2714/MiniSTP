@@ -95,6 +95,7 @@ BUSINESS_BUTTONS = {
     "승인 요청", "중지",                                              # 전략 운용 (R-128)
     "AI 번역", "답 달기", "검토", "재개", "해제", "사후 확인", "보내기",   # AI 지원 (R-129~R-132)
     "전일 가격 이월",                                                # 평가가격 (R-151)
+    "잠금 해제",                                                     # 로그인 (R-154)
 }
 
 
@@ -114,8 +115,9 @@ MAX_DETAILS = 3                # a split screen shows at most this many detail g
 CONDITION_TYPES = {"date", "text", "select", "bool", "number", "account"}
 # account: 화면이 보는 계좌(맨 위 계좌 선택과 같은 값)를 조회조건 맨 앞에 둬요. 트랜잭션 조건이 아니고 바꾸면 화면을 다시 열어요.
 # an input window takes the same kinds of value as a search condition, and one more: textarea, 여러 줄 글 (요청·답처럼 줄글)
-FIELD_TYPES = (CONDITION_TYPES - {"account"}) | {"textarea"}
-FIELD_KINDS = {"date": {"date"}, "text": {"text", "select", "textarea"}, "int": {"number", "text", "select"}, "bool": {"bool"}}
+FIELD_TYPES = (CONDITION_TYPES - {"account"}) | {"textarea", "password"}   # password: 비밀번호 칸 (R-154)
+FIELD_KINDS = {"date": {"date"}, "text": {"text", "select", "textarea"}, "int": {"number", "text", "select"}, "bool": {"bool"},
+               "secret": {"password"}}   # secret: 감사 로그와 오류에 값을 남기지 않는 입력 (비밀번호)
 SCREEN_ID = re.compile(r"^STP-\d{4}$")
 
 

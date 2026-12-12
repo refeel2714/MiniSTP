@@ -55,7 +55,8 @@ class Action:
     def named(self, raw: dict):
         """This request as the audit log names it, from what the screen sent: (action, account, target, detail).
         For the row of a request that was refused; one that goes through is recorded by the command function."""
-        said = {k: str(v)[:200] for k, v in raw.items() if k in self.params and v not in (None, "")}
+        said = {k: ("(가림)" if self.params[k] == "secret" else str(v)[:200])   # 비밀번호는 감사 로그에 남기지 않아요
+                for k, v in raw.items() if k in self.params and v not in (None, "")}
         target = ".".join(said[k] for k in self.target if k in said) or None
         return self.audit, said.get(self.account) if self.account else None, target, said
 
@@ -740,6 +741,21 @@ def _role_unassign(c: ActionContext, p) -> str:
     return f"{p['role_id']}에서 {len(done)}명({', '.join(done)})을 뺐어요. 그 그룹으로 받던 화면 권한이 바로 없어져요."
 
 
+def _user_password(c: ActionContext, p) -> str:
+    """비밀번호 수정 (R-154): 남의 것은 권한 관리자, 첫 로그인 때 본인이 바꿔요. 첫 비밀번호는 본인 것부터."""
+    from .. import login
+    first = login.set_password(c.conn, p["user_id"], p["password"], c.today, reason=p.get("reason"))
+    me = p["user_id"] == approval.actor()
+    return (f"{p['user_id']}의 비밀번호를 정했어요" + ("" if me else ". 첫 로그인 때 본인이 바꿔요")
+            + (". 이제 화면이 로그인을 요구해요(다음 요청부터 로그인 화면이 떠요)" if first else ""))
+
+
+def _user_unlock(c: ActionContext, p) -> str:
+    from .. import login
+    login.unlock(c.conn, p["user_id"], c.today, reason=p.get("reason"))
+    return f"{p['user_id']}의 잠금을 풀었어요. 틀린 횟수를 처음부터 다시 세요."
+
+
 def _grant(c: ActionContext, p) -> str:
     right = p["right_code"]
     approval.grant(c.conn, p["user_id"], right, c.today, account_id=p.get("account_id"),
@@ -1225,6 +1241,10 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="ROLE_ASSIGN", target=("role_id",), writer=False),
     Action("STP5200U11", "권한 그룹 배정 해제", {"role_id": "text", "remove_users": "text"}, _role_unassign,
            audit="ROLE_UNASSIGN", target=("role_id",), writer=False),
+    Action("STP5200U12", "비밀번호 수정", {"user_id": "text", "password": "secret", "reason": "text"}, _user_password,
+           optional=("reason",), audit="USER_PASSWORD", target=("user_id",), writer=False),
+    Action("STP5200U13", "잠금 해제", {"user_id": "text", "reason": "text"}, _user_unlock,
+           optional=("reason",), audit="USER_UNLOCK", target=("user_id",), writer=False),
     Action("STP5300U01", "지침 추가", {"name": "text", "description": "text"}, _guide_add,
            optional=("description",), audit="GUIDE_ADD", target=("name",), writer=False),
     Action("STP5300U02", "한도 변경", {"guide_id": "text", "kind": "text", "limit_value": "text",

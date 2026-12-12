@@ -253,6 +253,10 @@ def audited(args, today: dt.date):
         return "MASTER_LOAD", None, args.date.isoformat() if args.date else None, None
     if cmd == "user" and what == "add":
         return "USER_ADD", None, args.user_id, {"name": args.name}
+    if cmd == "user" and what == "password":
+        return "USER_PASSWORD", None, args.user_id, {"reason": args.reason}     # 비밀번호는 감사 로그에 남기지 않아요
+    if cmd == "user" and what == "unlock":
+        return "USER_UNLOCK", None, args.user_id, {"reason": args.reason}
     if cmd == "right" and what in ("grant", "revoke"):
         return ("RIGHT_GRANT" if what == "grant" else "RIGHT_REVOKE"), args.account_id, args.user_id, {
             "right": args.right, "max_order_value": getattr(args, "max_value", None),
@@ -826,6 +830,24 @@ def _approval(conn, args, today: dt.date, day: dt.date) -> int:
         approval.add_user(conn, args.user_id, args.name, today)
         print(f"사용자 등록: {args.user_id} {args.name}")
         return 0
+    if cmd == "user" and what in ("password", "unlock"):
+        from . import login
+        if what == "unlock":
+            login.unlock(conn, args.user_id, today, reason=args.reason)
+            print(f"잠금 해제: {args.user_id} (틀린 횟수를 처음부터 다시 세요)")
+            return 0
+        import getpass
+        first = getpass.getpass(f"{args.user_id}의 새 비밀번호: ")
+        if getpass.getpass("한 번 더: ") != first:
+            print("오류: 두 번 넣은 비밀번호가 서로 달라요")
+            return 1
+        turned_on = login.set_password(conn, args.user_id, first, today, reason=args.reason,
+                                       must_change=False if args.keep else None)
+        print(f"비밀번호를 정했어요: {args.user_id}" + (" (첫 로그인 때 바꿔야 해요)" if
+              login.status(conn, args.user_id).must_change else ""))
+        if turned_on:
+            print("이제 화면(ui)이 로그인을 요구해요. 다른 사람의 비밀번호는 사용자·권한(STP-5200)이나 이 명령으로 정해요.")
+        return 0
     if cmd == "user":
         for uid, name, by, at in conn.execute("select user_id, name, created_by, created_at from app_users order by user_id"):
             print(f"  {uid:12} {name:10} 등록 {at:%Y-%m-%d} ({by})")
@@ -1262,11 +1284,18 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q = what.add_parser("company", help="계좌를 법인에 매핑하거나(none이면) 빼요. 거래 전까지만 돼요 (R-125)")
     q.add_argument("account_id", metavar="계좌ID"), q.add_argument("company_id", metavar="법인ID|none")
     q.add_argument("--reason", metavar="사유")
-    p = sub.add_parser("user", help="사용자 목록·등록 (주문을 쓰고 승인하는 사람, 지금은 PC 로그인 이름이 ID)")
+    p = sub.add_parser("user", help="사용자 목록·등록·비밀번호 (주문을 쓰고 승인하는 사람, 화면 로그인 아이디)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
     q = what.add_parser("add")
     q.add_argument("user_id", metavar="사용자ID"), q.add_argument("name", metavar="이름")
+    q = what.add_parser("password", help="화면 로그인 비밀번호를 정해요 (R-154). 첫 비밀번호는 본인 것부터. 묻는 칸에 두 번 넣어요")
+    q.add_argument("user_id", metavar="사용자ID")
+    q.add_argument("--reason", metavar="사유")
+    q.add_argument("--keep", action="store_true", help="남의 비밀번호여도 첫 로그인 때 바꾸지 않게 (기본은 바꾸게)")
+    q = what.add_parser("unlock", help="5번 틀려 잠긴 사용자를 풀어요 (권한 관리자)")
+    q.add_argument("user_id", metavar="사용자ID")
+    q.add_argument("--reason", metavar="사유")
     p = sub.add_parser("right", help="결재 권한: 주문 작성, 주문 승인(1건 한도, 셀프 승인 허용), 권한 관리 (R-99)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -3519,7 +3548,9 @@ def _ui(url: str, environ, calendar, fees, sample: bool, port: int, serve=None, 
                          label="샘플" if sample else "", write_dsn=write_dsn, env=env,
                          logo_dir=logo_dir(environ),
                          master_dir=None if sample else _master_dir(environ),
-                         dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ))
+                         dart_key=environ.get("MINISTP_DART_KEY", ""), dart_dir=_dart_dir(environ),
+                         # 로그인 (R-154): 비밀번호가 한 사람이라도 있으면 로그인 화면부터. 기록은 명령과 같은 DB URL로 남겨요
+                         login=None, auth_dsn=dsn if sample else url)
     except KisError:
         print("오류: MINISTP_KIS_ENV는 paper(모의)나 live(실전)여야 해요.")
         return 1

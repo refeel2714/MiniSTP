@@ -8,6 +8,8 @@ single-writer lock. Such a request must come from a page this server sent (a
 token made at start, same origin, JSON), so no other web page can press a button.
 The server answers only on 127.0.0.1/localhost (Host header check against DNS
 rebinding) and never shows keys or account numbers.
+Who is using it (R-153, R-154): once anyone has a password the server asks to log in (sessions live in this
+process: a restart logs everyone out); before that the user is the PC login name of whoever started it.
 At start it checks every screen definition against the live schema and refuses
 to start if one does not match, so a screen can never drift from the DB.
 """
@@ -19,12 +21,13 @@ import secrets
 import time
 from decimal import Decimal
 from importlib.resources import files
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from pathlib import Path
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
+                               StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -34,8 +37,9 @@ from ..ops import OpsError, acquire_writer, require_current_schema
 from ..accounts import ACCOUNT_ID_RE
 from ..store import DEFAULT_ACCOUNT, erd
 from .. import audit, institutions
+from .. import login as lg
 from .. import screen_rights as sr
-from . import notices
+from . import brand, notices
 from .actions import ACTIONS, ActionContext, ActionError, run_action
 from .definitions import (DefinitionError, jump_targets, load_lookups, load_menu, load_screens,
                           cell_link_problems, lookup_problems, menu_path, menu_problems, menu_tree, parent_id, resolve,
@@ -48,7 +52,9 @@ READ_ONLY = "-c default_transaction_read_only=on"
 # A live page says so before any script runs: the frame is drawn from an attribute the server writes.
 ENVS = {"sample": "샘플", "paper": "모의", "live": "실전"}
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
-USER_COOKIE = "stpui_user"   # 연습용 사용자 바꾸기 (샘플 DB에서만, R-153): 이 화면 서버가 읽는 사용자 ID
+SESSION_COOKIE = "stpui_session"   # 로그인 (R-154): 이 화면 서버 프로세스만 아는 세션 번호
+SESSION_IDLE = 8 * 3600            # 이만큼 아무것도 안 하면 다시 로그인해요(초)
+PUBLIC_PATHS = ("/login", "/static/")   # 로그인 없이 열리는 곳
 
 
 def connect_read_only(dsn: str, connect=psycopg.connect) -> psycopg.Connection:
@@ -116,14 +122,16 @@ async def live_events(read, *, interval: float = 1.0, keepalive: float = 15.0, d
         quiet += interval
 
 
-def _page(title: str, body: str, head: str = "", env: str = "paper") -> HTMLResponse:
+def _page(title: str, body: str, head: str = "", env: str = "paper", status_code: int = 200) -> HTMLResponse:
+    title = brand.NAME if title == brand.NAME else f"{title} · {brand.NAME}"
     if env == "live":
         title = f"[실전] {title}"       # the browser tab says it too
     return HTMLResponse(f"""<!doctype html>
 <html lang="ko" data-look="calm"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title)}</title><link rel="stylesheet" href="/static/stpui.css"><link rel="stylesheet" href="/static/stpui-calm.css">
+<title>{html.escape(title)}</title><link rel="icon" type="image/svg+xml" href="{brand.MARK}">
+<link rel="stylesheet" href="/static/stpui.css"><link rel="stylesheet" href="/static/stpui-calm.css">
 <script src="/static/stpui-look.js"></script>{head}</head>
-<body data-env="{env}">{body}</body></html>""")
+<body data-env="{env}">{body}</body></html>""", status_code=status_code)
 
 
 def same_origin(request: Request) -> bool:
@@ -137,15 +145,18 @@ def same_origin(request: Request) -> bool:
 def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today=None,
                connect=psycopg.connect, allowed_hosts=LOCAL_HOSTS, label: str = "",
                write_dsn: str | None = None, env: str = "paper", logo_dir=None, master_dir=None,
-               dart_key: str = "", dart_dir=None, dart_download=None, user: str | None = None) -> FastAPI:
+               dart_key: str = "", dart_dir=None, dart_download=None, user: str | None = None,
+               login: bool | None = False, auth_dsn: str | None = None) -> FastAPI:
     """`today`: a date, or a callable giving one (the sample DB passes its last business day).
     `write_dsn`: where 처리 buttons write. Without it the server is read only and the buttons are off.
     `env`: sample, paper or live (ENVS). Every page of a live server wears the 실전 frame.
     `logo_dir`: the PC's folder of institution logos (`inst logo`); without it every name keeps its letter badge.
     `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet).
     `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works.
-    `user`: 화면의 사용자 (R-153). 없으면 이 화면 서버를 띄운 PC 로그인 이름. 샘플 DB에서는 화면 위에서 등록된 다른 사용자로
-    바꿔 볼 수 있어요(연습용, 쿠키). 처리 버튼과 감사 로그는 그 사람으로 기록되고, 화면 권한도 그 사람 것으로 봐요."""
+    `user`: 로그인하지 않을 때 화면의 사용자 (R-153). 없으면 이 화면 서버를 띄운 PC 로그인 이름.
+    `login` (R-154): True면 늘, None이면 비밀번호가 한 사람이라도 있을 때 로그인을 요구해요(ui 명령은 None). 로그인하면
+    그 사람이 화면의 사용자예요: 처리 버튼과 감사 로그는 그 사람으로 기록되고, 화면 권한도 그 사람 것으로 봐요.
+    `auth_dsn`: 로그인 기록과 비밀번호 변경을 쓰는 곳(없으면 write_dsn, 그것도 없으면 dsn). 조회 전용 서버도 로그인은 남겨요."""
     if env not in ENVS:
         raise ValueError(f"env는 {sorted(ENVS)} 중 하나")
     screens = load_screens()
@@ -164,13 +175,58 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     tree = menu_tree(classes, screens)  # 왼쪽 메뉴트리와 첫 화면이 그리는 것
     jump = jump_targets(screens, catalog, lookups)   # 바로 가기 창: 화면 말고 찾을 수 있는 코드와 그 코드로 열 화면
     owners = tx_screens(screens, lookups)            # 화면 권한 (R-153): 트랜잭션마다 그것을 쓰는 화면
-    switchable = env == "sample"                     # 연습용 사용자 바꾸기는 샘플 DB에서만
+    auth = auth_dsn or write_dsn or dsn              # 로그인 기록을 쓰는 연결
+    sessions: dict[str, dict] = {}                   # 세션 번호 -> 사용자, 변경 필요, 마지막 요청 시각
+    login_state = {"on": None, "at": 0.0}            # 로그인을 요구하는지 (2초 동안 기억)
     business_day = today if callable(today) else (lambda: today or dt.date.today())
     from ..ops import BooksCache
     books_cache = BooksCache()   # 조회는 계좌의 이벤트가 그대로인 동안 원장을 다시 계산하지 않아요 (처리 버튼은 매번 다시 읽어요)
 
     app = FastAPI(title="STP-UI", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+
+    def login_on() -> bool:
+        if login is not None:
+            return bool(login)
+        if time.monotonic() - login_state["at"] > 2.0:
+            with connect_read_only(dsn, connect) as conn:
+                login_state["on"] = lg.enabled(conn)
+            login_state["at"] = time.monotonic()
+        return bool(login_state["on"])
+
+    def session_of(request: Request) -> dict | None:
+        sid = request.cookies.get(SESSION_COOKIE, "")
+        s = sessions.get(sid) if sid else None
+        if s is None:
+            return None
+        if time.monotonic() - s["seen"] > SESSION_IDLE:
+            sessions.pop(sid, None)
+            return None
+        s["seen"] = time.monotonic()
+        return s
+
+    @app.middleware("http")
+    async def gate(request: Request, call_next):
+        """로그인 (R-154): 로그인을 요구하는 서버면 세션이 있어야 해요. 화면은 로그인 화면으로 보내고 API는 401.
+        관리자가 정해 준 비밀번호로 들어온 사람은 바꾸기 전까지 비밀번호 변경 화면만 열려요."""
+        path = request.url.path
+        request.state.uid = None
+        if path.startswith(PUBLIC_PATHS) or not login_on():
+            return await call_next(request)
+        s = session_of(request)
+        api = path.startswith("/api/") or request.method != "GET"
+        if s is None:
+            if api:
+                return JSONResponse({"error": "로그인이 필요해요. 화면을 새로 고쳐 다시 로그인해 주세요.", "login": True},
+                                    status_code=401)
+            nxt = path + (f"?{request.url.query}" if request.url.query else "")
+            return RedirectResponse("/login" + ("" if nxt == "/" else "?next=" + quote(nxt)), status_code=303)
+        request.state.uid = s["uid"]
+        if s["must_change"] and path not in ("/password", "/logout"):
+            if api:
+                return JSONResponse({"error": "비밀번호를 먼저 바꿔 주세요", "login": True}, status_code=403)
+            return RedirectResponse("/password", status_code=303)
+        return await call_next(request)
 
     @app.middleware("http")
     async def headers(request: Request, call_next):
@@ -218,27 +274,20 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             return institutions.logo_map(conn, Path(logo_dir), business_day())
 
     def user_of(request: Request | None) -> str:
-        """이 요청의 사용자: 샘플 DB에서 바꿔 본 사용자(등록된 사람만), 아니면 서버를 띄운 사람."""
-        if switchable and request is not None:
-            picked = request.cookies.get(USER_COOKIE, "")
-            if picked and len(picked) <= 64 and not any(ch.isspace() for ch in picked):
-                return picked
-        return user or audit.os_user()
+        """이 요청의 사용자: 로그인한 사람(R-154), 로그인을 요구하지 않는 서버면 서버를 띄운 사람."""
+        uid = getattr(request.state, "uid", None) if request is not None else None
+        return uid or user or audit.os_user()
 
     def access(uid: str) -> sr.Access:
         with connect_read_only(dsn, connect) as conn:
             return sr.access_of(conn, uid, business_day())
 
     def who(uid: str, acc: sr.Access) -> dict:
-        """화면 사용자 (R-99, R-153): 결재와 처리 버튼은 이 사람으로 기록돼요. 샘플 DB면 바꿔 볼 수 있는 사용자 목록도."""
+        """화면 사용자 (R-99, R-153, R-154): 결재와 처리 버튼은 이 사람으로 기록돼요. 로그인했으면 로그아웃·비밀번호 변경도."""
         p = acc.profile
         out = {"id": uid, "name": p.name if p else None, "dept": p.dept if p else None,
                "status": sr.USER_STATUSES[p.status] if p else None, "roles": [f"{r} {n}" for r, n in acc.roles],
-               "admin": acc.admin, "enforced": acc.enforced, "blocked": acc.blocked, "switchable": switchable}
-        if switchable:
-            with connect_read_only(dsn, connect) as conn:
-                out["users"] = [{"id": u.user_id, "name": u.name, "dept": u.dept}
-                                for u in sr.users(conn, business_day()) if u.active]
+               "admin": acc.admin, "enforced": acc.enforced, "blocked": acc.blocked, "login": login_on()}
         return out
 
     def tx_allowed(acc: sr.Access, tx_id: str, write: bool) -> str:
@@ -313,7 +362,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
 
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request):
-        return shell("STP-UI", None, request)
+        return shell(brand.NAME, None, request)
 
     @app.get("/screen/{screen_id}", response_class=HTMLResponse)
     def screen(screen_id: str, request: Request):
@@ -329,29 +378,125 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             raise HTTPException(403, f"화면 권한이 없어요: {screen_id}")
         return resolved[screen_id]
 
-    @app.post("/api/user")
-    async def switch_user(request: Request):
-        """연습용 사용자 바꾸기 (R-153): 샘플 DB에서만, 등록된 사용 중 사용자로. 로그인이 아니라 권한을 시험해 보는 장치예요."""
-        if not switchable:
-            return JSONResponse({"error": "사용자 바꾸기는 샘플 DB(ui --sample)에서만 돼요"}, status_code=403)
-        sent = request.headers.get("x-stpui-token", "")
-        if not same_origin(request) or not write_dsn or not secrets.compare_digest(sent.encode(), token.encode()):
-            return JSONResponse({"error": "이 화면에서 보낸 요청이 아니에요. 화면을 새로 고친 뒤 다시 해 주세요."},
-                                status_code=403)
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        uid = body.get("user") if isinstance(body, dict) else None
-        if not isinstance(uid, str) or not uid:
-            return JSONResponse({"error": "사용자 ID가 필요해요"}, status_code=400)
+    # ---------- 로그인 (R-154) ----------
+
+    async def form_of(request: Request) -> dict[str, str]:
+        raw = (await request.body())[:8192].decode("utf-8", "replace")
+        return {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+
+    def safe_next(nxt: str | None) -> str:
+        """로그인 뒤에 갈 곳: 이 서버의 화면만(다른 사이트로 보내지 않아요)."""
+        if not nxt or not nxt.startswith("/") or nxt.startswith("//") or "\\" in nxt or nxt.startswith("/login"):
+            return "/"
+        return nxt[:300]
+
+    def quick_users() -> list[dict]:
+        """샘플 DB의 로그인 화면: 비밀번호가 있는 사용 중 사용자와 권한 그룹 (권한별로 시험해 보기)."""
+        if env != "sample":
+            return []
         with connect_read_only(dsn, connect) as conn:
-            p = sr.profile(conn, uid, business_day())
-        if p is None or not p.active:
-            return JSONResponse({"error": f"사용 중인 등록 사용자가 아니에요: {uid}"}, status_code=400)
-        resp = JSONResponse({"user": uid, "name": p.name})
-        resp.set_cookie(USER_COOKIE, uid, httponly=True, samesite="strict", path="/")
+            day = business_day()
+            can = {u for u, st in lg.statuses(conn).items() if st.has_password and not st.locked}
+            out = []
+            for u in sr.users(conn, day):
+                if u.active and u.user_id in can:
+                    roles = ", ".join(n for _, n in sr.access_of(conn, u.user_id, day).roles)
+                    out.append({"id": u.user_id, "name": u.name, "dept": u.dept, "roles": roles})
+            return out
+
+    def login_view(nxt: str, error: str | None = None, user_id: str = "", status: int = 200) -> HTMLResponse:
+        from ..sample import SAMPLE_PASSWORD
+        body = brand.login_page(token=token, nxt=nxt, env_name=f"{ENVS[env]} · {db_name}" if env != "sample" else "샘플 DB",
+                                error=error, user_id=user_id, quick=quick_users(),
+                                quick_password=SAMPLE_PASSWORD if env == "sample" else None)
+        return _page("로그인", body, head='<link rel="stylesheet" href="/static/stpui-brand.css">', env=env,
+                     status_code=status)
+
+    def form_ok(request: Request, form: dict) -> bool:
+        return same_origin(request) and secrets.compare_digest(form.get("token", "").encode(), token.encode())
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_form(request: Request, next: str = "/"):
+        if not login_on():
+            return RedirectResponse("/", status_code=303)
+        if session_of(request) is not None:
+            return RedirectResponse(safe_next(next), status_code=303)
+        return login_view(safe_next(next))
+
+    @app.post("/login")
+    async def login_post(request: Request):
+        form = await form_of(request)
+        nxt = safe_next(form.get("next"))
+        if not login_on():
+            return RedirectResponse("/", status_code=303)
+        if not form_ok(request, form):
+            return login_view(nxt, "이 화면에서 보낸 요청이 아니에요. 화면을 새로 고친 뒤 다시 해 주세요.", status=403)
+        uid = form.get("user_id", "").strip()
+        try:
+            with connect(auth, autocommit=True) as conn:
+                signed = lg.sign_in(conn, uid, form.get("password", ""), business_day())
+        except lg.LoginError as e:
+            return login_view(nxt, str(e), user_id=uid[:64], status=401)
+        except psycopg.Error as e:
+            return login_view(nxt, f"로그인 기록을 남기지 못했어요: {e.diag.message_primary or type(e).__name__}",
+                              user_id=uid[:64], status=500)
+        sid = secrets.token_urlsafe(32)
+        sessions[sid] = {"uid": signed.user_id, "must_change": signed.must_change, "seen": time.monotonic()}
+        resp = RedirectResponse("/password" if signed.must_change else nxt, status_code=303)
+        resp.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="strict", path="/")
         return resp
+
+    @app.post("/logout")
+    async def logout(request: Request):
+        sent = request.headers.get("x-stpui-token", "")
+        if not same_origin(request) or not secrets.compare_digest(sent.encode(), token.encode()):
+            return JSONResponse({"error": "이 화면에서 보낸 요청이 아니에요"}, status_code=403)
+        sid = request.cookies.get(SESSION_COOKIE, "")
+        s = sessions.pop(sid, None) if sid else None
+        if s is not None:
+            try:
+                with connect(auth, autocommit=True) as conn:
+                    lg.sign_out(conn, s["uid"])
+            except psycopg.Error:
+                pass                        # 로그아웃은 기록을 못 남겨도 돼요: 세션은 이미 지웠어요
+        resp = JSONResponse({"ok": True, "to": "/login"})
+        resp.delete_cookie(SESSION_COOKIE, path="/")
+        return resp
+
+    def password_view(s: dict, error: str | None = None, status: int = 200) -> HTMLResponse:
+        with connect_read_only(dsn, connect) as conn:
+            p = sr.profile(conn, s["uid"], business_day())
+        body = brand.password_page(token=token, user_id=s["uid"], name=p.name if p else None,
+                                   must_change=s["must_change"], env_name=ENVS[env], error=error)
+        return _page("비밀번호 변경", body, head='<link rel="stylesheet" href="/static/stpui-brand.css">', env=env,
+                     status_code=status)
+
+    @app.get("/password", response_class=HTMLResponse)
+    def password_form(request: Request):
+        s = session_of(request) if login_on() else None
+        if s is None:
+            return RedirectResponse("/login" if login_on() else "/", status_code=303)
+        return password_view(s)
+
+    @app.post("/password")
+    async def password_post(request: Request):
+        s = session_of(request) if login_on() else None
+        if s is None:
+            return RedirectResponse("/login" if login_on() else "/", status_code=303)
+        form = await form_of(request)
+        if not form_ok(request, form):
+            return password_view(s, "이 화면에서 보낸 요청이 아니에요. 화면을 새로 고친 뒤 다시 해 주세요.", status=403)
+        if form.get("new", "") != form.get("confirm", ""):
+            return password_view(s, "새 비밀번호 두 칸이 서로 달라요", status=400)
+        try:
+            with connect(auth, autocommit=True) as conn, audit.acting_as("UI", s["uid"]):
+                lg.change_own(conn, s["uid"], form.get("current", ""), form.get("new", ""), business_day())
+        except (lg.LoginError, OpsError) as e:
+            return password_view(s, str(e), status=400)
+        except psycopg.Error as e:
+            return password_view(s, f"DB 오류: {e.diag.message_primary or type(e).__name__}", status=500)
+        s["must_change"] = False
+        return RedirectResponse("/", status_code=303)
 
     @app.get("/spec/{screen_id}", response_class=PlainTextResponse)
     def spec(screen_id: str):

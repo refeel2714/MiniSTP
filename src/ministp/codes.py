@@ -234,6 +234,11 @@ SEED: tuple[CodeGroup, ...] = (
         ("NONE", "권한 없음", "메뉴에 보이지 않고 열지 못해요"),
         ("READ", "조회", "보기만 하고 처리 버튼은 잠겨요"),
         ("WRITE", "조회·처리", "보고 처리 버튼도 눌러요 (결재 권한이 필요한 버튼은 결재 권한도 봐요)"))),
+    CodeGroup("LOGIN_EVENT", "로그인 기록 종류", "로그인 기록의 종류 (R-154).", "login_events.kind", (
+        ("LOGIN_OK", "로그인", "아이디·비밀번호가 맞아 들어옴"),
+        ("LOGIN_FAIL", "로그인 실패", "아이디·비밀번호가 틀렸거나 잠겼거나 쓸 수 없는 사용자"),
+        ("LOGOUT", "로그아웃", "스스로 나감"),
+        ("UNLOCK", "잠금 해제", "권한 관리자가 잠금을 풂 (틀린 횟수를 처음부터 다시 셈)"))),
     CodeGroup("APPROVAL_ACTION", "결재 행위", "주문 요청에 일어난 일. 순서는 DB가 지켜요 (R-100).",
               "order_approvals.action", (
                   ("REQUEST", "결재 요청", "작성자가 요청을 올림"),
@@ -572,7 +577,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("ROLE_SET", "권한 그룹 변경", "권한 그룹의 이름·설명·사용 여부를 바꿈"),
         ("ROLE_SCREEN", "화면 권한 변경", "권한 그룹이 화면마다 갖는 권한(권한 없음·조회·조회·처리)을 바꿈"),
         ("ROLE_ASSIGN", "권한 그룹 배정", "사용자를 권한 그룹에 넣음"),
-        ("ROLE_UNASSIGN", "권한 그룹 배정 해제", "사용자를 권한 그룹에서 뺌"))),
+        ("ROLE_UNASSIGN", "권한 그룹 배정 해제", "사용자를 권한 그룹에서 뺌"),
+        ("USER_PASSWORD", "비밀번호 설정", "사용자의 비밀번호를 정함 (관리자가 정하면 첫 로그인 때 변경 필요)"),
+        ("USER_UNLOCK", "로그인 잠금 해제", "5번 틀려 잠긴 사용자를 풂"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -791,7 +798,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, mandates, screen_rights, strategy_ops, upload
+    from . import ai_ops, allocation, asset_allocation, blocks, bonds, disclosures, login, mandates, screen_rights, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -816,6 +823,7 @@ def program_codes() -> dict[str, set[str]]:
         "USER_RIGHT": set(approval.RIGHTS),
         "USER_STATUS": set(screen_rights.USER_STATUSES),
         "SCREEN_ACCESS": set(screen_rights.ACCESS),
+        "LOGIN_EVENT": set(login.EVENTS),
         "APPROVAL_ACTION": set(approval.ACTIONS),
         "REQUEST_STATUS": set(approval.STATUSES),
         "ORDER_TYPE": set(approval.ORDER_TYPES),

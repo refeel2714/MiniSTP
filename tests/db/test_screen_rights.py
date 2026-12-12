@@ -1,8 +1,8 @@
 """사용자 마스터와 화면 권한 (R-153, ERD v2.45, 12/12 사용자): 권한 그룹 × 대표 화면(권한 없음·조회·조회·처리),
 사용자 그룹 배정, 사용자 상태(사용·정지·퇴사). 결재 권한(R-99)은 따로 두고, 처리 버튼은 두 층을 다 봐요.
 
-샘플 DB에는 권한 그룹 넷(관리자·운용역·재무·회계·조회 전용)이 있어 화면 권한 검사가 켜져 있어요. 샘플로 연 화면 서버는
-위쪽 사용자 칸에서 다른 사용자로 바꿔 권한을 시험해 봐요(연습용, 쿠키)."""
+샘플 DB에는 권한 그룹 넷(관리자·운용역·재무·회계·조회 전용)이 있어 화면 권한 검사가 켜져 있어요. 샘플 사용자는 모두
+비밀번호가 있어(R-154) 로그인해서 사용자별로 권한을 시험해 봐요."""
 import json
 import os
 import re
@@ -11,7 +11,7 @@ import pytest
 
 from ministp import approval, audit
 from ministp import screen_rights as sr
-from ministp.sample import build_sample
+from ministp.sample import SAMPLE_PASSWORD, build_sample
 from ministp.ui import app as ui_app
 from ministp.ui.definitions import load_lookups, load_menu, load_screens, representative_screens, tx_screens
 from ministp.ui.actions import ACTIONS
@@ -45,16 +45,21 @@ def page(client, path="/") -> dict:
                                 client.get(path).text, re.S).group(1))
 
 
-def sample_client(sample) -> TestClient:
+def login_as(client, uid, password=SAMPLE_PASSWORD):
+    """로그인 화면의 폼으로 들어가요 (R-154). 돌려주는 값: 로그인 POST의 응답(따라가지 않음)."""
+    form = client.get("/login").text
+    tok = re.search(r'name="token" value="([^"]+)"', form).group(1)
+    return client.post("/login", data={"token": tok, "next": "/", "user_id": uid, "password": password},
+                       follow_redirects=False)
+
+
+def sample_client(sample, uid=ME) -> TestClient:
+    """샘플 DB 화면 서버에 그 사용자로 로그인한 브라우저."""
     client = TestClient(ui_app.create_app(URL, calendar=CAL, fees=FEES, today=sample.last_day, env="sample",
-                                          allowed_hosts=["testserver"], write_dsn=URL))
+                                          allowed_hosts=["testserver"], write_dsn=URL, login=True))
+    r = login_as(client, uid)
+    assert r.status_code == 303 and r.headers["location"] == "/", r.text[:300]
     client.headers["X-STPUI-Token"] = page(client)["token"]
-    return client
-
-
-def as_user(client, uid):
-    r = client.post("/api/user", json={"user": uid})
-    assert r.status_code == 200, r.json()
     return client
 
 
@@ -87,7 +92,7 @@ def test_the_sample_turns_screen_rights_on_with_four_groups(conn, sample):
 
 
 def test_a_user_sees_only_their_screens_and_buttons_lock_on_read_only(sample):
-    client = as_user(sample_client(sample), "kim.trader")
+    client = sample_client(sample, "kim.trader")
     data = page(client, "/screen/STP-1210")
     assert data["user"]["id"] == "kim.trader" and data["user"]["roles"] == ["P02 운용역"]
     seen = screens_in(data)
@@ -104,7 +109,7 @@ def test_a_user_sees_only_their_screens_and_buttons_lock_on_read_only(sample):
 
 
 def test_the_server_refuses_a_button_without_write_and_audits_it(sample, conn):
-    client = as_user(sample_client(sample), "kim.trader")
+    client = sample_client(sample, "kim.trader")
     r = client.post("/api/action/STP5200U06", json={"params": {"name": "몰래 만든 그룹"}})
     assert r.status_code == 400 and "처리 권한이 없어요" in r.json()["error"]
     row = conn.execute("select action, outcome, actor, message from audit_log order by id desc limit 1").fetchone()
@@ -113,7 +118,7 @@ def test_the_server_refuses_a_button_without_write_and_audits_it(sample, conn):
 
 
 def test_groups_screens_and_members_change_from_the_screen(sample, conn):
-    client = as_user(sample_client(sample), ME)
+    client = sample_client(sample, ME)
     r = client.post("/api/action/STP5200U06", json={"params": {"name": "결재 담당", "description": "결재만"}})
     assert r.status_code == 200, r.json()
     rid = [x.role_id for x in sr.roles(conn) if x.name == "결재 담당"][0]
@@ -151,9 +156,10 @@ def test_a_locked_user_loses_screens_and_approval_rights(sample, conn):
         assert approval.rights_of(conn, "lee.fin", None, day) == {}
         acc = sr.access_of(conn, "lee.fin", day)
         assert acc.level("STP-3200") == "NONE" and "정지" in acc.blocked
-        client = sample_client(sample)
-        r = client.post("/api/user", json={"user": "lee.fin"})
-        assert r.status_code == 400 and "사용 중인 등록 사용자가 아니에요" in r.json()["error"]
+        client = TestClient(ui_app.create_app(URL, calendar=CAL, fees=FEES, today=sample.last_day, env="sample",
+                                              allowed_hosts=["testserver"], write_dsn=URL, login=True))
+        r = login_as(client, "lee.fin")                     # 비밀번호가 맞아도 정지 사용자는 못 들어와요 (R-154)
+        assert r.status_code == 401 and "정지 사용자라 로그인할 수 없어요" in r.text
         with audit.acting_as("CLI", "kim.trader"):          # 권한 관리자가 아니면 못 바꿔요
             with pytest.raises(sr.ScreenRightsError, match="권한 관리 권한이 없어요"):
                 sr.set_profile(conn, "lee.fin", day, status="ACTIVE")
@@ -171,22 +177,22 @@ def test_an_admin_always_keeps_the_rights_screen(sample, conn):
     try:
         choi = sr.access_of(conn, "choi.cfo", day)
         assert choi.roles == () and choi.level("STP-5200") == "WRITE" and choi.level("STP-1210") == "NONE"
-        client = as_user(sample_client(sample), "choi.cfo")
+        client = sample_client(sample, "choi.cfo")
         assert screens_in(page(client)) == {"STP-5200"}
     finally:
         with audit.acting_as("CLI", ME):
             sr.assign(conn, "P01", ["choi.cfo"], day, reason="시험: 되돌림")
 
 
-def test_switching_users_is_only_for_the_sample(sample):
+def test_without_login_the_user_is_whoever_started_the_server(sample):
+    """로그인을 요구하지 않는 서버(login=False)는 띄운 사람이 사용자예요. 세션 쿠키를 억지로 넣어도 바뀌지 않아요."""
     client = TestClient(ui_app.create_app(URL, calendar=CAL, fees=FEES, today=sample.last_day, env="paper",
                                           allowed_hosts=["testserver"], write_dsn=URL))
     data = page(client)
-    client.headers["X-STPUI-Token"] = data["token"]
-    assert data["user"]["switchable"] is False and "users" not in data["user"]
-    assert client.post("/api/user", json={"user": "kim.trader"}).status_code == 403
-    client.cookies.set(ui_app.USER_COOKIE, "kim.trader")          # 쿠키를 억지로 넣어도 운영에서는 띄운 사람이에요
+    assert data["user"]["id"] == ME and data["user"]["login"] is False
+    client.cookies.set(ui_app.SESSION_COOKIE, "made-up")
     assert page(client)["user"]["id"] == ME
+    assert client.get("/login", follow_redirects=False).headers["location"] == "/"
 
 
 def test_the_tables_keep_their_history(conn, sample):

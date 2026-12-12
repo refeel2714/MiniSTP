@@ -145,6 +145,8 @@ ACTIONS = {
     "ROLE_SCREEN": "화면 권한 변경",
     "ROLE_ASSIGN": "권한 그룹 배정",
     "ROLE_UNASSIGN": "권한 그룹 배정 해제",
+    "USER_PASSWORD": "비밀번호 설정",
+    "USER_UNLOCK": "로그인 잠금 해제",
 }
 MESSAGE_MAX = 500
 

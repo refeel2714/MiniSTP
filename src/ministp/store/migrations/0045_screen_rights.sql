@@ -1,13 +1,15 @@
--- title: 사용자 마스터와 화면 권한: 사용자 정보·상태 이력, 권한 그룹, 그룹별 화면 권한, 사용자 그룹 배정
+-- title: 사용자 마스터·화면 권한·로그인: 사용자 정보·상태 이력, 권한 그룹, 그룹별 화면 권한, 사용자 그룹 배정, 비밀번호·로그인 기록
 -- erd: 2.45
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.44 -> v2.45 (스펙 R-153 v1.109, 12/12 사용자 "사용자 마스터 및 화면별 권한 관리 화면, 결재 권한 화면을 디벨롭").
+-- ERD v2.44 -> v2.45 (스펙 R-153·R-154 v1.109, 12/12 사용자 "사용자 마스터 및 화면별 권한 관리 화면, 결재 권한 화면을 디벨롭").
 -- 지금까지 사용자는 결재 권한(user_rights)을 받는 ID와 이름뿐이고, 모든 화면은 누구나 보고 처리 버튼을 눌렀다.
 -- 이제 사용자에게 부서와 상태(사용·정지·퇴사)를 이력으로 두고, 화면 권한은 권한 그룹(P01 …)에 화면마다
 -- 권한 없음·조회·조회·처리로 주고 사용자를 그룹에 배정한다. 결재 권한(계좌·1건 한도·셀프 승인)은 그대로 따로 둔다.
--- 넷 다 수정·삭제 금지(이력으로만 쌓음). 사용자 그룹 배정이 한 행이라도 생기면 그때부터 화면 권한을 검사한다
--- (그 전에는 지금처럼 모든 화면이 열려 있어 적용 직후 동작은 같다). 기존 행은 바뀌지 않는다.
+-- 모두 수정·삭제 금지(이력으로만 쌓음). 사용자 그룹 배정이 한 행이라도 생기면 그때부터 화면 권한을 검사한다
+-- (그 전에는 지금처럼 모든 화면이 열려 있어 적용 직후 동작은 같다).
+-- 로그인(R-154): 비밀번호 이력과 로그인 기록. 비밀번호가 한 사람이라도 생기면 화면 서버가 로그인을 요구한다
+-- (그 전에는 지금처럼 화면 서버를 띄운 PC 로그인 이름이 사용자). 기존 행은 바뀌지 않는다.
 
 -- 사용자 정보 이력: 이름·부서·상태를 적용시작일과 함께 쌓는다. 행이 없으면 app_users의 이름, 상태 사용.
 create table app_user_profiles (
@@ -66,10 +68,34 @@ create table user_roles (
 );
 create index user_roles_user_idx on user_roles (user_id, role_id, row_id);
 
+-- 로그인 (R-154): 비밀번호 이력. 사용자마다 마지막 행이 지금 비밀번호(원문은 저장하지 않고 scrypt 해시만).
+-- 한 행이라도 있으면 화면 서버가 로그인을 요구한다.
+create table app_user_credentials (
+    row_id      bigserial primary key,
+    user_id     text not null references app_users (user_id),
+    pw_hash     text not null check (pw_hash like 'scrypt$%'),
+    must_change boolean not null,
+    changed_by  text not null check (changed_by <> ''),
+    reason      text,
+    created_at  timestamptz not null default now()
+);
+create index app_user_credentials_user_idx on app_user_credentials (user_id, row_id);
+
+-- 로그인 기록: 성공·실패·로그아웃·잠금 해제. 마지막 성공·잠금 해제·새 비밀번호 뒤의 실패가 5번이면 잠긴다.
+create table login_events (
+    row_id     bigserial primary key,
+    user_id    text not null check (length(user_id) between 1 and 64),
+    kind       text not null check (kind in ('LOGIN_OK', 'LOGIN_FAIL', 'LOGOUT', 'UNLOCK')),
+    detail     text,
+    created_at timestamptz not null default now()
+);
+create index login_events_user_idx on login_events (user_id, row_id);
+
 do $$
 declare t text;
 begin
-    foreach t in array array['app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens', 'user_roles'] loop
+    foreach t in array array['app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens', 'user_roles',
+                              'app_user_credentials', 'login_events'] loop
         execute format('create trigger %I before update or delete on %I
                         for each row execute function ministp_forbid_change()', t || '_append_only', t);
         execute format('create trigger %I before truncate on %I
@@ -105,7 +131,23 @@ select a.user_id, a.role_id, a.changed_by, a.reason, a.created_at, a.row_id
   join screen_roles_v r using (role_id)
  where a.granted and r.in_use;
 
+-- 로그인 상태: 비밀번호가 있는지, 첫 변경이 필요한지, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤로 틀린 횟수.
+create view login_status_v as
+select u.user_id, c.row_id is not null as has_password, coalesce(c.must_change, false) as must_change,
+       c.created_at as password_set_at, ok.last_login,
+       (select count(*) from login_events f
+         where f.user_id = u.user_id and f.kind = 'LOGIN_FAIL'
+           and f.created_at > greatest(c.created_at, r.reset_at, '-infinity'::timestamptz))::int as failures
+  from app_users u
+  left join lateral (select x.row_id, x.must_change, x.created_at from app_user_credentials x
+                      where x.user_id = u.user_id order by x.row_id desc limit 1) c on true
+  left join lateral (select max(e.created_at) as last_login from login_events e
+                      where e.user_id = u.user_id and e.kind = 'LOGIN_OK') ok on true
+  left join lateral (select max(e.created_at) as reset_at from login_events e
+                      where e.user_id = u.user_id and e.kind in ('LOGIN_OK', 'UNLOCK')) r on true;
+
 insert into code_groups (group_id, name, description, used_by, fixed) values
+    ('LOGIN_EVENT', '로그인 기록 종류', '로그인 기록의 종류 (R-154).', 'login_events.kind', true),
     ('USER_STATUS', '사용자 상태', '사용자 마스터의 상태 (R-153). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.', 'app_user_profiles.status', true),
     ('SCREEN_ACCESS', '화면 권한', '권한 그룹이 화면마다 갖는 권한 (R-153). 처리는 조회를 포함해요.', 'role_screens.access', true);
 insert into common_codes (group_id, code, name, description, sort_order) values
@@ -120,7 +162,13 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('AUDIT_ACTION', 'ROLE_SET', '권한 그룹 변경', '권한 그룹의 이름·설명·사용 여부를 바꿈', 111),
     ('AUDIT_ACTION', 'ROLE_SCREEN', '화면 권한 변경', '권한 그룹이 화면마다 갖는 권한(권한 없음·조회·조회·처리)을 바꿈', 112),
     ('AUDIT_ACTION', 'ROLE_ASSIGN', '권한 그룹 배정', '사용자를 권한 그룹에 넣음', 113),
-    ('AUDIT_ACTION', 'ROLE_UNASSIGN', '권한 그룹 배정 해제', '사용자를 권한 그룹에서 뺌', 114);
+    ('AUDIT_ACTION', 'ROLE_UNASSIGN', '권한 그룹 배정 해제', '사용자를 권한 그룹에서 뺌', 114),
+    ('AUDIT_ACTION', 'USER_PASSWORD', '비밀번호 설정', '사용자의 비밀번호를 정함 (관리자가 정하면 첫 로그인 때 변경 필요)', 115),
+    ('AUDIT_ACTION', 'USER_UNLOCK', '로그인 잠금 해제', '5번 틀려 잠긴 사용자를 풂', 116),
+    ('LOGIN_EVENT', 'LOGIN_OK', '로그인', '아이디·비밀번호가 맞아 들어옴', 1),
+    ('LOGIN_EVENT', 'LOGIN_FAIL', '로그인 실패', '아이디·비밀번호가 틀렸거나 잠겼거나 쓸 수 없는 사용자', 2),
+    ('LOGIN_EVENT', 'LOGOUT', '로그아웃', '스스로 나감', 3),
+    ('LOGIN_EVENT', 'UNLOCK', '잠금 해제', '권한 관리자가 잠금을 풂 (틀린 횟수를 처음부터 다시 셈)', 4);
 
 comment on table app_user_profiles is '사용자 정보 이력 (이름·부서·상태, 적용시작일, 수정·삭제 불가)';
 comment on column app_user_profiles.row_id is '행 번호';
@@ -191,3 +239,25 @@ comment on column user_roles_v.changed_by is '배정한 사람';
 comment on column user_roles_v.reason is '사유';
 comment on column user_roles_v.created_at is '배정 시각';
 comment on column user_roles_v.row_id is '행 번호';
+
+comment on table app_user_credentials is '비밀번호 이력 (사용자마다 마지막 행이 지금 비밀번호, 원문 없이 해시만, 한 행이라도 있으면 화면이 로그인을 요구, 수정·삭제 불가)';
+comment on column app_user_credentials.row_id is '행 번호';
+comment on column app_user_credentials.user_id is '사용자 ID';
+comment on column app_user_credentials.pw_hash is '비밀번호 해시 (scrypt, 원문은 저장하지 않음)';
+comment on column app_user_credentials.must_change is '변경 필요 여부 (관리자가 정한 비밀번호는 첫 로그인 때 바꿈)';
+comment on column app_user_credentials.changed_by is '정한 사람';
+comment on column app_user_credentials.reason is '사유';
+comment on column app_user_credentials.created_at is '기록 시각';
+comment on table login_events is '로그인 기록 (성공·실패·로그아웃·잠금 해제, 수정·삭제 불가)';
+comment on column login_events.row_id is '행 번호';
+comment on column login_events.user_id is '사용자 ID (실패는 입력한 그대로)';
+comment on column login_events.kind is '기록 종류 (LOGIN_OK 로그인 / LOGIN_FAIL 실패 / LOGOUT 로그아웃 / UNLOCK 잠금 해제)';
+comment on column login_events.detail is '내용';
+comment on column login_events.created_at is '기록 시각';
+comment on view login_status_v is '로그인 상태 (비밀번호 유무, 변경 필요, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤로 틀린 횟수)';
+comment on column login_status_v.user_id is '사용자 ID';
+comment on column login_status_v.has_password is '비밀번호 여부';
+comment on column login_status_v.must_change is '변경 필요 여부';
+comment on column login_status_v.password_set_at is '비밀번호 정한 시각';
+comment on column login_status_v.last_login is '마지막 로그인';
+comment on column login_status_v.failures is '틀린 횟수';

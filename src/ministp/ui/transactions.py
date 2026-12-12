@@ -70,7 +70,7 @@ def _date(v):
     return dt.date.fromisoformat(v) if isinstance(v, str) else v
 
 
-COERCE = {"date": _date, "text": str, "int": int, "bool": lambda v: v in (True, "true", "1", "on", 1)}
+COERCE = {"date": _date, "text": str, "int": int, "bool": lambda v: v in (True, "true", "1", "on", 1), "secret": str}
 
 
 def _holdings(c: TxContext, p) -> TxResult:
@@ -1925,9 +1925,10 @@ def _approval_set(c: TxContext, p) -> TxResult:
 
 def _app_users(c: TxContext, p) -> TxResult:
     """STP-5200 사용자: 사용자 마스터(오늘의 이름·부서·상태)와 권한 그룹·결재 권한 수. 목록은 작은 창으로 (R-153)."""
-    from .. import approval
+    from .. import approval, login
     from .. import screen_rights as sr
     user, _ = _who(c)
+    logins = login.statuses(c.conn)
     roles = {}
     for uid, rid, name in c.conn.execute("select r.user_id, r.role_id, v.name from user_roles_v r"
                                          " join screen_roles_v v using (role_id) order by r.role_id"):
@@ -1946,13 +1947,17 @@ def _app_users(c: TxContext, p) -> TxResult:
                                "" if code != "ORDER_APPROVE" else "한도 없음" if limit is None else f"{limit:,}",
                                "Y" if self_ok else ""] for code, acct, limit, self_ok in rights]} if rights else None
         created = c.conn.execute("select created_at from app_users where user_id = %s", (u.user_id,)).fetchone()[0]
+        st = logins.get(u.user_id)
         rows.append((u.user_id, u.name, u.dept, u.status, f"{len(mine)}개" if mine else "없음", role_pop,
-                     f"{len(rights)}개" if rights else "없음", right_pop, created, u.user_id == user))
+                     f"{len(rights)}개" if rights else "없음", right_pop, st.label if st else "비밀번호 없음",
+                     st.last_login if st else None, st.failures if st else 0, created, u.user_id == user))
     on = sr.enforced(c.conn)
     return TxResult({"main": Dataset(("user_id", "name", "dept", "status", "roles", "role_parts", "rights", "right_parts",
-                                      "created_at", "me"), tuple(rows))},
+                                      "login", "last_login", "failures", "created_at", "me"), tuple(rows))},
                     {"user": user, "admin_lock": _admin_lock(c, user), "selected": user,
-                     "enforced": "켜짐 (그룹에 배정된 화면만)" if on else "꺼짐 (그룹 배정 전이라 모든 화면이 열려 있어요)"})
+                     "enforced": "켜짐 (그룹에 배정된 화면만)" if on else "꺼짐 (그룹 배정 전이라 모든 화면이 열려 있어요)",
+                     "login": "켜짐 (아이디·비밀번호로 들어와요)" if login.enabled(c.conn)
+                     else "꺼짐 (비밀번호가 아직 없어 PC 로그인 이름이 사용자예요)"})
 
 
 def _screen_list() -> list[dict]:

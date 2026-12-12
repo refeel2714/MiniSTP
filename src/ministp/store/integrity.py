@@ -57,7 +57,8 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "bond_orders", "bond_order_acks", "bond_order_cancels",
                       "bond_order_requests", "bond_order_approvals", "bond_order_send_fails",
                       "valuation_prices", "valuation_price_decisions",
-                      "app_user_profiles", "screen_roles", "screen_role_versions", "role_screens", "user_roles")
+                      "app_user_profiles", "screen_roles", "screen_role_versions", "role_screens", "user_roles",
+                      "app_user_credentials", "login_events")
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
                     "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).

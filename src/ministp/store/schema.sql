@@ -692,6 +692,29 @@ create table if not exists user_roles (
 );
 create index if not exists user_roles_user_idx on user_roles (user_id, role_id, row_id);
 
+-- 로그인 (R-154): 비밀번호 이력. 사용자마다 마지막 행이 지금 비밀번호(원문은 저장하지 않고 scrypt 해시만).
+-- 한 행이라도 있으면 화면 서버가 로그인을 요구한다.
+create table if not exists app_user_credentials (
+    row_id      bigserial primary key,
+    user_id     text not null references app_users (user_id),
+    pw_hash     text not null check (pw_hash like 'scrypt$%'),
+    must_change boolean not null,
+    changed_by  text not null check (changed_by <> ''),
+    reason      text,
+    created_at  timestamptz not null default now()
+);
+create index if not exists app_user_credentials_user_idx on app_user_credentials (user_id, row_id);
+
+-- 로그인 기록: 성공·실패·로그아웃·잠금 해제. 마지막 성공·잠금 해제·새 비밀번호 뒤의 실패가 5번이면 잠긴다.
+create table if not exists login_events (
+    row_id     bigserial primary key,
+    user_id    text not null check (length(user_id) between 1 and 64),
+    kind       text not null check (kind in ('LOGIN_OK', 'LOGIN_FAIL', 'LOGOUT', 'UNLOCK')),
+    detail     text,
+    created_at timestamptz not null default now()
+);
+create index if not exists login_events_user_idx on login_events (user_id, row_id);
+
 -- v2.16: 투자 지침 (R-107). 한도 종류(사용자가 만들고 고침, 계산 방식은 프로그램), 지침(한도 묶음)과 종류별 한도 이력,
 -- 계좌 매핑 이력(G00 = 지침 없음). 데이터(G00·G01과 기본 계좌 매핑)는 init_schema가 0016 마이그레이션과 같게 넣는다.
 create table if not exists limit_kinds (
@@ -2187,7 +2210,7 @@ begin
                              'bond_order_requests', 'bond_order_approvals', 'bond_order_send_fails',
                              'valuation_prices', 'valuation_price_decisions',
                              'app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens',
-                             'user_roles'] loop
+                             'user_roles', 'app_user_credentials', 'login_events'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -2950,6 +2973,21 @@ select a.user_id, a.role_id, a.changed_by, a.reason, a.created_at, a.row_id
   join screen_roles_v r using (role_id)
  where a.granted and r.in_use;
 
+-- 로그인 상태: 비밀번호가 있는지, 첫 변경이 필요한지, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤로 틀린 횟수.
+create or replace view login_status_v as
+select u.user_id, c.row_id is not null as has_password, coalesce(c.must_change, false) as must_change,
+       c.created_at as password_set_at, ok.last_login,
+       (select count(*) from login_events f
+         where f.user_id = u.user_id and f.kind = 'LOGIN_FAIL'
+           and f.created_at > greatest(c.created_at, r.reset_at, '-infinity'::timestamptz))::int as failures
+  from app_users u
+  left join lateral (select x.row_id, x.must_change, x.created_at from app_user_credentials x
+                      where x.user_id = u.user_id order by x.row_id desc limit 1) c on true
+  left join lateral (select max(e.created_at) as last_login from login_events e
+                      where e.user_id = u.user_id and e.kind = 'LOGIN_OK') ok on true
+  left join lateral (select max(e.created_at) as reset_at from login_events e
+                      where e.user_id = u.user_id and e.kind in ('LOGIN_OK', 'UNLOCK')) r on true;
+
 create or replace view order_requests_v as
 select q.trade_date, q.request_no, q.account_id, q.order_type, q.created_by, q.created_at,
        n.lines as line_count, n.amount,
@@ -3671,6 +3709,27 @@ comment on column user_roles_v.changed_by is '배정한 사람';
 comment on column user_roles_v.reason is '사유';
 comment on column user_roles_v.created_at is '배정 시각';
 comment on column user_roles_v.row_id is '행 번호';
+comment on table app_user_credentials is '비밀번호 이력 (사용자마다 마지막 행이 지금 비밀번호, 원문 없이 해시만, 한 행이라도 있으면 화면이 로그인을 요구, 수정·삭제 불가)';
+comment on column app_user_credentials.row_id is '행 번호';
+comment on column app_user_credentials.user_id is '사용자 ID';
+comment on column app_user_credentials.pw_hash is '비밀번호 해시 (scrypt, 원문은 저장하지 않음)';
+comment on column app_user_credentials.must_change is '변경 필요 여부 (관리자가 정한 비밀번호는 첫 로그인 때 바꿈)';
+comment on column app_user_credentials.changed_by is '정한 사람';
+comment on column app_user_credentials.reason is '사유';
+comment on column app_user_credentials.created_at is '기록 시각';
+comment on table login_events is '로그인 기록 (성공·실패·로그아웃·잠금 해제, 수정·삭제 불가)';
+comment on column login_events.row_id is '행 번호';
+comment on column login_events.user_id is '사용자 ID (실패는 입력한 그대로)';
+comment on column login_events.kind is '기록 종류 (LOGIN_OK 로그인 / LOGIN_FAIL 실패 / LOGOUT 로그아웃 / UNLOCK 잠금 해제)';
+comment on column login_events.detail is '내용';
+comment on column login_events.created_at is '기록 시각';
+comment on view login_status_v is '로그인 상태 (비밀번호 유무, 변경 필요, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤로 틀린 횟수)';
+comment on column login_status_v.user_id is '사용자 ID';
+comment on column login_status_v.has_password is '비밀번호 여부';
+comment on column login_status_v.must_change is '변경 필요 여부';
+comment on column login_status_v.password_set_at is '비밀번호 정한 시각';
+comment on column login_status_v.last_login is '마지막 로그인';
+comment on column login_status_v.failures is '틀린 횟수';
 
 comment on view order_requests_v is '주문 요청 현황 (요청마다 한 행, 상태는 결재 이력의 마지막 행과 줄별 전송 결과)';
 comment on column order_requests_v.trade_date is '주문일';

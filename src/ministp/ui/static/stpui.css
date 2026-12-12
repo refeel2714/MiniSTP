@@ -618,9 +618,31 @@ button.primary:active, .tile:active { transform: scale(.97); }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .top .who { font-size: 12px; color: var(--top-muted); white-space: nowrap; }
 .top .who b { color: var(--top-ink); font-weight: 600; }
-/* 연습용 사용자 바꾸기 (샘플 DB, R-153) */
-.top .who .whosel { font: inherit; color: var(--top-ink); background: transparent; border: 1px solid var(--top-muted);
-  border-radius: 6px; padding: 1px 4px; max-width: 220px; }
+/* 화면 사용자 (R-153, R-154): 이름 머리글자 동그라미 + 이름 + 아이디. 로그인했으면 누르면 작은 창 */
+.top .who { display: inline-flex; align-items: center; gap: 6px; }
+.top .who .avatar { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px;
+  font-weight: 700; color: #fff; background: var(--ai-grad); flex: none; }
+.top .who .uid { color: var(--top-muted); font-size: 11px; }
+.top details.who { position: relative; }
+.top details.who > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  padding: 3px 8px 3px 4px; border-radius: 999px; }
+.top details.who > summary::-webkit-details-marker { display: none; }
+.top details.who > summary:hover, .top details.who[open] > summary { background: color-mix(in srgb, var(--top-ink) 8%, transparent); }
+.top .whobox { position: absolute; right: 0; top: calc(100% + 6px); min-width: 240px; padding: 12px; border-radius: 10px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong); box-shadow: 0 12px 32px rgba(0,0,0,.14);
+  display: grid; gap: 8px; white-space: normal; z-index: 20; }
+.top .whobox p { margin: 0; }
+.top .whobox .whohead span { color: var(--muted); }
+.top .whobox .whogroups { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.top .whobox a { color: var(--accent); text-decoration: none; }
+.top .whobox a:hover { text-decoration: underline; }
+.top .whobox button { justify-self: start; height: 28px; padding: 0 12px; }
+/* Tradger AI 브랜드 (12/12): 표 + 이름, AI는 AI 색으로 */
+.brand { display: inline-flex; align-items: center; gap: 7px; }
+.brand .mark { display: block; width: 22px; height: 22px; }
+.brand .word { font-weight: 700; letter-spacing: -.01em; }
+.brand .ai { font-weight: 800; font-size: .82em; letter-spacing: .02em; background: var(--ai-grad); -webkit-background-clip: text;
+  background-clip: text; color: transparent; }
 /* 화면 권한이 없을 때 (R-153) */
 main.denied { max-width: 560px; margin: 15vh auto; padding: 24px; font-family: inherit; line-height: 1.6; }
 main.denied h1 { font-size: 20px; margin: 0 0 8px; }

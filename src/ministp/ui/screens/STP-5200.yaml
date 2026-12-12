@@ -1,12 +1,16 @@
 id: STP-5200
 title: 사용자·권한
-purpose: 사용자 마스터와 두 층의 권한을 한 화면에서 관리해요(R-153, R-99, R-102). 화면 권한은 무엇을 보고 어느 화면의 처리 버튼을 누르는지예요. 권한 그룹(P01 …)에 대표 화면마다 권한 없음·조회·조회·처리를 주고, 사용자를 그룹에 넣어요. 여러 그룹이면 가장 넓은 권한이고, 딸린 화면은 대표 화면을 따라요. 결재 권한은 어느 계좌에서 주문을 쓰고 얼마까지 승인하는지(1건 한도, 셀프 승인)예요. 처리 버튼은 두 층을 다 봐요. 주문 화면에 조회·처리가 있어도 그 계좌의 주문 작성 권한이 없으면 잠겨요. 사용자 탭에서는 사용자를 등록하고 이름·부서·상태(사용·정지·퇴사)를 바꾸고, 오른쪽에서 그 사람이 실제로 쓰는 화면 권한, 권한 그룹 이력, 결재 권한 이력을 봐요. 권한 그룹 탭에서는 그룹을 만들고 화면마다 권한을 체크해 한 번에 바꿔요. 그룹 사용자 탭에서는 전체 사용자에서 체크해 → 로 그룹에 넣고 ← 로 빼요. 모두 고치지 않고 이력에 한 줄씩 쌓여요. 사용자 그룹 배정이 한 번이라도 생기면 그때부터 화면 권한을 검사해요(그 전에는 모든 화면이 열려 있어요). 모든 계좌의 권한 관리 권한자는 그룹과 상관없이 이 화면을 늘 써요. 사용자 ID는 지금 PC 로그인 이름이고(화면 서버를 띄운 사람), 샘플 DB에서는 화면 위 사용자 칸에서 다른 사용자로 바꿔 권한을 시험해 봐요.
+purpose: 사용자 마스터와 두 층의 권한을 한 화면에서 관리해요(R-153, R-99, R-102). 화면 권한은 무엇을 보고 어느 화면의 처리 버튼을 누르는지예요. 권한 그룹(P01 …)에 대표 화면마다 권한 없음·조회·조회·처리를 주고, 사용자를 그룹에 넣어요. 여러 그룹이면 가장 넓은 권한이고, 딸린 화면은 대표 화면을 따라요. 결재 권한은 어느 계좌에서 주문을 쓰고 얼마까지 승인하는지(1건 한도, 셀프 승인)예요. 처리 버튼은 두 층을 다 봐요. 주문 화면에 조회·처리가 있어도 그 계좌의 주문 작성 권한이 없으면 잠겨요. 사용자 탭에서는 사용자를 등록하고 이름·부서·상태(사용·정지·퇴사)를 바꾸고, 오른쪽에서 그 사람이 실제로 쓰는 화면 권한, 권한 그룹 이력, 결재 권한 이력을 봐요. 권한 그룹 탭에서는 그룹을 만들고 화면마다 권한을 체크해 한 번에 바꿔요. 그룹 사용자 탭에서는 전체 사용자에서 체크해 → 로 그룹에 넣고 ← 로 빼요. 모두 고치지 않고 이력에 한 줄씩 쌓여요. 사용자 그룹 배정이 한 번이라도 생기면 그때부터 화면 권한을 검사해요(그 전에는 모든 화면이 열려 있어요). 모든 계좌의 권한 관리 권한자는 그룹과 상관없이 이 화면을 늘 써요. 사용자 ID는 화면 로그인 아이디예요(R-154). 비밀번호가 한 사람이라도 생기면 화면이 로그인을 요구하고, 그 전에는 화면 서버를 띄운 PC 로그인 이름이 사용자예요. **비밀번호 수정**으로 정해 준 비밀번호는 첫 로그인 때 본인이 바꾸고, 5번 틀려 잠기면 **잠금 해제**로 풀어요. 샘플 DB는 모든 사용자의 비밀번호가 sample1234라 로그인 화면에서 골라 들어가 권한별로 시험해 봐요.
 summary: 사용자 마스터, 권한 그룹별 화면 권한, 그룹 배정, 결재 권한을 관리해요.
 guide:
   - target: grid.users
     title: 사용자
-    text: 사용자 ID는 PC 로그인 이름이에요. 처음 한 사람은 누구나 등록해 자기에게 권한 관리를 주고, 그 뒤로는 권한 관리자만 바꿔요. **삭제**는 퇴사 행이에요(지난 기록에는 이름이 남아요). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.
+    text: 사용자 ID는 화면 로그인 아이디예요. 처음 한 사람은 누구나 등록해 자기에게 권한 관리를 주고, 그 뒤로는 권한 관리자만 바꿔요. **삭제**는 퇴사 행이에요(지난 기록에는 이름이 남아요). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.
     rule: R-153
+  - target: grid.users
+    title: 로그인
+    text: 로그인 칸은 비밀번호 없음·사용·첫 변경 필요·잠김이에요. **비밀번호 수정**으로 정해 준 비밀번호는 첫 로그인 때 본인이 바꿔요. 첫 비밀번호는 본인 것부터 정해요(비밀번호가 생기는 순간 화면이 로그인을 요구해요). 5번 틀리면 잠기고 **잠금 해제**로 풀어요.
+    rule: R-154
   - target: grid.screens_of
     title: 화면 권한
     text: 이 사용자가 지금 쓰는 대표 화면별 권한과 그 근거 그룹이에요. 여러 그룹이면 가장 넓은 권한이에요.
@@ -42,7 +46,7 @@ grids:
     load: open
     key: user_id
     live: true
-    meta: {user: 지금 사용자, enforced: 화면 권한 검사}
+    meta: {user: 지금 사용자, enforced: 화면 권한 검사, login: 로그인}
     columns:
       - {name: user_id, source: app_users.user_id, format: code}
       - {name: name, source: app_users_v.name}
@@ -52,6 +56,9 @@ grids:
       - {name: role_parts, label: 권한 그룹 목록, format: json, hidden: true}
       - {name: rights, label: 결재 권한, display: pop, pop: right_parts, help: 오늘 적용되는 결재 권한 수예요. 누르면 권한·계좌·1건 한도가 작은 창으로 떠요.}
       - {name: right_parts, label: 결재 권한 목록, format: json, hidden: true}
+      - {name: login, label: 로그인, display: pill, color: status, help: "비밀번호 없음·사용·첫 변경 필요(관리자가 정해 준 비밀번호)·잠김(5번 틀림)이에요."}
+      - {name: last_login, source: login_status_v.last_login, format: datetime, hidden: true}
+      - {name: failures, source: login_status_v.failures, hidden: true}
       - {name: created_at, source: app_users.created_at, format: datetime, hidden: true}
       - {name: me, label: 나, hidden: true}
     actions:
@@ -78,6 +85,17 @@ grids:
           - {name: status, source: app_user_profiles.status, type: select, options: [ACTIVE, LOCKED]}
           - {name: effective_from, source: app_user_profiles.effective_from, type: date, default: today}
           - {name: reason, source: app_user_profiles.reason}
+      - id: password
+        label: 비밀번호 수정
+        tx: STP5200U12
+        lock: admin_lock
+        needs_row: true
+        shows: [user_id, name, login]
+        note: 남의 비밀번호는 첫 로그인 때 본인이 바꿔야 해요. 첫 비밀번호는 본인 것부터 정해요. 8자 이상, 영문과 숫자를 함께, 아이디는 넣지 않아요. 비밀번호는 해시로만 남고 감사 로그에도 남지 않아요.
+        fields:
+          - {name: user_id, source: app_users.user_id, column: user_id, readonly: true}
+          - {name: password, source: app_user_credentials.pw_hash, label: 새 비밀번호, type: password}
+          - {name: reason, source: app_user_credentials.reason}
       - id: retire
         label: 삭제
         tx: STP5200U05
@@ -89,6 +107,16 @@ grids:
           - {name: user_id, source: app_users.user_id, column: user_id, readonly: true}
           - {name: effective_from, source: app_user_profiles.effective_from, type: date, default: today}
           - {name: reason, source: app_user_profiles.reason}
+      - id: unlock
+        label: 잠금 해제
+        tx: STP5200U13
+        lock: admin_lock
+        needs_row: true
+        shows: [user_id, name, login, failures]
+        note: 틀린 횟수를 처음부터 다시 세요. 비밀번호를 잊었으면 잠금 해제 대신 비밀번호 수정으로 새 비밀번호를 정해 주세요(그것도 잠금을 풀어요).
+        fields:
+          - {name: user_id, source: app_users.user_id, column: user_id, readonly: true}
+          - {name: reason, source: login_events.detail, label: 사유}
   - id: screens_of
     title: 화면 권한
     tab: users

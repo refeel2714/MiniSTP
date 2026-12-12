@@ -228,6 +228,9 @@
       body: JSON.stringify(payload),
     });
     const body = await r.json().catch(() => ({ error: "응답을 읽지 못했어요 (HTTP " + r.status + ")" }));
+    // 로그인 (R-154): 세션이 끝났으면 로그인 화면으로, 비밀번호를 바꿔야 하면 변경 화면으로
+    if (body.login && r.status === 401) location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
+    if (body.login && r.status === 403) location.href = "/password";
     if (!r.ok || body.error) throw new Error(body.error || "HTTP " + r.status);
     return body;
   }
@@ -833,6 +836,8 @@
     if (f.type === "bool") return h("input", { ...attrs, type: "checkbox", checked: start === true || start === "true", disabled: f.readonly });
     if (f.type === "date") return dateInput({ ...attrs, readonly: f.readonly }, start);
     if (f.type === "textarea") return h("textarea", { ...attrs, rows: attrs.rows || 5, readonly: f.readonly, spellcheck: "false", text: start ?? "" });
+    // 비밀번호 칸 (R-154): 가려서 쓰고 브라우저가 기억하지 않게 해요
+    if (f.type === "password") return h("input", { ...attrs, type: "password", value: "", autocomplete: "new-password", spellcheck: "false" });
     if (f.integer || (f.presets && f.presets.length)) return wholeInput(f, start, attrs);
     return h("input", { ...attrs, type: f.type === "number" ? "number" : "text",
       value: start ?? "", readonly: f.readonly, autocomplete: "off", spellcheck: "false" });
@@ -1040,8 +1045,8 @@
         window.dispatchEvent(new Event("resize"));      // a split screen fits itself to the room it has
       } }, h("span", { class: "bars", "aria-hidden": "true" }), "메뉴");
     toggle.setAttribute("aria-expanded", String(!shut()));
-    // 화면 사용자 (R-99, R-153): 처리 버튼과 감사 로그는 이 사람으로 기록돼요. 샘플 DB에서는 등록된 다른 사용자로 바꿔
-    // 권한별로 화면을 시험해요(연습용, 로그인이 아니에요). 권한 그룹은 머무르면 보여요.
+    // 화면 사용자 (R-99, R-153, R-154): 처리 버튼과 감사 로그는 이 사람으로 기록돼요. 로그인했으면 누르면 작은 창에
+    // 권한 그룹, 비밀번호 변경, 로그아웃이 있어요. 로그인 전 서버(비밀번호가 아직 없음)는 PC 로그인 이름이에요.
     function whoChip() {
       const u = DATA.user;
       const groups = (u.roles || []).length ? "권한 그룹: " + u.roles.join(", ")
@@ -1049,22 +1054,26 @@
       const tip = (u.name ? `${u.id} ${u.name}${u.dept ? " · " + u.dept : ""} · ${u.status}` : `${u.id} (미등록)`)
         + "\n" + groups + (u.admin ? "\n권한 관리자" : "") + (u.blocked ? "\n" + u.blocked : "")
         + "\n처리 버튼과 감사 로그는 이 사용자로 기록돼요";
-      if (u.switchable && (u.users || []).length) {
-        const sel = h("select", { class: "whosel", title: tip + "\n(샘플 DB: 다른 사용자로 바꿔 권한을 시험해 봐요)",
-          "aria-label": "연습용 사용자 바꾸기",
-          onchange: () => post("/api/user", { user: sel.value }, { "X-STPUI-Token": DATA.token })
-            .then(() => location.reload()).catch(e => { toast(String(e.message || e), "err"); sel.value = u.id; }) },
-          (u.users.some(x => x.id === u.id) ? [] : [h("option", { value: u.id, text: u.id + " (미등록)", selected: true })])
-            .concat(u.users.map(x => h("option", { value: x.id, selected: x.id === u.id,
-              text: `${x.name} (${x.id})${x.dept ? " · " + x.dept : ""}` }))));
-        return h("span", { class: "who" }, "사용자 ", sel);
-      }
-      return h("span", { class: "who", title: tip },
-        "사용자 ", h("b", { text: u.id }), u.name ? " " + u.name : " (미등록)");
+      const face = [h("span", { class: "avatar", "aria-hidden": "true", text: (u.name || u.id || "?").slice(0, 1) }),
+        h("b", { text: u.name || u.id }), u.name ? h("span", { class: "uid", text: u.id }) : " (미등록)"];
+      if (!u.login) return h("span", { class: "who", title: tip + "\n(로그인 전: 화면 서버를 띄운 PC 로그인 이름)" }, ...face);
+      const out = () => post("/logout", {}, { "X-STPUI-Token": DATA.token })
+        .then(b => { location.href = b.to || "/login"; }).catch(e => toast(String(e.message || e), "err"));
+      return h("details", { class: "who menu" },
+        h("summary", { title: tip }, ...face),
+        h("div", { class: "whobox" },
+          h("p", { class: "whohead" }, h("b", { text: u.name || u.id }), " ", h("span", { text: u.id }),
+            u.dept ? h("span", { class: "dept", text: " · " + u.dept }) : null),
+          h("p", { class: "whogroups", text: groups + (u.admin ? " · 권한 관리자" : "") }),
+          h("a", { href: "/password", text: "비밀번호 변경" }),
+          h("button", { type: "button", class: "ghost", onclick: out, text: "로그아웃" })));
     }
     return h("header", { class: "top" },
       toggle,
-      h("a", { class: "brand", href: "/" }, "MiniSTP ", h("b", { text: "STP-UI" })),
+      // Tradger AI (12/12 사용자 결정): Trader + Ledger, AI는 뒤에 붙는 기능 이름
+      h("a", { class: "brand", href: "/", title: "Tradger AI · 체결이 곧 전표다" },
+        h("img", { class: "mark", src: "/static/brand/tradger-mark.svg", alt: "", width: 22, height: 22 }),
+        h("span", { class: "word", text: "Tradger" }), h("span", { class: "ai", text: "AI" })),
       h("span", { class: "grow" }),
       h("button", { type: "button", class: "jumpbtn", title: "화면이나 종목으로 바로 가기 (Ctrl+K)", onclick: openJump },
         calm() ? "화면·종목·할 일 찾기" : "바로 가기", h("kbd", { text: "Ctrl K" })),

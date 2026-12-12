@@ -244,6 +244,7 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
 # 사용자·화면 권한 (R-153): 부서와 권한 그룹 넷. 관리자(전부 처리)·운용역(주문·전략 처리)·재무·회계(대사·원장·기준정보·결재
 # 처리)·조회 전용(관리 화면 빼고 조회). 샘플을 만든 PC 사용자는 관리자라 모든 화면을 쓰고, 화면 위 사용자 칸에서 다른
 # 사용자로 바꿔 권한별 화면을 시험해 봐요. 조회 전용 사용자 박감사는 결재 권한이 없어요.
+SAMPLE_PASSWORD = "sample1234"   # 샘플 DB 사용자의 로그인 비밀번호 (R-154, 샘플에서만 화면에 보여요)
 SAMPLE_DEPTS = {"choi.cfo": "재무팀", "kim.trader": "자금운용팀", "lee.fin": "재무팀"}
 SAMPLE_ROLES = [   # (이름, 설명, 대분류 -> 권한, 화면 -> 권한(대분류보다 앞섬), 사용자)
     ("관리자", "모든 화면을 조회·처리 (사용자·권한 관리 포함)", {a: "WRITE" for a in "123456789"}, {}, ["choi.cfo"]),
@@ -258,6 +259,7 @@ SAMPLE_ROLES = [   # (이름, 설명, 대분류 -> 권한, 화면 -> 권한(대�
 
 
 def _sample_screen_rights(conn, day: dt.date) -> None:
+    from . import login
     from . import screen_rights as sr
     from .ui.definitions import load_menu, load_screens, representative_screens
     screens = [s["id"] for s in representative_screens(load_menu(), load_screens())]
@@ -277,6 +279,13 @@ def _sample_screen_rights(conn, day: dt.date) -> None:
                     sr.set_screens(conn, r.role_id, ids, access, day, reason="샘플")
             sr.assign(conn, r.role_id, people + ([me] if r.role_id == "P01" and me not in people else []), day,
                       reason="샘플")
+        # 로그인 (R-154): 샘플 사용자는 모두 같은 비밀번호라 로그인 화면에서 바로 골라 들어가요. 첫 비밀번호는 본인 것부터.
+        login.set_password(conn, SAMPLE_USERS[0][0], SAMPLE_PASSWORD, day, reason="샘플", must_change=False)
+        for uid in [u[0] for u in SAMPLE_USERS[1:]] + ["park.audit", me]:
+            try:
+                login.set_password(conn, uid, SAMPLE_PASSWORD, day, reason="샘플", must_change=False)
+            except login.LoginError:
+                pass                    # 아이디가 샘플 비밀번호에 들어가는 PC 사용자: 최재무(관리자)로 들어가요
 
 
 def _sample_strategies(conn, day: dt.date) -> None:

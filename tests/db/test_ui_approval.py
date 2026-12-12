@@ -350,8 +350,8 @@ def test_the_top_bar_names_the_acting_user(sample):
     client = writer(sample)
     data = json.loads(re.search(r'<script id="stpui-data" type="application/json">(.*?)</script>',
                                 client.get("/screen/STP-5200").text, re.S).group(1))
-    assert {k: data["user"][k] for k in ("id", "name", "roles", "admin", "enforced", "switchable")} == \
-        {"id": ME, "name": "이 PC 사용자", "roles": ["P01 관리자"], "admin": True, "enforced": True, "switchable": False}
+    assert {k: data["user"][k] for k in ("id", "name", "roles", "admin", "enforced", "login")} == \
+        {"id": ME, "name": "이 PC 사용자", "roles": ["P01 관리자"], "admin": True, "enforced": True, "login": False}
 
 
 def test_a_symbol_picked_from_the_master_is_registered_when_requested(sample, conn, ctx):
