@@ -369,7 +369,7 @@ def _an_asset_allocation(conn, tmp):
 
 
 def _a_login(conn, tmp):
-    """로그인 (R-154): 샘플 관리자가 한 번 틀리고 들어와요(샘플은 비밀번호만 정하고 로그인 기록은 없어요)."""
+    """로그인 (R-155): 샘플 관리자가 한 번 틀리고 들어와요(샘플은 비밀번호만 정하고 로그인 기록은 없어요)."""
     from ministp import login
     from ministp.sample import SAMPLE_PASSWORD
     day = conn.execute("select max(date) from journal_entries").fetchone()[0]

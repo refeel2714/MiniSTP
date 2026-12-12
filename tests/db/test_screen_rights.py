@@ -1,8 +1,8 @@
-"""사용자 마스터와 화면 권한 (R-153, ERD v2.46, 12/12 사용자): 권한 그룹 × 대표 화면(권한 없음·조회·조회·처리),
+"""사용자 마스터와 화면 권한 (R-154, ERD v2.47, 12/12 사용자): 권한 그룹 × 대표 화면(권한 없음·조회·조회·처리),
 사용자 그룹 배정, 사용자 상태(사용·정지·퇴사). 결재 권한(R-99)은 따로 두고, 처리 버튼은 두 층을 다 봐요.
 
 샘플 DB에는 권한 그룹 넷(관리자·운용역·재무·회계·조회 전용)이 있어 화면 권한 검사가 켜져 있어요. 샘플 사용자는 모두
-비밀번호가 있어(R-154) 로그인해서 사용자별로 권한을 시험해 봐요."""
+비밀번호가 있어(R-155) 로그인해서 사용자별로 권한을 시험해 봐요."""
 import json
 import os
 import re
@@ -46,7 +46,7 @@ def page(client, path="/") -> dict:
 
 
 def login_as(client, uid, password=SAMPLE_PASSWORD):
-    """로그인 화면의 폼으로 들어가요 (R-154). 돌려주는 값: 로그인 POST의 응답(따라가지 않음)."""
+    """로그인 화면의 폼으로 들어가요 (R-155). 돌려주는 값: 로그인 POST의 응답(따라가지 않음)."""
     form = client.get("/login").text
     tok = re.search(r'name="token" value="([^"]+)"', form).group(1)
     return client.post("/login", data={"token": tok, "next": "/", "user_id": uid, "password": password},
@@ -158,7 +158,7 @@ def test_a_locked_user_loses_screens_and_approval_rights(sample, conn):
         assert acc.level("STP-3200") == "NONE" and "정지" in acc.blocked
         client = TestClient(ui_app.create_app(URL, calendar=CAL, fees=FEES, today=sample.last_day, env="sample",
                                               allowed_hosts=["testserver"], write_dsn=URL, login=True))
-        r = login_as(client, "lee.fin")                     # 비밀번호가 맞아도 정지 사용자는 못 들어와요 (R-154)
+        r = login_as(client, "lee.fin")                     # 비밀번호가 맞아도 정지 사용자는 못 들어와요 (R-155)
         assert r.status_code == 401 and "정지 사용자라 로그인할 수 없어요" in r.text
         with audit.acting_as("CLI", "kim.trader"):          # 권한 관리자가 아니면 못 바꿔요
             with pytest.raises(sr.ScreenRightsError, match="권한 관리 권한이 없어요"):

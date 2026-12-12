@@ -164,7 +164,7 @@ def test_the_ui_command_turns_buttons_on_only_when_asked(sample, capsys):
         env = {"MINISTP_UI_DATABASE_URL": URL, "MINISTP_SAMPLE_DATABASE_URL": URL}
         assert cli._ui(URL, env, CAL, FEES, port=9999, serve=apps.append, **kw) == 0
         client = TestClient(apps[-1], base_url="http://127.0.0.1")
-        assert login_as(client, "choi.cfo").status_code == 303      # 샘플 사용자는 비밀번호가 있어 로그인부터 (R-154)
+        assert login_as(client, "choi.cfo").status_code == 303      # 샘플 사용자는 비밀번호가 있어 로그인부터 (R-155)
         return page_data(client)["writable"]
 
     assert writable(sample=False) is False and "조회 전용" in capsys.readouterr().out
@@ -180,7 +180,7 @@ def test_a_live_shell_opens_framed_screens_and_the_sample_never_does(sample, cap
     def opened(environ, sample=False, **kw):
         assert cli._ui(URL, {**base, **environ}, CAL, FEES, sample=sample, port=9999, serve=apps.append, **kw) == 0
         client = TestClient(apps[-1], base_url="http://127.0.0.1")
-        assert login_as(client, "choi.cfo").status_code == 303      # 샘플 사용자로 로그인 (R-154)
+        assert login_as(client, "choi.cfo").status_code == 303      # 샘플 사용자로 로그인 (R-155)
         return client, page_data(client), capsys.readouterr().out
 
     client, data, said = opened({})                                              # nothing set: 모의투자

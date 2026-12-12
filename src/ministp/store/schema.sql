@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.46  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.47  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -633,7 +633,7 @@ create table if not exists user_rights (
 );
 create index if not exists user_rights_user_idx on user_rights (user_id, right_code);
 
--- v2.46: 사용자 마스터와 화면 권한 (R-153)·로그인 (R-154). 사용자 정보 이력, 권한 그룹과 그 이력, 그룹별 화면 권한, 사용자 그룹 배정.
+-- v2.47: 사용자 마스터와 화면 권한 (R-154)·로그인 (R-155). 사용자 정보 이력, 권한 그룹과 그 이력, 그룹별 화면 권한, 사용자 그룹 배정.
 -- 모두 추가만 한다. 사용자 그룹 배정이 한 행이라도 생기면 그때부터 화면 권한을 검사한다.
 -- 사용자 정보 이력: 이름·부서·상태를 적용시작일과 함께 쌓는다. 행이 없으면 app_users의 이름, 상태 사용.
 create table if not exists app_user_profiles (
@@ -692,7 +692,7 @@ create table if not exists user_roles (
 );
 create index if not exists user_roles_user_idx on user_roles (user_id, role_id, row_id);
 
--- 로그인 (R-154): 비밀번호 이력. 사용자마다 마지막 행이 지금 비밀번호(원문은 저장하지 않고 scrypt 해시만).
+-- 로그인 (R-155): 비밀번호 이력. 사용자마다 마지막 행이 지금 비밀번호(원문은 저장하지 않고 scrypt 해시만).
 -- 한 행이라도 있으면 화면 서버가 로그인을 요구한다.
 create table if not exists app_user_credentials (
     row_id      bigserial primary key,

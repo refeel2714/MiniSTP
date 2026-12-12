@@ -756,7 +756,7 @@ def _user_add(c: ActionContext, p) -> str:
             " 결재 권한은 오른쪽 결재 권한 이력에서 줘요.")
 
 
-# ---------- 사용자·권한 (STP-5200, R-153): 사용자 마스터, 권한 그룹, 화면 권한, 그룹 배정 ----------
+# ---------- 사용자·권한 (STP-5200, R-154): 사용자 마스터, 권한 그룹, 화면 권한, 그룹 배정 ----------
 
 def _user_profile(c: ActionContext, p) -> str:
     from .. import screen_rights as sr
@@ -824,7 +824,7 @@ def _role_unassign(c: ActionContext, p) -> str:
 
 
 def _user_password(c: ActionContext, p) -> str:
-    """비밀번호 수정 (R-154): 남의 것은 권한 관리자, 첫 로그인 때 본인이 바꿔요. 첫 비밀번호는 본인 것부터."""
+    """비밀번호 수정 (R-155): 남의 것은 권한 관리자, 첫 로그인 때 본인이 바꿔요. 첫 비밀번호는 본인 것부터."""
     from .. import login
     first = login.set_password(c.conn, p["user_id"], p["password"], c.today, reason=p.get("reason"))
     me = p["user_id"] == approval.actor()
