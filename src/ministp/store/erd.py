@@ -259,6 +259,8 @@ LAYOUT = [
     ("공통코드 · 감사 로그", [["code_groups"], ["common_codes"], ["audit_log"], []]),
     ("종목 마스터 이력", [["master_loads"], ["instrument_master", "master_volumes"], ["instrument_master_details"], []]),
     ("주문 결재", [["app_users"], ["user_rights"], ["order_requests", "order_request_lines"], ["order_approvals", "order_sends"]]),
+    ("사용자 · 화면 권한", [["app_users"], ["app_user_profiles", "user_roles"], ["screen_roles", "screen_role_versions"],
+                       ["role_screens"]]),
     ("ERP 전송", [["erp_exports"], ["erp_export_docs"], ["erp_export_voids"], []]),
     ("마감 점검", [["close_steps"], ["close_checks"], ["close_check_steps"], []]),
     ("투자 지침", [["limit_kinds", "investment_guides"], ["guide_limits"], ["account_guides"], []]),

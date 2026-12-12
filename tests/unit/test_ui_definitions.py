@@ -883,4 +883,4 @@ def test_right_tabs_show_one_detail_at_a_time_instead_of_stacking():
     assert "좌우 구성(layout: split)에만" in _layout_problems(replace(s, layout="stack"), "s")[0]
     one = replace(s, grids=[g for g in s.grids if g.id in ("jobs", "result")])
     assert any("둘 이상일 때" in e for e in _layout_problems(one, "s"))
-    assert all(x.right == "stack" for k, x in screens.items() if k != "STP-9100")
+    assert all(x.right == "stack" for k, x in screens.items() if k not in ("STP-9100", "STP-5200"))   # 5200: 사용자의 화면 권한·그룹·결재 권한 (R-133)

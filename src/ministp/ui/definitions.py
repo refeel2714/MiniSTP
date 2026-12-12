@@ -1459,3 +1459,37 @@ def usages(screens: dict[str, Screen]) -> dict[str, list[str]]:
             if c.source:
                 out.setdefault(c.source, []).append(f"{s.id} 조회조건")
     return dict(sorted(out.items()))
+
+
+# ---------- 화면 권한 (R-133): 트랜잭션이 어느 화면 것인지 ----------
+# 화면 서버는 조회·처리 트랜잭션마다 그 트랜잭션을 쓰는 화면을 보고 화면 권한을 검사해요. 찾기 팝업과 자동 채번 미리 보기는
+# 여러 화면이 함께 쓰는 것이라(어느 화면의 입력 칸에서든 열려요) 화면을 하나라도 쓸 수 있는 사용자면 돼요.
+SHARED_TX = frozenset({"STP4610R03"})   # 자동 채번 미리 보기 (stpui.js AUTO_TX)
+
+
+@dataclass(frozen=True)
+class TxScreens:
+    reads: dict[str, frozenset[str]]    # 조회 트랜잭션 -> 그 그리드가 있는 화면들
+    writes: dict[str, frozenset[str]]   # 처리 트랜잭션 -> 그 버튼(화살표 포함)이 있는 화면들
+    shared: frozenset[str]              # 찾기 팝업·자동 채번: 화면을 하나라도 쓸 수 있으면
+
+
+def tx_screens(screens: dict[str, "Screen"], lookups: dict[str, "Lookup"]) -> TxScreens:
+    reads: dict[str, set[str]] = {}
+    writes: dict[str, set[str]] = {}
+    for s in screens.values():
+        for g in s.grids:
+            reads.setdefault(g.tx, set()).add(s.id)
+            for b in g.actions:
+                writes.setdefault(b.tx, set()).add(s.id)
+            if g.transfer:
+                for k in ("add", "remove"):
+                    writes.setdefault(g.transfer[k], set()).add(s.id)
+    return TxScreens({k: frozenset(v) for k, v in reads.items()}, {k: frozenset(v) for k, v in writes.items()},
+                     frozenset({lk.tx for lk in lookups.values()}) | SHARED_TX)
+
+
+def representative_screens(menu: list["MenuArea"], screens: dict[str, "Screen"]) -> list[dict]:
+    """권한 그룹에 화면 권한을 주는 단위: 대표 화면을 메뉴 순서대로 (대분류, 중분류, 화면, 딸린 화면 수)."""
+    return [{"area": a["name"], "group": g["name"], "id": s["id"], "title": s["title"], "subs": len(s["subs"])}
+            for a in menu_tree(menu, screens) for g in a["groups"] for s in g["screens"]]

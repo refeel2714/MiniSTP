@@ -136,6 +136,12 @@ ACTIONS = {
     "MANDATE_ORDER": "위임 결재",
     "MANDATE_CONFIRM": "위임 주문 사후 확인",
     "STRATEGY_BACKTEST": "전략 실험",
+    "USER_SET": "사용자 정보 변경",
+    "ROLE_ADD": "권한 그룹 추가",
+    "ROLE_SET": "권한 그룹 변경",
+    "ROLE_SCREEN": "화면 권한 변경",
+    "ROLE_ASSIGN": "권한 그룹 배정",
+    "ROLE_UNASSIGN": "권한 그룹 배정 해제",
 }
 MESSAGE_MAX = 500
 

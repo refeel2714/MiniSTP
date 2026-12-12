@@ -207,6 +207,16 @@ SEED: tuple[CodeGroup, ...] = (
         ("ORDER_APPROVE", "주문 승인", "요청을 승인·반려함. 1건 한도와 셀프 승인 허용을 함께 둠"),
         ("RIGHTS_ADMIN", "권한 관리", "사용자를 등록하고 권한을 주거나 거둠"),
         ("AI_ADMIN", "AI 운영", "AI 모델·노력 수준·호출·비용 한도를 정함 (R-130). 업무 통제(위임·반출·킬 스위치)는 권한 관리가 해요"))),
+    CodeGroup("USER_STATUS", "사용자 상태", "사용자 마스터의 상태 (R-133). 정지·퇴사한 사용자는 화면도 결재 권한도 쓰지 못해요.",
+              "app_user_profiles.status", (
+        ("ACTIVE", "사용", "화면과 결재 권한을 써요"),
+        ("LOCKED", "정지", "잠시 막아 둠. 다시 사용으로 바꿀 수 있어요"),
+        ("RETIRED", "퇴사", "더는 쓰지 않음(삭제). 지난 기록의 이름으로는 남아요"))),
+    CodeGroup("SCREEN_ACCESS", "화면 권한", "권한 그룹이 화면마다 갖는 권한 (R-133). 처리는 조회를 포함해요.",
+              "role_screens.access", (
+        ("NONE", "권한 없음", "메뉴에 보이지 않고 열지 못해요"),
+        ("READ", "조회", "보기만 하고 처리 버튼은 잠겨요"),
+        ("WRITE", "조회·처리", "보고 처리 버튼도 눌러요 (결재 권한이 필요한 버튼은 결재 권한도 봐요)"))),
     CodeGroup("APPROVAL_ACTION", "결재 행위", "주문 요청에 일어난 일. 순서는 DB가 지켜요 (R-100).",
               "order_approvals.action", (
                   ("REQUEST", "결재 요청", "작성자가 요청을 올림"),
@@ -535,7 +545,13 @@ SEED: tuple[CodeGroup, ...] = (
         ("MANDATE_REVOKE", "자동 실행 위임 해제", "위임을 거둠 (사유)"),
         ("MANDATE_ORDER", "위임 결재", "위임된 전략 신호를 위임 승인자 이름으로 결재까지 올림"),
         ("MANDATE_CONFIRM", "위임 주문 사후 확인", "위임으로 나간 주문을 다음 영업일에 사람이 확인함"),
-        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"))),
+        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"),
+        ("USER_SET", "사용자 정보 변경", "사용자의 이름·부서·상태(사용·정지·퇴사)를 바꿈"),
+        ("ROLE_ADD", "권한 그룹 추가", "화면 권한을 묶는 권한 그룹을 만듦"),
+        ("ROLE_SET", "권한 그룹 변경", "권한 그룹의 이름·설명·사용 여부를 바꿈"),
+        ("ROLE_SCREEN", "화면 권한 변경", "권한 그룹이 화면마다 갖는 권한(권한 없음·조회·조회·처리)을 바꿈"),
+        ("ROLE_ASSIGN", "권한 그룹 배정", "사용자를 권한 그룹에 넣음"),
+        ("ROLE_UNASSIGN", "권한 그룹 배정 해제", "사용자를 권한 그룹에서 뺌"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -722,7 +738,7 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
-    from . import ai_ops, allocation, asset_allocation, blocks, disclosures, mandates, strategy_ops, upload
+    from . import ai_ops, allocation, asset_allocation, blocks, disclosures, mandates, screen_rights, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
         "MARKET": {m.value for m in Market},
@@ -742,6 +758,8 @@ def program_codes() -> dict[str, set[str]]:
         "SECURITY_GROUP": set(MASTER_GROUPS),
         "MASTER_MATCH": set(MATCH_STATUSES),
         "USER_RIGHT": set(approval.RIGHTS),
+        "USER_STATUS": set(screen_rights.USER_STATUSES),
+        "SCREEN_ACCESS": set(screen_rights.ACCESS),
         "APPROVAL_ACTION": set(approval.ACTIONS),
         "REQUEST_STATUS": set(approval.STATUSES),
         "ORDER_TYPE": set(approval.ORDER_TYPES),

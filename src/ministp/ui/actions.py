@@ -572,8 +572,77 @@ def _cancel_requests(c: ActionContext, p) -> str:
 
 
 def _user_add(c: ActionContext, p) -> str:
-    approval.add_user(c.conn, p["user_id"], p["name"], c.today)
-    return f"사용자를 등록했어요: {p['user_id']} {p['name']}. 권한은 오른쪽 권한 이력에서 줘요."
+    from .. import screen_rights as sr
+    sr.add_user(c.conn, p["user_id"], p["name"], c.today, dept=p.get("dept"))
+    return (f"사용자를 등록했어요: {p['user_id']} {p['name']}. 화면 권한은 그룹 사용자 탭에서 권한 그룹에 넣고,"
+            " 결재 권한은 오른쪽 결재 권한 이력에서 줘요.")
+
+
+# ---------- 사용자·권한 (STP-5200, R-133): 사용자 마스터, 권한 그룹, 화면 권한, 그룹 배정 ----------
+
+def _user_profile(c: ActionContext, p) -> str:
+    from .. import screen_rights as sr
+    u = sr.set_profile(c.conn, p["user_id"], c.today, name=p.get("name"), dept=p.get("dept"),
+                       status=p.get("status") or None, effective_from=p.get("effective_from"), reason=p.get("reason"))
+    return (f"사용자 정보를 바꿨어요: {u.user_id} {u.name} ({u.dept or '부서 없음'}, {sr.USER_STATUSES[u.status]},"
+            f" {u.status_from}부터). 이전 행은 이력에 그대로 있어요.")
+
+
+def _user_retire(c: ActionContext, p) -> str:
+    from .. import screen_rights as sr
+    u = sr.set_profile(c.conn, p["user_id"], c.today, status="RETIRED", effective_from=p.get("effective_from"),
+                       reason=p.get("reason"))
+    return (f"{u.user_id} {u.name}을(를) 퇴사로 바꿨어요 ({u.status_from}부터). 화면과 결재 권한을 쓰지 못하고,"
+            " 지난 기록의 이름은 그대로예요.")
+
+
+def _role_add(c: ActionContext, p) -> str:
+    from .. import screen_rights as sr
+    r = sr.add_role(c.conn, p["name"], c.today, description=p.get("description"))
+    return f"권한 그룹을 만들었어요: {r.role_id} {r.name}. 오른쪽에서 화면을 체크하고 수정으로 권한을 줘요."
+
+
+def _role_edit(c: ActionContext, p) -> str:
+    from .. import screen_rights as sr
+    flag = (p.get("in_use") or "").strip().upper()
+    if flag and flag not in YN:
+        raise ActionError("사용 여부는 Y나 N이에요.")
+    r = sr.set_role(c.conn, p["role_id"], c.today, name=p.get("name"), description=p.get("description"),
+                    in_use=YN[flag] if flag else None, reason=p.get("reason"))
+    return f"권한 그룹을 바꿨어요: {r.role_id} {r.name} (사용 {'Y' if r.in_use else 'N'}). 이전 행은 이력에 그대로 있어요."
+
+
+def _role_stop(c: ActionContext, p) -> str:
+    from .. import screen_rights as sr
+    r = sr.set_role(c.conn, p["role_id"], c.today, in_use=False, reason=p.get("reason"))
+    return f"권한 그룹 {r.role_id} {r.name}을(를) 사용 안 함으로 바꿨어요. 배정된 사용자는 이 그룹의 화면 권한을 잃어요."
+
+
+def _role_screens(c: ActionContext, p) -> str:
+    from .. import screen_rights as sr
+    from .transactions import _screen_list
+    keys = picked_keys(p.get("screens"))
+    if not keys:
+        raise ActionError("바꿀 화면을 체크하세요.")
+    done = sr.set_screens(c.conn, p["role_id"], keys, p["access"], c.today, reason=p.get("reason"),
+                          known={s["id"] for s in _screen_list()})
+    skipped = len(keys) - len(done)
+    return (f"{p['role_id']}의 화면 {len(done)}개를 '{sr.ACCESS[p['access']]}'(으)로 바꿨어요"
+            + (f" (이미 그 권한인 {skipped}개는 그대로)" if skipped else "") + ". 그룹 사용자에게 바로 적용돼요.")
+
+
+def _role_assign(c: ActionContext, p) -> str:
+    from .. import screen_rights as sr
+    first = not sr.enforced(c.conn)
+    done = sr.assign(c.conn, p["role_id"], _moved("add_users", p, "사용자"), c.today)
+    return (f"{p['role_id']}에 {len(done)}명({', '.join(done)})을 넣었어요."
+            + (" 첫 배정이라 지금부터 화면 권한을 검사해요. 그룹에 없는 사용자는 화면을 열지 못해요." if first else ""))
+
+
+def _role_unassign(c: ActionContext, p) -> str:
+    from .. import screen_rights as sr
+    done = sr.assign(c.conn, p["role_id"], _moved("remove_users", p, "사용자"), c.today, revoke=True)
+    return f"{p['role_id']}에서 {len(done)}명({', '.join(done)})을 뺐어요. 그 그룹으로 받던 화면 권한이 바로 없어져요."
 
 
 def _grant(c: ActionContext, p) -> str:
@@ -1010,8 +1079,8 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="ORDER_REJECT", target=("picked",), writer=False),
     Action("STP5100U03", "요청 취소", {"picked": "text", "reason": "text"}, _cancel_requests, optional=("reason",),
            audit="ORDER_REQUEST_CANCEL", target=("picked",), writer=False),
-    Action("STP5200U01", "사용자 등록", {"user_id": "text", "name": "text"}, _user_add,
-           audit="USER_ADD", target=("user_id",), writer=False),
+    Action("STP5200U01", "사용자 등록", {"user_id": "text", "name": "text", "dept": "text"}, _user_add,
+           optional=("dept",), audit="USER_ADD", target=("user_id",), writer=False),
     Action("STP5200U02", "권한 부여", {"user_id": "text", "right_code": "text", "account_id": "text",
                                     "max_order_value": "int", "self_approve": "bool", "effective_from": "date",
                                     "reason": "text"}, _grant,
@@ -1021,6 +1090,25 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
                                     "effective_from": "date", "reason": "text"}, _revoke,
            optional=("account_id", "effective_from"),
            audit="RIGHT_REVOKE", target=("user_id",), account="account_id", writer=False),
+    Action("STP5200U04", "사용자 정보 변경", {"user_id": "text", "name": "text", "dept": "text", "status": "text",
+                                       "effective_from": "date", "reason": "text"}, _user_profile,
+           optional=("name", "dept", "status", "effective_from", "reason"), audit="USER_SET", target=("user_id",),
+           writer=False),
+    Action("STP5200U05", "사용자 퇴사", {"user_id": "text", "effective_from": "date", "reason": "text"}, _user_retire,
+           optional=("effective_from",), audit="USER_SET", target=("user_id",), writer=False),
+    Action("STP5200U06", "권한 그룹 추가", {"name": "text", "description": "text"}, _role_add,
+           optional=("description",), audit="ROLE_ADD", target=("name",), writer=False),
+    Action("STP5200U07", "권한 그룹 변경", {"role_id": "text", "name": "text", "description": "text", "in_use": "text",
+                                       "reason": "text"}, _role_edit,
+           optional=("name", "description", "in_use", "reason"), audit="ROLE_SET", target=("role_id",), writer=False),
+    Action("STP5200U08", "권한 그룹 사용 안 함", {"role_id": "text", "reason": "text"}, _role_stop,
+           audit="ROLE_SET", target=("role_id",), writer=False),
+    Action("STP5200U09", "화면 권한 변경", {"role_id": "text", "screens": "text", "access": "text", "reason": "text"},
+           _role_screens, optional=("reason",), audit="ROLE_SCREEN", target=("role_id",), writer=False),
+    Action("STP5200U10", "권한 그룹 배정", {"role_id": "text", "add_users": "text"}, _role_assign,
+           audit="ROLE_ASSIGN", target=("role_id",), writer=False),
+    Action("STP5200U11", "권한 그룹 배정 해제", {"role_id": "text", "remove_users": "text"}, _role_unassign,
+           audit="ROLE_UNASSIGN", target=("role_id",), writer=False),
     Action("STP5300U01", "지침 추가", {"name": "text", "description": "text"}, _guide_add,
            optional=("description",), audit="GUIDE_ADD", target=("name",), writer=False),
     Action("STP5300U02", "한도 변경", {"guide_id": "text", "kind": "text", "limit_value": "text",

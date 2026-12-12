@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.38 · 스키마 해시: `9fe72929556a`
+ERD 버전: v2.39 · 스키마 해시: `83b79d815da8`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -405,6 +405,50 @@ erDiagram
         boolean self_approve "셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)"
         date effective_from "적용 시작일"
         text granted_by "부여·회수한 사람"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    app_user_profiles {
+        bigint row_id PK "행 번호"
+        text user_id FK "사용자 ID"
+        text name "이름"
+        text dept "부서"
+        text status "상태 (ACTIVE 사용 / LOCKED 정지 / RETIRED 퇴사)"
+        date effective_from "적용 시작일"
+        text changed_by "바꾼 사람"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    screen_roles {
+        text role_id PK "권한 그룹 ID"
+        text created_by "만든 사람"
+        timestamptz created_at "만든 시각"
+    }
+    screen_role_versions {
+        bigint row_id PK "행 번호"
+        text role_id FK "권한 그룹 ID"
+        text name "권한 그룹명"
+        text description "설명"
+        boolean in_use "사용 여부"
+        text changed_by "바꾼 사람"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    role_screens {
+        bigint row_id PK "행 번호"
+        text role_id FK "권한 그룹 ID"
+        text screen_id "화면번호"
+        text access "화면 권한 (NONE 권한 없음 / READ 조회 / WRITE 조회·처리)"
+        text changed_by "바꾼 사람"
+        text reason "사유"
+        timestamptz created_at "기록 시각"
+    }
+    user_roles {
+        bigint row_id PK "행 번호"
+        text user_id FK "사용자 ID"
+        text role_id FK "권한 그룹 ID"
+        boolean granted "배정 여부 (거짓이면 해제 행)"
+        text changed_by "바꾼 사람"
         text reason "사유"
         timestamptz created_at "기록 시각"
     }
@@ -1229,6 +1273,11 @@ erDiagram
     recon_results ||--o{ recon_results : "supersedes_id"
     app_users ||--o{ user_rights : "user_id"
     trading_accounts ||--o{ user_rights : "account_id"
+    app_users ||--o{ app_user_profiles : "user_id"
+    screen_roles ||--o{ screen_role_versions : "role_id"
+    screen_roles ||--o{ role_screens : "role_id"
+    app_users ||--o{ user_roles : "user_id"
+    screen_roles ||--o{ user_roles : "role_id"
     investment_guides ||--o{ guide_limits : "guide_id"
     limit_kinds ||--o{ guide_limits : "limit_kind"
     trading_accounts ||--o{ account_guides : "account_id"
@@ -1850,6 +1899,65 @@ erDiagram
 | `self_approve` | 셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음) | boolean | Y |  |
 | `effective_from` | 적용 시작일 | date | Y |  |
 | `granted_by` | 부여·회수한 사람 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### app_user_profiles — 사용자 정보 이력 (이름·부서·상태, 적용시작일, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
+| `name` | 이름 | text | Y |  |
+| `dept` | 부서 | text |  |  |
+| `status` | 상태 (ACTIVE 사용 / LOCKED 정지 / RETIRED 퇴사) | text | Y |  |
+| `effective_from` | 적용 시작일 | date | Y |  |
+| `changed_by` | 바꾼 사람 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### screen_roles — 권한 그룹 (화면 권한을 묶어 사용자에게 주는 단위, ID P + 2자리, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `role_id` | 권한 그룹 ID | text | Y | PK |
+| `created_by` | 만든 사람 | text | Y |  |
+| `created_at` | 만든 시각 | timestamp with time zone | Y |  |
+
+### screen_role_versions — 권한 그룹 이력 (이름·설명·사용 여부, 바꿀 때마다 한 행, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `role_id` | 권한 그룹 ID | text | Y | FK → screen_roles.role_id |
+| `name` | 권한 그룹명 | text | Y |  |
+| `description` | 설명 | text |  |  |
+| `in_use` | 사용 여부 | boolean | Y |  |
+| `changed_by` | 바꾼 사람 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### role_screens — 그룹별 화면 권한 이력 (그룹 × 대표 화면마다 마지막 행이 지금 권한, 딸린 화면은 대표 화면을 따름, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `role_id` | 권한 그룹 ID | text | Y | FK → screen_roles.role_id |
+| `screen_id` | 화면번호 | text | Y |  |
+| `access` | 화면 권한 (NONE 권한 없음 / READ 조회 / WRITE 조회·처리) | text | Y |  |
+| `changed_by` | 바꾼 사람 | text | Y |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone | Y |  |
+
+### user_roles — 사용자 그룹 배정 이력 (배정·해제마다 한 행, 한 행이라도 있으면 화면 권한을 검사, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `row_id` | 행 번호 | bigint | Y | PK |
+| `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
+| `role_id` | 권한 그룹 ID | text | Y | FK → screen_roles.role_id |
+| `granted` | 배정 여부 (거짓이면 해제 행) | boolean | Y |  |
+| `changed_by` | 바꾼 사람 | text | Y |  |
 | `reason` | 사유 | text |  |  |
 | `created_at` | 기록 시각 | timestamp with time zone | Y |  |
 
@@ -3124,6 +3232,52 @@ erDiagram
 | `reason` | 사유 | text |  |  |
 | `right_row_id` | 권한 행 번호 | bigint |  |  |
 
+### app_users_v — 지금 사용자 (오늘 적용되는 최근 정보 행, 없으면 등록 때 이름·사용) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `user_id` | 사용자 ID | text |  |  |
+| `name` | 이름 | text |  |  |
+| `dept` | 부서 | text |  |  |
+| `status` | 상태 | text |  |  |
+| `status_from` | 상태 적용 시작일 | date |  |  |
+| `created_by` | 등록한 사람 | text |  |  |
+| `created_at` | 등록 시각 | timestamp with time zone |  |  |
+
+### screen_roles_v — 지금 권한 그룹 (최근 버전 행) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `role_id` | 권한 그룹 ID | text |  |  |
+| `name` | 권한 그룹명 | text |  |  |
+| `description` | 설명 | text |  |  |
+| `in_use` | 사용 여부 | boolean |  |  |
+| `created_by` | 만든 사람 | text |  |  |
+| `created_at` | 만든 시각 | timestamp with time zone |  |  |
+
+### role_screens_v — 지금 그룹별 화면 권한 (그룹 × 화면마다 최근 행) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `role_id` | 권한 그룹 ID | text |  |  |
+| `screen_id` | 화면번호 | text |  |  |
+| `access` | 화면 권한 | text |  |  |
+| `changed_by` | 바꾼 사람 | text |  |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 기록 시각 | timestamp with time zone |  |  |
+| `row_id` | 행 번호 | bigint |  |  |
+
+### user_roles_v — 지금 사용자 그룹 배정 (최근 행이 배정이고 그룹이 사용 중) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `user_id` | 사용자 ID | text |  |  |
+| `role_id` | 권한 그룹 ID | text |  |  |
+| `changed_by` | 배정한 사람 | text |  |  |
+| `reason` | 사유 | text |  |  |
+| `created_at` | 배정 시각 | timestamp with time zone |  |  |
+| `row_id` | 행 번호 | bigint |  |  |
+
 ### order_requests_v — 주문 요청 현황 (요청마다 한 행, 상태는 결재 이력의 마지막 행과 줄별 전송 결과) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3340,3 +3494,4 @@ erDiagram
 | v2.36 | 2026-12-10 | AI 지원(스펙 R-129~R-132 v1.92, 마이그레이션 `0036_ai_support`, 12/12 통합 때 v2.28에서 번호를 옮김, D11 S2·S3·S6, 12/10 사용자 '9천번대까지 이어서 쭉 진행', 초안). LLM은 매매 루프 밖에 둔다. AI 작업 `ai_jobs`(요청일 + 작업 번호 J0001, 종류 전략 번역·질문(사실·의견, 12/10 사용자: 추천 의견을 합침)·회귀 시험·실행 요청(12/10 사용자: 일회성 주문안, 주문은 사람이), 출발 화면, 계좌·전략, 요청 원문, 질문에 답을 달아 이어진 앞 작업)와 작업 이력 `ai_job_events`(처리 중 → 끝남·질문 있음·실패 한 번, 시작 전에만 취소: 트리거 `ministp_ai_job_event_order`), 호출 기록 `ai_calls`(모델 ID, 프롬프트 이름, 노력 수준, 도구 왕복, 부른 도구, 보낸 내용(마스킹 뒤), 마스킹 수, 토큰, 달러·원 비용, 걸린 시간, 결과 정상·오류·거절·막음), 결과 검토 `ai_job_reviews`(채택·보류·기각) 신설, MCP 도구 호출 기록 `mcp_calls`(12/10 사용자 'MCP 추가 개발 시작': 세션, 클라이언트, 부른 사람, 계좌, 도구, 입력, 내보낸 행 수, 마스킹 수, 반출 내용(마스킹 뒤), 걸린 시간, 결과 정상·오류·막음) 신설. MCP 서버도 AI 작업자와 같은 통제(계좌 권한, 킬 스위치, 법인 AI 사용·외부 반출)를 지나고 호출마다 기록을 남기며, 기록을 못 남기면 결과를 내보내지 않는다. 읽기 역할 `ministp_reader`가 있으면 `mcp_calls` 기록 권한을 준다. 통제는 법인 설정 `ai_company_settings`(AI 사용, 외부 반출, 계좌·이름 마스킹, 파일 첨부, 자동 실행 위임 허용, 사유)와 킬 스위치 `ai_kill_switch`, 운영은 작업 종류별 모델 `ai_model_settings`(정확한 모델 ID, 노력 수준, 출력 한도)·하루 한도 `ai_limits`(전체·법인·사용자·작업 종류별 호출 수·원)·작업자 기록 `ai_worker_events`. 블록 요청서 `block_requests`(K001, 블록 코드 유일, 블록 종류)·`block_request_links`(기다리는 전략·작업과 근거 문장)·`block_request_events`(처리 상태). 자동 실행 위임 `strategy_mandates`(M001, 전략 버전, 하루 금액·주문 수 한도, 기간 366일까지)와 `strategy_mandate_events`(승인·반려는 요청자·버전 작성자가 아닌 사람, 승인 뒤에만 해제: 트리거 `ministp_mandate_event_order`), 위임 주문 `mandate_orders`(승인자 = 위임 승인자, 계좌 일치: `ministp_mandate_order_match`)와 사후 확인 `mandate_confirmations`. 전략 실험 `strategy_backtests`(L0001, 버전·명세 해시·기간·시작 금액·결과). 열여덟 테이블 모두 수정·삭제·비우기 금지(테이블 103개). `user_rights.right_code`에 AI 운영 `AI_ADMIN`을 더함(모델·한도는 AI 운영, 위임·반출·킬 스위치는 권한 관리). 공통코드 그룹 열하나(AI 작업 종류·상태, 노력 수준, 호출 결과, 결과 검토, 한도 범위, 작업자 기록, 블록 종류, 블록 요청 상태, 위임 처리·상태)와 감사 행위 열여섯. 마이그레이션 `0028_ai_support`. 적용 직후에는 행이 없어 AI 작업자도 MCP 서버도 꺼져 있다(법인 설정 행이 생겨야 켜짐, MCP 서버는 그 전까지 막음으로 답함). |
 | v2.37 | 2026-12-11 | 결제·배당 이벤트는 계좌마다 한 번(스펙 R-04 v1.94, 마이그레이션 `0037_event_once`, 12/11 코어 로직 점검, 초안). `ledger_events`에 부분 유일 인덱스 둘: 체결 하나에 결제 이벤트 하나(`ledger_events_settlement_key`), 권리 하나에 배당 인식·입금·취소 이벤트 하나씩(`ledger_events_dividend_key`). 테이블·컬럼은 그대로다. 메모리 원장만 지키던 규칙을 DB도 지킨다. |
 | v2.38 | 2026-12-11 | 병합 장부금액 대체(스펙 R-126 v1.97, 마이그레이션 `0038_book_cost_move`, 12/11 속성 기반 시험이 찾은 것, 사용자 결정 '남은 장부로 옮기기', 초안). 공통코드 JOURNAL_KIND에 `BOOK_COST_MOVE` 하나를 더한다. 테이블·컬럼·기존 행은 그대로. |
+| v2.39 | 2026-12-12 | 사용자 마스터와 화면 권한(스펙 R-133 v1.99, 마이그레이션 `0039_screen_rights`, 12/12 사용자 '사용자 마스터 및 화면별 권한 관리 화면, 결재 권한 화면을 디벨롭', 초안). 사용자 정보 이력 `app_user_profiles`(이름·부서·상태 ACTIVE 사용·LOCKED 정지·RETIRED 퇴사, 적용시작일), 권한 그룹 `screen_roles`(ID P + 2자리)와 이력 `screen_role_versions`(이름·설명·사용 여부), 그룹별 화면 권한 이력 `role_screens`(대표 화면 STP-ABC0마다 NONE 권한 없음·READ 조회·WRITE 조회·처리, 마지막 행이 지금), 사용자 그룹 배정 이력 `user_roles`(배정·해제) 신설, 다섯 다 수정·삭제 금지(ERD 테이블 118개). 뷰 `app_users_v`·`screen_roles_v`·`role_screens_v`·`user_roles_v`(사용 중인 그룹만). 공통코드 그룹 USER_STATUS·SCREEN_ACCESS와 감사 행위 여섯(USER_SET, ROLE_ADD, ROLE_SET, ROLE_SCREEN, ROLE_ASSIGN, ROLE_UNASSIGN). 결재 권한 `user_rights`는 그대로이고, 정지·퇴사 사용자는 그날부터 결재 권한도 없다(프로그램). 사용자 그룹 배정이 한 행이라도 생기면 화면 서버가 화면 권한을 검사한다(그 전에는 모든 화면이 열려 있어 적용 직후 동작은 같다). 기존 행은 그대로. |

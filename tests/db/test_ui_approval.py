@@ -67,7 +67,7 @@ def cash_and_price(ctx) -> tuple[int, str, int]:
 
 def test_the_sample_has_users_rights_and_requests_to_show(conn, sample):
     users = dict(conn.execute("select user_id, name from app_users").fetchall())
-    assert {u for u, _, _ in SAMPLE_USERS} | {ME} == set(users)
+    assert {u for u, _, _ in SAMPLE_USERS} | {ME, "park.audit"} == set(users)   # 박감사: 조회 전용 (R-133)
     statuses = [r.status for r in approval.requests(conn, account_id=DEFAULT_ACCOUNT)]
     assert sorted(statuses) == ["APPROVED", "PENDING", "PENDING", "REJECTED"]
     made = approval.requests(conn, account_id=DEFAULT_ACCOUNT)
@@ -234,7 +234,10 @@ def test_approving_checks_the_set_and_the_limit_of_the_approver(ctx):
 
 def test_the_rights_screen_shows_today_and_the_history(ctx):
     users = {r["user_id"]: r for r in rows(run_tx("STP5200R01", ctx, {}))}
-    assert users["lee.fin"]["rights"] == "주문 승인 5,000,000원, 셀프 · 주문 작성"
+    assert users["lee.fin"]["rights"] == "2개" and users["lee.fin"]["dept"] == "재무팀"
+    assert users["lee.fin"]["right_parts"]["rows"] == [["주문 승인", "모든 계좌", "5,000,000", "Y"],
+                                                      ["주문 작성", "모든 계좌", "", ""]]
+    assert users["lee.fin"]["roles"] == "1개" and users["lee.fin"]["role_parts"]["rows"] == [["P03", "재무·회계"]]
     assert users[ME]["me"] is True
     hist = rows(run_tx("STP5200R02", ctx, {"user_id": "choi.cfo"}))
     assert [(r["right_code"], r["granted"], r["state"]) for r in hist] == \
@@ -270,10 +273,13 @@ def test_a_locked_button_pressed_anyway_is_refused_by_the_same_check(sample, con
                   if r.created_by == "kim.trader" and r.order_type == "BASKET")
     monkeypatch.setattr(audit, "os_user", lambda: "kim.trader")   # 작성만 있는 사람이 승인을 누르면
     r = client.post("/api/action/STP5100U01", json={"params": {"picked": str(basket.key)}})
-    assert r.status_code == 400 and "주문 승인 권한이 없어요" in r.json()["error"]
+    # 두 층 (R-133): 운용역 그룹은 주문 결재 화면이 조회뿐이라 화면 권한이 먼저 막아요 (결재 권한도 없어요)
+    assert r.status_code == 400 and "STP-5100의 처리 권한이 없어요" in r.json()["error"]
+    assert "ORDER_APPROVE" not in approval.rights_of(conn, "kim.trader", None, sample.last_day)
     refused = audit.rows(conn, limit=1, action="ORDER_APPROVE", outcome="REFUSED")[0]
     assert (refused.channel, refused.actor) == ("UI", "kim.trader")
     assert approval.requests(conn, keys=[basket.key])[0].status == "PENDING"
+    monkeypatch.setattr(audit, "os_user", lambda: ME)
     r = client.post("/api/action/STP5100U01", json={"params": {"picked": "x-1"}})
     assert r.status_code == 400 and "요청 번호는" in r.json()["error"]
 
@@ -344,7 +350,8 @@ def test_the_top_bar_names_the_acting_user(sample):
     client = writer(sample)
     data = json.loads(re.search(r'<script id="stpui-data" type="application/json">(.*?)</script>',
                                 client.get("/screen/STP-5200").text, re.S).group(1))
-    assert data["user"] == {"id": ME, "name": "이 PC 사용자"}
+    assert {k: data["user"][k] for k in ("id", "name", "roles", "admin", "enforced", "switchable")} == \
+        {"id": ME, "name": "이 PC 사용자", "roles": ["P01 관리자"], "admin": True, "enforced": True, "switchable": False}
 
 
 def test_a_symbol_picked_from_the_master_is_registered_when_requested(sample, conn, ctx):

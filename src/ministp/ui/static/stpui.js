@@ -231,6 +231,8 @@
     if (!r.ok || body.error) throw new Error(body.error || "HTTP " + r.status);
     return body;
   }
+  // 처리 버튼이 잠긴 까닭: 서버가 조회 전용으로 열렸거나, 이 사용자에게 이 화면의 처리 권한이 없어요 (R-133)
+  const RO_WHY = DATA.ro_why || "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
   const call = (tx, params) => post("/api/tx/" + tx, { params, account: ACCOUNT });   // 조회
   // 처리: only a page this server sent knows the token, so no other site can press a button.
   const act = (tx, params) => post("/api/action/" + tx, { params, account: ACCOUNT }, { "X-STPUI-Token": DATA.token });
@@ -1038,15 +1040,35 @@
         window.dispatchEvent(new Event("resize"));      // a split screen fits itself to the room it has
       } }, h("span", { class: "bars", "aria-hidden": "true" }), "메뉴");
     toggle.setAttribute("aria-expanded", String(!shut()));
+    // 화면 사용자 (R-99, R-133): 처리 버튼과 감사 로그는 이 사람으로 기록돼요. 샘플 DB에서는 등록된 다른 사용자로 바꿔
+    // 권한별로 화면을 시험해요(연습용, 로그인이 아니에요). 권한 그룹은 머무르면 보여요.
+    function whoChip() {
+      const u = DATA.user;
+      const groups = (u.roles || []).length ? "권한 그룹: " + u.roles.join(", ")
+        : u.enforced ? "권한 그룹 없음" : "화면 권한 검사 전 (그룹 배정 전이라 모든 화면이 열려 있어요)";
+      const tip = (u.name ? `${u.id} ${u.name}${u.dept ? " · " + u.dept : ""} · ${u.status}` : `${u.id} (미등록)`)
+        + "\n" + groups + (u.admin ? "\n권한 관리자" : "") + (u.blocked ? "\n" + u.blocked : "")
+        + "\n처리 버튼과 감사 로그는 이 사용자로 기록돼요";
+      if (u.switchable && (u.users || []).length) {
+        const sel = h("select", { class: "whosel", title: tip + "\n(샘플 DB: 다른 사용자로 바꿔 권한을 시험해 봐요)",
+          "aria-label": "연습용 사용자 바꾸기",
+          onchange: () => post("/api/user", { user: sel.value }, { "X-STPUI-Token": DATA.token })
+            .then(() => location.reload()).catch(e => { toast(String(e.message || e), "err"); sel.value = u.id; }) },
+          (u.users.some(x => x.id === u.id) ? [] : [h("option", { value: u.id, text: u.id + " (미등록)", selected: true })])
+            .concat(u.users.map(x => h("option", { value: x.id, selected: x.id === u.id,
+              text: `${x.name} (${x.id})${x.dept ? " · " + x.dept : ""}` }))));
+        return h("span", { class: "who" }, "사용자 ", sel);
+      }
+      return h("span", { class: "who", title: tip },
+        "사용자 ", h("b", { text: u.id }), u.name ? " " + u.name : " (미등록)");
+    }
     return h("header", { class: "top" },
       toggle,
       h("a", { class: "brand", href: "/" }, "MiniSTP ", h("b", { text: "STP-UI" })),
       h("span", { class: "grow" }),
       h("button", { type: "button", class: "jumpbtn", title: "화면이나 종목으로 바로 가기 (Ctrl+K)", onclick: openJump },
         calm() ? "화면·종목·할 일 찾기" : "바로 가기", h("kbd", { text: "Ctrl K" })),
-      DATA.user ? h("span", { class: "who", title: DATA.user.name ? "결재 사용자 (R-99): 처리 버튼은 이 이름으로 기록돼요"
-        : "결재 사용자로 등록되지 않았어요. STP-5200 결재 권한에서 등록해요 (사용자 ID는 PC 로그인 이름)" },
-        "사용자 ", h("b", { text: DATA.user.id }), DATA.user.name ? " " + DATA.user.name : " (미등록)") : null,
+      DATA.user ? whoChip() : null,
       accountPicker(),
       h("span", { class: "env", title: DATA.writable
         ? `DB ${DATA.db} · 조회는 읽기 전용 연결, 처리 버튼을 누를 때만 쓰기 연결`
@@ -1920,7 +1942,7 @@
       }
       function sync() {
         const open = grids[dst.id].params !== undefined && grids[src.id].params !== undefined;
-        const ro = !DATA.writable && "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
+        const ro = !DATA.writable && RO_WHY;
         const a = grids[src.id].moving(), r = grids[dst.id].moving();
         put(right, a.length, ro || (!open ? "목록에서 행을 먼저 고르세요" : !a.length ? `${src.title}에서 넣을 행을 체크하세요` : ""),
           `${t.add_title}: ${src.title}에서 ${a.length}건을 ${dst.title}에 넣어요 (${a.join(", ")})`);
@@ -2949,7 +2971,7 @@
         if (!b) continue;
         const unmet = Object.entries(b.when || {}).filter(([c, vals]) => !row || !vals.includes(row[c]));
         let why = "";
-        if (!DATA.writable) why = "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요.";
+        if (!DATA.writable) why = RO_WHY;
         else if (g.load === "master" && !loaded) why = "목록에서 행을 먼저 고르세요";
         else if (b.needs_row && !row) why = "행을 먼저 고르세요";
         else if (unmet.length) why = unmet.map(([c, vals]) => `${g.columns.find(x => x.name === c).label}: ${vals.join("·")}인 행만 처리해요`).join(", ");
@@ -2960,13 +2982,13 @@
         btn.classList.toggle("locked", !!locked);
         btn.title = locked ? "잠김: " + locked : why || (inline(b) ? `그리드 맨 아래에 빈 행을 넣어요 · ${b.title} (${b.tx})` : `${b.title} (${b.tx})`);
       }
-      if (composer) composer.lock(!DATA.writable ? "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요."
+      if (composer) composer.lock(!DATA.writable ? RO_WHY
         : composer.b.lock && meta0[composer.b.lock] ? String(meta0[composer.b.lock]) : "");
       if (saveBtn) {
         const n = fresh.filter(nr => nr.kind === "action").length;
         saveBtn.disabled = !DATA.writable || !n || saving;
         saveBtn.classList.toggle("ready", n > 0);
-        saveBtn.title = !DATA.writable ? "조회 전용으로 열려 있어요" : n ? `새 행 ${n}개를 저장해요 (Enter)` : "추가로 넣은 새 행이 없어요";
+        saveBtn.title = !DATA.writable ? RO_WHY : n ? `새 행 ${n}개를 저장해요 (Enter)` : "추가로 넣은 새 행이 없어요";
       }
     }
     syncActions();

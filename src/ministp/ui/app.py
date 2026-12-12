@@ -34,11 +34,12 @@ from ..ops import OpsError, acquire_writer, require_current_schema
 from ..accounts import ACCOUNT_ID_RE
 from ..store import DEFAULT_ACCOUNT, erd
 from .. import audit, institutions
+from .. import screen_rights as sr
 from . import notices
 from .actions import ACTIONS, ActionContext, ActionError, run_action
 from .definitions import (DefinitionError, jump_targets, load_lookups, load_menu, load_screens,
                           cell_link_problems, lookup_problems, menu_path, menu_problems, menu_tree, parent_id, resolve,
-                          validate)
+                          tx_screens, validate)
 from .spec import screen_markdown
 from .transactions import TxContext, TxError, run_tx
 
@@ -47,6 +48,7 @@ READ_ONLY = "-c default_transaction_read_only=on"
 # A live page says so before any script runs: the frame is drawn from an attribute the server writes.
 ENVS = {"sample": "샘플", "paper": "모의", "live": "실전"}
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+USER_COOKIE = "stpui_user"   # 연습용 사용자 바꾸기 (샘플 DB에서만, R-133): 이 화면 서버가 읽는 사용자 ID
 
 
 def connect_read_only(dsn: str, connect=psycopg.connect) -> psycopg.Connection:
@@ -135,13 +137,15 @@ def same_origin(request: Request) -> bool:
 def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today=None,
                connect=psycopg.connect, allowed_hosts=LOCAL_HOSTS, label: str = "",
                write_dsn: str | None = None, env: str = "paper", logo_dir=None, master_dir=None,
-               dart_key: str = "", dart_dir=None, dart_download=None) -> FastAPI:
+               dart_key: str = "", dart_dir=None, dart_download=None, user: str | None = None) -> FastAPI:
     """`today`: a date, or a callable giving one (the sample DB passes its last business day).
     `write_dsn`: where 처리 buttons write. Without it the server is read only and the buttons are off.
     `env`: sample, paper or live (ENVS). Every page of a live server wears the 실전 frame.
     `logo_dir`: the PC's folder of institution logos (`inst logo`); without it every name keeps its letter badge.
     `master_dir`: where `master fetch` keeps the market master (R-115: symbols the books do not know yet).
-    `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works."""
+    `dart_key`, `dart_dir`: STP-7200 asks DART with this key (R-118). Without it that screen says why and the rest works.
+    `user`: 화면의 사용자 (R-133). 없으면 이 화면 서버를 띄운 PC 로그인 이름. 샘플 DB에서는 화면 위에서 등록된 다른 사용자로
+    바꿔 볼 수 있어요(연습용, 쿠키). 처리 버튼과 감사 로그는 그 사람으로 기록되고, 화면 권한도 그 사람 것으로 봐요."""
     if env not in ENVS:
         raise ValueError(f"env는 {sorted(ENVS)} 중 하나")
     screens = load_screens()
@@ -159,6 +163,8 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     menu = [{"id": s.id, "title": s.title} for s in screens.values()]
     tree = menu_tree(classes, screens)  # 왼쪽 메뉴트리와 첫 화면이 그리는 것
     jump = jump_targets(screens, catalog, lookups)   # 바로 가기 창: 화면 말고 찾을 수 있는 코드와 그 코드로 열 화면
+    owners = tx_screens(screens, lookups)            # 화면 권한 (R-133): 트랜잭션마다 그것을 쓰는 화면
+    switchable = env == "sample"                     # 연습용 사용자 바꾸기는 샘플 DB에서만
     business_day = today if callable(today) else (lambda: today or dt.date.today())
     from ..ops import BooksCache
     books_cache = BooksCache()   # 조회는 계좌의 이벤트가 그대로인 동안 원장을 다시 계산하지 않아요 (처리 버튼은 매번 다시 읽어요)
@@ -177,7 +183,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
 
     app.mount("/static", StaticFiles(directory=str(files("ministp.ui").joinpath("static"))), name="static")
 
-    def accounts() -> list[dict]:
+    def accounts(uid: str) -> list[dict]:
         """For the account picker in the top bar: id, alias, company, status and environment (PAPER/LIVE, for
         the 실전 테두리). Never a number or a key."""
         with connect_read_only(dsn, connect) as conn:
@@ -190,7 +196,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                 if conn.execute("select to_regclass('account_allocation_v')").fetchone()[0] else set()
             # 이 화면 서버를 띄운 사람(PC 로그인 이름)이 계좌마다 가진 결재 권한 (12/6: 주문 계좌 콤보는 권한 있는 계좌만)
             from .. import approval
-            uid, day = audit.os_user(), business_day()
+            day = business_day()
             return [r | {"features": {"allocation": r["account_id"] in using},
                          "rights": sorted(approval.rights_of(conn, uid, r["account_id"], day))} for r in rows]
 
@@ -211,35 +217,92 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         with connect_read_only(dsn, connect) as conn:
             return institutions.logo_map(conn, Path(logo_dir), business_day())
 
-    def who() -> dict:
-        """결재 사용자 (R-99): 이 화면 서버를 띄운 PC 로그인 이름과, 등록돼 있으면 그 이름. 처리 버튼은 이 사람으로 기록돼요."""
-        uid = audit.os_user()
+    def user_of(request: Request | None) -> str:
+        """이 요청의 사용자: 샘플 DB에서 바꿔 본 사용자(등록된 사람만), 아니면 서버를 띄운 사람."""
+        if switchable and request is not None:
+            picked = request.cookies.get(USER_COOKIE, "")
+            if picked and len(picked) <= 64 and not any(ch.isspace() for ch in picked):
+                return picked
+        return user or audit.os_user()
+
+    def access(uid: str) -> sr.Access:
         with connect_read_only(dsn, connect) as conn:
-            row = conn.execute("select name from app_users where user_id = %s", (uid,)).fetchone()
-        return {"id": uid, "name": row[0] if row else None}
+            return sr.access_of(conn, uid, business_day())
+
+    def who(uid: str, acc: sr.Access) -> dict:
+        """화면 사용자 (R-99, R-133): 결재와 처리 버튼은 이 사람으로 기록돼요. 샘플 DB면 바꿔 볼 수 있는 사용자 목록도."""
+        p = acc.profile
+        out = {"id": uid, "name": p.name if p else None, "dept": p.dept if p else None,
+               "status": sr.USER_STATUSES[p.status] if p else None, "roles": [f"{r} {n}" for r, n in acc.roles],
+               "admin": acc.admin, "enforced": acc.enforced, "blocked": acc.blocked, "switchable": switchable}
+        if switchable:
+            with connect_read_only(dsn, connect) as conn:
+                out["users"] = [{"id": u.user_id, "name": u.name, "dept": u.dept}
+                                for u in sr.users(conn, business_day()) if u.active]
+        return out
+
+    def tx_allowed(acc: sr.Access, tx_id: str, write: bool) -> str:
+        """화면 권한으로 이 트랜잭션을 불러도 되는지: 안 되면 까닭, 되면 빈 글자."""
+        if acc.blocked:
+            return acc.blocked
+        if not acc.enforced:
+            return ""
+        on = (owners.writes if write else owners.reads).get(tx_id)
+        if not write and tx_id in owners.shared and any(acc.can_read(s) for s in screens):
+            return ""
+        if on is None:          # 어느 화면에도 없는 트랜잭션: 권한 관리자만
+            return "" if acc.admin else f"{acc.user_id}에게 이 트랜잭션({tx_id})을 쓸 화면 권한이 없어요"
+        if any(acc.can_write(s) if write else acc.can_read(s) for s in on):
+            return ""
+        names = ", ".join(sorted(on))
+        return f"{acc.user_id}에게 {names}의 {'처리' if write else '조회'} 권한이 없어요 (사용자·권한 STP-5200)"
 
     def parent_of(screen_id: str | None) -> dict | None:
         pid = parent_id(screen_id) if screen_id else None
         return {"id": pid, "title": screens[pid].title} if pid in screens else None
 
-    def shell_data(screen_id: str | None) -> str:
+    def visible_tree(acc: sr.Access) -> list[dict]:
+        """메뉴트리에서 볼 수 없는 화면을 빼요(빈 분류도). 딸린 화면은 대표 화면을 따라요."""
+        out = []
+        for a in tree:
+            groups = [{**g, "screens": [s for s in g["screens"] if acc.can_read(s["id"])]} for g in a["groups"]]
+            groups = [g for g in groups if g["screens"]]
+            if groups:
+                out.append({**a, "groups": groups})
+        return out
+
+    def shell_data(screen_id: str | None, uid: str, acc: sr.Access) -> str:
         from .. import approval
         day = business_day()   # 주문일 기본값(12/6): 장 마감 전이면 오늘, 뒤면 다음 영업일
-        data = {"menu": menu, "jump": jump, "today": day.isoformat(), "db": db_name, "label": label,
+        can_write = write_dsn is not None and (screen_id is None or acc.can_write(screen_id))
+        # 화면 권한 (R-133): 볼 수 없는 화면은 메뉴·바로 가기에 없어요. 조회 권한만 있으면 처리 버튼이 까닭과 함께 잠겨요
+        seen = [m for m in menu if acc.can_read(m["id"])]
+        jumps = [{**j, "into": [t for t in j["into"] if acc.can_read(t["id"])]} for j in jump]
+        data = {"menu": seen, "jump": [j for j in jumps if j["into"]], "today": day.isoformat(), "db": db_name,
+                "label": label,
                 "order_day": approval.order_day(calendar, dt.datetime.combine(day, dt.datetime.now().time())).isoformat(),
-                "accounts": accounts(), "default_account": DEFAULT_ACCOUNT, "codes": code_names(), "user": who(),
-                "logos": logos(),
-                "tree": tree, "path": menu_path(classes, screen_id) if screen_id else [],   # 화면 분류
-                "writable": write_dsn is not None, "token": token if write_dsn else "",
+                "accounts": accounts(uid), "default_account": DEFAULT_ACCOUNT, "codes": code_names(),
+                "user": who(uid, acc), "logos": logos(),
+                "tree": visible_tree(acc), "path": menu_path(classes, screen_id) if screen_id else [],   # 화면 분류
+                "writable": can_write, "token": token if write_dsn else "",
+                "ro_why": "" if can_write else (
+                    "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요." if write_dsn is None
+                    else f"{uid}에게 이 화면의 처리 권한이 없어요(조회만). 사용자·권한(STP-5200)에서 권한 그룹을 확인해 주세요."),
                 "screen": resolved.get(screen_id) if screen_id else None,
                 "parent": parent_of(screen_id)}                # 딸린 화면: the screen it is opened from
         data |= {"env": env, "env_name": ENVS[env]}        # 실전 테두리: the page says which environment it shows
         # Embedded as JSON in a non-executed script tag; '<' escaped so no value can close the tag.
         return json.dumps(data, ensure_ascii=False, default=str).replace("<", "\\u003c")
 
-    def shell(title: str, screen_id: str | None) -> HTMLResponse:
+    def shell(title: str, screen_id: str | None, request: Request | None = None) -> HTMLResponse:
+        uid = user_of(request)
+        acc = access(uid)
+        if screen_id is not None and not acc.can_read(screen_id):
+            why = acc.blocked or f"{uid}에게 {screen_id} 화면 권한이 없어요. 권한 관리자에게 권한 그룹을 요청해 주세요."
+            return _page(f"{screen_id} 권한 없음", '<main class="denied"><h1>화면을 열 수 없어요</h1>'
+                         f'<p>{html.escape(why)}</p><p><a href="/">첫 화면으로</a></p></main>', env=env)
         return _page(title, f'<div id="app"></div><script id="stpui-data" type="application/json">'
-                            f'{shell_data(screen_id)}</script><script src="/static/stpui.js"></script>', env=env)
+                            f'{shell_data(screen_id, uid, acc)}</script><script src="/static/stpui.js"></script>', env=env)
 
     @app.get("/logo/{inst_id}")
     def logo(inst_id: str):
@@ -249,20 +312,46 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         return FileResponse(f, media_type=institutions.LOGO_TYPES[f.suffix.lower()])
 
     @app.get("/", response_class=HTMLResponse)
-    def home():
-        return shell("STP-UI", None)
+    def home(request: Request):
+        return shell("STP-UI", None, request)
 
     @app.get("/screen/{screen_id}", response_class=HTMLResponse)
-    def screen(screen_id: str):
+    def screen(screen_id: str, request: Request):
         if screen_id not in resolved:
             raise HTTPException(404, f"없는 화면: {screen_id}")
-        return shell(f"{screen_id} {screens[screen_id].title}", screen_id)
+        return shell(f"{screen_id} {screens[screen_id].title}", screen_id, request)
 
     @app.get("/api/screen/{screen_id}")
-    def screen_def(screen_id: str):
+    def screen_def(screen_id: str, request: Request):
         if screen_id not in resolved:
             raise HTTPException(404, f"없는 화면: {screen_id}")
+        if not access(user_of(request)).can_read(screen_id):
+            raise HTTPException(403, f"화면 권한이 없어요: {screen_id}")
         return resolved[screen_id]
+
+    @app.post("/api/user")
+    async def switch_user(request: Request):
+        """연습용 사용자 바꾸기 (R-133): 샘플 DB에서만, 등록된 사용 중 사용자로. 로그인이 아니라 권한을 시험해 보는 장치예요."""
+        if not switchable:
+            return JSONResponse({"error": "사용자 바꾸기는 샘플 DB(ui --sample)에서만 돼요"}, status_code=403)
+        sent = request.headers.get("x-stpui-token", "")
+        if not same_origin(request) or not write_dsn or not secrets.compare_digest(sent.encode(), token.encode()):
+            return JSONResponse({"error": "이 화면에서 보낸 요청이 아니에요. 화면을 새로 고친 뒤 다시 해 주세요."},
+                                status_code=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        uid = body.get("user") if isinstance(body, dict) else None
+        if not isinstance(uid, str) or not uid:
+            return JSONResponse({"error": "사용자 ID가 필요해요"}, status_code=400)
+        with connect_read_only(dsn, connect) as conn:
+            p = sr.profile(conn, uid, business_day())
+        if p is None or not p.active:
+            return JSONResponse({"error": f"사용 중인 등록 사용자가 아니에요: {uid}"}, status_code=400)
+        resp = JSONResponse({"user": uid, "name": p.name})
+        resp.set_cookie(USER_COOKIE, uid, httponly=True, samesite="strict", path="/")
+        return resp
 
     @app.get("/spec/{screen_id}", response_class=PlainTextResponse)
     def spec(screen_id: str):
@@ -273,6 +362,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
 
     @app.post("/api/tx/{tx_id}")
     async def tx(tx_id: str, request: Request):
+        uid = user_of(request)
         try:
             body = await request.json()
         except ValueError:
@@ -284,7 +374,10 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         started = time.perf_counter()
         try:
             # 결재 화면의 잠금 이유(R-99)는 누가 보는지에 달려 있어요: 처리 버튼과 같은 사람(PC 로그인 이름)으로 읽어요
-            with connect_read_only(dsn, connect) as conn, audit.acting_as("UI", tx=tx_id):
+            with connect_read_only(dsn, connect) as conn, audit.acting_as("UI", uid, tx=tx_id):
+                denied = tx_allowed(sr.access_of(conn, uid, business_day()), tx_id, write=False)
+                if denied:
+                    return JSONResponse({"error": denied}, status_code=403)
                 if conn.execute("select 1 from trading_accounts where account_id = %s", (account,)).fetchone() is None:
                     raise TxError(f"등록되지 않은 계좌예요: {account}")
                 result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), account, master_dir,
@@ -323,12 +416,17 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             return JSONResponse({"error": "계좌 ID 형식이 올바르지 않아요"}, status_code=400)
         started = time.perf_counter()
         known = ACTIONS.get(tx_id)
+        uid = user_of(request)
         try:
             # R-86: the audit rows of this request say it came from a screen, and through which 처리 transaction.
             # One that is refused or fails changes nothing else, so its row is written here, after the rollback.
-            with connect(write_dsn, autocommit=True) as conn, audit.acting_as("UI", tx=tx_id), audit.refusals(
+            with connect(write_dsn, autocommit=True) as conn, audit.acting_as("UI", uid, tx=tx_id), audit.refusals(
                     conn, lambda: known.named(body.get("params", {})) if known else None,
                     refused=(ActionError, TxError, OpsError), failed=(CalendarNotLoadedError, psycopg.Error)):
+                # 화면 권한 (R-133): 그 버튼이 있는 화면에 조회·처리 권한이 있어야 해요. 거부도 감사 로그에 남아요
+                denied = tx_allowed(sr.access_of(conn, uid, business_day()), tx_id, write=True)
+                if denied:
+                    raise ActionError(denied)
                 if known is None or known.writer:
                     acquire_writer(conn)      # one writer at a time: waits its turn behind run, daily, ...
                 require_current_schema(conn)  # like every CLI command: never write a ledger of another shape

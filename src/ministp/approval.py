@@ -121,7 +121,12 @@ def grant(conn: psycopg.Connection, user_id: str, right_code: str, today: dt.dat
 
 
 def rights_of(conn: psycopg.Connection, user_id: str, account_id: str | None, day: dt.date) -> dict[str, Right]:
-    """`day`에 적용되는 권한. 계좌를 정해 준 행이 모든 계좌 행보다 앞서요."""
+    """`day`에 적용되는 권한. 계좌를 정해 준 행이 모든 계좌 행보다 앞서요.
+    정지·퇴사한 사용자(R-133, 사용자 정보 이력)는 그날 권한이 없어요."""
+    status = conn.execute("select status from app_user_profiles where user_id = %s and effective_from <= %s"
+                          " order by effective_from desc, row_id desc limit 1", (user_id, day)).fetchone()
+    if status and status[0] != "ACTIVE":
+        return {}
     rows = conn.execute(
         "select distinct on (right_code, account_id is null) right_code, account_id, granted, max_order_value,"
         " self_approve, effective_from from user_rights"

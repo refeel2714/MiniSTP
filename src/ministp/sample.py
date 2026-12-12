@@ -228,7 +228,46 @@ def _sample_approvals(conn, calendar, fees, day: dt.date) -> None:
         approval.approve(books, day, approved)
     with audit.acting_as("SYSTEM", "choi.cfo"):
         approval.reject(conn, DEFAULT_ACCOUNT, day, rejected, "샘플: 한 번에 사지 말고 나눠서")
+    _sample_screen_rights(conn, day)
     _sample_limits(conn, calendar, fees, day)
+
+
+# 사용자·화면 권한 (R-133): 부서와 권한 그룹 넷. 관리자(전부 처리)·운용역(주문·전략 처리)·재무·회계(대사·원장·기준정보·결재
+# 처리)·조회 전용(관리 화면 빼고 조회). 샘플을 만든 PC 사용자는 관리자라 모든 화면을 쓰고, 화면 위 사용자 칸에서 다른
+# 사용자로 바꿔 권한별 화면을 시험해 봐요. 조회 전용 사용자 박감사는 결재 권한이 없어요.
+SAMPLE_DEPTS = {"choi.cfo": "재무팀", "kim.trader": "자금운용팀", "lee.fin": "재무팀"}
+SAMPLE_ROLES = [   # (이름, 설명, 대분류 -> 권한, 화면 -> 권한(대분류보다 앞섬), 사용자)
+    ("관리자", "모든 화면을 조회·처리 (사용자·권한 관리 포함)", {a: "WRITE" for a in "123456789"}, {}, ["choi.cfo"]),
+    ("운용역", "주문·전략·AI 작업은 처리, 대사·원장·기준정보는 조회", {"1": "WRITE", "8": "WRITE", "2": "READ", "3": "READ",
+     "4": "READ", "5": "READ", "6": "READ", "7": "READ", "9": "READ"}, {"STP-9100": "WRITE", "STP-5200": "NONE",
+     "STP-9300": "NONE", "STP-9400": "NONE"}, ["kim.trader"]),
+    ("재무·회계", "대사·원장·기준정보·결재는 처리, 주문은 조회", {"1": "READ", "2": "WRITE", "3": "WRITE", "4": "WRITE",
+     "5": "WRITE", "6": "READ", "7": "READ", "8": "READ"}, {"STP-5200": "NONE"}, ["lee.fin"]),
+    ("조회 전용", "감사·내부통제용. 관리 화면 빼고 모두 조회", {a: "READ" for a in "123456789"},
+     {"STP-5200": "NONE", "STP-9300": "NONE", "STP-9400": "NONE"}, ["park.audit"]),
+]
+
+
+def _sample_screen_rights(conn, day: dt.date) -> None:
+    from . import screen_rights as sr
+    from .ui.definitions import load_menu, load_screens, representative_screens
+    screens = [s["id"] for s in representative_screens(load_menu(), load_screens())]
+    me = audit.os_user()
+    with audit.acting_as("SYSTEM", SAMPLE_USERS[0][0]):
+        sr.add_user(conn, "park.audit", "박감사", day, dept="감사팀")
+        for uid, dept in SAMPLE_DEPTS.items():
+            sr.set_profile(conn, uid, day, dept=dept, reason="샘플")
+        for name, desc, areas, exact, people in SAMPLE_ROLES:
+            r = sr.add_role(conn, name, day, description=desc)
+            by: dict[str, list[str]] = {}
+            for sid in screens:
+                access = exact.get(sid) or areas.get(sid[4], "NONE")
+                by.setdefault(access, []).append(sid)
+            for access, ids in by.items():
+                if access != "NONE":
+                    sr.set_screens(conn, r.role_id, ids, access, day, reason="샘플")
+            sr.assign(conn, r.role_id, people + ([me] if r.role_id == "P01" and me not in people else []), day,
+                      reason="샘플")
 
 
 def _sample_strategies(conn, day: dt.date) -> None:

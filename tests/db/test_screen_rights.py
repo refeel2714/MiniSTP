@@ -1,0 +1,198 @@
+"""사용자 마스터와 화면 권한 (R-133, ERD v2.39, 12/12 사용자): 권한 그룹 × 대표 화면(권한 없음·조회·조회·처리),
+사용자 그룹 배정, 사용자 상태(사용·정지·퇴사). 결재 권한(R-99)은 따로 두고, 처리 버튼은 두 층을 다 봐요.
+
+샘플 DB에는 권한 그룹 넷(관리자·운용역·재무·회계·조회 전용)이 있어 화면 권한 검사가 켜져 있어요. 샘플로 연 화면 서버는
+위쪽 사용자 칸에서 다른 사용자로 바꿔 권한을 시험해 봐요(연습용, 쿠키)."""
+import json
+import os
+import re
+
+import pytest
+
+from ministp import approval, audit
+from ministp import screen_rights as sr
+from ministp.sample import build_sample
+from ministp.ui import app as ui_app
+from ministp.ui.definitions import load_lookups, load_menu, load_screens, representative_screens, tx_screens
+from ministp.ui.actions import ACTIONS
+
+psycopg = pytest.importorskip("psycopg")
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from db.test_ops import CAL, FEES  # noqa: E402
+
+URL = os.environ.get("MINISTP_TEST_DATABASE_URL")
+pytestmark = [pytest.mark.db, pytest.mark.skipif(not URL, reason="MINISTP_TEST_DATABASE_URL not set")]
+ME = audit.os_user()
+
+
+@pytest.fixture(scope="module")
+def sample():
+    with psycopg.connect(URL, autocommit=True) as c:
+        return build_sample(c, CAL, FEES, days=8, seed=7)
+
+
+@pytest.fixture
+def conn(sample):
+    with psycopg.connect(URL, autocommit=True) as c:
+        yield c
+
+
+def page(client, path="/") -> dict:
+    return json.loads(re.search(r'<script id="stpui-data" type="application/json">(.*?)</script>',
+                                client.get(path).text, re.S).group(1))
+
+
+def sample_client(sample) -> TestClient:
+    client = TestClient(ui_app.create_app(URL, calendar=CAL, fees=FEES, today=sample.last_day, env="sample",
+                                          allowed_hosts=["testserver"], write_dsn=URL))
+    client.headers["X-STPUI-Token"] = page(client)["token"]
+    return client
+
+
+def as_user(client, uid):
+    r = client.post("/api/user", json={"user": uid})
+    assert r.status_code == 200, r.json()
+    return client
+
+
+def screens_in(data) -> set[str]:
+    return {s["id"] for a in data["tree"] for g in a["groups"] for s in g["screens"]}
+
+
+def test_every_button_and_list_belongs_to_a_screen():
+    """화면 권한은 트랜잭션을 쓰는 화면으로 검사해요. 어느 화면에도 없는 처리 버튼은 없어야 해요."""
+    owners = tx_screens(load_screens(), load_lookups())
+    assert set(ACTIONS) <= set(owners.writes)
+    listed = representative_screens(load_menu(), load_screens())
+    assert all(sr.SCREEN_RE.match(s["id"]) for s in listed) and sr.MANAGE_SCREEN in {s["id"] for s in listed}
+
+
+def test_the_sample_turns_screen_rights_on_with_four_groups(conn, sample):
+    assert sr.enforced(conn)
+    assert [(r.role_id, r.name) for r in sr.roles(conn)] == [("P01", "관리자"), ("P02", "운용역"), ("P03", "재무·회계"),
+                                                            ("P04", "조회 전용")]
+    kim = sr.access_of(conn, "kim.trader", sample.last_day)
+    assert kim.roles == (("P02", "운용역"),) and not kim.admin
+    assert (kim.level("STP-1210"), kim.level("STP-3200"), kim.level("STP-5200"), kim.level("STP-9100")) == \
+        ("WRITE", "READ", "NONE", "WRITE")
+    assert kim.level("STP-5101") == kim.level("STP-5100") == "READ"            # 딸린 화면은 대표 화면을 따라요
+    audit_ = sr.access_of(conn, "park.audit", sample.last_day)
+    assert audit_.level("STP-1210") == "READ" and audit_.level("STP-5200") == "NONE"
+    assert approval.rights_of(conn, "park.audit", None, sample.last_day) == {}  # 결재 권한은 따로: 없음
+    me = sr.access_of(conn, ME, sample.last_day)
+    assert me.admin and me.level("STP-5200") == "WRITE"
+
+
+def test_a_user_sees_only_their_screens_and_buttons_lock_on_read_only(sample):
+    client = as_user(sample_client(sample), "kim.trader")
+    data = page(client, "/screen/STP-1210")
+    assert data["user"]["id"] == "kim.trader" and data["user"]["roles"] == ["P02 운용역"]
+    seen = screens_in(data)
+    assert "STP-1210" in seen and "STP-5200" not in seen and "STP-9400" not in seen
+    assert "STP-5200" not in {m["id"] for m in data["menu"]}
+    assert data["writable"] is True and data["ro_why"] == ""
+    ro = page(client, "/screen/STP-3200")                                   # 원장은 조회만
+    assert ro["writable"] is False and "처리 권한이 없어요" in ro["ro_why"]
+    denied = client.get("/screen/STP-5200")
+    assert "화면을 열 수 없어요" in denied.text and "stpui-data" not in denied.text
+    r = client.post("/api/tx/STP5200R01", json={"params": {}})
+    assert r.status_code == 403 and "STP-5200의 조회 권한이 없어요" in r.json()["error"]
+    assert client.post("/api/tx/STP4400R01", json={"params": {}}).status_code == 200   # 찾기 팝업은 함께 써요
+
+
+def test_the_server_refuses_a_button_without_write_and_audits_it(sample, conn):
+    client = as_user(sample_client(sample), "kim.trader")
+    r = client.post("/api/action/STP5200U06", json={"params": {"name": "몰래 만든 그룹"}})
+    assert r.status_code == 400 and "처리 권한이 없어요" in r.json()["error"]
+    row = conn.execute("select action, outcome, actor, message from audit_log order by id desc limit 1").fetchone()
+    assert row[:3] == ("ROLE_ADD", "REFUSED", "kim.trader") and "처리 권한이 없어요" in row[3]
+    assert "몰래 만든 그룹" not in [r.name for r in sr.roles(conn)]
+
+
+def test_groups_screens_and_members_change_from_the_screen(sample, conn):
+    client = as_user(sample_client(sample), ME)
+    r = client.post("/api/action/STP5200U06", json={"params": {"name": "결재 담당", "description": "결재만"}})
+    assert r.status_code == 200, r.json()
+    rid = [x.role_id for x in sr.roles(conn) if x.name == "결재 담당"][0]
+    r = client.post("/api/action/STP5200U09", json={"params": {"role_id": rid, "screens": "STP-5100,STP-1200",
+                                                                "access": "WRITE"}})
+    assert r.status_code == 200 and "화면 2개" in r.json()["message"]
+    r = client.post("/api/action/STP5200U09", json={"params": {"role_id": rid, "screens": "STP-5100,STP-1200",
+                                                                "access": "WRITE"}})
+    assert r.status_code == 400 and "이미 모두" in r.json()["error"]
+    r = client.post("/api/action/STP5200U09", json={"params": {"role_id": rid, "screens": "STP-5101", "access": "READ"}})
+    assert r.status_code == 400 and "대표 화면" in r.json()["error"]
+    r = client.post("/api/action/STP5200U10", json={"params": {"role_id": rid, "add_users": "park.audit"}})
+    assert r.status_code == 200, r.json()
+    assert sr.access_of(conn, "park.audit", sample.last_day).level("STP-5100") == "WRITE"   # 조회 전용 + 결재 담당
+    d = client.post("/api/tx/STP5200R03", json={"params": {"user_id": "park.audit"}}).json()["datasets"]["main"]
+    shown = {x["screen_id"]: x for x in (dict(zip(d["columns"], row)) for row in d["rows"])}
+    assert shown["STP-5100"]["access"] == "WRITE" and shown["STP-5100"]["why"] == f"{rid} 결재 담당"
+    assert shown["STP-3200"]["why"] == "P04 조회 전용"
+    r = client.post("/api/action/STP5200U11", json={"params": {"role_id": rid, "remove_users": "park.audit"}})
+    assert r.status_code == 200, r.json()
+    assert sr.access_of(conn, "park.audit", sample.last_day).level("STP-5100") == "READ"
+    r = client.post("/api/action/STP5200U08", json={"params": {"role_id": rid, "reason": "시험 끝"}})
+    assert r.status_code == 200 and not sr.get_role(conn, rid).in_use
+
+
+def test_a_locked_user_loses_screens_and_approval_rights(sample, conn):
+    day = sample.last_day
+    with audit.acting_as("CLI", ME):
+        with pytest.raises(sr.ScreenRightsError, match="자기 자신은"):
+            sr.set_profile(conn, ME, day, status="LOCKED")
+        with pytest.raises(sr.ScreenRightsError, match="사유"):
+            sr.set_profile(conn, "lee.fin", day, status="RETIRED")
+        sr.set_profile(conn, "lee.fin", day, status="LOCKED", reason="시험: 휴직")
+    try:
+        assert approval.rights_of(conn, "lee.fin", None, day) == {}
+        acc = sr.access_of(conn, "lee.fin", day)
+        assert acc.level("STP-3200") == "NONE" and "정지" in acc.blocked
+        client = sample_client(sample)
+        r = client.post("/api/user", json={"user": "lee.fin"})
+        assert r.status_code == 400 and "사용 중인 등록 사용자가 아니에요" in r.json()["error"]
+        with audit.acting_as("CLI", "kim.trader"):          # 권한 관리자가 아니면 못 바꿔요
+            with pytest.raises(sr.ScreenRightsError, match="권한 관리 권한이 없어요"):
+                sr.set_profile(conn, "lee.fin", day, status="ACTIVE")
+    finally:
+        with audit.acting_as("CLI", ME):
+            sr.set_profile(conn, "lee.fin", day, status="ACTIVE", reason="시험: 복귀")
+    assert "ORDER_APPROVE" in approval.rights_of(conn, "lee.fin", None, day)
+
+
+def test_an_admin_always_keeps_the_rights_screen(sample, conn):
+    """잠김 방지: 모든 계좌의 권한 관리자는 그룹에서 빠져도 STP-5200을 써요 (다른 화면은 그룹대로)."""
+    day = sample.last_day
+    with audit.acting_as("CLI", ME):
+        sr.assign(conn, "P01", ["choi.cfo"], day, revoke=True, reason="시험")
+    try:
+        choi = sr.access_of(conn, "choi.cfo", day)
+        assert choi.roles == () and choi.level("STP-5200") == "WRITE" and choi.level("STP-1210") == "NONE"
+        client = as_user(sample_client(sample), "choi.cfo")
+        assert screens_in(page(client)) == {"STP-5200"}
+    finally:
+        with audit.acting_as("CLI", ME):
+            sr.assign(conn, "P01", ["choi.cfo"], day, reason="시험: 되돌림")
+
+
+def test_switching_users_is_only_for_the_sample(sample):
+    client = TestClient(ui_app.create_app(URL, calendar=CAL, fees=FEES, today=sample.last_day, env="paper",
+                                          allowed_hosts=["testserver"], write_dsn=URL))
+    data = page(client)
+    client.headers["X-STPUI-Token"] = data["token"]
+    assert data["user"]["switchable"] is False and "users" not in data["user"]
+    assert client.post("/api/user", json={"user": "kim.trader"}).status_code == 403
+    client.cookies.set(ui_app.USER_COOKIE, "kim.trader")          # 쿠키를 억지로 넣어도 운영에서는 띄운 사람이에요
+    assert page(client)["user"]["id"] == ME
+
+
+def test_the_tables_keep_their_history(conn, sample):
+    for table, sql in (("user_roles", "update user_roles set granted = false"),
+                       ("role_screens", "delete from role_screens"),
+                       ("app_user_profiles", "update app_user_profiles set dept = 'x'")):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with conn.transaction():
+                conn.execute(sql)
