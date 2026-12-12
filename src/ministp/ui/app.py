@@ -190,7 +190,9 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
     if now is None:
         now = dt.datetime.now if today is None else (lambda: dt.datetime.combine(business_day(), EVENING))
     from ..ops import BooksCache
-    books_cache = BooksCache()   # 조회는 계좌의 이벤트가 그대로인 동안 원장을 다시 계산하지 않아요 (처리 버튼은 매번 다시 읽어요)
+    books_cache = BooksCache()
+    server = {"env": env, "write": bool(write_dsn), "broker": broker is not None,   # STP-0700 시스템 상태
+              "user": audit.os_user()}   # 조회는 계좌의 이벤트가 그대로인 동안 원장을 다시 계산하지 않아요 (처리 버튼은 매번 다시 읽어요)
 
     app = FastAPI(title="STP-UI", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
@@ -546,7 +548,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                 if conn.execute("select 1 from trading_accounts where account_id = %s", (account,)).fetchone() is None:
                     raise TxError(f"등록되지 않은 계좌예요: {account}")
                 result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), account, master_dir,
-                                                     dart_key, dart_dir, dart_download, books_cache), params)
+                                                     dart_key, dart_dir, dart_download, books_cache, server), params)
         except (TxError, OpsError, CalendarNotLoadedError) as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except psycopg.Error as e:

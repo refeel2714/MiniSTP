@@ -14,7 +14,7 @@
 있어요(마이그레이션 직후 동작이 같게). 배정 이력은 지우지 않으므로 한 번 켜지면 꺼지지 않아요.
 잠김 방지: 모든 계좌의 권한 관리(RIGHTS_ADMIN) 권한이 있는 사용 중 사용자는 그룹과 상관없이 이 관리 화면(STP-5200)을
 늘 조회·처리해요.
-시스템 관리자 고유 화면(ADMIN_ONLY, 시스템 상태 STP-0700): 그 시스템 관리자(모든 계좌의 권한 관리 권한자)만 열어요.
+시스템 관리자 고유 화면(ADMIN_ONLY, 시스템 상태 STP-0700): 시스템 관리 권한(SYS_ADMIN, 결재 권한 층)이 있는 사람만 열어요.
 그룹에 주지 않고, 예전에 준 행이 있어도 보지 않아요(12/12 사용자 "시스템 관리자 고유권한으로").
 
 화면 권한은 화면 서버가 지켜요(메뉴·바로 가기에서 빼고, 조회·처리 트랜잭션을 거부). 명령(CLI)은 이 PC의 운영자라서
@@ -34,10 +34,10 @@ RANK = {"NONE": 0, "READ": 1, "WRITE": 2}
 USER_STATUSES = {"ACTIVE": "사용", "LOCKED": "정지", "RETIRED": "퇴사"}
 MANAGE_SCREEN = "STP-5200"          # 사용자·권한 화면: 권한 관리자는 늘 열어요
 OPEN_TO_ALL = {"STP-0100": "READ"}  # 화면 안내: 처음 쓰는 사람의 길잡이라 사용 중인 사용자는 그룹과 상관없이 조회
-# 시스템 관리자 고유 화면: 모든 계좌의 권한 관리 권한자만 조회·처리하고 권한 그룹에는 주지 않아요.
+# 시스템 관리자 고유 화면: 시스템 관리 권한(SYS_ADMIN)이 있는 사람만 조회·처리하고 권한 그룹에는 주지 않아요.
 # 화면이 아직 없는 번호를 적어 두어도 괜찮아요(그 화면이 생기면 그때부터 지켜요).
 ADMIN_ONLY = frozenset({"STP-0700"})   # 시스템 상태: 접속 DB·스키마 판·운영 폴더 커밋·서버 모드
-ADMIN_ONLY_WHY = "시스템 관리자 고유 (모든 계좌의 권한 관리 권한자만)"
+ADMIN_ONLY_WHY = "시스템 관리자 고유 (시스템 관리 권한자만)"
 SCREEN_RE = re.compile(r"^STP-\d{3}0$")
 ROLE_RE = re.compile(r"^P\d{2}$")
 
@@ -310,6 +310,7 @@ class Access:
     admin: bool                                       # 모든 계좌의 권한 관리 (관리 화면은 늘 열림)
     levels: dict[str, str] = field(default_factory=dict)   # 대표 화면 -> 배정된 그룹들 중 가장 넓은 권한
     roles: tuple[tuple[str, str], ...] = ()           # (그룹 ID, 그룹명)
+    sysadmin: bool = False                            # 시스템 관리 (SYS_ADMIN): 시스템 관리자 고유 화면
 
     @property
     def blocked(self) -> str:
@@ -327,7 +328,7 @@ class Access:
             return "WRITE"
         base = base_screen(screen_id)
         if base in ADMIN_ONLY:
-            return "WRITE" if self.admin else "NONE"
+            return "WRITE" if self.sysadmin else "NONE"
         lv = self.levels.get(base, "NONE")
         if RANK[OPEN_TO_ALL.get(base, "NONE")] > RANK[lv]:
             lv = OPEN_TO_ALL[base]
@@ -345,7 +346,8 @@ class Access:
 def access_of(conn: psycopg.Connection, user_id: str, day: dt.date) -> Access:
     p = profile(conn, user_id, day)
     on = enforced(conn)
-    admin = bool(p and p.active and "RIGHTS_ADMIN" in approval.rights_of(conn, user_id, None, day))
+    rights = approval.rights_of(conn, user_id, None, day) if p and p.active else {}
+    admin, sysadmin = "RIGHTS_ADMIN" in rights, "SYS_ADMIN" in rights
     levels: dict[str, str] = {}
     got = conn.execute("""
         select r.role_id, v.name, s.screen_id, s.access
@@ -357,7 +359,7 @@ def access_of(conn: psycopg.Connection, user_id: str, day: dt.date) -> Access:
         names[rid] = name
         if sid and RANK[acc] > RANK[levels.get(sid, "NONE")]:
             levels[sid] = acc
-    return Access(user_id, on, p, admin, levels, tuple(names.items()))
+    return Access(user_id, on, p, admin, levels, tuple(names.items()), sysadmin)
 
 
 def effective_screens(conn: psycopg.Connection, user_id: str, screen_ids: list[str]) -> list[tuple[str, str, str]]:

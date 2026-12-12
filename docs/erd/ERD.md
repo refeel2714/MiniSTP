@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.49 · 스키마 해시: `e82fcf78e2b8`
+ERD 버전: v2.50 · 스키마 해시: `235c4d98f795`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -474,7 +474,7 @@ erDiagram
         bigint right_row_id PK "권한 행 번호"
         text user_id FK "사용자 ID"
         text account_id FK "계좌 ID (비어 있으면 모든 계좌)"
-        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영)"
+        text right_code "권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / SYS_ADMIN 시스템 관리)"
         boolean granted "부여 여부 (거짓이면 회수 행)"
         bigint max_order_value "1건 승인 한도 (원, 비어 있으면 한도 없음)"
         boolean self_approve "셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음)"
@@ -2279,7 +2279,7 @@ erDiagram
 | `right_row_id` | 권한 행 번호 | bigint | Y | PK |
 | `user_id` | 사용자 ID | text | Y | FK → app_users.user_id |
 | `account_id` | 계좌 ID (비어 있으면 모든 계좌) | text |  | FK → trading_accounts.account_id |
-| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영) | text | Y |  |
+| `right_code` | 권한 (ORDER_WRITE 주문 작성 / ORDER_APPROVE 주문 승인 / RIGHTS_ADMIN 권한 관리 / AI_ADMIN AI 운영 / SYS_ADMIN 시스템 관리) | text | Y |  |
 | `granted` | 부여 여부 (거짓이면 회수 행) | boolean | Y |  |
 | `max_order_value` | 1건 승인 한도 (원, 비어 있으면 한도 없음) | bigint |  |  |
 | `self_approve` | 셀프 승인 허용 (자기가 쓴 요청을 승인할 수 있음) | boolean | Y |  |
@@ -4239,3 +4239,4 @@ erDiagram
 | v2.47 | 2026-12-12 | ETF 구성종목(스펙 R-154 v1.112, 마이그레이션 `0047_etf_pdf`, 12/12 사용자 결정 "KIS 주 출처 + KRX 엑셀 보조", "상위 30 + 기타 묶음, 필요할 때 KRX", 초안). 적재 `etf_pdf_loads`(받은 파일 하나 = ETF × 기준일 × 출처 KIS·KRX, 파일 SHA-256, ETF 기본의 구성종목 수·NAV·CU)와 구성종목 줄 `etf_pdf_items`(비중 큰 순, KIS는 상위 30 + 남은 비중 '기타' 한 줄, KRX는 CU당 수량까지 전체) 신설, 둘 다 수정·삭제 금지. 뷰 `etf_pdf_current_v`는 ETF·기준일마다 KRX가 있으면 KRX, 없으면 마지막 KIS. 공통코드 그룹 `ETF_PDF_SOURCE`와 감사 행위 `ETF_PDF_LOAD`. 기존 행은 바뀌지 않는다. |
 | v2.48 | 2026-12-12 | 사용자 마스터·화면 권한과 로그인(스펙 R-155·R-156 v1.113, 마이그레이션 `0048_screen_rights`, 12/12 사용자 '사용자 마스터 및 화면별 권한 관리 화면, 결재 권한 화면을 디벨롭', '권한별 사용자로 시험할 로그인', 초안). 사용자 정보 이력 `app_user_profiles`(이름·부서·상태 ACTIVE 사용·LOCKED 정지·RETIRED 퇴사, 적용시작일), 권한 그룹 `screen_roles`(ID P + 2자리)와 이력 `screen_role_versions`(이름·설명·사용 여부), 그룹별 화면 권한 이력 `role_screens`(대표 화면 STP-ABC0마다 NONE 권한 없음·READ 조회·WRITE 조회·처리, 마지막 행이 지금), 사용자 그룹 배정 이력 `user_roles`(배정·해제), 비밀번호 이력 `app_user_credentials`(scrypt 해시만, 사용자마다 마지막 행이 지금 값, 첫 로그인 때 변경 필요 여부), 로그인 기록 `login_events`(LOGIN_OK 로그인·LOGIN_FAIL 실패·LOGOUT 로그아웃·UNLOCK 잠금 해제) 신설, 일곱 다 수정·삭제 금지. 뷰 `app_users_v`·`screen_roles_v`·`role_screens_v`·`user_roles_v`(사용 중인 그룹만)·`login_status_v`(비밀번호 유무, 마지막 로그인, 마지막 성공·잠금 해제·새 비밀번호 뒤 틀린 횟수). 공통코드 그룹 USER_STATUS·SCREEN_ACCESS·LOGIN_EVENT와 감사 행위 여덟(USER_SET, ROLE_ADD, ROLE_SET, ROLE_SCREEN, ROLE_ASSIGN, ROLE_UNASSIGN, USER_PASSWORD, USER_UNLOCK, 비밀번호는 남기지 않음). 결재 권한 `user_rights`는 그대로이고, 정지·퇴사 사용자는 그날부터 결재 권한도 없다(프로그램). 사용자 그룹 배정이 한 행이라도 생기면 화면 권한을, 비밀번호가 하나라도 생기면 로그인을 요구한다(그 전에는 지금과 같다). 기존 행은 그대로. 처음엔 v2.39(0039)였고 채권 #187, 포트폴리오 #192, 분개 모형 #191, ETF 구성종목 #189가 먼저 머지돼 옮김. |
 | v2.49 | 2026-12-12 | 공지 캘린더(스펙 R-157 v1.114, 마이그레이션 `0049_announcements`, 12/12 사용자 '공지사항을 캘린더 형식으로, 내 계좌 이벤트와 공통 이벤트, 화면에서 특정일이나 여러 DB 조건을 조합해 직접 등록', 초안). 사람이 등록한 공지 규칙 `announcement_rules`(공지 ID N0001마다 판을 쌓음, 대상 공통·계좌, 방식 특정일(날짜, 31일 안 기간, 매월·매년 반복)·조건(원천 열 가지 + 거르기 조건 JSON + 영업일 앞당김·미룸 ±20), 중요도 안내·주의·중요, 삭제는 사용 안 함 판, 수정·삭제·비우기 금지)와 마지막 판 뷰 `announcement_rules_v`, 공통코드 그룹 다섯(대상·방식·반복·원천·중요도)과 감사 행위 `ANNOUNCE_RULE`. 자동 공지(결제·배당·채권 지급·리밸런싱·공시 기한·휴장일·파생 만기·연말 폐장과 배당락·새해 개장 지연)는 저장하지 않고 계산한다. 적용 직후에는 행이 없어 동작은 전과 같다. 처음엔 0046·v2.46이었는데 분개 모형 #191, ETF 구성종목 #189, 화면 권한 #193이 먼저 머지돼 옮겼다. |
+| v2.50 | 2026-12-12 | 시스템 관리 권한(스펙 R-99 보강 v1.115, 마이그레이션 `0050_system_admin`, 12/12 사용자 '시스템 상태 화면은 시스템 관리자 고유권한으로'). `user_rights.right_code`에 `SYS_ADMIN`(시스템 관리)을 더하고(CHECK 다시 만듦), 공통코드 USER_RIGHT에 한 행. 테이블은 그대로이고 적용 직후에는 아무도 이 권한이 없다. |
