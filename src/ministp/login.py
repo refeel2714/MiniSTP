@@ -109,10 +109,10 @@ class LoginStatus:
     def label(self) -> str:
         """사용자 목록의 로그인 칸."""
         if not self.has_password:
-            return "비밀번호 없음"
+            return "미설정"
         if self.locked:
             return "잠김"
-        return "첫 변경 필요" if self.must_change else "사용"
+        return "변경 필요" if self.must_change else "사용"
 
 
 STATUS_SQL = "select user_id, has_password, must_change, password_set_at, last_login, failures from login_status_v"

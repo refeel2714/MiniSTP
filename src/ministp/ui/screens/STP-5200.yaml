@@ -9,7 +9,7 @@ guide:
     rule: R-153
   - target: grid.users
     title: 로그인
-    text: 로그인 칸은 비밀번호 없음·사용·첫 변경 필요·잠김이에요. **비밀번호 수정**으로 정해 준 비밀번호는 첫 로그인 때 본인이 바꿔요. 첫 비밀번호는 본인 것부터 정해요(비밀번호가 생기는 순간 화면이 로그인을 요구해요). 5번 틀리면 잠기고 **잠금 해제**로 풀어요.
+    text: 로그인 칸은 미설정(비밀번호 없음)·사용·변경 필요(첫 로그인 때 본인이 바꿈)·잠김이에요. **비밀번호 수정**으로 정해 준 비밀번호는 첫 로그인 때 본인이 바꿔요. 첫 비밀번호는 본인 것부터 정해요(비밀번호가 생기는 순간 화면이 로그인을 요구해요). 5번 틀리면 잠기고 **잠금 해제**로 풀어요.
     rule: R-154
   - target: grid.screens_of
     title: 화면 권한
@@ -32,7 +32,7 @@ guide:
     text: 전체 사용자에서 체크하고 → 로 그룹에 넣고, 여기서 체크하고 ← 로 빼요. 처음 배정하는 순간부터 화면 권한을 검사해요.
     rule: R-153
 layout: split
-left: 42
+left: 52
 right: tabs
 tabs:
   - {id: users, title: 사용자}
@@ -52,11 +52,11 @@ grids:
       - {name: name, source: app_users_v.name}
       - {name: dept, source: app_users_v.dept}
       - {name: status, source: app_users_v.status, codes: USER_STATUS, display: pill, color: status}
+      - {name: login, label: 로그인, display: pill, color: status, help: "미설정·사용·변경 필요(관리자가 정해 준 비밀번호)·잠김(5번 틀림)이에요."}
       - {name: roles, label: 권한 그룹, display: pop, pop: role_parts, help: 배정된 권한 그룹 수예요. 누르면 그룹 목록이 작은 창으로 떠요.}
       - {name: role_parts, label: 권한 그룹 목록, format: json, hidden: true}
       - {name: rights, label: 결재 권한, display: pop, pop: right_parts, help: 오늘 적용되는 결재 권한 수예요. 누르면 권한·계좌·1건 한도가 작은 창으로 떠요.}
       - {name: right_parts, label: 결재 권한 목록, format: json, hidden: true}
-      - {name: login, label: 로그인, display: pill, color: status, help: "비밀번호 없음·사용·첫 변경 필요(관리자가 정해 준 비밀번호)·잠김(5번 틀림)이에요."}
       - {name: last_login, source: login_status_v.last_login, format: datetime, hidden: true}
       - {name: failures, source: login_status_v.failures, hidden: true}
       - {name: created_at, source: app_users.created_at, format: datetime, hidden: true}

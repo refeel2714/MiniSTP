@@ -406,7 +406,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
 
     def login_view(nxt: str, error: str | None = None, user_id: str = "", status: int = 200) -> HTMLResponse:
         from ..sample import SAMPLE_PASSWORD
-        body = brand.login_page(token=token, nxt=nxt, env_name=f"{ENVS[env]} · {db_name}" if env != "sample" else "샘플 DB",
+        body = brand.login_page(token=token, nxt=nxt, env_name=env_label(),
                                 error=error, user_id=user_id, quick=quick_users(),
                                 quick_password=SAMPLE_PASSWORD if env == "sample" else None)
         return _page("로그인", body, head='<link rel="stylesheet" href="/static/stpui-brand.css">', env=env,
@@ -463,11 +463,15 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         resp.delete_cookie(SESSION_COOKIE, path="/")
         return resp
 
+    def env_label() -> str:
+        """로그인·비밀번호 화면 왼쪽 판의 작은 꼬리표: 어느 환경의 어느 DB인지."""
+        return "샘플 DB" if env == "sample" else f"{ENVS[env]} · {db_name}"
+
     def password_view(s: dict, error: str | None = None, status: int = 200) -> HTMLResponse:
         with connect_read_only(dsn, connect) as conn:
             p = sr.profile(conn, s["uid"], business_day())
         body = brand.password_page(token=token, user_id=s["uid"], name=p.name if p else None,
-                                   must_change=s["must_change"], env_name=ENVS[env], error=error)
+                                   must_change=s["must_change"], env_name=env_label(), error=error)
         return _page("비밀번호 변경", body, head='<link rel="stylesheet" href="/static/stpui-brand.css">', env=env,
                      status_code=status)
 

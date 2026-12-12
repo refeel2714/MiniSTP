@@ -1949,7 +1949,7 @@ def _app_users(c: TxContext, p) -> TxResult:
         created = c.conn.execute("select created_at from app_users where user_id = %s", (u.user_id,)).fetchone()[0]
         st = logins.get(u.user_id)
         rows.append((u.user_id, u.name, u.dept, u.status, f"{len(mine)}개" if mine else "없음", role_pop,
-                     f"{len(rights)}개" if rights else "없음", right_pop, st.label if st else "비밀번호 없음",
+                     f"{len(rights)}개" if rights else "없음", right_pop, st.label if st else "미설정",
                      st.last_login if st else None, st.failures if st else 0, created, u.user_id == user))
     on = sr.enforced(c.conn)
     return TxResult({"main": Dataset(("user_id", "name", "dept", "status", "roles", "role_parts", "rights", "right_parts",

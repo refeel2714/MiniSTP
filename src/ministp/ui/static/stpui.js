@@ -51,6 +51,7 @@
     "범위 안": "ok", "상한 초과": "bad", "하한 미달": "warn", "목표 없음": "info", "미분류": "miss",   // 목표 자산배분 (R-122)
     "지정": "ok", "자동(주권)": "info", "지난 목표": "miss",
     "결재 요청": "info", "낼 줄 없음": "warn", "못 함": "bad", "지난 일정": "miss",   // 정기 리밸런싱 (R-152)
+    LOCKED: "warn", RETIRED: "miss", "잠김": "bad", "변경 필요": "warn", "미설정": "miss",   // 사용자 상태·로그인 (R-153·R-154)
     "종목 목표": "ok", "대표 종목": "info", "목표 밖": "miss", "정기": "info", "수동": "info",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
     "운용 중": "ok", "승인 요청": "info", "반려": "bad", "중지": "warn", "끝남": "miss",   // 전략 버전 (R-128)

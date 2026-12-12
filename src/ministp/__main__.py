@@ -2431,6 +2431,8 @@ def _sample_db(url: str, environ, connect, calendar, days: int, accounts: int = 
                   f"거부 {a.refused}건, 불일치 판단 {a.breaks_resolved}건, 무오류 연속 {a.streak}일, 상태 {a.status}")
         if s.others:
             print("화면(ui --sample)의 위쪽 막대에서 계좌를 골라 볼 수 있어요.")
+        from .sample import SAMPLE_PASSWORD
+        print(f"로그인(R-154): 샘플 사용자는 모두 비밀번호 {SAMPLE_PASSWORD}예요. 로그인 화면의 목록에서 골라 권한별로 들어가 보세요.")
         print(said)
     print("운영 DB(ministp)는 건드리지 않았어요. pgAdmin에서 ministp_sample을 열어 보세요.")
     return 0
