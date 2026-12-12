@@ -1,8 +1,8 @@
 -- title: 포트폴리오 관리와 정기 리밸런싱: 자산군 안 종목 목표, 계좌별 리밸런싱 일정, 리밸런싱 실행 이력
--- erd: 2.39
+-- erd: 2.45
 -- changes-data: code_groups, common_codes
 --
--- ERD v2.38 -> v2.39 (스펙 R-152, 12/12 사용자 요청 '자산별/종목별 포트폴리오 관리화면, 지정한 날마다 목표값 리밸런싱').
+-- ERD v2.44 -> v2.45 (스펙 R-152, 12/12 사용자 요청 '자산별/종목별 포트폴리오 관리화면, 지정한 날마다 목표값 리밸런싱').
 -- 목표 자산배분(R-122) 위에 세 가지를 더한다. 셋 다 수정·삭제·비우기 금지.
 -- 1) `allocation_symbol_targets`: 지침 목표 한 벌(`allocation_target_sets`) 안에서 자산군마다 종목별 비중(자산군 안 %,
 --    합계 100). 종목 목표가 있는 자산군은 대표 종목 대신 종목마다 주문안을 낸다. 현금성은 예수금이 섞여 두지 않는다.
@@ -11,7 +11,7 @@
 -- 3) `rebalance_runs`: 정기(일 마감 뒤)·수동 리밸런싱 한 번의 결과. 결재 요청을 올렸으면 그 주문지를 가리키고,
 --    계산 근거(총자산·비중·주문안)를 JSON으로 남긴다. 정기 실행은 계좌·기준일마다 한 번(실패는 다시 할 수 있음).
 -- 적용 직후에는 행이 없어서 동작은 전과 같다. 기존 행은 바뀌지 않는다.
--- (#187 채권 원장이 0039~0044를 먼저 쓰면 이 파일은 0045_portfolio_rebalance, ERD v2.45로 옮긴다.)
+-- (처음엔 0039·v2.39였는데 채권 원장 #187이 0039~0044를 먼저 써서 0045·v2.45로 옮겼다.)
 
 create table if not exists allocation_symbol_targets (
     set_id      bigint not null,
@@ -153,5 +153,5 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('REBALANCE_STATUS', 'IN_RANGE', '범위 안', '범위 밖 자산군이 없어 주문안이 없음', 2),
     ('REBALANCE_STATUS', 'NO_LINES', '낼 줄 없음', '조정 금액이 1주 값보다 작거나 대표·목표 종목이 없음', 3),
     ('REBALANCE_STATUS', 'FAILED', '못 함', '미분류 종목·가격 없음·묶음 검증 걸림 등. 고친 뒤 다시 돌릴 수 있어요', 4),
-    ('AUDIT_ACTION', 'REBALANCE_SCHEDULE', '리밸런싱 일정 지정', '계좌의 정기 리밸런싱 주기·대상을 적용 시작일과 함께 정함', 106),
-    ('AUDIT_ACTION', 'REBALANCE_RUN', '리밸런싱 실행', '정기·수동 리밸런싱을 계산하고 주문안을 결재 요청함', 107);
+    ('AUDIT_ACTION', 'REBALANCE_SCHEDULE', '리밸런싱 일정 지정', '계좌의 정기 리밸런싱 주기·대상을 적용 시작일과 함께 정함', 109),
+    ('AUDIT_ACTION', 'REBALANCE_RUN', '리밸런싱 실행', '정기·수동 리밸런싱을 계산하고 주문안을 결재 요청함', 110);

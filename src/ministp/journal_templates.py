@@ -6,7 +6,7 @@
 
 줄의 금액이 0이면 그 줄은 전표에 들어가지 않아요(`accounting.entry`). 예를 들어 ETF 매도에는 거래세 줄이 없어요.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .accounting import Account, JournalEntry
 
@@ -41,9 +41,13 @@ class JournalTemplate:
     def purpose(self) -> str:
         """보유 목적 조건: 줄에 FVOCI 계정이 있으면 FVOCI, FVPL 계정이 있으면 FVPL, 둘 다 없으면 빈 값(보유 목적과 무관)."""
         accounts = {ln.account for ln in self.lines}
-        if accounts & {Account.FVOCI_STOCK, Account.FVOCI_VALUATION, Account.FVOCI_OCI, Account.FVOCI_RETAINED}:
+        if accounts & {Account.AC_BOND}:
+            return "AC"
+        if accounts & {Account.FVOCI_STOCK, Account.FVOCI_VALUATION, Account.FVOCI_OCI, Account.FVOCI_RETAINED,
+                       Account.FVOCI_BOND, Account.FVOCI_BOND_VALUATION, Account.FVOCI_BOND_OCI}:
             return "FVOCI"
-        if accounts & {Account.FVPL_STOCK, Account.FVPL_VALUATION, Account.VALUATION_GAIN, Account.VALUATION_LOSS}:
+        if accounts & {Account.FVPL_STOCK, Account.FVPL_VALUATION, Account.VALUATION_GAIN, Account.VALUATION_LOSS,
+                       Account.FVPL_BOND, Account.FVPL_BOND_VALUATION}:
             return "FVPL"
         return ""
 
@@ -68,6 +72,8 @@ KIND_NAMES = {
     "TRANSFER_IN": "대체 입금", "ADJUSTMENT": "수동 조정", "ADJUSTMENT_CANCEL": "수동 조정 취소",
     "COST_CORRECTION": "장부금액 정정", "BOOK_CASH_MOVE": "장부 간 자금 대체",
     "BOOK_COST_MOVE": "병합 장부금액 대체",
+    "INTEREST_ACCRUAL": "이자 발생", "COUPON": "이자 지급", "REDEMPTION": "만기 상환",
+    "BOND_VALUATION": "채권 평가", "BOND_VALUATION_REVERSAL": "채권 평가 환입", "BOND_AMORTIZATION": "채권 상각",
 }
 SIDE_NAMES = {"D": "차변", "C": "대변"}
 
@@ -93,6 +99,18 @@ EVENT_NAMES = {
     "JT-42": "장부 자금 내보냄", "JT-43": "장부 자금 받음",
     "JT-44": "병합 장부금액 내보냄", "JT-45": "병합 장부금액 받음",
     "JT-46": "FVOCI 병합 장부금액 내보냄", "JT-47": "FVOCI 병합 장부금액 받음",
+    "JT-48": "채권 매수 체결", "JT-49": "채권 매도 체결 이익", "JT-50": "채권 매도 체결 손실",
+    "JT-51": "마감 후 채권 매수 체결", "JT-52": "마감 후 채권 매도 체결 이익", "JT-53": "마감 후 채권 매도 체결 손실",
+    "JT-54": "채권 이자 발생", "JT-55": "채권 이자 발생 환입", "JT-56": "채권 이자 지급",
+    "JT-57": "채권 만기 상환 이익", "JT-58": "채권 만기 상환 손실",
+    "JT-59": "채권 평가 환입", "JT-60": "채권 평가 이익", "JT-61": "채권 평가 손실",
+    "JT-62": "상각후원가 채권 매수 체결", "JT-63": "상각후원가 채권 매도 체결 이익", "JT-64": "상각후원가 채권 매도 체결 손실",
+    "JT-65": "FVOCI 채권 매수 체결", "JT-66": "FVOCI 채권 매도 체결 이익", "JT-67": "FVOCI 채권 매도 체결 손실",
+    "JT-68": "상각후원가 채권 할인 상각", "JT-69": "상각후원가 채권 할증 상각",
+    "JT-70": "FVOCI 채권 할인 상각", "JT-71": "FVOCI 채권 할증 상각",
+    "JT-72": "상각후원가 채권 만기 상환 이익", "JT-73": "상각후원가 채권 만기 상환 손실",
+    "JT-74": "FVOCI 채권 만기 상환 이익", "JT-75": "FVOCI 채권 만기 상환 손실",
+    "JT-76": "FVOCI 채권 평가 이익", "JT-77": "FVOCI 채권 평가 손실",
 }
 
 
@@ -334,6 +352,76 @@ TEMPLATES += (
 )
 
 
+# 채권 원장, FVPL (R-135~R-139, v1.100). 계좌 원장의 전표예요. 가격에 경과이자가 들어 있어 체결금액을 채무증권(경과이자를
+# 뺀 금액)과 미수수익으로 나눠요. AC·FVOCI 장부의 모형은 보유 목적별 장부 원장과 함께 더해요.
+_BOND_BUY = (
+    D(A.FVPL_BOND, "체결금액 − 경과이자", "R-135"),
+    D(A.ACCRUED_INTEREST, "경과이자 (직전 이자지급일부터 결제일 전날까지)", "R-135"),
+    D(A.COMMISSION, "수수료"),
+    C(A.BUY_PAYABLE, "체결금액 + 수수료", "R-135"))
+_BOND_SELL = (
+    D(A.SELL_RECEIVABLE, "체결금액 − 수수료 − 원천징수", "R-135"),
+    D(A.COMMISSION, "수수료"),
+    D(A.PREPAID_TAX, "보유기간 이자의 원천징수세액", "R-137"),
+    C(A.FVPL_BOND, "매도원가 (이동평균)", "R-135"),
+    C(A.ACCRUED_INTEREST, "판 액면만큼의 미수수익", "R-136"),
+    C(A.INTEREST_INCOME, "경과이자 − 판 미수수익 (아직 잡지 않은 이자)", "R-136"),
+    D(A.INTEREST_INCOME, "판 미수수익 − 경과이자 (하루 먼저 잡은 이자)", "R-136"))
+_BOND_GAIN = (C(A.BOND_GAIN, "(체결금액 − 경과이자) − 매도원가", "R-135"),)
+_BOND_LOSS = (D(A.BOND_LOSS, "매도원가 − (체결금액 − 경과이자)", "R-135"),)
+TEMPLATES += (
+    JournalTemplate("JT-48", "BondExecutionEvent", "EXECUTION", "채권 매수 체결", _BOND_BUY,
+                    "수량은 액면, 가격은 액면 1만원당. 당일 결제라 같은 날 JT-06으로 예치금에서 나가요", asset="BOND"),
+    JournalTemplate("JT-49", "BondExecutionEvent", "EXECUTION", "채권 매도 체결, 이익", _BOND_SELL + _BOND_GAIN,
+                    "채권은 거래세가 없어요. 같은 날 JT-07로 예치금에 들어와요", asset="BOND"),
+    JournalTemplate("JT-50", "BondExecutionEvent", "EXECUTION", "채권 매도 체결, 손실", _BOND_SELL + _BOND_LOSS,
+                    "JT-49와 같고 처분손익만 손실이에요", asset="BOND"),
+    JournalTemplate("JT-51", "BondExecutionEvent", "LATE_EXECUTION", "채권 매수 체결, 마감한 날의 체결", _BOND_BUY,
+                    "줄은 JT-48과 같고 회계일만 다음 영업일이에요 (R-78)", asset="BOND"),
+    JournalTemplate("JT-52", "BondExecutionEvent", "LATE_EXECUTION", "채권 매도 체결 이익, 마감한 날의 체결",
+                    _BOND_SELL + _BOND_GAIN, "줄은 JT-49와 같고 회계일만 다음 영업일이에요 (R-78)", asset="BOND"),
+    JournalTemplate("JT-53", "BondExecutionEvent", "LATE_EXECUTION", "채권 매도 체결 손실, 마감한 날의 체결",
+                    _BOND_SELL + _BOND_LOSS, "줄은 JT-50과 같고 회계일만 다음 영업일이에요 (R-78)", asset="BOND"),
+    JournalTemplate("JT-54", "BondAccrualEvent", "INTEREST_ACCRUAL", "이자 발생", (
+        D(A.ACCRUED_INTEREST, "그날까지의 누적 이자 − 이미 잡은 미수수익", "R-136"),
+        C(A.INTEREST_INCOME, "같은 금액", "R-136")),
+        "누적 목표에서 이미 잡은 금액을 빼서 끝수가 쌓이지 않아요", asset="BOND"),
+    JournalTemplate("JT-55", "BondAccrualEvent", "INTEREST_ACCRUAL", "이자 발생, 누적 목표가 줄었을 때", (
+        D(A.INTEREST_INCOME, "이미 잡은 미수수익 − 그날까지의 누적 이자", "R-136"),
+        C(A.ACCRUED_INTEREST, "같은 금액", "R-136")),
+        "일부 매도 뒤 절사 끝수를 맞출 때처럼 드문 경우예요", asset="BOND"),
+    JournalTemplate("JT-56", "BondCouponEvent", "COUPON", "이자 지급", (
+        D(A.CASH, "이표 이자 − 원천징수세액", "R-137"),
+        D(A.PREPAID_TAX, "원천징수세액 (법인세 14% + 지방소득세 1.4%, 보유기간 이자분)", "R-137"),
+        C(A.ACCRUED_INTEREST, "그 이자 기간에 잡아 둔 미수수익", "R-137"),
+        C(A.INTEREST_INCOME, "받은 이자가 미수수익보다 많은 만큼", "R-137"),
+        D(A.INTEREST_INCOME, "받은 이자가 미수수익보다 적은 만큼", "R-137")),
+        "이자는 받은 금액을 따라가요", asset="BOND"),
+    JournalTemplate("JT-57", "BondRedemptionEvent", "REDEMPTION", "만기 상환, 이익", (
+        D(A.CASH, "상환 원금", "R-138"),
+        C(A.FVPL_BOND, "남은 장부금액 전부", "R-138"),
+        C(A.BOND_GAIN, "상환 원금 − 장부금액", "R-138")),
+        "마지막 이자(JT-56)를 먼저 기록해요", asset="BOND"),
+    JournalTemplate("JT-58", "BondRedemptionEvent", "REDEMPTION", "만기 상환, 손실", (
+        D(A.CASH, "상환 원금", "R-138"),
+        D(A.BOND_LOSS, "장부금액 − 상환 원금", "R-138"),
+        C(A.FVPL_BOND, "남은 장부금액 전부", "R-138")),
+        "액면보다 비싸게 산 채권을 만기까지 들고 있을 때", asset="BOND"),
+    JournalTemplate("JT-59", "RevaluationEvent", "BOND_VALUATION_REVERSAL", "직전 채권 평가 전표 환입", (
+        TemplateLine("D", None, "직전 채권 평가 전표의 대변 금액"),
+        TemplateLine("C", None, "직전 채권 평가 전표의 차변 금액")),
+        "평가는 매일 되돌리고 다시 잡아요 (R-55와 같은 방식)", asset="BOND"),
+    JournalTemplate("JT-60", "RevaluationEvent", "BOND_VALUATION", "채권 평가이익 (합계가 0보다 클 때)", (
+        D(A.FVPL_BOND_VALUATION, "Σ(액면 × 가격 ÷ 10,000 − 미수수익 − 장부금액)", "R-139"),
+        C(A.VALUATION_GAIN, "같은 금액", "R-139")),
+        "가격에 든 경과이자는 미수수익으로 이미 잡혀 있어 빼요", asset="BOND"),
+    JournalTemplate("JT-61", "RevaluationEvent", "BOND_VALUATION", "채권 평가손실 (합계가 0보다 작을 때)", (
+        D(A.VALUATION_LOSS, "Σ(장부금액 + 미수수익 − 액면 × 가격 ÷ 10,000)", "R-139"),
+        C(A.FVPL_BOND_VALUATION, "같은 금액", "R-139")),
+        asset="BOND"),
+)
+
+
 def template_of(e: JournalEntry) -> JournalTemplate | None:
     """The template a journal entry fits, or None (the ledger made an entry this table does not describe)."""
     return next((t for t in TEMPLATES if t.fits(e)), None)
@@ -342,12 +430,86 @@ def template_of(e: JournalEntry) -> JournalTemplate | None:
 # ---------- 법인 계정 매핑 (R-109) ----------
 # 전표 줄 하나는 (모형 코드, 차대, MiniSTP 계정)으로 자리가 정해져요. 한 모형 안에서 이 셋이 겹치는 줄은 없어요(시험이 확인).
 
-TEMPLATES_BY_CODE = {t.code: t for t in TEMPLATES}
 # 평가 환입·조정 취소: 되돌리는 원 전표의 줄을 차대만 바꿔 쓰므로 법인 계정도 원 전표를 따라요.
+
+# 채권 원장, 상각후원가(AC)·FVOCI 장부 (R-144~R-146, v1.104). 장부별 원장의 전표예요(계좌 원장은 FVPL로만 기록).
+# 매수 수수료는 원가에 넣고, 이자수익은 유효이자율로 잡아요: 표면이자(JT-54)와의 차이가 상각이에요.
+def _eir_buy(asset):
+    return (D(asset, "체결금액 − 경과이자 + 수수료 (수수료는 원가)", "R-144"),
+            D(A.ACCRUED_INTEREST, "경과이자 (직전 이자지급일부터 결제일 전날까지)", "R-135"),
+            C(A.BUY_PAYABLE, "체결금액 + 수수료", "R-135"))
+
+
+def _eir_sell(asset):
+    return tuple(replace(ln, account=asset, amount="판 액면만큼의 상각후원가") if ln.account is A.FVPL_BOND else ln
+                 for ln in _BOND_SELL)
+
+
+def _eir_templates(first: int, asset, name: str) -> tuple:
+    gain = (C(A.BOND_GAIN, "(체결금액 − 경과이자) − 상각후원가", "R-144"),)
+    loss = (D(A.BOND_LOSS, "상각후원가 − (체결금액 − 경과이자)", "R-144"),)
+    return (
+        JournalTemplate(f"JT-{first}", "BondExecutionEvent", "EXECUTION", f"{name} 채권 매수 체결", _eir_buy(asset),
+                        "매수 수수료를 원가에 넣어 유효이자율에 반영해요", asset="BOND"),
+        JournalTemplate(f"JT-{first + 1}", "BondExecutionEvent", "EXECUTION", f"{name} 채권 매도 체결, 이익",
+                        _eir_sell(asset) + gain, "처분손익은 체결금액과 상각후원가의 차이고 당기손익이에요", asset="BOND"),
+        JournalTemplate(f"JT-{first + 2}", "BondExecutionEvent", "EXECUTION", f"{name} 채권 매도 체결, 손실",
+                        _eir_sell(asset) + loss, f"JT-{first + 1}과 같고 처분손익만 손실이에요", asset="BOND"),
+    )
+
+
+def _amortization(code: int, asset, name: str) -> tuple:
+    return (
+        JournalTemplate(f"JT-{code}", "BondAccrualEvent", "BOND_AMORTIZATION", f"{name} 채권 상각, 할인 취득", (
+            D(asset, "유효이자 수익의 누적 목표 − 표면이자 − 이미 상각한 금액", "R-145"),
+            C(A.INTEREST_INCOME, "같은 금액", "R-145")),
+            "액면보다 싸게 산 채권: 장부금액이 만기까지 액면으로 올라가요", asset="BOND"),
+        JournalTemplate(f"JT-{code + 1}", "BondAccrualEvent", "BOND_AMORTIZATION", f"{name} 채권 상각, 할증 취득", (
+            D(A.INTEREST_INCOME, "표면이자 − 유효이자 수익의 누적 목표 − 이미 상각한 금액", "R-145"),
+            C(asset, "같은 금액", "R-145")),
+            "액면보다 비싸게 산 채권: 장부금액이 만기까지 액면으로 내려가요", asset="BOND"),
+    )
+
+
+def _eir_redemption(code: int, asset, name: str) -> tuple:
+    return (
+        JournalTemplate(f"JT-{code}", "BondRedemptionEvent", "REDEMPTION", f"{name} 채권 만기 상환, 이익", (
+            D(A.CASH, "상환 원금", "R-138"),
+            C(asset, "남은 장부금액 전부", "R-138"),
+            C(A.BOND_GAIN, "상환 원금 − 장부금액", "R-138")),
+            "만기까지 상각하면 장부금액이 액면이라 손익은 끝수뿐이에요", asset="BOND"),
+        JournalTemplate(f"JT-{code + 1}", "BondRedemptionEvent", "REDEMPTION", f"{name} 채권 만기 상환, 손실", (
+            D(A.CASH, "상환 원금", "R-138"),
+            D(A.BOND_LOSS, "장부금액 − 상환 원금", "R-138"),
+            C(asset, "남은 장부금액 전부", "R-138")),
+            asset="BOND"),
+    )
+
+
+TEMPLATES += (
+    *_eir_templates(62, A.AC_BOND, "상각후원가"),
+    *_eir_templates(65, A.FVOCI_BOND, "FVOCI"),
+    *_amortization(68, A.AC_BOND, "상각후원가"),
+    *_amortization(70, A.FVOCI_BOND, "FVOCI"),
+    *_eir_redemption(72, A.AC_BOND, "상각후원가"),
+    *_eir_redemption(74, A.FVOCI_BOND, "FVOCI"),
+    JournalTemplate("JT-76", "RevaluationEvent", "BOND_VALUATION", "FVOCI 채권 평가이익 (합계가 0보다 클 때)", (
+        D(A.FVOCI_BOND_VALUATION, "Σ(액면 × 가격 ÷ 10,000 − 미수수익 − 상각후원가)", "R-146"),
+        C(A.FVOCI_BOND_OCI, "같은 금액", "R-146")),
+        "기타포괄손익이에요. 다음 평가 때 되돌리니 판 채권의 몫은 그때 빠져요(처분손익은 당기손익)", asset="BOND"),
+    JournalTemplate("JT-77", "RevaluationEvent", "BOND_VALUATION", "FVOCI 채권 평가손실 (합계가 0보다 작을 때)", (
+        D(A.FVOCI_BOND_OCI, "Σ(상각후원가 + 미수수익 − 액면 × 가격 ÷ 10,000)", "R-146"),
+        C(A.FVOCI_BOND_VALUATION, "같은 금액", "R-146")),
+        asset="BOND"),
+)
+
+TEMPLATES_BY_CODE = {t.code: t for t in TEMPLATES}
 REVERSALS = frozenset(t.code for t in TEMPLATES if any(ln.account is None for ln in t.lines))
 # 손익이 0인 매도처럼 줄 하나가 빠지면 두 모형이 다 맞아요. 이 쌍의 공통 줄은 법인 계정도 같아야 해요.
 # 무작위 장부 시험(tests/unit/test_ledger_properties.py)이 이 쌍 밖에서는 두 모형이 함께 맞는 전표가 없는지 확인해요.
-CO_FIT: tuple[tuple[str, str], ...] = (("JT-04", "JT-05"), ("JT-14", "JT-15"), ("JT-30", "JT-31"), ("JT-40", "JT-41"))
+CO_FIT: tuple[tuple[str, str], ...] = (("JT-04", "JT-05"), ("JT-14", "JT-15"), ("JT-30", "JT-31"), ("JT-40", "JT-41"),
+                                    ("JT-49", "JT-50"), ("JT-52", "JT-53"), ("JT-57", "JT-58"),
+                                    ("JT-63", "JT-64"), ("JT-66", "JT-67"), ("JT-72", "JT-73"), ("JT-74", "JT-75"))
 
 
 def line_keys(t: JournalTemplate) -> list[tuple[str, str]]:

@@ -1,0 +1,51 @@
+id: STP-7102
+title: 채권 현금흐름
+layout: split
+left: 62
+purpose: 종목정보(STP-7100) 채권 탭에 딸린 화면이에요. 채권은 종목이 자기 현금흐름표를 가져요. 왼쪽은 회차마다 이자 기간과 약정 지급일, 실제 지급일, 조회 액면이 받는 세전 이자와 원금이고, 오른쪽은 종목의 발행 조건과 기준일의 값(잔존만기, 호가단위, 다음 이자지급일), 거래 규칙이에요. 약정 지급일은 만기일에서 이자 주기만큼씩 거슬러 올라가 정하고, 실제 지급일은 약정 지급일이 영업일이 아니면 다음 영업일이에요. 그 해 휴장일을 아직 모르면 실제 지급일을 비워 둬요. 경과이자, 매일의 이자 발생, 이자 지급, 만기 상환이 모두 이 표에서 계산돼요. 조회 액면을 바꾸면 그 액면이 받는 금액으로 다시 계산해요(기본 10,000원, 가격과 같은 기준). 발행 조건은 고치지 않고 정정하면 버전이 늘어요.
+summary: 채권 종목의 발행 조건과 회차별 이자 기간·지급일·이자·원금을 봐요.
+guide:
+  - target: grid.terms
+    title: 발행 조건
+    text: 발행 조건과 기준일의 잔존만기·호가단위·다음 이자지급일, 거래 규칙(수량은 액면, 가격은 액면 1만원당, 당일 결제)이에요.
+    rule: R-134
+  - target: grid.flows
+    title: 현금흐름표
+    text: 회차마다 이자 기간과 지급일, 조회 액면이 받는 세전 이자와 원금이에요. 실제 지급일은 약정 지급일이 휴일이면 다음 영업일이에요.
+    rule: R-134
+  - target: grid.flows.col.state
+    title: 상태
+    text: 기준일로 가려요. 지급일이 지난 회차, 지금 이자가 쌓이는 이번 기간, 아직 시작하지 않은 예정 회차예요.
+conditions:
+  - {name: symbol, type: text, label: 채권 종목번호}
+  - {name: date, type: date, label: 기준일}
+  - {name: face, type: number, label: 조회 액면}
+grids:
+  - id: flows
+    title: 현금흐름표
+    tx: STP7102R01
+    load: open
+    key: seq
+    meta: {face: 조회 액면, interest_total: 이자 합계, principal_total: 원금 합계}
+    columns:
+      - {name: symbol, source: bond_cashflows.isin, format: code, hidden: true}
+      - {name: as_of, label: 기준일, format: date, hidden: true}
+      - {name: seq, source: bond_cashflows.seq, format: number}
+      - {name: period_start, source: bond_cashflows.period_start, format: date}
+      - {name: period_end, source: bond_cashflows.period_end, format: date}
+      - {name: days, label: 기간 일수, format: number}
+      - {name: pay_date, label: 실제 지급일, format: date, help: "약정 지급일이 영업일이 아니면 다음 영업일이에요. 그 해 휴장일을 아직 모르면 비어 있어요."}
+      - {name: interest, label: 이자, format: money, help: "조회 액면이 그 회차에 받는 세전 이자, 원 미만 절사"}
+      - {name: principal, label: 원금, format: money}
+      - {name: state, label: 상태, color: status, display: pill}
+  - id: terms
+    title: 발행 조건
+    tx: STP7102R02
+    load: master
+    master: flows
+    link: {symbol: symbol, date: as_of}
+    key: item
+    columns:
+      - {name: section, label: 구분}
+      - {name: item, label: 항목}
+      - {name: value, label: 값}

@@ -51,9 +51,9 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "ties", "cost_rule", "book_journal"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "bonds", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "109개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "121개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -128,7 +128,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 19 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 20 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -483,6 +483,67 @@ def _an_ai_flow(conn, tmp):
         mandates.revoke(conn, m.mandate_id, "점검 끝", day)
 
 
+def _a_bond_issue(conn, tmp_path):
+    """채권 종목 하나 (R-134): 종목 테이블 + 발행 조건 + 현금흐름표."""
+    from decimal import Decimal
+
+    from ministp import bond_issues
+    from ministp.bonds import BondIssue
+    bond_issues.register(conn, BondIssue("KR103501GE64", "국고03250-2906(26-4)", dt.date(2026, 6, 10),
+                                         dt.date(2029, 6, 10), Decimal("3.25")), "점검", "tester")
+
+
+def _a_bond_fill(conn, tmp_path):
+    """채권 매수 하나 (R-135): 채권 보유 원장 한 줄. 표본 장부의 마지막 날 뒤 영업일에 기록해요."""
+    from ministp import bond_issues, bonds
+    from ministp.ledger import Side
+    if not conn.execute("select count(*) from bond_issues").fetchone()[0]:
+        _a_bond_issue(conn, tmp_path)
+    issue, flows = bond_issues.load(conn, "KR103501GE64")
+    led = load_books(conn, CAL, FEES).ledger
+    day = CAL.add_business_days(led.last_entry_date(), 1)
+    bonds.book_fill(led, issue, flows, "BOND-1", day, Side.BUY, 1_000_000, "10150", 0)
+
+
+def _a_bond_order(conn, tmp_path):
+    """채권 주문 하나와 그 취소 (R-140): 주문 의도, 접수 결과, 취소가 한 줄씩."""
+    from ministp import bond_issues, bond_orders
+    from ministp.broker.sim import SimBroker
+    from ministp.ledger import Side
+    if not conn.execute("select count(*) from bond_issues").fetchone()[0]:
+        _a_bond_issue(conn, tmp_path)
+    books = load_books(conn, CAL, FEES)
+    day = CAL.add_business_days(books.ledger.last_entry_date(), 1)
+    broker = SimBroker(CAL, FEES, books.instruments, 0, {}, day)
+    broker.bonds = bond_issues.load_all(conn)
+    cid = bond_orders.place(books, broker, day, "KR103501GE64", Side.BUY, 1_000_000, "10150")
+    bond_orders.cancel(books, broker, day, cid)
+
+
+def _a_bond_request(conn, tmp_path):
+    """채권 결재 요청 하나 (R-147~R-148): 셀프 승인한 뒤 돈을 빼서 보내기 직전 확인에서 걸려 전송 실패로 남아요."""
+    from ministp import approval, audit, bond_approval, bond_issues
+    from ministp.broker.sim import SimBroker
+    from ministp.ledger import Side
+    if not conn.execute("select count(*) from bond_issues").fetchone()[0]:
+        _a_bond_issue(conn, tmp_path)
+    if not conn.execute("select count(*) from app_users").fetchone()[0]:
+        _an_approval_flow(conn, tmp_path)
+    books = load_books(conn, CAL, FEES)
+    day = CAL.add_business_days(books.ledger.last_entry_date(), 1)
+    broker = SimBroker(CAL, FEES, books.instruments, 0, {}, day)
+    broker.bonds = bond_issues.load_all(conn)
+    user = conn.execute("select user_id from user_rights where right_code = 'ORDER_APPROVE' and self_approve"
+                        " order by right_row_id limit 1").fetchone()[0]
+    with audit.acting_as("CLI", user):
+        key = bond_approval.submit(books, day, day, "KR103501GE64", Side.BUY, 1_000_000, "10150", self_approve=True)
+    out = books.ledger.withdrawable()
+    books.ledger.withdraw(day, out)
+    (sent,) = bond_approval.send_approved(load_books(conn, CAL, FEES), broker, day, keys=[key])
+    assert sent.client_id is None and sent.reason
+    load_books(conn, CAL, FEES).ledger.deposit(day, out)      # 뒤의 준비 함수들이 쓸 돈을 돌려놔요
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -495,6 +556,11 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        **dict.fromkeys(("company_accounts", "company_account_maps", "company_template_maps",
                                         "company_erp_settings"), _a_company_chart),
                        "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
+                       **dict.fromkeys(("bond_issues", "bond_cashflows"), _a_bond_issue),
+                       "bond_position_ledger": _a_bond_fill,
+                       **dict.fromkeys(("bond_orders", "bond_order_acks", "bond_order_cancels"), _a_bond_order),
+                       **dict.fromkeys(("bond_order_requests", "bond_order_approvals", "bond_order_send_fails"),
+                                       _a_bond_request),
                        **dict.fromkeys(("account_allocation_history", "allocation_ratios", "allocation_ratio_books",
                                         "allocation_ratio_events", "book_guides", "order_request_allocations",
                                         "unallocated_executions", "allocation_fixes", "allocation_fix_decisions",

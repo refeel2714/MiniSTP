@@ -571,6 +571,101 @@ def _cancel_requests(c: ActionContext, p) -> str:
     return f"{len(keys)}건의 요청을 거뒀어요: 요청 {_numbers(keys)}"
 
 
+# ---------- 평가가격 원장 (STP-2310, R-149~R-151) ----------
+
+def _price_line(p) -> str:
+    from .. import valuation_prices as vp
+    return f"{p.symbol} {p.base_date} {p.price.normalize():f} ({vp.PRICE_TYPES[p.price_type]}, {vp.SOURCES[p.source]})"
+
+
+def _price_add(c: ActionContext, p) -> str:
+    from .. import valuation_prices as vp
+    try:
+        got = vp.record(c.conn, p["symbol"], p.get("base_date") or c.today, p["price"],
+                        price_type=(p.get("price_type") or "CLOSE").upper(), note=p.get("note") or None)
+    except vp.PriceError as e:
+        raise ActionError(str(e)) from e
+    if got.status == "HOLD":
+        return (f"평가가격을 받았어요: {_price_line(got)}. 직전 채택 가격에서 {vp.HOLD_MOVE_PCT}%보다 많이 움직여 승인 대기예요. "
+                "맞는 값이면 채택, 아니면 버림을 눌러 주세요.")
+    return f"평가가격을 받아 채택했어요: {_price_line(got)}."
+
+
+def _price_decide(accept: bool):
+    def run(c: ActionContext, p) -> str:
+        from .. import valuation_prices as vp
+        try:
+            got = vp.decide(c.conn, p["price_id"], accept, p["reason"])
+        except vp.PriceError as e:
+            raise ActionError(str(e)) from e
+        return f"평가가격을 {'채택했어요' if accept else '버렸어요'}: {_price_line(got)}."
+    return run
+
+
+def _price_carry(c: ActionContext, p) -> str:
+    from .. import valuation_prices as vp
+    try:
+        got = vp.carry(c.conn, p["symbol"], p.get("base_date") or c.today, p["reason"])
+    except vp.PriceError as e:
+        raise ActionError(str(e)) from e
+    return f"전일 가격을 이월했어요: {_price_line(got)}."
+
+
+# ---------- 채권 주문 결재 (STP-1240, R-147): 주식 결재와 같은 권한, 요청 한 건 = 채권 주문 한 건 ----------
+
+def _bond_request(c: ActionContext, p, self_approve: bool) -> str:
+    from .. import bond_approval
+    from ..bond_orders import BondOrderError
+    from ..ledger import Side
+    side = (p["side"] or "").upper()
+    if side not in ("BUY", "SELL"):
+        raise ActionError(f"매매구분은 BUY 또는 SELL이에요: {p['side']}")
+    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    day = approval.order_day(c.calendar, now)
+    try:
+        key = bond_approval.submit(_books(c), c.today, day, p["symbol"].strip().upper(), Side(side), p["face"],
+                                   p["limit_price"], p.get("book_id") or None, self_approve=self_approve)
+    except BondOrderError as e:
+        raise ActionError(f"주문 전 확인에 걸려 요청하지 않았어요: {e}") from e
+    head = f"채권 주문을 결재 요청했어요 ({day} 주문): 채권 요청 {key.request_no}"
+    if self_approve:
+        return head + ". 셀프 승인까지 했어요. 장중이면 run이 다시 확인하고 바로 보내요."
+    return head + ". 승인자가 이 화면에서 승인하면 run이 보내요."
+
+
+def _bond_request_only(c: ActionContext, p) -> str:
+    return _bond_request(c, p, False)
+
+
+def _bond_request_send(c: ActionContext, p) -> str:
+    return _bond_request(c, p, True)
+
+
+def _bond_key(c: ActionContext, p):
+    return approval.parse_keys([p["request_key"]], c.today)
+
+
+def _bond_approve(c: ActionContext, p) -> str:
+    from .. import bond_approval
+    keys = _bond_key(c, p)
+    bond_approval.approve(_books(c), c.today, keys)
+    return f"채권 요청 {_numbers(keys)}을 승인했어요. 장중이면 run이 보내기 직전에 한 번 더 확인하고 보내요."
+
+
+def _bond_reject(c: ActionContext, p) -> str:
+    from .. import bond_approval
+    keys = _bond_key(c, p)
+    bond_approval.reject(c.conn, c.account_id, c.today, keys, p["reason"])
+    return f"채권 요청 {_numbers(keys)}을 반려했어요."
+
+
+def _bond_cancel(c: ActionContext, p) -> str:
+    from .. import bond_approval
+    keys = _bond_key(c, p)
+    bond_approval.cancel(c.conn, c.account_id, keys, p.get("reason"), today=c.today)
+    return f"채권 요청 {_numbers(keys)}을 거뒀어요."
+
+
 def _user_add(c: ActionContext, p) -> str:
     approval.add_user(c.conn, p["user_id"], p["name"], c.today)
     return f"사용자를 등록했어요: {p['user_id']} {p['name']}. 권한은 오른쪽 권한 이력에서 줘요."
@@ -1048,6 +1143,27 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="ORDER_REJECT", target=("picked",), writer=False),
     Action("STP5100U03", "요청 취소", {"picked": "text", "reason": "text"}, _cancel_requests, optional=("reason",),
            audit="ORDER_REQUEST_CANCEL", target=("picked",), writer=False),
+    Action("STP2310U01", "평가가격 입력", {"symbol": "text", "base_date": "date", "price": "text", "price_type": "text",
+                                     "note": "text"}, _price_add, optional=("base_date", "price_type", "note"),
+           audit="PRICE_ADD", target=("symbol",), writer=False),
+    Action("STP2310U02", "평가가격 채택", {"price_id": "int", "reason": "text"}, _price_decide(True),
+           audit="PRICE_DECIDE", target=("price_id",), writer=False),
+    Action("STP2310U03", "평가가격 버림", {"price_id": "int", "reason": "text"}, _price_decide(False),
+           audit="PRICE_DECIDE", target=("price_id",), writer=False),
+    Action("STP2310U04", "전일 가격 이월", {"symbol": "text", "base_date": "date", "reason": "text"}, _price_carry,
+           optional=("base_date",), audit="PRICE_ADD", target=("symbol",), writer=False),
+    Action("STP1240U01", "채권 결재 요청", {"symbol": "text", "side": "text", "face": "int", "limit_price": "text",
+                                       "book_id": "text"}, _bond_request_only, optional=("book_id",),
+           audit="ORDER_REQUEST", target=("symbol",), writer=False),
+    Action("STP1240U02", "채권 결재 요청하고 셀프 승인", {"symbol": "text", "side": "text", "face": "int",
+                                                "limit_price": "text", "book_id": "text"}, _bond_request_send,
+           optional=("book_id",), audit="ORDER_REQUEST", target=("symbol",), writer=False),
+    Action("STP1240U03", "채권 요청 승인", {"request_key": "text"}, _bond_approve,
+           audit="ORDER_APPROVE", target=("request_key",), writer=False),
+    Action("STP1240U04", "채권 요청 반려", {"request_key": "text", "reason": "text"}, _bond_reject,
+           audit="ORDER_REJECT", target=("request_key",), writer=False),
+    Action("STP1240U05", "채권 요청 취소", {"request_key": "text", "reason": "text"}, _bond_cancel, optional=("reason",),
+           audit="ORDER_REQUEST_CANCEL", target=("request_key",), writer=False),
     Action("STP5200U01", "사용자 등록", {"user_id": "text", "name": "text"}, _user_add,
            audit="USER_ADD", target=("user_id",), writer=False),
     Action("STP5200U02", "권한 부여", {"user_id": "text", "right_code": "text", "account_id": "text",

@@ -10,14 +10,14 @@
 |---|---|---|
 | **1 주문·잔고**<br>주문에서 체결까지, 그리고 지금 들고 있는 것 (IBOR) | 11 잔고 | [STP-1100](STP-1100.md) 실시간 잔고, [STP-1120](STP-1120.md) 포트폴리오 관리 |
 |  | 13 주문 준비 | [STP-1300](STP-1300.md) 주문가능 조회, [STP-1310](STP-1310.md) 바스켓 주문 시뮬레이션, [STP-1320](STP-1320.md) 그룹 공동 매수 |
-|  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1230](STP-1230.md) 장부 배분 주문, [STP-1200](STP-1200.md) 주문·체결 블로터, [STP-1220](STP-1220.md) 체결 배분 |
-|  | 14 명세 | [STP-1400](STP-1400.md) 보유 명세 |
+|  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1230](STP-1230.md) 장부 배분 주문, [STP-1200](STP-1200.md) 주문·체결 블로터, [STP-1220](STP-1220.md) 체결 배분, [STP-1240](STP-1240.md) 채권 주문 |
+|  | 14 명세 | [STP-1400](STP-1400.md) 보유 명세, [STP-1420](STP-1420.md) 채권 보유 |
 | **8 전략 운용**<br>운용역의 전략을 원문과 명세로 버전마다 승인하고, 승인된 규칙만으로 매일 신호를 계산해 결재로 넘겨요. AI는 매매 판단 밖이에요 (R-128, D11) | 81 전략 | [STP-8100](STP-8100.md) 전략 |
 |  | 82 실험 | [STP-8200](STP-8200.md) 실험실 |
 |  | 83 신호 | [STP-8300](STP-8300.md) 오늘의 신호 |
 | **2 대사·평가**<br>증권사와 맞는지, 하루의 값이 얼마인지 | 21 대사 | [STP-2100](STP-2100.md) 일일 대사 결과, [STP-2110](STP-2110.md) 원장 내부 대사, [STP-2120](STP-2120.md) 장부 대사 |
 |  | 22 순자산 | [STP-2200](STP-2200.md) 순자산·무오류 현황, [STP-2210](STP-2210.md) 순자산 이력 |
-|  | 23 시세 | [STP-2300](STP-2300.md) 시세 추이 |
+|  | 23 시세 | [STP-2300](STP-2300.md) 시세 추이, [STP-2310](STP-2310.md) 평가가격 |
 |  | 24 마감 점검 | [STP-2400](STP-2400.md) 마감 점검 |
 | **3 원장·회계**<br>기록된 이벤트와 그 분개, 거기서 나온 계좌 현황 (ABOR) | 31 원장 | [STP-3100](STP-3100.md) 원장 조회 |
 |  | 32 분개 | [STP-3200](STP-3200.md) 분개 조회 |
@@ -28,7 +28,7 @@
 |  | 45 회계 기준 | [STP-4500](STP-4500.md) 분개 모형 |
 |  | 46 공통코드 | [STP-4600](STP-4600.md) 코드 관리, [STP-4610](STP-4610.md) 용어 사전 |
 |  | 47 기관 | [STP-4700](STP-4700.md) 기관 정보 (딸린 화면 [STP-4701](STP-4701.md) 기관 외부 적재) |
-| **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력) |
+| **7 시장 데이터**<br>시장과 외부 기관이 정하고 우리는 받아 오기만 하는 값. 종목 마스터, DART 공시, 업종지수·현재가 (앞으로 환율, 다른 자산) | 71 종목 | [STP-7100](STP-7100.md) 종목정보 (딸린 화면 [STP-7101](STP-7101.md) 마스터 적재 이력, [STP-7102](STP-7102.md) 채권 현금흐름) |
 |  | 72 공시·기업 | [STP-7200](STP-7200.md) 공시·기업 |
 |  | 73 시세·지수 | [STP-7300](STP-7300.md) 시세·지수 |
 | **5 운용 통제**<br>주문이 나가기 전의 결재와 그 권한, 주문 전 검증이 읽는 투자 지침 한도, 지분 공시 보고 일정. 승인 없는 주문은 나가지 않아요 (D9, R-99~101, R-107, R-123) | 51 주문 결재 | [STP-5100](STP-5100.md) 주문 결재 (딸린 화면 [STP-5101](STP-5101.md) 주문지의 줄) |
@@ -51,16 +51,19 @@
 | [STP-1210](STP-1210.md) | 주식 주문 | 2 | `STP1210R01`, `STP1210R02`, `STP1210U01`, `STP1210U02` |
 | [STP-1220](STP-1220.md) | 체결 배분 | 7 | `STP1220R06`, `STP1220R07`, `STP1220R02`, `STP1220R01`, `STP1220R03`, `STP1220R04`, `STP1220U02`, `STP1220U01`, `STP1220U03`, `STP1220U04` |
 | [STP-1230](STP-1230.md) | 장부 배분 주문 | 3 | `STP1230R01`, `STP1230R04`, `STP1230R02`, `STP1230U01`, `STP1230U02` |
+| [STP-1240](STP-1240.md) | 채권 주문 | 2 | `STP1240R01`, `STP1240R02`, `STP1240U01`, `STP1240U02`, `STP1240U03`, `STP1240U04`, `STP1240U05` |
 | [STP-1300](STP-1300.md) | 주문가능 조회 | 2 | `STP1300R02`, `STP1300R01` |
 | [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02` |
 | [STP-1320](STP-1320.md) | 그룹 공동 매수 | 4 | `STP1320R01`, `STP1320R02`, `STP1320R04`, `STP1320R05`, `STP1320U01` |
 | [STP-1400](STP-1400.md) | 보유 명세 | 2 | `STP1400R06`, `STP1400R07` |
+| [STP-1420](STP-1420.md) | 채권 보유 | 4 | `STP1420R01`, `STP1420R02`, `STP1420R03`, `STP1420R04` |
 | [STP-2100](STP-2100.md) | 일일 대사 결과 | 2 | `STP2100R02`, `STP2100R01`, `STP2100U01` |
 | [STP-2110](STP-2110.md) | 원장 내부 대사 | 3 | `STP2110R01`, `STP2110R02` |
 | [STP-2120](STP-2120.md) | 장부 대사 | 1 | `STP2120R01` |
 | [STP-2200](STP-2200.md) | 순자산·무오류 현황 | 1 | `STP2200R01` |
 | [STP-2210](STP-2210.md) | 순자산 이력 | 2 | `STP2210R01`, `STP2210R02` |
 | [STP-2300](STP-2300.md) | 시세 추이 | 2 | `STP2300R01`, `STP2300R02` |
+| [STP-2310](STP-2310.md) | 평가가격 | 1 | `STP2310R01`, `STP2310U01`, `STP2310U02`, `STP2310U03`, `STP2310U04` |
 | [STP-2400](STP-2400.md) | 마감 점검 | 2 | `STP2400R01`, `STP2400R02` |
 | [STP-3100](STP-3100.md) | 원장 조회 | 3 | `STP3100R01`, `STP3100R02` |
 | [STP-3200](STP-3200.md) | 분개 조회 | 2 | `STP3200R01`, `STP3200R02` |
@@ -84,8 +87,9 @@
 | [STP-5300](STP-5300.md) | 투자 지침 | 13 | `STP5300R01`, `STP5300R02`, `STP5300R03`, `STP5300R04`, `STP5300R07`, `STP5300R05`, `STP5300R06`, `STP5300R08`, `STP5300R09`, `STP5300R10`, `STP5300R11`, `STP5300R12`, `STP5300U01`, `STP5300U02`, `STP5300U04`, `STP5300U05`, `STP5300U03`, `STP5300U06`, `STP5300U07` |
 | [STP-5400](STP-5400.md) | 공시 보고 일정 | 8 | `STP5400R01`, `STP5400R02`, `STP5400R03`, `STP5400R04`, `STP5400R06`, `STP5400R05`, `STP5400R07`, `STP5400R08`, `STP5400U01`, `STP5400U02`, `STP5400U03`, `STP5400U04`, `STP5400U05`, `STP5400U06`, `STP5400U07`, `STP5400U08` |
 | [STP-6100](STP-6100.md) | 수익률 | 2 | `STP6100R01`, `STP6100R02` |
-| [STP-7100](STP-7100.md) | 종목정보 | 10 | `STP7100R03`, `STP7100R06` |
+| [STP-7100](STP-7100.md) | 종목정보 | 12 | `STP7100R03`, `STP7100R06`, `STP7100R07`, `STP7100R08` |
 | [STP-7101](STP-7101.md) | 마스터 적재 이력 | 2 | `STP7101R01`, `STP7101R02` |
+| [STP-7102](STP-7102.md) | 채권 현금흐름 | 2 | `STP7102R01`, `STP7102R02` |
 | [STP-7200](STP-7200.md) | 공시·기업 | 4 | `STP7200R01`, `STP7200R03`, `STP7200R02`, `STP7200R04` |
 | [STP-7300](STP-7300.md) | 시세·지수 | 2 | `STP7300R01`, `STP7300R02` |
 | [STP-8100](STP-8100.md) | 전략 | 4 | `STP8100R01`, `STP8100R02`, `STP8100R03`, `STP8100R04`, `STP8100U01`, `STP8100U02`, `STP8100U07`, `STP8100U03`, `STP8100U04`, `STP8100U05`, `STP8100U06` |
@@ -103,7 +107,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 51개 모두 |
+| 화면 | - | 화면 55개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -127,7 +131,7 @@
 | `account_status_history.status` | 상태 | STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 close, STP-4400 status_history |
 | `account_status_v.status` | 현재 상태 | STP-3400 account, STP-4400 accounts, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts |
 | `accounts_chart.code` | 계정코드 | STP-2210 bridge, STP-3300 trial |
-| `accounts_chart.name` | 계정명 | STP-2210 bridge, STP-3200 journal, STP-3300 trial |
+| `accounts_chart.name` | 계정명 | STP-1420 book_entries, STP-2210 bridge, STP-3200 journal, STP-3300 trial |
 | `ai_calls.cache_read_tokens` | 캐시 읽기 토큰 | STP-9310 calls |
 | `ai_calls.called_at` | 호출 시각 | STP-9310 calls |
 | `ai_calls.cost_usd` | 비용 | STP-9310 calls, STP-9400 usage |
@@ -229,6 +233,46 @@
 | `block_requests.created_by` | 만든 사람 | STP-9200 requests |
 | `block_requests.request_id` | 요청서 ID | STP-9200 requests, STP-9200 requests 버튼 status |
 | `block_requests.summary` | 내용 | STP-9200 requests |
+| `bond_cashflows.isin` | 종목번호 | STP-7102 flows |
+| `bond_cashflows.period_end` | 이자 기간 끝일 | STP-7102 flows |
+| `bond_cashflows.period_start` | 이자 기간 시작일 | STP-7102 flows |
+| `bond_cashflows.seq` | 회차 | STP-7102 flows |
+| `bond_issues.bond_class` | 채권 분류 | STP-7100 bond |
+| `bond_issues.coupon_rate` | 표면이율 | STP-1420 holdings, STP-7100 bond |
+| `bond_issues.interest_months` | 이자 지급 주기 | STP-7100 bond |
+| `bond_issues.isin` | 종목번호 | STP-7100 bond |
+| `bond_issues.issue_date` | 발행일 | STP-7100 bond |
+| `bond_issues.maturity_date` | 만기일 | STP-1420 holdings, STP-7100 bond |
+| `bond_issues.name` | 종목명 | STP-1240 orders, STP-1420 holdings, STP-1420 book_holdings, STP-2310 prices, STP-7100 bond |
+| `bond_issues.version` | 버전 | STP-7100 bond |
+| `bond_order_acks.order_no` | 증권사 주문번호 | STP-1240 orders |
+| `bond_order_approvals.reason` | 사유 | STP-1240 orders 버튼 reject, STP-1240 orders 버튼 cancel |
+| `bond_order_requests.book_id` | 받을 장부 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
+| `bond_order_requests.created_by` | 작성자 | STP-1240 orders |
+| `bond_order_requests.face` | 주문 액면 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
+| `bond_order_requests.limit_price` | 지정가 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
+| `bond_order_requests.request_no` | 요청 번호 | STP-1240 orders |
+| `bond_order_requests.side` | 매매구분 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
+| `bond_order_requests.symbol` | 종목번호 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
+| `bond_order_requests.trade_date` | 주문일 | STP-1240 orders |
+| `bond_order_requests_v.approved_by` | 승인자 | STP-1240 orders |
+| `bond_order_requests_v.last_reason` | 마지막 사유 | STP-1240 orders |
+| `bond_order_requests_v.status` | 상태 | STP-1240 orders |
+| `bond_orders.client_id` | 내부 주문번호 | STP-1240 orders |
+| `bond_orders.side` | 매매구분 | STP-1240 fills |
+| `bond_position_ledger.accrued_delta` | 미수수익 증감 | STP-1420 moves |
+| `bond_position_ledger.cost_delta` | 장부금액 증감 | STP-1420 moves |
+| `bond_position_ledger.date` | 일자 | STP-1240 fills, STP-1420 moves |
+| `bond_position_ledger.event_seq` | 원장 이벤트 순번 | STP-1420 moves |
+| `bond_position_ledger.face_delta` | 액면 증감 | STP-1420 moves |
+| `bond_position_ledger.interest` | 이자수익 | STP-1420 moves |
+| `bond_position_ledger.kind` | 변동 유형 | STP-1420 moves |
+| `bond_position_ledger.realized_pnl` | 처분손익 | STP-1240 fills, STP-1420 moves |
+| `bond_position_ledger.ref_id` | 참조 번호 | STP-1420 moves |
+| `bond_position_ledger.tax` | 원천징수세액 | STP-1240 fills, STP-1420 moves |
+| `bond_positions_v.book_cost` | 장부금액 | STP-1420 holdings |
+| `bond_positions_v.face` | 보유 액면 | STP-1420 holdings, STP-1420 book_holdings |
+| `bond_positions_v.symbol` | 종목번호 | STP-1420 holdings, STP-1420 book_holdings |
 | `book_cash_move_requests.amount` | 금액 | STP-3400 moves, STP-3400 moves 버튼 add |
 | `book_cash_move_requests.from_book` | 보내는 장부 | STP-3400 moves |
 | `book_cash_move_requests.memo` | 적요 | STP-3400 moves, STP-3400 moves 버튼 add |
@@ -405,12 +449,12 @@
 | `journal_lines.account_code` | 계정코드 | STP-3200 journal |
 | `journal_lines.credit` | 대변 금액 | STP-3200 journal |
 | `journal_lines.debit` | 차변 금액 | STP-3200 journal |
-| `ledger_books.book_id` | 장부 ID | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1400 units, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves, STP-3400 book_cash, STP-4410 books, STP-4420 all_books, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
+| `ledger_books.book_id` | 장부 ID | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1400 units, STP-1420 book_holdings, STP-3200 events, STP-3300 trial, STP-3301 symbols, STP-3301 moves, STP-3400 book_cash, STP-4410 books, STP-4420 all_books, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.fund_source` | 자금 출처·사업부 | STP-1220 progress, STP-1220 fills, STP-1230 books, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.is_default` | 기본 장부 여부 | STP-4410 books, STP-4420 all_books, STP-4420 mapped_books |
 | `ledger_books.name` | 장부명 | STP-1220 progress, STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books.opened_on` | 개설일 | STP-4410 books, STP-4420 all_books |
-| `ledger_books.purpose` | 보유 목적 | STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
+| `ledger_books.purpose` | 보유 목적 | STP-1220 req_fills, STP-1220 fills, STP-1230 books, STP-1420 book_holdings, STP-3400 book_cash, STP-4410 books, STP-4410 books 버튼 add, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books, STP-5100 books, STP-5300 budgets |
 | `ledger_books_v.map_at` | 마지막 매핑 변경 시각 | STP-4420 mapped_books |
 | `ledger_books_v.map_by` | 마지막 매핑 변경한 사람 | STP-4420 mapped_books |
 | `ledger_events.event_type` | 이벤트 유형 | STP-3100 events, STP-3100 조회조건, STP-3200 events, STP-3200 조회조건, STP-3301 moves, STP-4500 templates |
@@ -586,3 +630,16 @@
 | `user_rights.right_row_id` | 권한 행 번호 | STP-5200 rights |
 | `user_rights.self_approve` | 셀프 승인 허용 | STP-5200 rights, STP-5200 rights 버튼 grant |
 | `user_rights.user_id` | 사용자 ID | STP-5200 rights 버튼 grant, STP-5200 rights 버튼 revoke |
+| `valuation_price_decisions.decided_by` | 판정한 사람 | STP-2310 prices |
+| `valuation_price_decisions.reason` | 사유 | STP-2310 prices, STP-2310 prices 버튼 accept, STP-2310 prices 버튼 reject |
+| `valuation_prices.base_date` | 기준일 | STP-2310 prices, STP-2310 prices 버튼 add, STP-2310 prices 버튼 carry |
+| `valuation_prices.fv_level` | 공정가치 서열 | STP-2310 prices |
+| `valuation_prices.note` | 비고 | STP-2310 prices, STP-2310 prices 버튼 add |
+| `valuation_prices.price` | 가격 | STP-2310 prices, STP-2310 prices 버튼 add |
+| `valuation_prices.price_id` | 가격 번호 | STP-2310 prices, STP-2310 prices 버튼 accept, STP-2310 prices 버튼 reject |
+| `valuation_prices.price_type` | 가격 유형 | STP-2310 prices, STP-2310 prices 버튼 add |
+| `valuation_prices.received_at` | 받은 시각 | STP-2310 prices |
+| `valuation_prices.received_by` | 받은 사람 | STP-2310 prices |
+| `valuation_prices.source` | 출처 | STP-2310 prices |
+| `valuation_prices.symbol` | 종목번호 | STP-2310 prices, STP-2310 prices 버튼 add, STP-2310 prices 버튼 carry, STP-2310 조회조건 |
+| `valuation_prices_v.status` | 상태 | STP-2310 prices, STP-2310 조회조건 |
