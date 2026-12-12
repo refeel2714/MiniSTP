@@ -273,6 +273,18 @@ def _a_fee_rate(conn, tmp):
                                          ["A0001", "2027-01-04", "0.0035", "1", "점검용"]])
 
 
+def _an_etf_pdf(conn, tmp):
+    """ETF 구성종목 (v2.39): 받은 KIS 응답 하나를 etf-pdf load가 넣는 길로."""
+    import datetime as dt
+
+    from ministp import etf_pdf
+    body = {"output1": {"nav": "1", "etf_cu_unit_scrt_cnt": "1", "etf_cnfg_issu_cnt": "2", "etf_ntas_ttam": "1"},
+            "output2": [{"stck_shrn_iscd": "005930", "hts_kor_isnm": "삼성전자", "stck_prpr": "1",
+                         "etf_vltn_amt": "1", "etf_cnfg_issu_rlim": "60"}]}
+    etf_pdf.save(tmp / "etf", dt.date(2026, 12, 12), "069500", body, dt.datetime(2026, 12, 12, 16))  # noqa: DTZ001
+    etf_pdf.load_saved(conn, tmp / "etf", dt.date(2026, 12, 12))
+
+
 def _an_allocation_flow(conn, tmp):
     """The sample keeps every account without books, so the allocation tables are filled on a fresh schema by
     the flow of test_allocation: books on, a ratio table, a book guide, a request with books, a fill without a
@@ -487,7 +499,8 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                                         "ai_kill_switch", "ai_model_settings", "ai_limits", "ai_worker_events",
                                         "block_requests", "block_request_links", "block_request_events",
                                         "strategy_mandates", "strategy_mandate_events", "mandate_orders",
-                                        "mandate_confirmations", "strategy_backtests"), _an_ai_flow)}
+                                        "mandate_confirmations", "strategy_backtests"), _an_ai_flow),
+                       **dict.fromkeys(("etf_pdf_loads", "etf_pdf_items"), _an_etf_pdf)}
 
 
 @pytest.mark.parametrize("table", __import__("ministp.store.integrity", fromlist=["x"]).APPEND_ONLY_TABLES)

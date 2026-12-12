@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.38 · 스키마 해시: `9fe72929556a`
+ERD 버전: v2.39 · 스키마 해시: `919fdfdf5441`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -244,6 +244,29 @@ erDiagram
         bigint ord_profit "경상이익 (KIS 재무 요약)"
         bigint net_income "당기순이익 (KIS 재무 요약, 폭 5자리)"
         numeric roe "ROE (KIS 재무 요약, %)"
+    }
+    etf_pdf_loads {
+        bigint load_id PK "적재 번호"
+        text etf_symbol "ETF 종목코드"
+        date base_date "기준일 (KIS는 받은 날, KRX는 엑셀의 조회일)"
+        text source "출처 (KIS 구성종목시세 상위 30 / KRX 정보데이터시스템 PDF 전체)"
+        text file_sha256 "받은 파일의 SHA-256"
+        timestamptz fetched_at "받은 시각 (KIS 응답, KRX 엑셀은 비움)"
+        integer reported_count "ETF 기본의 구성종목 수 (KIS가 알려 준 값, KRX는 엑셀 줄 수)"
+        numeric nav "NAV (KIS 응답, KRX 엑셀은 비움)"
+        numeric cu_units "CU 단위 증권 수 (KIS 응답, KRX 엑셀은 비움)"
+        text loaded_by "적재한 사람 (PC 로그인)"
+        timestamptz loaded_at "적재 시각"
+    }
+    etf_pdf_items {
+        bigint load_id PK,FK "적재 번호"
+        integer line_no PK "줄 번호 (비중 큰 순)"
+        text comp_code "구성종목 코드 (현금·기타는 비움)"
+        text comp_name "구성종목명"
+        numeric shares "CU당 수량 (KRX 엑셀, KIS는 비움)"
+        numeric value "CU당 평가금액 (원)"
+        numeric weight "비중 (%)"
+        boolean is_other "기타 묶음 여부 (KIS 상위 30 밖의 남은 비중 한 줄)"
     }
     institutions {
         text inst_id PK "기관 ID"
@@ -1206,6 +1229,7 @@ erDiagram
     master_loads ||--o{ instrument_master : "load_id"
     master_loads ||--o{ master_volumes : "load_id"
     master_loads ||--o{ instrument_master_details : "load_id"
+    etf_pdf_loads ||--o{ etf_pdf_items : "load_id"
     institutions ||--o{ institution_profiles : "inst_id"
     institutions ||--o{ institution_roles : "inst_id"
     institution_loads ||--o{ institution_load_items : "load_id"
@@ -1638,6 +1662,35 @@ erDiagram
 | `ord_profit` | 경상이익 (KIS 재무 요약) | bigint |  |  |
 | `net_income` | 당기순이익 (KIS 재무 요약, 폭 5자리) | bigint |  |  |
 | `roe` | ROE (KIS 재무 요약, %) | numeric |  |  |
+
+### etf_pdf_loads — ETF 구성종목 적재 (받은 파일 하나 = ETF × 기준일 × 출처, 수정·삭제 불가, R-133) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint | Y | PK |
+| `etf_symbol` | ETF 종목코드 | text | Y |  |
+| `base_date` | 기준일 (KIS는 받은 날, KRX는 엑셀의 조회일) | date | Y |  |
+| `source` | 출처 (KIS 구성종목시세 상위 30 / KRX 정보데이터시스템 PDF 전체) | text | Y |  |
+| `file_sha256` | 받은 파일의 SHA-256 | text | Y |  |
+| `fetched_at` | 받은 시각 (KIS 응답, KRX 엑셀은 비움) | timestamp with time zone |  |  |
+| `reported_count` | ETF 기본의 구성종목 수 (KIS가 알려 준 값, KRX는 엑셀 줄 수) | integer |  |  |
+| `nav` | NAV (KIS 응답, KRX 엑셀은 비움) | numeric |  |  |
+| `cu_units` | CU 단위 증권 수 (KIS 응답, KRX 엑셀은 비움) | numeric |  |  |
+| `loaded_by` | 적재한 사람 (PC 로그인) | text | Y |  |
+| `loaded_at` | 적재 시각 | timestamp with time zone | Y |  |
+
+### etf_pdf_items — ETF 구성종목 줄 (적재마다, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint | Y | PK, FK → etf_pdf_loads.load_id |
+| `line_no` | 줄 번호 (비중 큰 순) | integer | Y | PK |
+| `comp_code` | 구성종목 코드 (현금·기타는 비움) | text |  |  |
+| `comp_name` | 구성종목명 | text | Y |  |
+| `shares` | CU당 수량 (KRX 엑셀, KIS는 비움) | numeric |  |  |
+| `value` | CU당 평가금액 (원) | numeric |  |  |
+| `weight` | 비중 (%) | numeric |  |  |
+| `is_other` | 기타 묶음 여부 (KIS 상위 30 밖의 남은 비중 한 줄) | boolean | Y |  |
 
 ### institutions — 기관 (ID는 기관 구분 앞 글자 + 상세 분류 글자 + 순번 5자리, 수정·삭제 불가) (테이블)
 
@@ -2864,6 +2917,19 @@ erDiagram
 | `checksum` | 적용한 파일의 해시 | text | Y |  |
 | `applied_at` | 적용 시각 | timestamp with time zone | Y |  |
 
+### etf_pdf_current_v — ETF·기준일마다 쓰는 적재 (KRX가 있으면 KRX, 없으면 마지막 KIS) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `load_id` | 적재 번호 | bigint |  |  |
+| `etf_symbol` | ETF 종목코드 | text |  |  |
+| `base_date` | 기준일 | date |  |  |
+| `source` | 출처 | text |  |  |
+| `reported_count` | ETF 기본의 구성종목 수 | integer |  |  |
+| `nav` | NAV | numeric |  |  |
+| `cu_units` | CU 단위 증권 수 | numeric |  |  |
+| `loaded_at` | 적재 시각 | timestamp with time zone |  |  |
+
 ### book_cash_move_requests_v — 장부 간 자금 대체 요청의 지금 상태 (결정이 없으면 요청) (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -3340,3 +3406,4 @@ erDiagram
 | v2.36 | 2026-12-10 | AI 지원(스펙 R-129~R-132 v1.92, 마이그레이션 `0036_ai_support`, 12/12 통합 때 v2.28에서 번호를 옮김, D11 S2·S3·S6, 12/10 사용자 '9천번대까지 이어서 쭉 진행', 초안). LLM은 매매 루프 밖에 둔다. AI 작업 `ai_jobs`(요청일 + 작업 번호 J0001, 종류 전략 번역·질문(사실·의견, 12/10 사용자: 추천 의견을 합침)·회귀 시험·실행 요청(12/10 사용자: 일회성 주문안, 주문은 사람이), 출발 화면, 계좌·전략, 요청 원문, 질문에 답을 달아 이어진 앞 작업)와 작업 이력 `ai_job_events`(처리 중 → 끝남·질문 있음·실패 한 번, 시작 전에만 취소: 트리거 `ministp_ai_job_event_order`), 호출 기록 `ai_calls`(모델 ID, 프롬프트 이름, 노력 수준, 도구 왕복, 부른 도구, 보낸 내용(마스킹 뒤), 마스킹 수, 토큰, 달러·원 비용, 걸린 시간, 결과 정상·오류·거절·막음), 결과 검토 `ai_job_reviews`(채택·보류·기각) 신설, MCP 도구 호출 기록 `mcp_calls`(12/10 사용자 'MCP 추가 개발 시작': 세션, 클라이언트, 부른 사람, 계좌, 도구, 입력, 내보낸 행 수, 마스킹 수, 반출 내용(마스킹 뒤), 걸린 시간, 결과 정상·오류·막음) 신설. MCP 서버도 AI 작업자와 같은 통제(계좌 권한, 킬 스위치, 법인 AI 사용·외부 반출)를 지나고 호출마다 기록을 남기며, 기록을 못 남기면 결과를 내보내지 않는다. 읽기 역할 `ministp_reader`가 있으면 `mcp_calls` 기록 권한을 준다. 통제는 법인 설정 `ai_company_settings`(AI 사용, 외부 반출, 계좌·이름 마스킹, 파일 첨부, 자동 실행 위임 허용, 사유)와 킬 스위치 `ai_kill_switch`, 운영은 작업 종류별 모델 `ai_model_settings`(정확한 모델 ID, 노력 수준, 출력 한도)·하루 한도 `ai_limits`(전체·법인·사용자·작업 종류별 호출 수·원)·작업자 기록 `ai_worker_events`. 블록 요청서 `block_requests`(K001, 블록 코드 유일, 블록 종류)·`block_request_links`(기다리는 전략·작업과 근거 문장)·`block_request_events`(처리 상태). 자동 실행 위임 `strategy_mandates`(M001, 전략 버전, 하루 금액·주문 수 한도, 기간 366일까지)와 `strategy_mandate_events`(승인·반려는 요청자·버전 작성자가 아닌 사람, 승인 뒤에만 해제: 트리거 `ministp_mandate_event_order`), 위임 주문 `mandate_orders`(승인자 = 위임 승인자, 계좌 일치: `ministp_mandate_order_match`)와 사후 확인 `mandate_confirmations`. 전략 실험 `strategy_backtests`(L0001, 버전·명세 해시·기간·시작 금액·결과). 열여덟 테이블 모두 수정·삭제·비우기 금지(테이블 103개). `user_rights.right_code`에 AI 운영 `AI_ADMIN`을 더함(모델·한도는 AI 운영, 위임·반출·킬 스위치는 권한 관리). 공통코드 그룹 열하나(AI 작업 종류·상태, 노력 수준, 호출 결과, 결과 검토, 한도 범위, 작업자 기록, 블록 종류, 블록 요청 상태, 위임 처리·상태)와 감사 행위 열여섯. 마이그레이션 `0028_ai_support`. 적용 직후에는 행이 없어 AI 작업자도 MCP 서버도 꺼져 있다(법인 설정 행이 생겨야 켜짐, MCP 서버는 그 전까지 막음으로 답함). |
 | v2.37 | 2026-12-11 | 결제·배당 이벤트는 계좌마다 한 번(스펙 R-04 v1.94, 마이그레이션 `0037_event_once`, 12/11 코어 로직 점검, 초안). `ledger_events`에 부분 유일 인덱스 둘: 체결 하나에 결제 이벤트 하나(`ledger_events_settlement_key`), 권리 하나에 배당 인식·입금·취소 이벤트 하나씩(`ledger_events_dividend_key`). 테이블·컬럼은 그대로다. 메모리 원장만 지키던 규칙을 DB도 지킨다. |
 | v2.38 | 2026-12-11 | 병합 장부금액 대체(스펙 R-126 v1.97, 마이그레이션 `0038_book_cost_move`, 12/11 속성 기반 시험이 찾은 것, 사용자 결정 '남은 장부로 옮기기', 초안). 공통코드 JOURNAL_KIND에 `BOOK_COST_MOVE` 하나를 더한다. 테이블·컬럼·기존 행은 그대로. |
+| v2.39 | 2026-12-12 | ETF 구성종목(스펙 R-133 v1.99, 마이그레이션 `0039_etf_pdf`, 12/12 사용자 결정 "KIS 주 출처 + KRX 엑셀 보조", "상위 30 + 기타 묶음, 필요할 때 KRX", 초안). 적재 `etf_pdf_loads`(받은 파일 하나 = ETF × 기준일 × 출처 KIS·KRX, 파일 SHA-256, ETF 기본의 구성종목 수·NAV·CU)와 구성종목 줄 `etf_pdf_items`(비중 큰 순, KIS는 상위 30 + 남은 비중 '기타' 한 줄, KRX는 CU당 수량까지 전체) 신설, 둘 다 수정·삭제 금지. 뷰 `etf_pdf_current_v`는 ETF·기준일마다 KRX가 있으면 KRX, 없으면 마지막 KIS. 공통코드 그룹 `ETF_PDF_SOURCE`와 감사 행위 `ETF_PDF_LOAD`. 기존 행은 바뀌지 않는다. |

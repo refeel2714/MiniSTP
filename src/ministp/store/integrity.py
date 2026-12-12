@@ -53,7 +53,7 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "ai_kill_switch", "ai_model_settings", "ai_limits", "ai_worker_events",
                       "block_requests", "block_request_links", "block_request_events",
                       "strategy_mandates", "strategy_mandate_events", "mandate_orders", "mandate_confirmations",
-                      "strategy_backtests")
+                      "strategy_backtests", "etf_pdf_loads", "etf_pdf_items")   # ETF 구성종목 (v2.39)
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
                     "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).

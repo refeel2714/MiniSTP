@@ -535,7 +535,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("MANDATE_REVOKE", "자동 실행 위임 해제", "위임을 거둠 (사유)"),
         ("MANDATE_ORDER", "위임 결재", "위임된 전략 신호를 위임 승인자 이름으로 결재까지 올림"),
         ("MANDATE_CONFIRM", "위임 주문 사후 확인", "위임으로 나간 주문을 다음 영업일에 사람이 확인함"),
-        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"))),
+        ("STRATEGY_BACKTEST", "전략 실험", "전략 버전을 원장 종가로 돌려 보고 결과를 남김"),
+        ("ETF_PDF_LOAD", "ETF 구성종목 적재", "받은 KIS 응답이나 KRX PDF 엑셀을 기준일의 구성종목으로 넣음 (R-133)"))),
     CodeGroup("UPLOAD_KIND", "업로드 종류", "일괄 업로드(R-108)로 넣는 기준정보. 엑셀 시트 이름이에요.", "upload_rows.kind", (
         ("COMPANY", "법인", "법인·법인 정보·ERP 회사코드"),
         ("ACCOUNT", "위탁계좌", "위탁계좌와 상태"),
@@ -669,6 +670,10 @@ SEED: tuple[CodeGroup, ...] = (
         ("EXPIRED", "만료", "끝일이 지남"),
         ("REVOKED", "해제", "승인권자가 거둠"),
         ("REJECTED", "반려", "승인하지 않음"))),
+    CodeGroup("ETF_PDF_SOURCE", "ETF 구성종목 출처", "ETF 구성종목을 어디서 받았는지 (R-133). 같은 날 KRX가 있으면 KRX를 써요.",
+              "etf_pdf_loads.source", (
+        ("KIS", "KIS 구성종목시세", "매일 받는 비중 상위 30개, 남은 비중은 '기타' 한 줄"),
+        ("KRX", "KRX PDF 엑셀", "KRX 정보데이터시스템 [13108]에서 내려받은 전체 구성"))),
 )
 
 
