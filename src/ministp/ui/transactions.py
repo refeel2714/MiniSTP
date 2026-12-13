@@ -4855,6 +4855,8 @@ def _flow_screens(c: TxContext, p) -> TxResult:
 def _change_feed(c: TxContext, p) -> TxResult:
     from . import info_pages as ip
     today = dt.date.today()   # 변경 소식은 달력 날짜로 (샘플 DB의 기준일은 지난 날이라)
+    if not p.get("date_from") and not p.get("date_to"):
+        today = ip.last_change_day(today)   # 기간이 없으면 바뀐 것이 있는 마지막 날 (주말·바뀐 것 없는 날)
     ds = ip.changes(p.get("date_from") or today, p.get("date_to") or today, p.get("kind"), p.get("keyword"))
     return TxResult({"main": ds}, ip.change_counts(ds))
 

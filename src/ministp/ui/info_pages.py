@@ -199,8 +199,7 @@ CHANGE_COLUMNS = ("key", "day", "kind", "ref", "title", "detail", "screen_id")
 CHANGE_KINDS = ("새 화면", "스펙", "스키마", "머지")
 
 
-def changes(date_from: dt.date, date_to: dt.date, kind: str | None = None, keyword: str | None = None) -> Dataset:
-    """기간 안의 바뀐 것, 새 것부터. 같은 날은 새 화면 → 스펙 → 스키마 → 머지."""
+def _all_changes() -> list[tuple]:
     _, screens = _defs()
     rows = []
     for s in screens.values():
@@ -212,6 +211,17 @@ def changes(date_from: dt.date, date_to: dt.date, kind: str | None = None, keywo
     rows += _version_rows(DOCS / "spec" / "README.md", "스펙")
     rows += _version_rows(DOCS / "erd" / "HISTORY.md", "스키마")
     rows += list(_merges(_git_head()))
+    return rows
+
+
+def last_change_day(upto: dt.date) -> dt.date:
+    """`upto` 이전(그날 포함) 가운데 바뀐 것이 있는 마지막 날. 하나도 없으면 `upto`."""
+    return max((r[0] for r in _all_changes() if r[0] <= upto), default=upto)
+
+
+def changes(date_from: dt.date, date_to: dt.date, kind: str | None = None, keyword: str | None = None) -> Dataset:
+    """기간 안의 바뀐 것, 새 것부터. 같은 날은 새 화면 → 스펙 → 스키마 → 머지."""
+    rows = _all_changes()
     words = _words(keyword)
     keep = [r for r in rows if date_from <= r[0] <= date_to and (not kind or r[1] == kind)
             and (not words or _hit(words, r[2], r[3], r[4]))]
