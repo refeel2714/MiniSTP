@@ -42,7 +42,7 @@ import urllib.parse
 
 import psycopg
 
-from . import adjustments, audit, cash
+from . import adjustments, approval, audit, cash
 from .broker import KisClient, KisConfig, KisError, trading_env
 from .calendar import CalendarNotLoadedError
 from .cli import ask_missing, krx_calendar
@@ -1400,13 +1400,13 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q = what.add_parser("unlock", help="5번 틀려 잠긴 사용자를 풀어요 (권한 관리자)")
     q.add_argument("user_id", metavar="사용자ID")
     q.add_argument("--reason", metavar="사유")
-    p = sub.add_parser("right", help="결재 권한: 주문 작성, 주문 승인(1건 한도, 셀프 승인 허용), 권한 관리 (R-99)")
+    p = sub.add_parser("right", help="결재 권한: 주문 작성, 주문 승인(1건 한도, 셀프 승인 허용), 권한 관리, AI 운영, 시스템 관리,"
+                                     " 개발 요청·개발 담당·배포 승인 (R-99)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
     for name in ("grant", "revoke"):
         q = what.add_parser(name)
-        q.add_argument("user_id", metavar="사용자ID"), q.add_argument("right", choices=["ORDER_WRITE", "ORDER_APPROVE",
-                                                                                   "RIGHTS_ADMIN"])
+        q.add_argument("user_id", metavar="사용자ID"), q.add_argument("right", choices=list(approval.RIGHTS))
         q.add_argument("--account", dest="account_id", metavar="계좌ID", help="이 계좌에만 (없으면 모든 계좌)")
         q.add_argument("--from", dest="effective_from", type=dt.date.fromisoformat, help="적용 시작일 (기본 오늘)")
         q.add_argument("--reason", metavar="사유")

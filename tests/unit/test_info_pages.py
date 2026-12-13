@@ -56,3 +56,13 @@ def test_db_changes_read_the_migration():
     spec = next(r for r in ip.changes(dt.date(2026, 12, 12), dt.date(2026, 12, 12), "스펙").rows if r[3] == "v1.114")
     ds, meta = ip.change_db(spec[0])
     assert meta["migration"].startswith("0049_announcements") and len(ds.rows) == len(rows)
+
+
+def test_the_last_change_day_skips_quiet_days():
+    """기간 없이 열면 바뀐 것이 있는 마지막 날을 보여 줘요 (12/13 일요일에 변경 소식이 비어 화면 시험이 실패)."""
+    from ministp.ui import info_pages as ip
+    for upto in (dt.date(2026, 12, 13), dt.date(2026, 12, 20)):
+        day = ip.last_change_day(upto)
+        assert day <= upto and ip.changes(day, day).rows    # git 기록이 얕아도(CI) 화면·스펙 판으로 날이 잡혀요
+    assert ip.last_change_day(dt.date(2026, 12, 12)) == dt.date(2026, 12, 12)
+    assert ip.last_change_day(dt.date(2000, 1, 1)) == dt.date(2000, 1, 1)

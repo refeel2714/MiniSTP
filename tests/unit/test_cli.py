@@ -1,3 +1,5 @@
+import pytest
+
 from ministp import cli
 
 
@@ -80,3 +82,19 @@ def test_top_level_help_prints(capsys):
     assert e.value.code == 0
     out = capsys.readouterr().out
     assert "disclose" in out and "strategy" in out and "ai" in out
+
+
+def test_right_grant_takes_every_right_code(monkeypatch):
+    """12/13: 시스템 관리(SYS_ADMIN)·AI 운영·개발 요청 권한도 명령으로 줄 수 있어요 (화면 STP-5200과 같은 목록)."""
+    from ministp import __main__ as cli
+    from ministp import approval
+
+    class Parsed(Exception):
+        pass
+
+    def connect(*a, **k):
+        raise Parsed
+
+    for code in approval.RIGHTS:
+        with pytest.raises(Parsed):
+            cli.run(["right", "grant", "kim", code], environ={"MINISTP_DATABASE_URL": "postgresql://x"}, connect=connect)
