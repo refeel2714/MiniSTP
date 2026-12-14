@@ -696,11 +696,14 @@ def _sample_group(conn, calendar, fees, day: dt.date) -> None:
     바스켓을 나눈 그룹 주문 G0001 하나. 두 요청 모두 결재 대기라 그룹은 승인 대기예요. 계좌가 하나면 만들지 않아요."""
     from decimal import Decimal
 
-    from . import group_orders
+    from . import approval, group_orders
     from .basket import PriceBasis, Target
     if not conn.execute("select 1 from trading_accounts where account_id = 'A0002'").fetchone():
         return
-    base = {i.symbol: p for i, p in SAMPLE_INSTRUMENTS}     # 짧은 샘플에서 현재가·종가가 없을 때 쓸 가격
+    # 그날 종가가 있으면 그 값, 짧은 샘플에서 종가가 없을 때만 처음 가격. 처음 가격을 그대로 쓰면 40일 샘플에서
+    # 값이 5% 넘게 벌어져 두 번째 계좌의 투자 지침(지정가 괴리 5%)에 걸려 sample-db가 멈췄어요 (12/14).
+    base = {i.symbol: p for i, p in SAMPLE_INSTRUMENTS} | approval.account_state(
+        _books(conn, calendar, fees, "A0002"), day).prices
     targets = [Target("069500", Decimal(60), base["069500"]), Target("360750", Decimal(40), base["360750"])]
     with audit.acting_as("SYSTEM", "kim.trader"):
         group_orders.submit(conn, calendar, fees, day, day, {DEFAULT_ACCOUNT: 2_000_000, "A0002": 1_000_000}, targets,
