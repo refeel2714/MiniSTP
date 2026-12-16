@@ -749,6 +749,52 @@ def _bond_cancel(c: ActionContext, p) -> str:
     return f"채권 요청 {_numbers(keys)}을 거뒀어요."
 
 
+# ---------- 저장 바스켓 (STP-1310, R-159): 바스켓 그리드의 종목·배분 비율을 이름 붙여 저장 ----------
+
+def _basket_targets(p):
+    from .transactions import TxError, parse_basket
+    try:
+        return parse_basket(p.get("basket") or "")
+    except TxError as e:
+        raise ActionError(str(e)) from e
+
+
+def _saved_basket_add(c: ActionContext, p) -> str:
+    from .. import saved_baskets as sb
+    try:
+        bid = sb.add(c.conn, c.account_id, c.today, p["name"], _basket_targets(p), p.get("note"))
+    except sb.SavedBasketError as e:
+        raise ActionError(str(e)) from e
+    b = sb.get(c.conn, bid)
+    return (f"바스켓 {b.label}을 저장했어요({b.line_count}종목). 다음에는 조회조건 '저장한 바스켓'에서 골라 "
+            "그대로 불러와요.")
+
+
+def _saved_basket_edit(c: ActionContext, p) -> str:
+    from .. import saved_baskets as sb
+    if not p.get("saved"):
+        raise ActionError("고칠 바스켓을 조회조건 '저장한 바스켓'에서 먼저 골라 불러와 주세요")
+    try:
+        v = sb.edit(c.conn, c.account_id, c.today, p["saved"], _basket_targets(p), name=p.get("name"),
+                    note=p.get("note"))
+    except sb.SavedBasketError as e:
+        raise ActionError(str(e)) from e
+    b = sb.get(c.conn, p["saved"])
+    return f"바스켓 {b.label}을 지금 비율로 고쳤어요({v}판, {b.line_count}종목). 지난 판은 그대로 남아요."
+
+
+def _saved_basket_remove(c: ActionContext, p) -> str:
+    from .. import saved_baskets as sb
+    if not p.get("saved"):
+        raise ActionError("지울 바스켓을 조회조건 '저장한 바스켓'에서 먼저 골라 주세요")
+    try:
+        b = sb.get(c.conn, p["saved"])
+        sb.remove(c.conn, c.account_id, c.today, p["saved"], p.get("reason"))
+    except sb.SavedBasketError as e:
+        raise ActionError(str(e)) from e
+    return f"바스켓 {b.label}을 지웠어요. 목록에서 빠지고 지난 판은 기록으로 남아요."
+
+
 def _bond_order_cancel(c: ActionContext, p) -> str:
     """STP-1240 '주문 취소': 이미 나간 채권 주문의 미체결 잔량을 취소해요 (`bond_orders.cancel`, R-141).
     증권사에 취소를 보내야 해서 화면을 `ui --write --broker`로 열었을 때만 돼요."""
@@ -1611,6 +1657,12 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="ORDER_REJECT", target=("request_key",), writer=False),
     Action("STP1240U05", "채권 요청 취소", {"request_key": "text", "reason": "text"}, _bond_cancel, optional=("reason",),
            audit="ORDER_REQUEST_CANCEL", target=("request_key",), writer=False),
+    Action("STP1310U01", "바스켓 추가", {"name": "text", "note": "text", "basket": "text"}, _saved_basket_add,
+           optional=("note",), audit="BASKET_SAVE", target=("name",), writer=False),
+    Action("STP1310U02", "바스켓 수정", {"saved": "text", "name": "text", "note": "text", "basket": "text"},
+           _saved_basket_edit, optional=("saved", "name", "note"), audit="BASKET_SAVE", target=("saved",), writer=False),
+    Action("STP1310U03", "바스켓 삭제", {"saved": "text", "reason": "text"}, _saved_basket_remove,
+           optional=("saved", "reason"), audit="BASKET_SAVE", target=("saved",), writer=False),
     Action("STP1240U06", "채권 주문 취소", {"request_key": "text"}, _bond_order_cancel,
            audit="ORDER_CANCEL", target=("request_key",)),
     Action("STP5100U04", "채권 요청 승인", {"request_key": "text"}, _bond_approve,

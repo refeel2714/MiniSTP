@@ -161,6 +161,7 @@ ACTIONS = {
     "DEV_EVIDENCE": "개발 증적",
     "DEV_DEPLOY": "운영 배포 기록",
     "AI_SOURCE": "AI 소스 반출 설정",
+    "BASKET_SAVE": "바스켓 저장",
 }
 MESSAGE_MAX = 500
 

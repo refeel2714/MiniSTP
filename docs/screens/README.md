@@ -68,7 +68,7 @@
 | [STP-1230](STP-1230.md) | 장부 배분 주문 | 3 | `STP1230R01`, `STP1230R04`, `STP1230R02`, `STP1230U01`, `STP1230U02` |
 | [STP-1240](STP-1240.md) | 채권 주문 | 2 | `STP1240R01`, `STP1240R02`, `STP1240U01`, `STP1240U02`, `STP1240U03`, `STP1240U04`, `STP1240U05`, `STP1240U06` |
 | [STP-1300](STP-1300.md) | 주문가능 조회 | 2 | `STP1300R02`, `STP1300R01` |
-| [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02` |
+| [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02`, `STP1310U01`, `STP1310U02`, `STP1310U03` |
 | [STP-1320](STP-1320.md) | 그룹 공동 매수 | 4 | `STP1320R01`, `STP1320R02`, `STP1320R04`, `STP1320R05`, `STP1320U01` |
 | [STP-1400](STP-1400.md) | 보유 명세 | 2 | `STP1400R06`, `STP1400R07` |
 | [STP-1420](STP-1420.md) | 채권 보유 | 4 | `STP1420R01`, `STP1420R02`, `STP1420R03`, `STP1420R04` |
@@ -667,6 +667,8 @@
 | `role_screens.reason` | 사유 | STP-5200 role_screens 버튼 set |
 | `role_screens.role_id` | 권한 그룹 ID | STP-5200 role_screens 버튼 set |
 | `role_screens.screen_id` | 화면번호 | STP-5200 screens_of, STP-5200 role_screens |
+| `saved_baskets.name` | 바스켓 이름 | STP-1310 plan 버튼 save, STP-1310 plan 버튼 resave |
+| `saved_baskets.note` | 메모 | STP-1310 plan 버튼 save, STP-1310 plan 버튼 resave |
 | `screen_role_versions.description` | 설명 | STP-5200 roles, STP-5200 roles 버튼 add, STP-5200 roles 버튼 edit |
 | `screen_role_versions.in_use` | 사용 여부 | STP-5200 roles, STP-5200 roles 버튼 edit, STP-5200 member_roles |
 | `screen_role_versions.name` | 권한 그룹명 | STP-5200 user_roles, STP-5200 roles, STP-5200 roles 버튼 add, STP-5200 roles 버튼 edit, STP-5200 member_roles |
