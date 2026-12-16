@@ -2381,6 +2381,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                           f"그 뒤 이벤트 {len(led.unclosed_events())}건")
                 else:
                     print("장부 마감: 아직 마감한 날이 없어요")
+                _holiday_deadline(calendar, led, today, always=True)
                 return 0
 
             if args.cmd == "cash":
@@ -2520,6 +2521,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 print(f"{verdict}. {gate_status(conn, calendar, books.ledger, day, args.account).line()}")
                 if report.closed:
                     print(f"장부 마감: {day}까지. 이 날짜로는 더 기록되지 않아요.")
+                _holiday_deadline(calendar, books.ledger, today)
                 if day == today:              # R-152: 오늘이 정기 리밸런싱 기준일이면 종가로 주문안 → 결재 요청
                     _rebalance_due(books, calendar, day, started)
                 _close_check(conn, calendar, fees, today, day, args.account, "daily", quiet=True)
@@ -2536,6 +2538,24 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         print(db_error_hint(str(e)))
         return 1
     return 0
+
+
+HOLIDAY_WARN_DAYS = 30
+
+
+def _holiday_deadline(calendar, ledger, today: dt.date, *, always: bool = False) -> None:
+    """R-10 v1.119: 휴장일 확인 기한이 다가오면 알려요. 기한 안에 결제되는 마지막 매매일 뒤의 주문은 보내지 않아요.
+    `daily`는 그 날이 30일 안일 때만, `status`는 늘 한 줄."""
+    last = calendar.last_settleable_trade_day(ledger.settlement_cycle)
+    if last is None:
+        return
+    left = (last - today).days
+    if left > HOLIDAY_WARN_DAYS and not always:
+        return
+    head = "주의: " if left <= HOLIDAY_WARN_DAYS else ""
+    print(f"{head}휴장일 확인 기한 {calendar.verified_until}: 주문은 {last} 매매분까지 보낼 수 있어요"
+          + (f" ({left}일 남음). 거래소 휴장일 공고를 반영해 기한을 늘려 주세요." if left >= 0 else
+             ". 지금은 결제일을 셀 수 없어 주문을 보내지 않아요. 거래소 휴장일 공고를 반영해 기한을 늘려 주세요."))
 
 
 def db_error_hint(message: str) -> str:

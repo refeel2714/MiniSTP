@@ -62,6 +62,23 @@ class BusinessCalendar:
         """T+n where n is the cycle in force on the trade date (R-11)."""
         return self.add_business_days(trade_date, cycle.days_for(trade_date))
 
+    def last_settleable_trade_day(self, cycle: "SettlementCycle") -> dt.date | None:
+        """The last business day whose trades still settle by `verified_until` (R-10, v1.119). An order traded after
+        it could be filled at the broker and then not be booked, because its settlement date is not known yet.
+        None when no `verified_until` is set."""
+        if self.verified_until is None:
+            return None
+        day = self.verified_until
+        while True:
+            try:
+                if self.is_business_day(day) and self.settlement_date(day, cycle) <= self.verified_until:
+                    return day
+            except CalendarNotLoadedError:
+                pass
+            day -= dt.timedelta(days=1)
+            if day.year not in self._years:
+                return None
+
 
 @dataclass(frozen=True)
 class SettlementCycle:

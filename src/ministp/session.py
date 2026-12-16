@@ -9,6 +9,7 @@ times without double booking (R-76).
 import datetime as dt
 from dataclasses import dataclass, field
 
+from .calendar import CalendarNotLoadedError
 from .broker.base import BrokerBalance, BrokerGateway, OrderAck, OrderRejected, recon_items, unique_orders
 from .ledger import ExecutionEvent, LateExecutionEvent, Ledger, LedgerHaltedError, Side
 from .oms import InvalidTransition, OrderManager, OrderStatus, OverfillError
@@ -30,6 +31,8 @@ def day_executions(ledger, day: dt.date) -> list:
 def failure_text(detail: str) -> str:
     """An anomaly detail for a person: `risk: BAD_TICK` -> `주문 검증: 호가단위에 맞지 않는 … [BAD_TICK]`."""
     kind, _, rest = detail.partition(": ")
+    if kind == "calendar":
+        return f"휴장일 미확인: 결제일을 셀 수 없어 보내지 않았어요 ({rest})"
     return f"주문 검증: {explain(rest)}" if kind == "risk" else detail
 
 
@@ -143,6 +146,10 @@ class TradingSession:
             ref = limit_price or self.broker.get_price(symbol)
         except Exception as exc:
             return refuse(f"price: {exc}")
+        try:   # R-10 v1.119: 결제일을 셀 수 없는 날의 주문은 보내지 않아요 (체결되면 원장에 기록하지 못해요)
+            self.ledger.calendar.settlement_date(day, self.ledger.settlement_cycle)
+        except CalendarNotLoadedError as exc:
+            return refuse(f"calendar: {exc}")
         inst = self.ledger.instruments.get(symbol)
         decision = check(self.capacity(symbol, ref), side, qty, self.limits, self.oms.halted,
                          limit_price=limit_price, asset_type=inst.asset_type if inst else None,
