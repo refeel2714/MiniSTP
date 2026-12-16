@@ -66,7 +66,7 @@
 | [STP-1210](STP-1210.md) | 주식 주문 | 2 | `STP1210R01`, `STP1210R02`, `STP1210U01`, `STP1210U02` |
 | [STP-1220](STP-1220.md) | 체결 배분 | 7 | `STP1220R06`, `STP1220R07`, `STP1220R02`, `STP1220R01`, `STP1220R03`, `STP1220R04`, `STP1220U02`, `STP1220U01`, `STP1220U03`, `STP1220U04` |
 | [STP-1230](STP-1230.md) | 장부 배분 주문 | 3 | `STP1230R01`, `STP1230R04`, `STP1230R02`, `STP1230U01`, `STP1230U02` |
-| [STP-1240](STP-1240.md) | 채권 주문 | 2 | `STP1240R01`, `STP1240R02`, `STP1240U01`, `STP1240U02`, `STP1240U03`, `STP1240U04`, `STP1240U05` |
+| [STP-1240](STP-1240.md) | 채권 주문 | 2 | `STP1240R01`, `STP1240R02`, `STP1240U01`, `STP1240U02`, `STP1240U03`, `STP1240U04`, `STP1240U05`, `STP1240U06` |
 | [STP-1300](STP-1300.md) | 주문가능 조회 | 2 | `STP1300R02`, `STP1300R01` |
 | [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02` |
 | [STP-1320](STP-1320.md) | 그룹 공동 매수 | 4 | `STP1320R01`, `STP1320R02`, `STP1320R04`, `STP1320R05`, `STP1320U01` |
@@ -96,7 +96,7 @@
 | [STP-4610](STP-4610.md) | 용어 사전 | 2 | `STP4610R01`, `STP4610R02`, `STP4610U01`, `STP4610U02` |
 | [STP-4700](STP-4700.md) | 기관 정보 | 4 | `STP4700R01`, `STP4700R02`, `STP4700R03`, `STP4700R04`, `STP4700U01`, `STP4700U04`, `STP4700U02`, `STP4700U03`, `STP4700U06`, `STP4700U07`, `STP4700U05` |
 | [STP-4701](STP-4701.md) | 기관 외부 적재 | 2 | `STP4701R01`, `STP4701R02`, `STP4701U01`, `STP4701U02` |
-| [STP-5100](STP-5100.md) | 주문 결재 | 4 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100R05`, `STP5100U01`, `STP5100U02`, `STP5100U03` |
+| [STP-5100](STP-5100.md) | 주문 결재 | 5 | `STP5100R01`, `STP5100R02`, `STP5100R04`, `STP5100R05`, `STP5100R06`, `STP5100U01`, `STP5100U02`, `STP5100U03`, `STP5100U04`, `STP5100U05` |
 | [STP-5101](STP-5101.md) | 주문지의 줄 | 3 | `STP5101R01`, `STP5101R02` |
 | [STP-5200](STP-5200.md) | 사용자·권한 | 9 | `STP5200R01`, `STP5200R03`, `STP5200R04`, `STP5200R02`, `STP5200R05`, `STP5200R06`, `STP5200R07`, `STP5200R08`, `STP5200U01`, `STP5200U04`, `STP5200U12`, `STP5200U05`, `STP5200U13`, `STP5200U02`, `STP5200U03`, `STP5200U06`, `STP5200U07`, `STP5200U08`, `STP5200U09`, `STP5200U10`, `STP5200U11` |
 | [STP-5300](STP-5300.md) | 투자 지침 | 13 | `STP5300R01`, `STP5300R02`, `STP5300R03`, `STP5300R04`, `STP5300R07`, `STP5300R05`, `STP5300R06`, `STP5300R08`, `STP5300R09`, `STP5300R10`, `STP5300R11`, `STP5300R12`, `STP5300U01`, `STP5300U02`, `STP5300U04`, `STP5300U05`, `STP5300U03`, `STP5300U06`, `STP5300U07` |
@@ -293,22 +293,22 @@
 | `bond_issues.isin` | 종목번호 | STP-7100 bond |
 | `bond_issues.issue_date` | 발행일 | STP-7100 bond |
 | `bond_issues.maturity_date` | 만기일 | STP-1420 holdings, STP-7100 bond |
-| `bond_issues.name` | 종목명 | STP-1240 orders, STP-1420 holdings, STP-1420 book_holdings, STP-2310 prices, STP-7100 bond |
+| `bond_issues.name` | 종목명 | STP-1240 orders, STP-1420 holdings, STP-1420 book_holdings, STP-2310 prices, STP-5100 bonds, STP-7100 bond |
 | `bond_issues.version` | 버전 | STP-7100 bond |
 | `bond_order_acks.order_no` | 증권사 주문번호 | STP-1240 orders |
-| `bond_order_approvals.reason` | 사유 | STP-1240 orders 버튼 reject, STP-1240 orders 버튼 cancel |
-| `bond_order_requests.book_id` | 받을 장부 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
-| `bond_order_requests.created_by` | 작성자 | STP-1240 orders |
-| `bond_order_requests.face` | 주문 액면 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
-| `bond_order_requests.limit_price` | 지정가 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
-| `bond_order_requests.request_no` | 요청 번호 | STP-1240 orders |
-| `bond_order_requests.side` | 매매구분 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
-| `bond_order_requests.symbol` | 종목번호 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send |
-| `bond_order_requests.trade_date` | 주문일 | STP-1240 orders |
-| `bond_order_requests_v.approved_by` | 승인자 | STP-1240 orders |
-| `bond_order_requests_v.last_reason` | 마지막 사유 | STP-1240 orders |
-| `bond_order_requests_v.status` | 상태 | STP-1240 orders |
-| `bond_orders.client_id` | 내부 주문번호 | STP-1240 orders |
+| `bond_order_approvals.reason` | 사유 | STP-1240 orders 버튼 reject, STP-1240 orders 버튼 cancel, STP-5100 bonds 버튼 bond_reject |
+| `bond_order_requests.book_id` | 받을 장부 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
+| `bond_order_requests.created_by` | 작성자 | STP-1240 orders, STP-5100 bonds |
+| `bond_order_requests.face` | 주문 액면 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
+| `bond_order_requests.limit_price` | 지정가 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
+| `bond_order_requests.request_no` | 요청 번호 | STP-1240 orders, STP-5100 bonds |
+| `bond_order_requests.side` | 매매구분 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
+| `bond_order_requests.symbol` | 종목번호 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
+| `bond_order_requests.trade_date` | 주문일 | STP-1240 orders, STP-5100 bonds |
+| `bond_order_requests_v.approved_by` | 승인자 | STP-1240 orders, STP-5100 bonds |
+| `bond_order_requests_v.last_reason` | 마지막 사유 | STP-1240 orders, STP-5100 bonds |
+| `bond_order_requests_v.status` | 상태 | STP-1240 orders, STP-5100 bonds |
+| `bond_orders.client_id` | 내부 주문번호 | STP-1240 orders, STP-5100 bonds |
 | `bond_orders.side` | 매매구분 | STP-1240 fills |
 | `bond_position_ledger.accrued_delta` | 미수수익 증감 | STP-1420 moves |
 | `bond_position_ledger.cost_delta` | 장부금액 증감 | STP-1420 moves |

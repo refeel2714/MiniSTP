@@ -1,7 +1,7 @@
 id: STP-5100
 title: 주문 결재
 added: 2026-11-26
-purpose: 승인을 기다리는 요청을 체크해서 한 번에 승인하거나 반려해요(R-100, R-102). 오른쪽 "선택 묶음 검증"은 체크한 요청을 모두 함께, 이미 승인했지만 아직 안 나간 요청과 미체결 주문까지 더해서 다시 본 결과예요(R-98). 묶음이 불합격이거나 내 1건 승인 한도를 넘거나, 본인이 쓴 요청인데 셀프 승인 허용이 없으면 승인 버튼이 잠겨요. 요청 번호는 주문일마다 1부터 매기는 순번이고, 바스켓은 종목이 여럿이어도 요청 1건이라 한 줄로 보이고 한 번에 승인·반려돼요. 요청을 고르면 오른쪽 "요청의 줄"에 종목·수량·금액이 나오고, 요청을 두 번 누르면 줄의 주문가·비중·전송 결과·증권사 답과 결재·전송 이력까지 넓게 펼친 요청의 줄(STP-5101)로 가요. 승인해도 장중 `run`이 보내기 직전에 같은 계산을 한 번 더 해요. 요청 취소는 작성자만 해요.
+purpose: 승인을 기다리는 요청을 체크해서 한 번에 승인하거나 반려해요(R-100, R-102). 오른쪽 "선택 묶음 검증"은 체크한 요청을 모두 함께, 이미 승인했지만 아직 안 나간 요청과 미체결 주문까지 더해서 다시 본 결과예요(R-98). 묶음이 불합격이거나 내 1건 승인 한도를 넘거나, 본인이 쓴 요청인데 셀프 승인 허용이 없으면 승인 버튼이 잠겨요. 요청 번호는 주문일마다 1부터 매기는 순번이고, 바스켓은 종목이 여럿이어도 요청 1건이라 한 줄로 보이고 한 번에 승인·반려돼요. 요청을 고르면 오른쪽 "요청의 줄"에 종목·수량·금액이 나오고, 요청을 두 번 누르면 줄의 주문가·비중·전송 결과·증권사 답과 결재·전송 이력까지 넓게 펼친 요청의 줄(STP-5101)로 가요. 승인해도 장중 `run`이 보내기 직전에 같은 계산을 한 번 더 해요. 요청 취소는 작성자만 해요. 채권 주문 요청은 '채권' 탭에서 같은 권한(1건 한도, 셀프 승인)으로 한 건씩 승인·반려해요(R-147).
 summary: 승인을 기다리는 요청을 체크해서 묶음 검증을 보고 한 번에 승인하거나 반려해요.
 guide:
   - target: conditions
@@ -25,13 +25,21 @@ guide:
     title: 장부 배분
     text: 고른 요청의 줄마다 어느 장부에 몇 주씩 들어갈지예요. 결재 요청 때 고정돼 승인 뒤에도 바뀌지 않으니, **FVOCI 포함**이 Y인 줄은 보유 목적이 맞는지 보고 승인하세요.
     rule: R-120
+  - target: grid.bonds
+    title: 채권 결재
+    text: 채권 주문 요청은 한 건이 채권 주문 한 건이에요. 줄을 고르고 **승인**이나 **반려**를 눌러요. 주식과 같은 권한(1건 한도, 셀프 승인)이고, 요청을 쓰거나 거두는 일은 채권 주문(STP-1240)에서 해요.
+    rule: R-147
 layout: split
 left: 60
+tabs:
+  - {id: stock, title: 주식}
+  - {id: bond, title: 채권, layout: stack}
 conditions:
   - {name: trade_date, type: date, source: order_requests.trade_date, label: 주문일, default: order_day}
   - {name: status, type: select, source: order_requests_v.status, options: [PENDING, APPROVED, REJECTED, CANCELED, SENT, SEND_FAILED, EXPIRED], default: PENDING}
 grids:
   - id: requests
+    tab: stock
     title: 결재할 요청
     tx: STP5100R01
     load: input
@@ -83,6 +91,7 @@ grids:
         fields:
           - {name: reason, source: order_approvals.reason}
   - id: set
+    tab: stock
     title: 선택 묶음 검증
     tx: STP5100R02
     load: input
@@ -95,6 +104,7 @@ grids:
       - {name: value, label: 묶음 합계, sub: detail, help: "체크한 요청 + 이미 승인한 주문"}
       - {name: detail, label: 기준}
   - id: lines
+    tab: stock
     title: 주문지 줄
     tx: STP5100R04
     load: master
@@ -117,6 +127,7 @@ grids:
       - {name: alloc_spec, label: 장부별 수량, hidden: true}
       - {name: alloc_basis, label: 근거}
   - id: books
+    tab: stock
     title: 장부 배분
     tx: STP5100R05
     load: master
@@ -139,3 +150,52 @@ grids:
       - {name: fund_source, source: ledger_books.fund_source, format: code}
       - {name: asset_type, source: instruments.asset_type, format: code}
       - {name: basis, label: 근거}
+  - id: bonds
+    tab: bond
+    title: 채권 결재 요청
+    tx: STP5100R06
+    load: input
+    key: request_key
+    meta: {orders: 요청, amount: 주문금액 합계, user: 사용자}
+    totals: [amount]
+    columns:
+      - {name: request_key, label: 요청 키, format: code, hidden: true}
+      - {name: request_no, source: bond_order_requests.request_no, format: number}
+      - {name: status, source: bond_order_requests_v.status, format: code, hidden: true}
+      - {name: state, label: 진행, color: status, display: pill}
+      - {name: trade_date, source: bond_order_requests.trade_date, format: date}
+      - {name: symbol, source: bond_order_requests.symbol, format: code, hidden: true}
+      - {name: name, source: bond_issues.name, display: badge, code: symbol}
+      - {name: side, source: bond_order_requests.side, format: code, color: side}
+      - {name: amount, label: 주문금액, format: money, sub: face, help: "액면 × 지정가 ÷ 10,000, 경과이자 포함. 아래 작은 숫자는 액면이에요"}
+      - {name: face, source: bond_order_requests.face, format: money}
+      - {name: limit_price, source: bond_order_requests.limit_price, format: rate}
+      - {name: book_name, label: 장부, help: "받을(팔) 장부예요. 비어 있으면 기본 장부예요. 장부의 보유 목적이 회계처리를 정해요."}
+      - {name: created_by, source: bond_order_requests.created_by, sub: approved_by}
+      - {name: approved_by, source: bond_order_requests_v.approved_by}
+      - {name: last_reason, source: bond_order_requests_v.last_reason}
+      - {name: book_id, source: bond_order_requests.book_id, format: code, hidden: true}
+      - {name: client_id, source: bond_orders.client_id, format: code, hidden: true}
+    actions:
+      - id: bond_approve
+        label: 승인
+        tx: STP5100U04
+        lock: approve_lock
+        needs_row: true
+        when: {status: [PENDING]}
+        shows: [name, side, face, limit_price, amount, book_name, created_by]
+        note: 고른 채권 요청을 승인해요. 서버가 권한(1건 한도, 셀프 승인)과 주문 전 확인을 한 번 더 봐요. 장중이면 run이 보내기 직전에 다시 확인하고 보내요.
+        fields:
+          - {name: request_key, label: 요청 키, column: request_key, readonly: true}
+      - id: bond_reject
+        label: 반려
+        tx: STP5100U05
+        lock: approve_lock
+        needs_row: true
+        when: {status: [PENDING]}
+        shows: [name, side, face, limit_price, amount, created_by]
+        note: 고른 채권 요청을 사유와 함께 돌려보내요. 작성자는 채권 주문(STP-1240)에서 고쳐서 새로 요청해요.
+        fields:
+          - {name: request_key, label: 요청 키, column: request_key, readonly: true}
+          - {name: reason, source: bond_order_approvals.reason}
+    drill: {screen: STP-1240, params: {}}

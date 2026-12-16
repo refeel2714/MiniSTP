@@ -512,7 +512,22 @@ def _bond_orders(c: TxContext, p) -> TxResult:
     return TxResult({"main": data}, {"orders": f"{len(rows):,}건", "filled": f"{sum(r['filled_face'] for r in rows):,}원",
                                      "open": f"{sum(r['remaining'] for r in rows):,}원",
                                      "waiting": f"{sum(r['status'] == 'PENDING' for r in rows):,}건", "user": user,
-                                     "request_lock": write, "send_lock": send, "approve_lock": approve})
+                                     "request_lock": write, "send_lock": send, "approve_lock": approve,
+                                     "cancel_order_lock": write})
+
+
+def _approval_bonds(c: TxContext, p) -> TxResult:
+    """STP-5100 채권 탭: 그 주문일의 채권 결재 요청(STP-1240과 같은 줄)을 상태로 걸러요. 승인자가 주식과 한 화면에서
+    결재하도록요. 승인·반려는 STP-1240과 같은 함수·같은 권한이에요 (R-147)."""
+    day = p.get("trade_date") or c.today
+    data = q.bond_order_rows(c.books, day, day)
+    status = p.get("status")
+    rows = tuple(r for r in data.rows if not status or r[data.columns.index("status")] == status)
+    user, rights = _who(c)
+    approve = "" if rights.get("ORDER_APPROVE") else f"{user}에게 이 계좌의 주문 승인 권한이 없어요"
+    return TxResult({"main": q.Dataset(data.columns, rows)},
+                    {"orders": f"{len(rows):,}건", "amount": f"{sum(r[data.columns.index('amount')] for r in rows):,}원",
+                     "user": user, "approve_lock": approve})
 
 
 def _bond_order_fills(c: TxContext, p) -> TxResult:
@@ -5388,6 +5403,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5100R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5100R04", "요청의 줄", {"request_key": "text"}, _request_lines),
     Tx("STP5100R05", "요청의 장부 배분", {"request_key": "text"}, _request_books),
+    Tx("STP5100R06", "채권 결재 요청", {"status": "text", "trade_date": "date"}, _approval_bonds),
     Tx("STP5101R01", "요청의 줄 (넓게)", {"request_key": "text"}, _request_wide),
     Tx("STP5101R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5200R01", "사용자", {}, _app_users),
