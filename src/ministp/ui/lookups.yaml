@@ -215,3 +215,18 @@ bond:
     - {name: maturity_date, source: bond_issues.maturity_date, format: date}
     - {name: remaining, label: 잔존만기(년), format: rate}
     - {name: tick, label: 호가단위, format: rate}
+saved_basket:
+  # 저장 바스켓 (R-159): 바스켓 시뮬레이션·그룹 공동 매수의 처음 구성으로 불러와요. 법인 전체가 같이 써요.
+  title: 저장한 바스켓
+  jump: false
+  tx: STP1310R04
+  value: basket_id
+  shows: name
+  columns:
+    - {name: basket_id, source: saved_baskets.basket_id, format: code}
+    - {name: name, source: saved_baskets.name}
+    - {name: line_count, source: saved_baskets_v.line_count, format: number}
+    - {name: version, source: saved_baskets.version, format: number}
+    - {name: note, source: saved_baskets.note}
+    - {name: set_by, source: saved_baskets.set_by}
+    - {name: created_at, source: saved_baskets.created_at, format: datetime}

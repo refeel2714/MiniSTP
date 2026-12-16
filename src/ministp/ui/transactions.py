@@ -512,7 +512,22 @@ def _bond_orders(c: TxContext, p) -> TxResult:
     return TxResult({"main": data}, {"orders": f"{len(rows):,}건", "filled": f"{sum(r['filled_face'] for r in rows):,}원",
                                      "open": f"{sum(r['remaining'] for r in rows):,}원",
                                      "waiting": f"{sum(r['status'] == 'PENDING' for r in rows):,}건", "user": user,
-                                     "request_lock": write, "send_lock": send, "approve_lock": approve})
+                                     "request_lock": write, "send_lock": send, "approve_lock": approve,
+                                     "cancel_order_lock": write})
+
+
+def _approval_bonds(c: TxContext, p) -> TxResult:
+    """STP-5100 채권 탭: 그 주문일의 채권 결재 요청(STP-1240과 같은 줄)을 상태로 걸러요. 승인자가 주식과 한 화면에서
+    결재하도록요. 승인·반려는 STP-1240과 같은 함수·같은 권한이에요 (R-147)."""
+    day = p.get("trade_date") or c.today
+    data = q.bond_order_rows(c.books, day, day)
+    status = p.get("status")
+    rows = tuple(r for r in data.rows if not status or r[data.columns.index("status")] == status)
+    user, rights = _who(c)
+    approve = "" if rights.get("ORDER_APPROVE") else f"{user}에게 이 계좌의 주문 승인 권한이 없어요"
+    return TxResult({"main": q.Dataset(data.columns, rows)},
+                    {"orders": f"{len(rows):,}건", "amount": f"{sum(r[data.columns.index('amount')] for r in rows):,}원",
+                     "user": user, "approve_lock": approve})
 
 
 def _bond_order_fills(c: TxContext, p) -> TxResult:
@@ -868,16 +883,45 @@ def _basket_portfolio(c: TxContext):
 
 
 def _basket_current(c: TxContext, p) -> TxResult:
-    """바스켓의 처음 구성 (R-97): 보유 전체, 비중 상위 20종목, 빈 바스켓 가운데 조회조건으로 골라요."""
+    """바스켓의 처음 구성 (R-97): 보유 전체, 비중 상위 20종목, 빈 바스켓 가운데 조회조건으로 골라요.
+    저장한 바스켓(R-159)을 고르면 처음 구성 대신 그 바스켓의 종목·배분 비율로 시작해요."""
     from ..basket import current_weights
     pf = _basket_portfolio(c)
     now = current_weights(pf)
-    rows = tuple((t.symbol, pf.instruments[t.symbol].name if t.symbol in pf.instruments else "",
-                  pf.instruments[t.symbol].asset_type.value if t.symbol in pf.instruments else "",
+    saved = (p.get("saved") or "").strip().upper()
+    meta = {"basis": pf.price_basis or "가격 없음", "saved": ""}
+    if saved:
+        from .. import saved_baskets as sb
+        from ..basket import Target
+        try:
+            b = sb.get(c.conn, saved)
+            targets = [Target(s, w) for s, w in sb.lines(c.conn, saved)]
+        except sb.SavedBasketError as e:
+            raise TxError(str(e)) from e
+        meta["saved"] = f"{b.label} ({b.version}판)"
+    else:
+        targets = _starting(pf, p)
+    names = {}
+    if missing := [t.symbol for t in targets if t.symbol not in pf.instruments]:
+        names = {s: (n, a) for s, n, a in c.conn.execute(
+            "select symbol, name, asset_type from instruments where symbol = any(%s)"
+            " union all select symbol, name, null from instrument_master_current_v where symbol = any(%s)"
+            " and symbol not in (select symbol from instruments)", (missing, missing))}
+    rows = tuple((t.symbol, pf.instruments[t.symbol].name if t.symbol in pf.instruments else names.get(t.symbol, ("", ""))[0],
+                  pf.instruments[t.symbol].asset_type.value if t.symbol in pf.instruments
+                  else (names.get(t.symbol, ("", ""))[1] or ""),
                   now.get(t.symbol), t.weight, pf.prices.get(t.symbol), t.weight)
-                 for t in _starting(pf, p))
+                 for t in targets)
     return TxResult({"main": Dataset(("symbol", "instrument_name", "asset_type", "current_weight", "target_weight",
-                                      "price", "start_weight"), rows)}, {"basis": pf.price_basis or "가격 없음"})
+                                      "price", "start_weight"), rows)}, meta)
+
+
+def _saved_baskets(c: TxContext, p) -> TxResult:
+    """저장 바스켓 고르기 (R-159): 쓰는 바스켓마다 마지막 판."""
+    from .. import saved_baskets as sb
+    rows = tuple((b.basket_id, b.name, b.line_count, b.version, b.note, b.set_by, b.created_at)
+                 for b in sb.baskets(c.conn))
+    return TxResult({"main": Dataset(("basket_id", "name", "line_count", "version", "note", "set_by", "created_at"), rows)})
 
 
 def _starting(pf, p):
@@ -5209,11 +5253,12 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1300R02", "주문가능 판단", {"symbol": "text", "side": "text", "qty": "int", "limit_price": "int"},
        _order_check),
     Tx("STP1300R03", "종목 찾기 (원장 + 종목 마스터)", {}, _listed_symbols),
-    Tx("STP1310R01", "바스켓 (처음 구성)", {"start": "text"}, _basket_current),
+    Tx("STP1310R01", "바스켓 (처음 구성)", {"start": "text", "saved": "text"}, _basket_current),
     Tx("STP1310R02", "종목별 주문안", {"amount": "int", "side": "text", "basis": "text", "limit": "int",
                                    "basket": "text", "start": "text", "books": "text"}, _basket_plan),
     Tx("STP1310R03", "장부 금액 고르기", {"amount": "int"}, _basket_books),
-    Tx("STP1320R01", "바스켓 (처음 구성)", {"start": "text"}, _basket_current),
+    Tx("STP1310R04", "저장 바스켓 고르기", {}, _saved_baskets),
+    Tx("STP1320R01", "바스켓 (처음 구성)", {"start": "text", "saved": "text"}, _basket_current),
     Tx("STP1320R02", "계좌별 주문안", {"amount": "int", "side": "text", "basis": "text", "basket": "text", "start": "text",
                                    "accounts": "text"}, _group_plan),
     Tx("STP1320R03", "참여 계좌 고르기", {}, _group_accounts),
@@ -5388,6 +5433,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP5100R03", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5100R04", "요청의 줄", {"request_key": "text"}, _request_lines),
     Tx("STP5100R05", "요청의 장부 배분", {"request_key": "text"}, _request_books),
+    Tx("STP5100R06", "채권 결재 요청", {"status": "text", "trade_date": "date"}, _approval_bonds),
     Tx("STP5101R01", "요청의 줄 (넓게)", {"request_key": "text"}, _request_wide),
     Tx("STP5101R02", "결재·전송 이력", {"request_key": "text"}, _approval_history),
     Tx("STP5200R01", "사용자", {}, _app_users),

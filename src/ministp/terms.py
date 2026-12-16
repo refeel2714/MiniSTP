@@ -37,6 +37,7 @@ SEQ = {
     "backtest": ("strategy_backtests", "run_id", "L", 4, "실험 ID"),
     "role": ("screen_roles", "role_id", "P", 2, "권한 그룹 ID"),
     "announcement": ("announcement_rules", "rule_id", "N", 4, "공지 ID"),
+    "basket": ("saved_baskets", "basket_id", "S", 4, "바스켓 ID"),
 }
 
 

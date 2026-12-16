@@ -189,3 +189,46 @@ def test_the_bond_order_screen_requests_approves_and_shows_the_order(conn, team,
     states = [r["state"] for r in run_tx("STP1240R01", ctx, {}).datasets["main"].records()]
     assert states == ["반려", "취소", "일부 체결"]
     assert output_problems({"STP-1240": load_screens()["STP-1240"]}, ctx) == []
+
+
+def test_the_approval_screen_has_a_bond_tab_and_the_order_screen_cancels_a_sent_order(conn, team, monkeypatch):  # noqa: F811
+    """STP-5100 채권 탭에서 주식과 같은 권한으로 승인·반려하고, STP-1240 '주문 취소'가 나간 주문의 미체결 잔량을 거둬요."""
+    import datetime as dt
+
+    from ministp import approval
+    monkeypatch.setattr(approval, "ORDER_CUTOFF", dt.time.max)
+    from ministp.ui.actions import ActionContext, ActionError, run_action
+    from ministp.ui.definitions import load_screens
+    from ministp.ui.transactions import TxContext, output_problems, run_tx
+    act, ctx = ActionContext(conn, CAL, FEES, MON), TxContext(conn, CAL, FEES, MON)
+    order = {"symbol": KTB.isin, "side": "BUY", "face": FACE, "limit_price": "10150"}
+    with as_("lee"):
+        run_action("STP1240U01", act, order)
+        run_action("STP1240U01", act, order | {"face": 10_000_000})
+        meta = run_tx("STP5100R06", ctx, {"status": "PENDING"}).meta
+        assert "주문 승인 권한이 없어요" in meta["approve_lock"] and meta["orders"] == "2건"
+    with as_("park"):
+        res = run_tx("STP5100R06", ctx, {"status": "PENDING", "trade_date": MON})
+        assert [r["request_key"] for r in res.datasets["main"].records()] == ["20261207-2", "20261207-1"]
+        assert res.meta["approve_lock"] == ""
+        assert "승인했어요" in run_action("STP5100U04", act, {"request_key": "20261207-1"})
+        assert "반려했어요" in run_action("STP5100U05", act, {"request_key": "20261207-2", "reason": "액면 다시"})
+        assert run_tx("STP5100R06", ctx, {"status": "PENDING"}).datasets["main"].rows == ()
+        (row,) = run_tx("STP5100R06", ctx, {"status": "APPROVED"}).datasets["main"].records()
+        assert (row["request_key"], row["approved_by"]) == ("20261207-1", "park")
+    bond_approval.send_approved(books(conn), team, MON)
+    team.fill_bond("B000000001", 40_000_000)
+    with as_("lee"):
+        with pytest.raises(ActionError, match="증권사 연결 없이"):
+            run_action("STP1240U06", act, {"request_key": "20261207-1"})
+        act = ActionContext(conn, CAL, FEES, MON, broker=lambda b, d: team)
+        with pytest.raises(ActionError, match="나가지 않은 요청"):
+            run_action("STP1240U06", act, {"request_key": "20261207-2"})
+        assert "미체결 액면 60,000,000원을 취소했어요" in run_action("STP1240U06", act, {"request_key": "20261207-1"})
+        with pytest.raises(ActionError, match="취소할 미체결 잔량이 없어요"):
+            run_action("STP1240U06", act, {"request_key": "20261207-1"})
+    ctx = TxContext(conn, CAL, FEES, MON)
+    rows = {r["request_key"]: r for r in run_tx("STP1240R01", ctx, {}).datasets["main"].records()}
+    assert (rows["20261207-1"]["filled_face"], rows["20261207-1"]["remaining"]) == (40_000_000, 0)
+    screens = load_screens()
+    assert output_problems({"STP-1240": screens["STP-1240"]}, ctx) == []

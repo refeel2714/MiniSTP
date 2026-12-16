@@ -749,6 +749,83 @@ def _bond_cancel(c: ActionContext, p) -> str:
     return f"채권 요청 {_numbers(keys)}을 거뒀어요."
 
 
+# ---------- 저장 바스켓 (STP-1310, R-159): 바스켓 그리드의 종목·배분 비율을 이름 붙여 저장 ----------
+
+def _basket_targets(p):
+    from .transactions import TxError, parse_basket
+    try:
+        return parse_basket(p.get("basket") or "")
+    except TxError as e:
+        raise ActionError(str(e)) from e
+
+
+def _saved_basket_add(c: ActionContext, p) -> str:
+    from .. import saved_baskets as sb
+    try:
+        bid = sb.add(c.conn, c.account_id, c.today, p["name"], _basket_targets(p), p.get("note"))
+    except sb.SavedBasketError as e:
+        raise ActionError(str(e)) from e
+    b = sb.get(c.conn, bid)
+    return (f"바스켓 {b.label}을 저장했어요({b.line_count}종목). 다음에는 조회조건 '저장한 바스켓'에서 골라 "
+            "그대로 불러와요.")
+
+
+def _saved_basket_edit(c: ActionContext, p) -> str:
+    from .. import saved_baskets as sb
+    if not p.get("saved"):
+        raise ActionError("고칠 바스켓을 조회조건 '저장한 바스켓'에서 먼저 골라 불러와 주세요")
+    try:
+        v = sb.edit(c.conn, c.account_id, c.today, p["saved"], _basket_targets(p), name=p.get("name"),
+                    note=p.get("note"))
+    except sb.SavedBasketError as e:
+        raise ActionError(str(e)) from e
+    b = sb.get(c.conn, p["saved"])
+    return f"바스켓 {b.label}을 지금 비율로 고쳤어요({v}판, {b.line_count}종목). 지난 판은 그대로 남아요."
+
+
+def _saved_basket_remove(c: ActionContext, p) -> str:
+    from .. import saved_baskets as sb
+    if not p.get("saved"):
+        raise ActionError("지울 바스켓을 조회조건 '저장한 바스켓'에서 먼저 골라 주세요")
+    try:
+        b = sb.get(c.conn, p["saved"])
+        sb.remove(c.conn, c.account_id, c.today, p["saved"], p.get("reason"))
+    except sb.SavedBasketError as e:
+        raise ActionError(str(e)) from e
+    return f"바스켓 {b.label}을 지웠어요. 목록에서 빠지고 지난 판은 기록으로 남아요."
+
+
+def _bond_order_cancel(c: ActionContext, p) -> str:
+    """STP-1240 '주문 취소': 이미 나간 채권 주문의 미체결 잔량을 취소해요 (`bond_orders.cancel`, R-141).
+    증권사에 취소를 보내야 해서 화면을 `ui --write --broker`로 열었을 때만 돼요."""
+    from .. import bond_approval, bond_orders
+    from ..broker.base import trades_bonds
+    key = p["request_key"]
+    client_id = key
+    if "-" in key and not key.startswith("B"):          # 요청 키(주문일-번호)면 그 요청으로 나간 주문
+        found = bond_approval.requests(c.conn, account_id=c.account_id, keys=_bond_key(c, p))
+        client_id = found[0].client_id if found else None
+    if not client_id:
+        raise ActionError("아직 증권사로 나가지 않은 요청이에요. 나가기 전이면 '요청 취소'로 거둬요")
+    if approval.has_users(c.conn):
+        approval.require(c.conn, approval.actor(), "ORDER_WRITE", c.account_id, c.today)
+    if c.broker is None:
+        raise ActionError("이 화면은 증권사 연결 없이 열려 있어요. 주문 취소는 증권사에 보내야 해서 화면을 "
+                          "`ui --write --broker`로 다시 열어 주세요. 아무것도 기록하지 않았어요.")
+    books = load_books(c.conn, c.calendar, c.fees, c.account_id)
+    day = c.conn.execute("select trade_date from bond_orders where client_id = %s", (client_id,)).fetchone()
+    if day is None:
+        raise ActionError(f"채권 주문을 찾지 못했어요: {client_id}")
+    broker = c.broker(books, day[0])
+    if not trades_bonds(broker):
+        raise ActionError("연결된 증권사가 아직 채권 주문을 받지 않아요(KIS 장내채권 연결 전). 아무것도 기록하지 않았어요.")
+    try:
+        face = bond_orders.cancel(books, broker, day[0], client_id)
+    except bond_orders.BondOrderError as e:
+        raise ActionError(str(e)) from e
+    return f"채권 주문 {client_id}의 미체결 액면 {face:,}원을 취소했어요. 이미 체결된 몫은 그대로예요."
+
+
 def _user_add(c: ActionContext, p) -> str:
     from .. import screen_rights as sr
     sr.add_user(c.conn, p["user_id"], p["name"], c.today, dept=p.get("dept"))
@@ -1580,6 +1657,18 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            audit="ORDER_REJECT", target=("request_key",), writer=False),
     Action("STP1240U05", "채권 요청 취소", {"request_key": "text", "reason": "text"}, _bond_cancel, optional=("reason",),
            audit="ORDER_REQUEST_CANCEL", target=("request_key",), writer=False),
+    Action("STP1310U01", "바스켓 추가", {"name": "text", "note": "text", "basket": "text"}, _saved_basket_add,
+           optional=("note",), audit="BASKET_SAVE", target=("name",), writer=False),
+    Action("STP1310U02", "바스켓 수정", {"saved": "text", "name": "text", "note": "text", "basket": "text"},
+           _saved_basket_edit, optional=("saved", "name", "note"), audit="BASKET_SAVE", target=("saved",), writer=False),
+    Action("STP1310U03", "바스켓 삭제", {"saved": "text", "reason": "text"}, _saved_basket_remove,
+           optional=("saved", "reason"), audit="BASKET_SAVE", target=("saved",), writer=False),
+    Action("STP1240U06", "채권 주문 취소", {"request_key": "text"}, _bond_order_cancel,
+           audit="ORDER_CANCEL", target=("request_key",)),
+    Action("STP5100U04", "채권 요청 승인", {"request_key": "text"}, _bond_approve,
+           audit="ORDER_APPROVE", target=("request_key",), writer=False),
+    Action("STP5100U05", "채권 요청 반려", {"request_key": "text", "reason": "text"}, _bond_reject,
+           audit="ORDER_REJECT", target=("request_key",), writer=False),
     Action("STP5200U01", "사용자 등록", {"user_id": "text", "name": "text", "dept": "text"}, _user_add,
            optional=("dept",), audit="USER_ADD", target=("user_id",), writer=False),
     Action("STP5200U02", "권한 부여", {"user_id": "text", "right_code": "text", "account_id": "text",

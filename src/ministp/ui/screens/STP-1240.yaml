@@ -16,7 +16,7 @@ guide:
     rule: R-148
   - target: grid.orders.tools
     title: 결재 요청
-    text: 종목, 매매구분, 액면, 지정가를 넣고 받을 장부를 골라요(비우면 기본 장부). 장부의 보유 목적(FVPL·FVOCI·상각후원가)이 회계처리를 정해요.
+    text: 종목, 매매구분, 액면, 지정가를 넣고 받을 장부를 골라요(비우면 기본 장부). 장부의 보유 목적(FVPL·FVOCI·상각후원가)이 회계처리를 정해요. 승인은 여기서도, 주문 결재(STP-5100) 채권 탭에서도 해요. 이미 나간 주문은 **주문 취소**로 미체결 잔량을 취소해요.
     rule: R-147
   - target: grid.fills
     title: 체결
@@ -98,10 +98,20 @@ grids:
         needs_row: true
         when: {status: [PENDING, APPROVED]}
         shows: [name, side, face, limit_price, amount]
-        note: 작성자가 전송 전에 요청을 거둬요. 이미 나간 주문의 미체결 잔량 취소는 아직 명령으로만 해요.
+        note: 작성자가 전송 전에 요청을 거둬요. 이미 나간 주문은 '주문 취소'로 미체결 잔량을 취소해요.
         fields:
           - {name: request_key, label: 요청 키, column: request_key, readonly: true}
           - {name: reason, source: bond_order_approvals.reason}
+      - id: order_cancel
+        label: 주문 취소
+        tx: STP1240U06
+        lock: cancel_order_lock
+        needs_row: true
+        when: {state: [접수, 일부 체결]}
+        shows: [name, side, face, limit_price, filled_face, remaining]
+        note: 이미 나간 주문의 미체결 잔량을 증권사에 취소해요. 먼저 그날 체결을 받아 반영해서, 체결된 몫은 그대로 둬요. 주문 작성 권한이 있어야 하고, 화면이 증권사와 연결돼 있어야 해요.
+        fields:
+          - {name: request_key, label: 요청 키, column: request_key, readonly: true}
     drill: {screen: STP-1420, params: {}}
   - id: fills
     title: 체결
