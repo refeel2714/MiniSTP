@@ -36,7 +36,7 @@ from ..fees import FeeSchedule
 from ..ops import OpsError, acquire_writer, require_current_schema
 from ..accounts import ACCOUNT_ID_RE
 from ..store import DEFAULT_ACCOUNT, erd
-from .. import audit, institutions
+from .. import audit, institutions, market_hours
 from .. import login as lg
 from .. import screen_rights as sr
 from . import brand, notices
@@ -549,6 +549,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                     return JSONResponse({"error": denied}, status_code=403)
                 if conn.execute("select 1 from trading_accounts where account_id = %s", (account,)).fetchone() is None:
                     raise TxError(f"등록되지 않은 계좌예요: {account}")
+                market_hours.attach(conn, calendar)     # R-160: 날짜별 거래시간은 요청마다 새로
                 result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), account, master_dir,
                                                      dart_key, dart_dir, dart_download, books_cache, server), params)
         except (TxError, OpsError, CalendarNotLoadedError) as e:
@@ -599,6 +600,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                 if known is None or known.writer:
                     acquire_writer(conn)      # one writer at a time: waits its turn behind run, daily, ...
                 require_current_schema(conn)  # like every CLI command: never write a ledger of another shape
+                market_hours.attach(conn, calendar)     # R-160: 주문일·일 마감 시각이 그날 거래시간을 봐요
                 with conn.transaction():      # all of it or none of it
                     message = run_action(tx_id, ActionContext(conn, calendar, fees, business_day(), account,
                                                               master_dir, broker, now),

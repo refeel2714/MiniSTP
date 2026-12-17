@@ -54,7 +54,7 @@
 | 화면번호 | 화면명 | 그리드 | 트랜잭션 |
 |---|---|---|---|
 | [STP-0100](STP-0100.md) | 화면 안내 | 4 | `STP0100R01`, `STP0100R02`, `STP0100R03`, `STP0100R04` |
-| [STP-0200](STP-0200.md) | 공지 캘린더 | 5 | `STP0200R01`, `STP0200R02`, `STP0200R03`, `STP0200R04`, `STP0200R05`, `STP0200U01`, `STP0200U02`, `STP0200U03` |
+| [STP-0200](STP-0200.md) | 공지 캘린더 | 7 | `STP0200R01`, `STP0200R02`, `STP0200R03`, `STP0200R04`, `STP0200R05`, `STP0200R06`, `STP0200R07`, `STP0200U01`, `STP0200U02`, `STP0200U03`, `STP0200U04`, `STP0200U05` |
 | [STP-0300](STP-0300.md) | 업무 흐름 | 2 | `STP0300R01`, `STP0300R02` |
 | [STP-0400](STP-0400.md) | 변경 소식 | 3 | `STP0400R01`, `STP0400R02`, `STP0400R03` |
 | [STP-0500](STP-0500.md) | 업무 규칙 색인 | 3 | `STP0500R01`, `STP0500R02`, `STP0500R03` |
@@ -569,6 +569,13 @@
 | `mandate_orders.created_at` | 기록 시각 | STP-9300 mandate_orders |
 | `mandate_orders.request_no` | 요청 번호 | STP-9300 mandate_orders, STP-9300 mandate_orders 버튼 confirm |
 | `mandate_orders.trade_date` | 주문일 | STP-9300 mandate_orders, STP-9300 mandate_orders 버튼 confirm |
+| `market_hours.close_time` | 마감 시각 | STP-0200 hours, STP-0200 hours 버튼 add, STP-0200 hours_versions |
+| `market_hours.created_at` | 기록 시각 | STP-0200 hours, STP-0200 hours_versions |
+| `market_hours.note` | 사유 | STP-0200 hours, STP-0200 hours 버튼 add, STP-0200 hours_versions |
+| `market_hours.open_time` | 개장 시각 | STP-0200 hours, STP-0200 hours 버튼 add, STP-0200 hours_versions |
+| `market_hours.set_by` | 등록한 사람 | STP-0200 hours, STP-0200 hours_versions |
+| `market_hours.trade_date` | 거래일 | STP-0200 hours, STP-0200 hours 버튼 add, STP-0200 hours 버튼 delete, STP-0200 hours_versions |
+| `market_hours.version` | 판 | STP-0200 hours, STP-0200 hours_versions |
 | `master_loads.base_date` | 기준일 | STP-7101 loads |
 | `master_loads.load_id` | 적재 번호 | STP-7101 loads, STP-7101 조회조건 |
 | `master_loads.rows_changed` | 변경 | STP-7101 loads |

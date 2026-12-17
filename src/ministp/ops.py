@@ -535,13 +535,11 @@ def close_books(books: Books, day: dt.date) -> NavRow:
     return nav
 
 
-DAILY_FROM = dt.time(15, 40)         # 일 마감(daily)은 장 마감 뒤 이때부터: 증권사 체결·잔고가 그날 것으로 굳은 뒤예요
-
-
 def daily_refusal(calendar, day: dt.date, now: dt.datetime) -> str | None:
     """일 마감을 돌리지 않을 때(명령 창의 `daily`와 화면의 '일 마감 실행'이 함께 써요), 그 까닭. 돌려도 되면 None.
 
-    영업일이 아니면, 오지 않은 날이면(v1.98), 오늘인데 15:40 전이면(--date로 오늘을 적어도 같아요) 거부해요.
+    영업일이 아니면, 오지 않은 날이면(v1.98), 오늘인데 장 마감 10분 뒤(평소 15:40, 거래시간이 바뀐 날은 그날 시각, R-160)
+    전이면(--date로 오늘을 적어도 같아요) 거부해요.
     지난 영업일은 시각과 상관없이 다시 돌릴 수 있어요(빠뜨린 날 채우기, 대사만 다시)."""
     today = now.date()
     if not calendar.is_business_day(day):
@@ -549,8 +547,10 @@ def daily_refusal(calendar, day: dt.date, now: dt.datetime) -> str | None:
     if day > today:
         return (f"{day}은 아직 오지 않은 날짜예요. 일 마감은 오늘이나 지난 영업일만 해요. "
                 "아무것도 기록하지 않았어요. 날짜를 확인해 주세요 (--date).")
-    if day == today and now.time() < DAILY_FROM:
-        return "장 마감 후(15:40 이후)에 실행해 주세요."
+    hours = calendar.hours(day)
+    if day == today and now.time() < hours.daily_from:
+        why = f" (오늘은 거래시간이 {hours.text()}예요{': ' + hours.note if hours.note else ''})" if hours.special else ""
+        return f"장 마감 후({hours.daily_from:%H:%M} 이후)에 실행해 주세요.{why}"
     return None
 
 
@@ -565,16 +565,13 @@ def parse_closes(parts) -> dict[str, int]:
     return given
 
 
-NEXT_SESSION_FROM = dt.time(9, 0)    # 다음 영업일 정규장 시작: 이때부터 증권사 현재가는 전날 종가가 아니에요
-
-
 def price_is_past_close(calendar, day: dt.date, now: dt.datetime) -> bool:
     """`day` 뒤로 장이 다시 열렸는지 (R-55, v1.78). 열렸으면 증권사 현재가는 `day`의 종가가 아니라 그 뒤 장의 가격이라
     `day`를 그 값으로 평가하면 안 돼요. 다음 영업일 09:00 전까지는 현재가가 곧 `day`의 종가예요."""
     d = day + dt.timedelta(days=1)
     while d <= now.date():
         if calendar.is_business_day(d):
-            return now >= dt.datetime.combine(d, NEXT_SESSION_FROM)
+            return now >= dt.datetime.combine(d, calendar.hours(d).open)
         d += dt.timedelta(days=1)
     return False
 
@@ -771,6 +768,91 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
                          "broker_closes": ({s: p for s, p in fetched.items() if s in prices} or None)
                          if stale and nav else None})
     return DailyReport(day, settled, booked, nav, results, session.anomalies, run_id, notes, closed, needs)
+
+
+# ---------- 빠뜨린 영업일 따라잡기 (R-161, 12/12 코어 재점검 F1) ----------
+
+def opened_on(books: Books) -> dt.date | None:
+    """원장을 시작한 날(`open`): 증권사 시작 잔고를 받아 둔 날, 없으면 첫 이벤트의 날."""
+    row = books.conn.execute("select min(date) from broker_snapshots where kind = 'OPENING_BALANCE' and account_id = %s",
+                             (books.account_id,)).fetchone()
+    if row and row[0]:
+        return row[0]
+    first = next(iter(books.ledger.events), None)
+    return book_date(first) if first is not None else None
+
+
+def missed_days(books: Books, before: dt.date) -> list[dt.date]:
+    """`before` 앞의 영업일 가운데 일 마감(daily)을 한 번도 돌리지 않았고 아직 채울 수 있는 날, 날짜 순.
+
+    채울 수 있는 날은 마지막 마감일 뒤(마감한 적이 없으면 원장을 시작한 날부터)예요. 마감한 날까지는 장부가 닫혀 더 기록하지
+    않으니, 그 앞에서 빠진 날은 셀 수 없어요(무오류 연속에서만 빠져요). 대사를 한 번이라도 돌린 날은 빠진 날이 아니에요
+    (불일치는 resolve·close로 닫아요)."""
+    start = books.ledger.closed_through
+    if start is None:
+        opened = opened_on(books)
+        if opened is None:
+            return []
+        start = opened - dt.timedelta(days=1)
+    if start + dt.timedelta(days=1) >= before:
+        return []
+    done = recon_days(books.conn, date_from=start + dt.timedelta(days=1), date_to=before - dt.timedelta(days=1),
+                      account_id=books.account_id)
+    out, d = [], start + dt.timedelta(days=1)
+    while d < before:
+        if books.ledger.calendar.is_business_day(d) and d not in done:
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+def days_text(days) -> str:
+    shown = ", ".join(d.strftime("%m-%d") for d in days[:10])
+    return shown + (f" 외 {len(days) - 10}일" if len(days) > 10 else "")
+
+
+def missed_refusal(books: Books, day: dt.date, *, command: str = "daily") -> str | None:
+    """`day`를 일 마감하기 전에: 그 앞에 일 마감을 하지 않은 영업일이 있으면 그 까닭. `day`를 마감하면 장부가 `day`까지
+    닫혀 그 날들은 다시 채울 수 없어서, 먼저 채울지(--catch-up) 건너뛸지(--skip-missed) 사람이 정하게 해요."""
+    days = missed_days(books, day)
+    if not days:
+        return None
+    return (f"{day} 앞에 일 마감을 하지 않은 영업일이 {len(days)}일 있어요: {days_text(days)}. "
+            f"이대로 {day}을 마감하면 장부가 {day}까지 닫혀 그 날들은 다시 채울 수 없어요. "
+            "먼저 채우려면 `daily --catch-up`으로 미리 본 뒤 `daily --catch-up --apply`, "
+            f"채우지 않고 넘어가려면 `{command} --skip-missed`로 다시 실행해 주세요. 아무것도 기록하지 않았어요.")
+
+
+@dataclass
+class CatchUp:
+    reports: list               # 돌린 날의 DailyReport, 날짜 순
+    left: list                  # 돌리지 못하고 남은 날
+    stopped: str = ""           # 멈춘 까닭 (끝까지 돌았으면 빈칸)
+
+
+def catch_up(books: Books, broker: BrokerGateway, now: dt.datetime, *, on_day=None) -> CatchUp:
+    """R-161: 빠진 지난 영업일을 날짜 순서대로 `daily --date D`와 똑같이 돌려요(종가는 증권사 일자별 시세에서). 한 날이라도
+    불일치가 나거나 종가를 받지 못하면 거기서 멈춰요: 뒤 날짜를 먼저 돌리면 그날을 채울 수 없게 되니까요. `on_day(report)`는
+    한 날을 마칠 때마다 불러요(명령 창이 그날 결과를 바로 찍어요)."""
+    days = missed_days(books, now.date())
+    done = []
+    for i, d in enumerate(days):
+        refusal = daily_refusal(books.ledger.calendar, d, now)
+        if refusal:
+            return CatchUp(done, days[i:], refusal)
+        report = daily_close(books, broker, d, now=now)
+        done.append(report)
+        if on_day:
+            on_day(report)
+        if report.needs_closes:
+            return CatchUp(done, days[i + 1:], f"{d} 종가를 받지 못한 종목이 있어 멈췄어요: {', '.join(report.needs_closes)}. "
+                           f"`daily --date {d} " + " ".join(f"--close {s}=종가" for s in report.needs_closes)
+                           + "`로 그날을 마친 뒤 `daily --catch-up --apply`를 다시 실행해 주세요.")
+        if not report.clean:
+            return CatchUp(done, days[i + 1:], f"{d} 대사에 불일치가 있어 멈췄어요. 지난 날의 잔고는 지금 증권사 잔고와 비교해서, "
+                           "그날 뒤에 체결·결제가 있었으면 어긋날 수 있어요. `resolve`로 원인을 판단하고 `close --date "
+                           f"{d}`로 마감한 뒤 다시 실행하거나, 남은 날은 건너뛰어(`daily --skip-missed`) 오늘을 마감해 주세요.")
+    return CatchUp(done, [])
 
 
 def order_fee_gap(ledger, trades) -> tuple[int, int]:

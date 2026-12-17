@@ -84,12 +84,19 @@ def _daily(c: ActionContext, p) -> str:
     from .. import closeboard as cb
     from .. import queries as q
     from ..broker.kis import KisError
-    from ..ops import daily_close, daily_refusal, parse_closes
+    from ..ops import daily_close, daily_refusal, days_text, missed_days, parse_closes
     day = p["day"]
     now = c.now() if c.now else dt.datetime.now()
     refusal = daily_refusal(c.calendar, day, now)
     if refusal:
         raise ActionError(refusal)
+    if not p.get("skip_missed"):        # R-161: 앞에 빠진 날이 있으면 이 날을 마감하기 전에 사람이 정해요
+        missed = missed_days(load_books(c.conn, c.calendar, c.fees, c.account_id), day)
+        if missed:
+            return Reply.asking(f"{day} 앞에 일 마감을 하지 않은 영업일이 {len(missed)}일 있어요: {days_text(missed)}. "
+                                f"이대로 마감하면 장부가 {day}까지 닫혀 그 날들은 다시 채울 수 없어요. 먼저 채우려면 목록에서 "
+                                f"{missed[0]}부터 날짜 순서대로 일 마감을 실행하고, 채우지 않고 넘어가려면 '앞의 빠진 날 건너뛰기'를 "
+                                "고르고 다시 실행해 주세요. 아무것도 기록하지 않았어요.", "skip_missed")
     if c.broker is None:
         raise ActionError("이 화면은 증권사 연결 없이 열려 있어요. 일 마감은 증권사 체결·잔고를 받아야 해서, 화면을 "
                           "`ui --write --broker`로 다시 열거나 명령 창에서 "
@@ -1168,6 +1175,19 @@ def _announce_remove(c: ActionContext, p) -> str:
     return f"공지 {p['rule_id']}를 삭제했어요 (사용 안 함 판 {v}). 달력에서 빠져요."
 
 
+def _hours_set(c: ActionContext, p) -> str:
+    from .. import market_hours as mh
+    r = mh.set_hours(c.conn, c.calendar, p["trade_date"], p["open_time"], p["close_time"], p["note"], _by(), c.today)
+    return (f"{r.trade_date} 거래시간을 {mh.describe(r.hours)}으로 적었어요 (판 {r.version}). "
+            "그날 주문 마감·장중 run·일 마감이 이 시각을 따르고, 공지 캘린더에 보여요.")
+
+
+def _hours_clear(c: ActionContext, p) -> str:
+    from .. import market_hours as mh
+    r = mh.clear(c.conn, c.calendar, p["trade_date"], _by(), c.today)
+    return f"{r.trade_date} 거래시간 등록을 지웠어요 (사용 안 함 판 {r.version}). 그날은 평소 시간이에요."
+
+
 ANNOUNCE_PARAMS = {"title": "text", "body": "text", "scope": "text", "method": "text", "on_date": "date",
                    "until_date": "date", "repeat": "text", "source": "text", "symbol": "text", "side": "text",
                    "min_amount": "text", "held": "bool", "quarter": "bool", "shift_days": "text", "level": "text"}
@@ -1526,7 +1546,8 @@ def _dev_evidence(c: ActionContext, p) -> str:
 
 
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
-    Action("STP2400U01", "일 마감 실행", {"day": "date", "closes": "text"}, _daily, optional=("closes",),
+    Action("STP2400U01", "일 마감 실행", {"day": "date", "closes": "text", "skip_missed": "bool"}, _daily,
+           optional=("closes", "skip_missed"),
            audit="DAILY", target=("day",)),
     Action("STP2400U02", "장부 마감", {"day": "date"}, _close, audit="CLOSE", target=("day",)),
     Action("STP2100U01", "불일치 원인 판단", {"result_id": "int", "cause": "text", "note": "text"}, _resolve,
@@ -1792,6 +1813,10 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=ANNOUNCE_OPTIONAL, audit="ANNOUNCE_RULE", target=("rule_id",), writer=False),
     Action("STP0200U03", "공지 삭제", {"rule_id": "text"}, _announce_remove, audit="ANNOUNCE_RULE",
            target=("rule_id",), writer=False),
+    Action("STP0200U04", "거래시간 등록", {"trade_date": "date", "open_time": "text", "close_time": "text", "note": "text"},
+           _hours_set, audit="MARKET_HOURS", target=("trade_date",), writer=False),
+    Action("STP0200U05", "거래시간 지우기", {"trade_date": "date"}, _hours_clear, audit="MARKET_HOURS",
+           target=("trade_date",), writer=False),
     Action("STP8100U01", "전략 추가", {"name": "text"}, _strategy_add, audit="STRATEGY_ADD", target=("name",),
            writer=False),
     Action("STP8100U02", "버전 추가", {"strategy_id": "text", "source_text": "text", "kind": "text", "symbols": "text",

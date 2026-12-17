@@ -49,13 +49,11 @@ def actor() -> str:
     return audit.origin()[1]
 
 
-ORDER_CUTOFF = dt.time(15, 20)      # 장 마감: 이 뒤에 쓴 요청은 다음 영업일 주문이에요
-
-
 def order_day(calendar, at: dt.datetime) -> dt.date:
-    """요청이 나갈 주문일: 영업일 장 마감 전이면 오늘, 아니면 다음 영업일."""
+    """요청이 나갈 주문일: 영업일 주문 마감(평소 15:20, 거래시간이 바뀐 날은 그날 마감 10분 전, R-160) 전이면 오늘,
+    아니면 다음 영업일."""
     today = at.date()
-    if calendar.is_business_day(today) and at.time() <= ORDER_CUTOFF:
+    if calendar.is_business_day(today) and at.time() <= calendar.hours(today).order_cutoff:
         return today
     return calendar.add_business_days(today, 1)
 

@@ -4837,7 +4837,7 @@ def _announce_day(c: TxContext, p) -> TxResult:
     ctx = _ann_ctx(c)
     rows = tuple((i.day, an.LEVELS[i.level], an.KINDS[i.kind], i.title, i.time, i.body, i.symbol,
                   ctx.name(i.symbol) if i.symbol else None, i.account_id,
-                  an.SOURCES[i.source][0] if i.source else None, i.rule_id, i.screen)
+                  an.source_name(i.source), i.rule_id, i.screen)
                  for i in an.items(ctx, day, day))
     return TxResult({"main": Dataset(ANN_ITEM_COLUMNS, rows)})
 
@@ -4875,6 +4875,43 @@ def _announce_preview(c: TxContext, p) -> TxResult:
     return TxResult({"main": Dataset(("date", "weekday", "body", "symbol"),
                                      tuple((d, week[d.weekday()], b, s) for d, b, s in occ))},
                     {"next": str(occ[0][0]) if occ else "90일 안에 없음"})
+
+
+HOURS_COLUMNS = ("trade_date", "weekday", "open_time", "close_time", "order_cutoff", "daily_from", "note", "kind",
+                 "in_use", "version", "set_by", "created_at")
+
+
+def _market_hours(c: TxContext, p) -> TxResult:
+    """R-160 날짜별 거래시간: 기준일부터 1년 안에 평소(09:00~15:30)와 다른 날. 등록한 날과 새해 첫 거래일(거래소 관례)이고,
+    '지운 것도'면 지운 날(사용 안 함 판)도 보여요."""
+    from .. import market_hours as mh
+    start = p.get("hours_from") or c.today
+    week = "월화수목금토일"
+    rows = {r.trade_date: r for r in mh.current(c.conn, start, in_use_only=False)}
+    out = []
+    for d, h in mh.upcoming(c.calendar, start, 400):
+        r = rows.pop(d, None)
+        out.append((d, week[d.weekday()], h.open, h.close, h.order_cutoff, h.daily_from, h.note,
+                    "등록" if h.source == "SET" else "거래소 관례", "사용", r.version if r else None,
+                    r.set_by if r else "", r.created_at if r else None))
+    if p.get("hours_deleted"):
+        for d, r in rows.items():
+            if not r.in_use:
+                out.append((d, week[d.weekday()], r.open_time, r.close_time, None, None, r.note, "등록", "사용 안 함",
+                            r.version, r.set_by, r.created_at))
+    out.sort(key=lambda x: (x[0], x[8]))
+    return TxResult({"main": Dataset(HOURS_COLUMNS, tuple(out))},
+                    {"regular": "09:00~15:30 (주문 15:20까지, 일 마감 15:40부터)"})
+
+
+def _market_hours_history(c: TxContext, p) -> TxResult:
+    from .. import market_hours as mh
+    day = p.get("trade_date")
+    rows = mh.history(c.conn, day) if day else []
+    return TxResult({"main": Dataset(("version", "open_time", "close_time", "note", "in_use", "set_by", "created_at",
+                                      "trade_date"),
+                                     tuple((r.version, r.open_time, r.close_time, r.note, "사용" if r.in_use else "사용 안 함",
+                                            r.set_by, r.created_at, r.trade_date) for r in rows))})
 
 
 def _announce_history(c: TxContext, p) -> TxResult:
@@ -5234,6 +5271,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP0200R03", "등록한 공지", {"deleted": "bool"}, _announce_rules),
     Tx("STP0200R04", "공지가 뜨는 날 (90일)", {"rule_id": "text", "day": "date"}, _announce_preview),
     Tx("STP0200R05", "공지 판 이력", {"rule_id": "text"}, _announce_history),
+    Tx("STP0200R06", "날짜별 거래시간", {"hours_from": "date", "hours_deleted": "bool"}, _market_hours),
+    Tx("STP0200R07", "거래시간 판 이력", {"trade_date": "date"}, _market_hours_history),
     Tx("STP0300R01", "업무 흐름 (흐름 → 단계)", {"keyword": "text"}, _flow_list),
     Tx("STP0300R02", "흐름을 맡는 화면", {"node": "text"}, _flow_screens),
     Tx("STP0400R01", "변경 소식", {"date_from": "date", "date_to": "date", "kind": "text", "keyword": "text"},
