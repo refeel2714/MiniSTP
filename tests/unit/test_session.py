@@ -396,8 +396,9 @@ def test_a_fill_the_ledger_refuses_is_not_taken_as_an_overfill(session):
     먼저 적어서, 다음 조회가 같은 체결을 초과체결로 보고 킬 스위치를 걸었어요. 달력을 고치면 그 체결이 그대로 반영돼요."""
     from ministp.calendar import BusinessCalendar
     led = session.ledger
-    ok, led.calendar = led.calendar, BusinessCalendar({2026}, set(), verified_until=DAY)   # T+2는 기한 밖
     cid = session.submit(DAY, "A", Side.BUY, 3)
+    # 주문을 보낸 뒤 달력이 좁아진 경우 (v1.119부터 결제일을 셀 수 없는 날의 주문은 처음부터 보내지 않아요)
+    ok, led.calendar = led.calendar, BusinessCalendar({2026}, set(), verified_until=DAY)   # T+2는 기한 밖
     session.broker.fill("0000000001", 3, 50_000)
     events = led.events
     for _ in range(3):                                   # 몇 번을 조회해도
@@ -420,8 +421,8 @@ def test_a_refused_fill_keeps_its_notice_and_its_own_price(session):
     """원장이 거부한 체결의 통보는 버리지 않고 기다려요: 반영할 수 있게 되면 통보에 담긴 체결별 가격으로 들어가요."""
     from ministp.calendar import BusinessCalendar
     led = session.ledger
-    ok, led.calendar = led.calendar, BusinessCalendar({2026}, set(), verified_until=DAY)
     session.submit(DAY, "A", Side.BUY, 3)
+    ok, led.calendar = led.calendar, BusinessCalendar({2026}, set(), verified_until=DAY)
     b = session.broker
     b.fill("0000000001", 1, 50_000)
     b.fill("0000000001", 2, 50_100)
@@ -432,6 +433,20 @@ def test_a_refused_fill_keeps_its_notice_and_its_own_price(session):
     booked = session.sync(DAY, gap="hold")
     assert [led.execution_result(e).gross for e in booked] == [50_000, 100_200]
     assert [a.kind for a in session.anomalies] == ["BOOK_FAILED"]
+
+
+def test_an_order_whose_settlement_date_is_unknown_is_not_sent(session):
+    """12/12 코어 재점검 E (v1.119): 결제일이 휴장일 확인 기한 밖이면 주문을 증권사에 보내지 않아요. 예전에는 보낸 뒤
+    체결을 원장에 기록하지 못했어요(체결은 증권사에 있는데 장부에는 없음)."""
+    from ministp.calendar import BusinessCalendar
+    from ministp.session import failure_text
+    led = session.ledger
+    led.calendar = BusinessCalendar({2026}, set(), verified_until=DAY)
+    assert session.submit(DAY, "A", Side.BUY, 3) is None
+    assert session.broker.placed == []                    # 증권사에 아무것도 가지 않았어요
+    (a,) = session.anomalies
+    assert a.kind == "SUBMIT_FAILED" and a.detail.startswith("calendar: ")
+    assert failure_text(a.detail).startswith("휴장일 미확인")
 
 
 def test_a_real_overfill_still_engages_the_kill_switch_and_books_nothing(session):

@@ -736,6 +736,7 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         }, books.account_id)
         _insert_results(books.conn, run_id, results, books.account_id)
 
+    notes += order_fee_hints(ledger, day, results)
     # 5. close the day when the recon is clean (R-77). A day with a break waits for the owner's judgement.
     closed = False
     if not ledger.is_closed(day):
@@ -770,6 +771,46 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
                          "broker_closes": ({s: p for s, p in fetched.items() if s in prices} or None)
                          if stale and nav else None})
     return DailyReport(day, settled, booked, nav, results, session.anomalies, run_id, notes, closed, needs)
+
+
+def order_fee_gap(ledger, trades) -> tuple[int, int]:
+    """R-20 v1.119 (12/12 코어 재점검 D): 수수료를 체결 건별로 절사한 합(원장)과, 같은 주문의 체결을 합쳐 한 번 절사했을
+    때의 차이 (원장 − 주문 단위, 0 이하), 그리고 나뉘어 체결된 주문 수. 증권사가 주문 단위로 계산하는지는 실측 전이라
+    원장은 건별 그대로 두고, 대사 차이가 이 값과 같은지 알려 주는 데만 써요."""
+    by_order: dict[str, list] = {}
+    for e in trades:
+        if isinstance(e, ExecutionEvent):
+            by_order.setdefault(f"{e.trade_date}:{e.exec_id.rsplit('-', 1)[0]}:{e.side.value}", []).append(e)
+    gap = split = 0
+    for fills in by_order.values():
+        if len(fills) < 2:
+            continue
+        split += 1
+        e0 = fills[0]
+        inst = ledger.instruments[e0.symbol]
+        whole = ledger.fees.costs(inst, e0.side is Side.SELL, sum(f.qty * f.price for f in fills), e0.trade_date)
+        gap += sum(ledger.execution_result(f.exec_id).commission for f in fills) - whole.commission
+    return gap, split
+
+
+def order_fee_hints(ledger, day: dt.date, results) -> list[str]:
+    """예수금 대사 차이가 '증권사가 주문 단위로 수수료를 절사했다면' 생길 차이와 꼭 같으면 한 줄로 알려요 (R-20 v1.119).
+    결제 예정 예수금은 그날 체결로, D+0 예수금은 그날 결제된 체결로 봐요. 판단(resolve)은 사람이 해요."""
+    out = []
+    execs = [e for e in ledger.events if isinstance(e, ExecutionEvent)]
+    looks = {"CASH_PROJECTED": [e for e in execs if e.trade_date == day],
+             "CASH_D0": [e for e in execs if ledger.execution_result(e.exec_id).settle_date == day]}
+    for r in results:
+        if r.item not in looks or r.status is Status.MATCH:
+            continue
+        gap, split = order_fee_gap(ledger, looks[r.item])
+        # 원장 수수료가 gap만큼 적게(또는 많게) 잡혔으니, 원장 예수금은 증권사보다 −gap만큼 많아요
+        if gap and r.internal - r.broker == -gap:
+            name = "결제 예정 예수금" if r.item == "CASH_PROJECTED" else "예수금(D+0)"
+            out.append(f"{name} 차이 {r.internal - r.broker:+,}원은 나뉘어 체결된 주문 {split}건의 수수료를 증권사가 주문 단위로 "
+                       f"합쳐 10원 미만을 버렸을 때의 차이와 같아요. 증권사 체결 내역의 수수료로 확인한 뒤 resolve … FEE_DIFF로 "
+                       "판단해 주세요(실측 결과는 R-20 확인에 써요).")
+    return out
 
 
 GATE_DAYS = 10   # R-74 (v1.40): this many clean business days in a row, with a sell traded and settled in them

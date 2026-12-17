@@ -1078,6 +1078,50 @@ def test_a_dividend_is_split_by_each_book_settled_holding_on_the_record_date(tea
     assert {ln.book_id for ln in result.lines if ln.ministp_accounts == "4030"} == {"B0001", "B0002"}
 
 
+def test_a_book_that_sold_on_the_record_date_still_gets_its_dividend_like_the_account(team, broker):
+    """12/12 코어 재점검 결함 C (v1.119): 장부별 '결제된 보유'도 계좌(R-58)처럼 매도를 결제일부터 빼요. 기준일에 판 주식은
+    아직 결제 전이라 배당을 받으니, 판 장부도 그 몫을 받아요(전에는 판 장부 0, 다른 장부가 전부). 장부 합 = 계좌 권리 수량."""
+    import datetime as dt
+    from ministp import rights
+    from ministp.ops import session_for
+    add_instrument(team, SAMSUNG)
+    books_on(team)
+    allocation.add_book(team, "A0001", "FVPL", "신사업부", opened_on=DAY)               # B0002
+    _trade(team, broker, BUY, 10, 80_000, {"B0001": 5, "B0002": 5}, "005930")
+    led = books(team).ledger
+    buy = next(e for e in led.events if getattr(e, "exec_id", None))
+    record = led.execution_result(buy.exec_id).settle_date             # 매수가 결제된 날이 기준일
+    led.settle_due(record)
+    broker.set_day(record)
+    broker.orders.setdefault(record, {})
+    now = dt.datetime.combine(record, NOW.time())
+    with as_("kim"):                                                    # 기준일에 B0002가 다 팔아요 (결제는 그 뒤)
+        approval.submit(books(team), record, record, [Line("005930", SELL, 5, 81_000)], self_approve=True,
+                        now=now, allocations=[{"B0002": 5}])
+    session = session_for(books(team), broker, record)
+    (sent,) = approval.send_approved(books(team), session, record, now=now)
+    no = team.execute("select order_no from oms_order_acks where client_id = %s", (sent.client_id,)).fetchone()[0]
+    broker.fill(no, 81_000)
+    session.sync(record)
+
+    led = books(team).ledger
+    sell = next(e for e in reversed(led.events) if getattr(e, "exec_id", None))
+    assert led.execution_result(sell.exec_id).settle_date > record
+    qty = led.settled_qty("005930", record)                             # 계좌: 기준일에 판 5주도 받아요
+    bl = allocation.book_ledger(team, led, "A0001")
+    shares = bl.dividend_shares("005930", record)
+    assert shares["B0002"] == 5 and sum(shares.values()) == qty
+    assert bl.positions["B0002"]["005930"].qty == 0                     # 매매일 기준 보유는 0주
+    after = led.execution_result(sell.exec_id).settle_date
+    assert bl.settled("B0002", "005930", after) == 0                    # 결제일부터 빠져요
+
+    a = rights.add_dividend(team, "005930", record, record + dt.timedelta(days=7), 1000)
+    led.accrue_dividend(record + dt.timedelta(days=1), a.action_id, "005930", qty, qty * 1000)
+    bl = allocation.book_ledger(team, books(team).ledger, "A0001")
+    assert bl.dividends["B0002"] == 5 * 1000
+    assert sum(bl.dividends.values()) == qty * 1000
+
+
 def test_a_sell_line_without_books_takes_the_non_fvoci_books_by_their_holding(team, broker):
     """12/2 '9번': 장부를 비운 매도 줄은 FVOCI 아닌 장부들의 (보유 − 결재 중인 매도) 비율로 나눠요. FVOCI 장부 처분은
     장부를 직접 적어야 하고, FVOCI 아닌 장부 몫이 모자라면 요청을 받지 않아요. 1230 줄 보기도 같은 규칙을 보여요."""

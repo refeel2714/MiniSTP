@@ -1179,7 +1179,7 @@ class BookLedger:
     cash_common: int = 0     # 장부를 정하지 않은 입출금·대체·조정(v1.84 전 기록)의 예수금 증감 합: 장부 미지정 예치금
 
     def settled(self, book_id: str, symbol: str, as_of: dt.date) -> int:
-        """장부의 종목 보유 중 `as_of`까지 결제된 수량 (계좌 원장 settled_qty와 같은 셈: 매수는 결제일부터, 매도는 매매일부터 빠져요)."""
+        """장부의 종목 보유 중 `as_of`까지 결제된 수량 (계좌 원장 settled_qty와 같은 셈: 매수는 결제일부터 들어오고, 매도는 결제일부터 빠져요)."""
         return sum(q for d, q in self.lots.get((book_id, symbol), ()) if d <= as_of)
 
     def dividend_shares(self, symbol: str, as_of: dt.date) -> dict[str, int]:
@@ -1349,8 +1349,9 @@ def _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos) ->
             gross = q * ev.price
             p = pos(book, ev.symbol)
             cos = real = None
-            bl.lots.setdefault((book, ev.symbol), []).append(
-                (ev.trade_date, -q) if sell else (r.settle_date or ev.trade_date, q))
+            # R-58: 매수도 매도도 결제일부터 셈해요(계좌 settled_qty와 같음). 매도를 매매일에 빼면 기준일·그 전날 판
+            # 장부의 배당·무상주 몫이 다른 장부로 가요 (12/12 코어 재점검 결함 C, v1.119).
+            bl.lots.setdefault((book, ev.symbol), []).append((r.settle_date or ev.trade_date, -q if sell else q))
             if not sell:
                 cost = gross + (comm if fvoci else 0)
                 p.exact = p.exact_cost + cost

@@ -196,6 +196,15 @@ def test_dates_after_the_verified_holidays_raise_instead_of_guessing():
         cal.settlement_date(dt.date(2027, 1, 28), SettlementCycle.t_plus(2))   # 결제일이 2/1로 넘어감
 
 
+def test_the_last_day_whose_trades_settle_inside_the_verified_holidays():
+    """v1.119: 휴장일 확인 기한 안에 결제되는 마지막 매매일. 2027-01-31(일) 기한이면 T+2로 1/27(수)까지예요."""
+    from ministp.cli import krx_calendar
+    cal = krx_calendar()
+    assert cal.last_settleable_trade_day(SettlementCycle.t_plus(2)) == dt.date(2027, 1, 27)
+    assert cal.last_settleable_trade_day(SettlementCycle.t_plus(1)) == dt.date(2027, 1, 28)
+    assert BusinessCalendar({2027}, set()).last_settleable_trade_day(SettlementCycle.t_plus(2)) is None
+
+
 def test_calendar_without_a_verified_limit_is_unchanged():
     cal = BusinessCalendar({2027}, set())
     assert cal.verified_until is None and cal.is_business_day(dt.date(2027, 2, 1))
