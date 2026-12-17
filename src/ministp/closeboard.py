@@ -169,7 +169,6 @@ def set_step(conn: psycopg.Connection, code: str, *, name: str | None = None, so
              asset_type: str | None = None, description: str | None = None) -> StepDef:
     """`close-step set`: change how a step is shown (R-105). `screen=""` / `asset_type=""` clear the value.
     The audit row keeps the values before and after."""
-    from .instruments import AssetType
     with conn.transaction():
         row = conn.execute("select step_code, name, sort_order, in_use, required, screen, asset_type, description"
                            " from close_steps where step_code = %s for update", (code,)).fetchone()
@@ -194,8 +193,10 @@ def set_step(conn: psycopg.Connection, code: str, *, name: str | None = None, so
                 raise CloseStepError(f"마감 점검에서 열 수 있는 화면이 아니에요: {screen} ({', '.join(SCREENS)})")
             after = replace(after, screen=screen or None)
         if asset_type is not None:
-            if asset_type and asset_type not in {a.value for a in AssetType}:
-                raise CloseStepError(f"자산 유형 {asset_type}이 없어요: {', '.join(a.value for a in AssetType)}")
+            from . import asset_catalog    # R-162: 사용 중인 상품 유형만 (사용 전 유형은 보유할 수 없어요)
+            usable = [a.value for a in asset_catalog.in_use()]
+            if asset_type and asset_type not in usable:
+                raise CloseStepError(f"사용 중인 상품 유형이 아니에요: {asset_type} (사용 중: {', '.join(usable)})")
             after = replace(after, asset_type=asset_type or None)
         if description is not None:
             after = replace(after, description=description.strip())
