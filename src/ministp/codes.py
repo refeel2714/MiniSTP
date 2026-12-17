@@ -54,6 +54,7 @@ class CodeGroup:
 # 0045 the rebalance groups and actions (v2.45), 0046 the journal master actions (v2.46).
 # 0047 the ETF composition source group and its load action (v2.47).
 # 0049 the five announcement groups and the rule action (v2.49).
+# 0054 the order route group, twelve asset types and two account types (v2.54).
 SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ACCOUNT_STATUS", "계좌 상태", "위탁계좌의 상태. 정상 계좌만 주문을 받아요 (R-39).",
               "account_status_history.status", (
@@ -64,7 +65,9 @@ SEED: tuple[CodeGroup, ...] = (
         ("PAPER", "모의투자", "Phase 4 전까지는 모의투자만 등록해요"),
         ("LIVE", "실전", "실계좌. 이중 잠금을 풀어야 주문이 나가요"))),
     CodeGroup("ACCOUNT_TYPE", "계좌 유형", "위탁계좌의 종류.", "trading_accounts.account_type", (
-        ("GENERAL", "위탁종합", "국내 주식·ETF 현물을 거래하는 일반 위탁계좌"),)),
+        ("GENERAL", "위탁종합", "국내 주식·ETF 현물을 거래하는 일반 위탁계좌"),
+        ("FUTOPT", "선물옵션", "선물·옵션을 거래하는 계좌. 위탁종합과 따로 열어요 (R-162)"),
+        ("GOLD", "금현물", "KRX 금현물을 거래하는 계좌. 위탁종합과 따로 열어요 (R-162)"))),
     CodeGroup("BROKER", "증권사", "주문을 내고 잔고를 받아 오는 증권사.", "trading_accounts.broker", (
         ("KIS", "한국투자증권", "KIS Developers Open API"),)),
     CodeGroup("MARKET", "시장", "종목이 상장된 시장.", "instruments.market", (
@@ -74,7 +77,23 @@ SEED: tuple[CodeGroup, ...] = (
     CodeGroup("ASSET_TYPE", "자산 유형", "종목의 종류. 매도 세율이 여기서 갈려요.", "instruments.asset_type", (
         ("STOCK", "주식", "매도할 때 증권거래세와 농어촌특별세가 붙어요"),
         ("ETF", "상장지수펀드", "매도할 때 거래세가 없어요"),
-        ("BOND", "채권", "수량은 액면 금액, 가격은 액면 10,000원당 원이에요. 거래세가 없어요 (R-133)"))),
+        ("BOND", "채권", "수량은 액면 금액, 가격은 액면 10,000원당 원이에요. 거래세가 없어요 (R-133)"),
+        # 0054 (v2.54, R-162): 증권 계좌가 담을 수 있는 나머지 상품 유형. 사용 여부는 asset_types.in_use
+        ("ETN", "ETN", "상장지수증권. 묶음 2 ETF·ETN (R-162)"),
+        ("FUND", "펀드", "공모펀드 수익증권. 묶음 4 (R-162)"),
+        ("FUTURE", "선물", "선물옵션 계좌. 묶음 5 파생상품 (R-162)"),
+        ("OPTION", "옵션", "선물옵션 계좌. 묶음 5 파생상품 (R-162)"),
+        ("ELS", "ELS·DLS", "ELS·DLS·ELB·DLB. 묶음 6 파생결합증권 (R-162)"),
+        ("ELW", "ELW", "주식워런트증권. 묶음 6 파생결합증권 (R-162)"),
+        ("GSTOCK", "해외주식", "해외주식·해외 ETF. 묶음 7 (R-162)"),
+        ("RP", "RP", "환매조건부채권. 묶음 8 단기금융 (R-162)"),
+        ("NOTE", "발행어음", "묶음 8 단기금융 (R-162)"),
+        ("MMF", "MMF", "머니마켓펀드. 묶음 8 단기금융 (R-162)"),
+        ("BILL", "CP·전단채·CD", "묶음 8 단기금융 (R-162)"),
+        ("GOLD", "금현물", "KRX 금현물, 금현물 계좌. 묶음 9 (R-162)"))),
+    CodeGroup("ORDER_ROUTE", "주문 경로", "상품 유형마다 거래가 원장에 들어오는 길 (R-162).", "asset_types.order_route", (
+        ("API", "증권사 주문", "증권사 Open API로 주문하고 체결을 받아요"),
+        ("BOOKED", "거래 등록", "증권사 화면·지점에서 거래한 것을 원장에 등록해요 (Open API에 주문이 없는 상품)"))),
     CodeGroup("ORDER_SIDE", "매매 구분", "주문과 체결의 방향.", "oms_orders.side", (
         ("BUY", "매수", ""),
         ("SELL", "매도", ""))),
@@ -914,9 +933,12 @@ def program_codes() -> dict[str, set[str]]:
     from .limits import MEASURES as LIMIT_MEASURES
     from .risk import REASON_TEXT
     from .store.postgres import EVENT_TYPES
+    from . import asset_catalog
     from . import ai_ops, allocation, announcements, asset_allocation, blocks, bonds, dev, disclosures, login, mandates, rebalance, screen_rights, strategy_ops, upload
     return {
         "ACCOUNT_STATUS": set(STATUSES),
+        "ACCOUNT_TYPE": set(asset_catalog.ACCOUNT_TYPES),
+        "ORDER_ROUTE": set(asset_catalog.ORDER_ROUTES),
         "MARKET": {m.value for m in Market},
         "ASSET_TYPE": {a.value for a in AssetType},
         "BOND_CLASS": set(bonds.BOND_CLASSES), "BOND_INTEREST_TYPE": set(bonds.INTEREST_TYPES),
@@ -1155,7 +1177,7 @@ def _check_list(conn: psycopg.Connection, table: str, column: str) -> set[str] |
 # Columns that store the codes of a group whose `used_by` names another column: checked the same way.
 SAME_CODES = {"order_request_lines.side": "ORDER_SIDE",
               "unallocated_executions.side": "ORDER_SIDE", "group_orders.side": "ORDER_SIDE",
-              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "bond_orders.side": "ORDER_SIDE", "bond_order_acks.outcome": "ORDER_ACK", "bond_order_requests.side": "ORDER_SIDE", "bond_order_approvals.action": "APPROVAL_ACTION", "bond_order_requests_v.status": "REQUEST_STATUS", "bond_order_requests_v.side": "ORDER_SIDE", "valuation_prices.price_type": "PRICE_TYPE", "valuation_prices.source": "PRICE_SOURCE", "valuation_price_decisions.decision": "PRICE_DECISION", "valuation_prices_v.status": "PRICE_STATUS", "valuation_prices_v.price_type": "PRICE_TYPE", "valuation_prices_v.source": "PRICE_SOURCE", "company_accounts.normal_side": "NORMAL_SIDE",
+              "close_steps.asset_type": "ASSET_TYPE", "asset_rules.asset_type": "ASSET_TYPE", "asset_types.asset_type": "ASSET_TYPE", "asset_types.account_type": "ACCOUNT_TYPE", "bond_position_ledger.kind": "BOND_MOVE_KIND", "bond_orders.side": "ORDER_SIDE", "bond_order_acks.outcome": "ORDER_ACK", "bond_order_requests.side": "ORDER_SIDE", "bond_order_approvals.action": "APPROVAL_ACTION", "bond_order_requests_v.status": "REQUEST_STATUS", "bond_order_requests_v.side": "ORDER_SIDE", "valuation_prices.price_type": "PRICE_TYPE", "valuation_prices.source": "PRICE_SOURCE", "valuation_price_decisions.decision": "PRICE_DECISION", "valuation_prices_v.status": "PRICE_STATUS", "valuation_prices_v.price_type": "PRICE_TYPE", "valuation_prices_v.source": "PRICE_SOURCE", "company_accounts.normal_side": "NORMAL_SIDE",
               "company_template_maps.side": "NORMAL_SIDE", "company_template_maps.asset_type": "ASSET_TYPE",
               "institution_listings.source": "INST_SOURCE",
               "institution_industries.source": "INST_SOURCE",

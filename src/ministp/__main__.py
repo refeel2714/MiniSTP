@@ -1392,6 +1392,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--note", required=True, metavar="사유", help="예: 2027학년도 수능")
     q = what.add_parser("clear", help="그날 등록을 지워 평소 시간으로 (지난 판은 남아요)")
     q.add_argument("date", type=dt.date.fromisoformat, metavar="날짜")
+    p = sub.add_parser("asset", help="상품 유형과 묶음 (R-162): 증권 계좌가 담을 수 있는 자산 아홉 묶음과 사용 여부")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("types", help="묶음별 상품 유형, 주문 경로(증권사 주문·거래 등록), 계좌 종류, 사용 여부")
     p = sub.add_parser("company", help="법인 목록·등록, 법인 정보 변경, ERP 회사코드 지정 (장부를 가진 회사)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -2319,6 +2322,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _guides(conn, args, today)
 
+            if args.cmd == "asset":             # 상품 유형 표는 읽기만 해요 (R-162)
+                require_current_schema(conn)
+                return _asset_types(conn)
+
             if args.cmd == "hours":             # 거래시간은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _hours(conn, args, calendar, today)
 
@@ -2636,6 +2643,23 @@ def _catch_up(conn, calendar, fees, books, broker, args, today: dt.date, started
             print(f"남은 날 {len(result.left)}일: {days_text(result.left)}")
         return 3
     print(f"빠진 {len(result.reports)}일을 모두 채웠어요. 이제 오늘 일 마감(daily)을 평소처럼 돌리면 돼요.")
+    return 0
+
+
+def _asset_types(conn) -> int:
+    """`asset types`: 묶음 아홉과 상품 유형 (R-162). 사용 전 유형은 처리 규칙을 만든 뒤 종목으로 등록할 수 있어요."""
+    from . import asset_catalog
+    rows = conn.execute("select g.group_no, g.name, t.asset_type, t.name, t.order_route, t.account_type, t.in_use"
+                        " from asset_types t join asset_groups g using (group_no)"
+                        " order by g.group_no, t.in_use desc, t.asset_type").fetchall()
+    last = None
+    for no, gname, code, name, route, account, used in rows:
+        if no != last:
+            print(f"{no} {gname}")
+            last = no
+        print(f"   {code:<7} {name:<10} {asset_catalog.ORDER_ROUTES[route]:<6} "
+              f"{asset_catalog.ACCOUNT_TYPES[account]:<5} {'사용' if used else '사용 전'}")
+    print(f"사용 {sum(1 for r in rows if r[6])}개 / 전체 {len(rows)}개. 예수금은 계좌의 현금이에요.")
     return 0
 
 

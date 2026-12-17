@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.53  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.54  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -25,7 +25,7 @@ create table if not exists trading_accounts (
     alias          text not null,
     broker         text not null check (broker in ('KIS')),
     env            text not null check (env in ('PAPER', 'LIVE')),
-    account_type   text not null check (account_type in ('GENERAL')),
+    account_type   text not null check (account_type in ('GENERAL', 'FUTOPT', 'GOLD')),   -- v2.54: 선물옵션·금현물 계좌 (R-162)
     credential_ref text not null,
     opened_on      date not null,
     created_at     timestamptz not null default now(),
@@ -178,11 +178,62 @@ create table if not exists audit_log (
 create index if not exists audit_log_account_idx on audit_log (account_id, id);
 
 -- Operations (Phase 2): instruments, orders, broker snapshots, reconciliation.
+-- ERD v2.54 (R-162, 12/17 사용자 확정): 상품 유형과 묶음. 증권 계좌가 담을 수 있는 자산 전부를 아홉 묶음으로 나눈다.
+-- 묶음 번호는 화면 번호의 자산 자리(C)와 같다. 원본은 코드(asset_catalog.GROUPS·TYPES)이고 이 표들은 같은 값을 싣는다.
+-- 처리 규칙을 만든 유형만 사용(in_use)이고, 사용 전 유형은 종목으로 등록할 수 없다(트리거 ministp_asset_type_in_use).
+-- 유형을 구현하면 마이그레이션이 사용으로 바꾼다.
+create table if not exists asset_groups (
+    group_no    smallint primary key check (group_no between 1 and 9),
+    name        text not null check (name <> ''),
+    description text not null default ''
+);
+
+create table if not exists asset_types (
+    asset_type   text primary key check (asset_type in ('STOCK', 'ETF', 'BOND', 'ETN', 'FUND', 'FUTURE', 'OPTION', 'ELS', 'ELW', 'GSTOCK', 'RP', 'NOTE', 'MMF', 'BILL', 'GOLD')),
+    group_no     smallint not null references asset_groups (group_no),
+    name         text not null check (name <> ''),
+    order_route  text not null check (order_route in ('API', 'BOOKED')),
+    account_type text not null check (account_type in ('GENERAL', 'FUTOPT', 'GOLD')),
+    in_use       boolean not null default false,
+    description  text not null default ''
+);
+
+insert into asset_groups (group_no, name, description) values
+    (1, '주식', '국내 상장 주식(보통주·우선주)과 리츠·인프라 같은 상장 투자회사'),
+    (2, 'ETF·ETN', '국내 상장 ETF와 ETN'),
+    (3, '채권', '장내·장외·해외 채권 (거래 방식과 통화는 종목 속성)'),
+    (4, '펀드', '공모펀드 수익증권'),
+    (5, '파생상품', '선물·옵션 (선물옵션 계좌)'),
+    (6, '파생결합증권', 'ELS·DLS·ELB·DLB와 ELW'),
+    (7, '해외주식', '해외 상장 주식과 해외 ETF (외화)'),
+    (8, '단기금융', 'RP·발행어음·MMF·CP·전단채·CD (예금처럼 쓰는 상품)'),
+    (9, '금현물', 'KRX 금현물 (금현물 계좌)')
+on conflict (group_no) do nothing;
+
+insert into asset_types (asset_type, group_no, name, order_route, account_type, in_use, description) values
+    ('STOCK', 1, '주식', 'API', 'GENERAL', true, '보통주·우선주·리츠. 매도할 때 증권거래세가 붙어요'),
+    ('ETF', 2, 'ETF', 'API', 'GENERAL', true, '상장지수펀드. 매도할 때 거래세가 없어요'),
+    ('ETN', 2, 'ETN', 'API', 'GENERAL', false, '상장지수증권. 증권사가 발행한 채무증권이라 FVPL만'),
+    ('BOND', 3, '채권', 'API', 'GENERAL', true, '장내 채권은 증권사 주문, 장외·해외 채권은 등록'),
+    ('FUND', 4, '펀드', 'BOOKED', 'GENERAL', false, '수량은 좌, 가격은 1,000좌당 기준가. 환매 대금은 펀드마다 T+2~T+8'),
+    ('FUTURE', 5, '선물', 'API', 'FUTOPT', false, '계약 수 × 승수. 증거금과 매일 정산'),
+    ('OPTION', 5, '옵션', 'API', 'FUTOPT', false, '계약 수 × 승수. 프리미엄을 주고받아요'),
+    ('ELS', 6, 'ELS·DLS', 'BOOKED', 'GENERAL', false, '청약하고 발행일에 확정. 평가가격은 증권사 제공가'),
+    ('ELW', 6, 'ELW', 'API', 'GENERAL', false, '주식워런트증권. 거래소에서 주식처럼 사고팔아요'),
+    ('GSTOCK', 7, '해외주식', 'API', 'GENERAL', false, '외화 예수금·환전·환율 평가가 함께 필요해요'),
+    ('RP', 8, 'RP', 'BOOKED', 'GENERAL', false, '환매조건부채권. 약정 이율로 이자가 쌓여요'),
+    ('NOTE', 8, '발행어음', 'BOOKED', 'GENERAL', false, '증권사가 발행한 어음. 약정 이율로 이자가 쌓여요'),
+    ('MMF', 8, 'MMF', 'BOOKED', 'GENERAL', false, '머니마켓펀드. 법인은 다음 날 기준가로 환매해요'),
+    ('BILL', 8, 'CP·전단채·CD', 'BOOKED', 'GENERAL', false, '할인해서 사고 만기에 액면을 받아요'),
+    ('GOLD', 9, '금현물', 'BOOKED', 'GOLD', false, '1g 단위, 당일 결제. 금융상품이 아니라 원가 기준')
+on conflict (asset_type) do nothing;
+
 create table if not exists instruments (
     symbol     text primary key,
     name       text not null,
     market     text not null check (market in ('KOSPI', 'KOSDAQ', 'KRX_BOND')),      -- v2.39: KRX 일반채권시장
-    asset_type text not null check (asset_type in ('STOCK', 'ETF', 'BOND')),          -- v2.39: 장내 채권
+    asset_type text not null references asset_types (asset_type)                    -- v2.54: 상품 유형 표 (R-162)
+               check (asset_type in ('STOCK', 'ETF', 'BOND', 'ETN', 'FUND', 'FUTURE', 'OPTION', 'ELS', 'ELW', 'GSTOCK', 'RP', 'NOTE', 'MMF', 'BILL', 'GOLD')),
     constraint instruments_bond_market_check check ((asset_type = 'BOND') = (market = 'KRX_BOND'))
 );
 
@@ -190,7 +241,7 @@ create table if not exists instruments (
 -- 원본은 코드(asset_rules.RULES)이고 이 표는 같은 값을 화면·조회용으로 싣는다(시험이 둘이 같은지 확인).
 -- 행은 고치지 않는다. 규칙이 바뀌면 새 적용시작일로 행을 더하고, 매매일에 적용 중인 행으로 계산한다.
 create table if not exists asset_rules (
-    asset_type     text not null check (asset_type in ('STOCK', 'ETF', 'BOND')),
+    asset_type     text not null check (asset_type in ('STOCK', 'ETF', 'BOND', 'ETN', 'FUND', 'FUTURE', 'OPTION', 'ELS', 'ELW', 'GSTOCK', 'RP', 'NOTE', 'MMF', 'BILL', 'GOLD')),
     effective_from date not null,
     qty_unit       integer not null check (qty_unit > 0),
     price_base     integer not null check (price_base > 0),
@@ -1713,7 +1764,7 @@ create table if not exists company_template_maps (
     template_code   text not null check (template_code ~ '^JT-[1-9][0-3][0-9]{2}$'),
     side            char(1) not null check (side in ('D', 'C')),
     ministp_account text not null references accounts_chart (code),
-    asset_type      text check (asset_type in ('STOCK', 'ETF', 'BOND')),
+    asset_type      text check (asset_type in ('STOCK', 'ETF', 'BOND', 'ETN', 'FUND', 'FUTURE', 'OPTION', 'ELS', 'ELW', 'GSTOCK', 'RP', 'NOTE', 'MMF', 'BILL', 'GOLD')),
     company_account text check (company_account ~ '^[A-Za-z0-9.-]{1,20}$'),
     memo            text check (length(memo) between 1 and 100),
     effective_from  date not null,
@@ -3281,7 +3332,38 @@ comment on table instruments is '종목 마스터';
 comment on column instruments.symbol is '종목코드';
 comment on column instruments.name is '종목명';
 comment on column instruments.market is '시장 (KOSPI / KOSDAQ / KRX_BOND 일반채권시장)';
-comment on column instruments.asset_type is '자산 유형 (STOCK / ETF / BOND)';
+comment on column instruments.asset_type is '상품 유형 (사용 중인 유형만)';
+
+-- 상품 유형과 묶음 (ERD v2.54, R-162)
+comment on table asset_groups is '자산 묶음 (화면 번호의 자산 자리, 1~9)';
+comment on column asset_groups.group_no is '묶음 번호';
+comment on column asset_groups.name is '묶음 이름';
+comment on column asset_groups.description is '설명';
+comment on table asset_types is '상품 유형 (처리 규칙이 갈리는 단위, 사용 전 유형은 종목 등록 불가)';
+comment on column asset_types.asset_type is '상품 유형 코드';
+comment on column asset_types.group_no is '묶음 번호';
+comment on column asset_types.name is '상품 유형 이름';
+comment on column asset_types.order_route is '주문 경로 (API 증권사 주문 / BOOKED 거래 등록)';
+comment on column asset_types.account_type is '거래 계좌 종류';
+comment on column asset_types.in_use is '사용 (처리 규칙을 만든 유형)';
+comment on column asset_types.description is '설명';
+
+-- 사용 전 상품 유형은 종목으로 등록하지 못한다 (R-162): 처리 규칙(수량·결제·세금·분개)이 아직 없다.
+create or replace function ministp_asset_type_in_use() returns trigger language plpgsql as $$
+begin
+    if not exists (select 1 from asset_types where asset_type = new.asset_type and in_use) then
+        raise exception '아직 사용 전인 상품 유형이에요: %. 처리 규칙을 만든 뒤 등록할 수 있어요 (R-162)', new.asset_type;
+    end if;
+    return new;
+end $$;
+
+do $$
+begin
+    if not exists (select 1 from pg_trigger where tgname = 'instruments_asset_type_in_use') then
+        create trigger instruments_asset_type_in_use before insert on instruments
+            for each row execute function ministp_asset_type_in_use();
+    end if;
+end $$;
 
 comment on table oms_orders is '주문 의도 (증권사 전송 전 기록)';
 comment on column oms_orders.client_id is '내부 주문번호';
@@ -3333,7 +3415,7 @@ comment on column trading_accounts.company_id is '법인 ID (비면 법인 미�
 comment on column trading_accounts.alias is '계좌 별칭';
 comment on column trading_accounts.broker is '증권사 (KIS)';
 comment on column trading_accounts.env is '환경 (PAPER 모의 / LIVE 실전)';
-comment on column trading_accounts.account_type is '계좌 유형 (GENERAL 위탁종합)';
+comment on column trading_accounts.account_type is '계좌 유형 (GENERAL 위탁종합 / FUTOPT 선물옵션 / GOLD 금현물)';
 comment on column trading_accounts.credential_ref is '인증정보 참조 (PC 환경변수 이름 머리말)';
 comment on column trading_accounts.opened_on is '개설일';
 comment on column trading_accounts.created_at is '등록 시각';
@@ -4000,7 +4082,7 @@ comment on column company_template_maps.company_id is '법인 ID';
 comment on column company_template_maps.template_code is '분개 모형 코드 (JT- + 이벤트 성격·보유 목적·순번 네 자리)';
 comment on column company_template_maps.side is '차대 (D 차변 / C 대변)';
 comment on column company_template_maps.ministp_account is 'MiniSTP 계정코드';
-comment on column company_template_maps.asset_type is '자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두)';
+comment on column company_template_maps.asset_type is '상품 유형 조건 (비어 있으면 모두)';
 comment on column company_template_maps.company_account is '법인 계정코드 (비어 있으면 이 예외를 끔)';
 comment on column company_template_maps.memo is '적요 (비어 있으면 MiniSTP 적요)';
 comment on column company_template_maps.effective_from is '적용 시작일';
@@ -5215,7 +5297,7 @@ create table if not exists journal_template_versions (
     code           text not null references journal_templates (code),
     effective_from date not null,
     name           text not null check (length(btrim(name)) between 1 and 40),
-    asset_type     text check (asset_type in ('STOCK', 'ETF', 'BOND')),
+    asset_type     text check (asset_type in ('STOCK', 'ETF', 'BOND', 'ETN', 'FUND', 'FUTURE', 'OPTION', 'ELS', 'ELW', 'GSTOCK', 'RP', 'NOTE', 'MMF', 'BILL', 'GOLD')),
     market         text check (market in ('KOSPI', 'KOSDAQ')),
     note           text not null default '',
     in_use         boolean not null,
@@ -5662,7 +5744,7 @@ begin
 end $$;
 
 comment on table asset_rules is '자산별 거래 규칙 (자산 유형마다 수량 단위·가격 기준 수량·결제 주기, 매매일에 적용 중인 행으로 계산)';
-comment on column asset_rules.asset_type is '자산 유형 (STOCK / ETF / BOND)';
+comment on column asset_rules.asset_type is '상품 유형';
 comment on column asset_rules.effective_from is '적용시작일 (매매일 기준, 1900-01-01은 처음부터)';
 comment on column asset_rules.qty_unit is '수량 단위 (주식 1주, 채권 액면 1,000원)';
 comment on column asset_rules.price_base is '가격 기준 수량 (주식 1주당, 채권 액면 10,000원당)';

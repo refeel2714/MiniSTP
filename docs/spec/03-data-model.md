@@ -428,6 +428,15 @@ R-160. 수정·삭제 금지(판으로만 쌓음). 행이 없는 날은 평소 0
 | market_hours | trade_date, version, open_time, close_time, note, in_use, set_by, created_at | 날짜마다 판. 개장 07:00~12:00, 마감 12:00~18:00, 평일만. 지우면 in_use = false 판 |
 | market_hours_v (뷰) | trade_date, version, open_time, close_time, note, in_use, set_by, created_at | 날짜마다 마지막 판 |
 
+## 상품 유형과 묶음 (v1.121, ERD v2.54, 초안)
+
+R-162. 원본은 코드(`asset_catalog`)이고 표는 같은 값을 싣는다. 사용 전 유형은 종목 등록 불가(트리거 `ministp_asset_type_in_use`).
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| asset_groups | group_no, name, description | 묶음 1~9 (화면 번호의 자산 자리) |
+| asset_types | asset_type, group_no, name, order_route, account_type, in_use, description | 상품 유형 열다섯. 주문 경로 API·BOOKED, 계좌 종류 GENERAL·FUTOPT·GOLD. `instruments.asset_type`이 참조 |
+
 ## 원장 무결성 점검 (v1.11)
 
 `python -m ministp verify`는 저장된 원장이 이벤트를 처음부터 다시 계산한 결과와 같은지 읽기 전용으로 확인한다. 쓰기 잠금을 잡지 않으므로 `run`이 떠 있어도 실행할 수 있다. 하나라도 어긋나면 종료 코드 1을 돌려준다.
