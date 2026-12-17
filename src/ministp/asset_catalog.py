@@ -8,7 +8,7 @@ STP-ABCD의 자산 자리(C)와 같아요(0은 전 자산 대표 화면).
 - 주문 경로: API는 증권사 Open API로 주문·체결을 받고, BOOKED는 증권사 화면·지점에서 거래한 것을 원장에 등록해요
   (펀드·ELS·RP·발행어음·금현물 등은 한국투자증권 Open API에 주문이 없어요).
 - 계좌 종류: 선물·옵션은 선물옵션 계좌, 금현물은 금현물 계좌를 따로 열어요. 나머지는 위탁종합 계좌예요.
-- 사용 여부: 처리 규칙을 만든 유형만 종목으로 등록할 수 있어요(DB 트리거 `ministp_asset_type_in_use`). 유형을 하나씩
+- 사용 여부(R-163에서 ETN 추가): 처리 규칙을 만든 유형만 종목으로 등록할 수 있어요(DB 트리거 `ministp_asset_type_in_use`). 유형을 하나씩
   구현할 때 마이그레이션이 사용으로 바꿔요.
 - 예수금은 상품 유형이 아니라 계좌의 현금이에요. CMA는 계좌 속성이고 안의 RP·발행어음·MMF로 잡아요.
 - 자산군(ASSET_CLASS, 목표 자산배분 R-122)은 법인이 정하는 다른 분류예요. 채권형 ETF는 상품 유형 ETF, 자산군 채권이에요.
@@ -57,9 +57,10 @@ GROUPS: tuple[AssetGroup, ...] = (
 
 T = AssetType
 TYPES: tuple[AssetTypeInfo, ...] = (
-    AssetTypeInfo(T.STOCK, 1, "주식", "API", "GENERAL", True, "보통주·우선주·리츠. 매도할 때 증권거래세가 붙어요", ("ST",)),
+    AssetTypeInfo(T.STOCK, 1, "주식", "API", "GENERAL", True, "보통주·우선주·리츠. 매도할 때 증권거래세가 붙어요",
+                  ("ST", "RT", "MF", "SC", "IF")),   # R-163: 리츠·증권투자회사·선박투자회사·인프라도 주식
     AssetTypeInfo(T.ETF, 2, "ETF", "API", "GENERAL", True, "상장지수펀드. 매도할 때 거래세가 없어요", ("EF",)),
-    AssetTypeInfo(T.ETN, 2, "ETN", "API", "GENERAL", False, "상장지수증권. 증권사가 발행한 채무증권이라 FVPL만", ("EN",)),
+    AssetTypeInfo(T.ETN, 2, "ETN", "API", "GENERAL", True, "상장지수증권. 증권사가 발행한 채무증권이라 FVPL만", ("EN",)),
     AssetTypeInfo(T.BOND, 3, "채권", "API", "GENERAL", True, "장내 채권은 증권사 주문, 장외·해외 채권은 등록"),
     AssetTypeInfo(T.FUND, 4, "펀드", "BOOKED", "GENERAL", False, "수량은 좌, 가격은 1,000좌당 기준가. 환매 대금은 펀드마다 T+2~T+8"),
     AssetTypeInfo(T.FUTURE, 5, "선물", "API", "FUTOPT", False, "계약 수 × 승수. 증거금과 매일 정산"),

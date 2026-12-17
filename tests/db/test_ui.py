@@ -97,8 +97,9 @@ def test_every_page_carries_what_the_jump_box_can_open(client, conn):
     at = listed["columns"].index(jump["value"])
     books = {r[0] for r in conn.execute("select symbol from instruments")}
     seen = {r[at] for r in listed["rows"]}
-    # 원장 종목과, 원장 밖이지만 적재해 둔 종목 마스터에 있는 주권·ETF (마스터 파일 폴더가 없는 샘플 DB, R-115 12/4)
-    assert books <= seen and seen - books == {"900010", "900020", "900060"}
+    # 원장 종목과, 원장 밖이지만 적재해 둔 종목 마스터에 있는 사용 중 상품 유형 (마스터 파일 폴더가 없는 샘플 DB, R-115 12/4)
+    # R-163: 리츠(900030)는 주식, ETN(900050)도 다뤄요
+    assert books <= seen and seen - books == {"900010", "900020", "900030", "900050", "900060"}
     for t in jump["into"]:                                                # each target opens for that code
         screen = load_screens()[t["id"]]
         assert any(c.name == t["param"] and c.lookup == "symbol" for c in screen.conditions)
@@ -306,13 +307,13 @@ def test_the_symbol_finder_lists_the_whole_market_for_orders(sample, tmp_path):
     from unit.test_master import KOSDAQ, downloads, line
     master.fetch(tmp_path, sample.last_day, dt.datetime.combine(sample.last_day, dt.time(8)),
                  downloads(kospi=[line(Market.KOSPI, "000660", "SK하이닉스", base_price=180_000),
-                                  line(Market.KOSPI, "580001", "어느 ETN", group="EN")], kosdaq=KOSDAQ))
+                                  line(Market.KOSPI, "580001", "어느 ELW", group="EW")], kosdaq=KOSDAQ))
     app = ui_app.create_app(URL, calendar=CAL, fees=FEES, today=sample.last_day, allowed_hosts=["testserver"],
                             master_dir=tmp_path)
     ds = TestClient(app).post("/api/tx/STP1300R03", json={"params": {}}).json()["datasets"]["main"]
     rows = {r[0]: dict(zip(ds["columns"], r)) for r in ds["rows"]}
     assert rows["000660"]["found_in"] == f"종목 마스터 {sample.last_day}" and rows["000660"]["base_price"] == 180_000
-    assert rows["069500"]["found_in"] == "원장" and "580001" not in rows       # ETN은 아직 다루지 않아요
+    assert rows["069500"]["found_in"] == "원장" and "580001" not in rows       # ELW는 아직 다루지 않아요
     assert "247540" in rows and rows["247540"]["note"] == ""                    # 코스닥도
     s = screens()
     assert s["STP-1300"].conditions[0].lookup == "symbol" and load_lookups()["symbol"].tx == "STP1300R03"
@@ -777,7 +778,10 @@ def test_market_master_screens_show_the_history_the_sample_loaded(client, sample
     # a code the books do not hold still has the rules it would trade under, if it is a 주권 or an ETF
     unbooked, _ = _rows(client, "STP7100R02", {"symbol": "900010"})
     assert {r["item"]: r["value"] for r in unbooked}["증권거래세율"] == "0.2%"          # 코스닥 주권: 거래세만
-    assert _rows(client, "STP7100R02", {"symbol": "900030"})[0] == []     # 리츠: not a kind the books trade
+    reit = {r["item"]: r["value"] for r in _rows(client, "STP7100R02", {"symbol": "900030"})[0]}   # R-163: 리츠는 주식
+    etn = {r["item"]: r["value"] for r in _rows(client, "STP7100R02", {"symbol": "900050"})[0]}
+    assert (reit["증권거래세율"], reit["농어촌특별세율"], reit["500,000원 이상"]) == ("0.05%", "0.15%", "1,000원")
+    assert (etn["증권거래세율"], etn["결제주기"]) == ("0%", "T+2") and etn["2,000원 미만"] == "1원"     # ETF 호가단위
 
     loads, _ = _rows(client, "STP7101R01")
     assert [(r["rows_new"], r["rows_changed"], r["rows_delisted"]) for r in loads] == [(0, 2, 1), (1, 2, 0), (8, 0, 0)]

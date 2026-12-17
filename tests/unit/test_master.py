@@ -288,7 +288,8 @@ def kept(tmp_path, day, kospi=KOSPI, kosdaq=KOSDAQ):
 def test_unknown_symbols_come_from_the_latest_master_kept(tmp_path):
     kept(tmp_path, DAY)
     later = [line(Market.KOSPI, "005930", "삼성전자", base_price=56_000), *KOSPI[1:],
-             line(Market.KOSPI, "580001", "어느 ETN", group="EN", base_price=10_000)]
+             line(Market.KOSPI, "580001", "어느 ETN", group="EN", base_price=10_000),
+             line(Market.KOSPI, "58A001", "어느 ELW", group="EW", base_price=100)]
     kept(tmp_path, DAY + dt.timedelta(days=1), kospi=later)
 
     first = master.latest_listing(tmp_path, DAY)               # a later file is not read before its day
@@ -297,8 +298,9 @@ def test_unknown_symbols_come_from_the_latest_master_kept(tmp_path):
     assert lst.day == DAY + dt.timedelta(days=1) and lst.base_price("005930") == 56_000
     assert lst.instrument("069500") == Instrument("069500", "KODEX 200", Market.KOSPI, AssetType.ETF)
     assert lst.instrument("247540") == Instrument("247540", "에코프로비엠", Market.KOSDAQ, AssetType.STOCK)
-    with pytest.raises(master.NotTradable, match="ETN은\\(는\\) 아직 다루지 않아요"):
-        lst.instrument("580001")
+    assert lst.instrument("580001") == Instrument("580001", "어느 ETN", Market.KOSPI, AssetType.ETN)   # R-163
+    with pytest.raises(master.NotTradable, match="ELW은\\(는\\) 아직 다루지 않아요"):
+        lst.instrument("58A001")
     with pytest.raises(master.NotTradable, match="종목 마스터에 없는 종목코드"):
         lst.instrument("999999")
     assert lst.halted("0088M0") and not lst.halted("005930") and not lst.halted("999999")

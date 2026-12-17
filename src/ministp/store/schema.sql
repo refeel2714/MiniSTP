@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.54  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.55  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -212,9 +212,9 @@ insert into asset_groups (group_no, name, description) values
 on conflict (group_no) do nothing;
 
 insert into asset_types (asset_type, group_no, name, order_route, account_type, in_use, description, master_groups) values
-    ('STOCK', 1, '주식', 'API', 'GENERAL', true, '보통주·우선주·리츠. 매도할 때 증권거래세가 붙어요', '{ST}'),
+    ('STOCK', 1, '주식', 'API', 'GENERAL', true, '보통주·우선주·리츠. 매도할 때 증권거래세가 붙어요', '{ST,RT,MF,SC,IF}'),
     ('ETF', 2, 'ETF', 'API', 'GENERAL', true, '상장지수펀드. 매도할 때 거래세가 없어요', '{EF}'),
-    ('ETN', 2, 'ETN', 'API', 'GENERAL', false, '상장지수증권. 증권사가 발행한 채무증권이라 FVPL만', '{EN}'),
+    ('ETN', 2, 'ETN', 'API', 'GENERAL', true, '상장지수증권. 증권사가 발행한 채무증권이라 FVPL만', '{EN}'),
     ('BOND', 3, '채권', 'API', 'GENERAL', true, '장내 채권은 증권사 주문, 장외·해외 채권은 등록', '{}'),
     ('FUND', 4, '펀드', 'BOOKED', 'GENERAL', false, '수량은 좌, 가격은 1,000좌당 기준가. 환매 대금은 펀드마다 T+2~T+8', '{}'),
     ('FUTURE', 5, '선물', 'API', 'FUTOPT', false, '계약 수 × 승수. 증거금과 매일 정산', '{}'),
@@ -294,6 +294,7 @@ create table if not exists bond_cashflows (
 insert into asset_rules (asset_type, effective_from, qty_unit, price_base, settle_days, qty_name, note) values
     ('STOCK', '1900-01-01', 1, 1, 2, '주식 수', '국내 주식 현물: 1주 단위, T+2 결제 (R-11)'),
     ('ETF', '1900-01-01', 1, 1, 2, '주식 수', 'ETF: 1주 단위, T+2 결제 (R-11)'),
+    ('ETN', '1900-01-01', 1, 1, 2, '주식 수', 'ETN: 1주 단위, T+2 결제 (R-163)'),
     ('BOND', '1900-01-01', 1000, 10000, 0, '액면', 'KRX 일반채권시장: 액면 1,000원 단위, 가격은 액면 10,000원당 원, 당일 결제 (R-133)')
 on conflict (asset_type, effective_from) do nothing;
 

@@ -29,7 +29,7 @@ from .ops import OpsError
 
 SIDES = {"D": "차변", "C": "대변"}
 SIDE_WORDS = {"D": "D", "C": "C", "차": "D", "대": "C", "차변": "D", "대변": "C", "DR": "D", "CR": "C"}
-ASSET_TYPES = ("STOCK", "ETF")
+ASSET_TYPES = ("STOCK", "ETF", "ETN")
 CODE_RE = re.compile(r"^[A-Za-z0-9.-]{1,20}$")
 DOC_TYPE_RE = re.compile(r"^[A-Za-z0-9_-]{1,10}$")
 CURRENCY_RE = re.compile(r"^[A-Z]{3}$")

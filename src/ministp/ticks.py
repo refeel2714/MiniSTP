@@ -28,7 +28,7 @@ def tick_table() -> list[tuple[str, int, int | None, int]]:
 
 
 def tick_size(price: Decimal | int, asset_type: AssetType) -> int:
-    if asset_type is AssetType.ETF:
+    if asset_type in (AssetType.ETF, AssetType.ETN):    # R-163: ETN 호가단위는 ETF와 같아요
         return next((tick for upper, tick in _ETF_TICKS if price < upper), 5)
     for upper, tick in _STOCK_TICKS:
         if price < upper:

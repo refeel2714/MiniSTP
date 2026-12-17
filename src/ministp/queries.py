@@ -965,7 +965,7 @@ def holdings_view(base: Dataset, ledger: Ledger, quotes=None, now: dt.datetime |
                     "day_change"), rows)
 
 
-ASSET_TYPE_NAMES = {"STOCK": "주식", "ETF": "ETF"}
+ASSET_TYPE_NAMES = {"STOCK": "주식", "ETF": "ETF", "ETN": "ETN"}
 
 
 def holdings_mix(view: Dataset) -> Dataset:
@@ -1465,8 +1465,9 @@ def instrument_rules(books, symbol: str, today: dt.date, inst=None) -> Dataset:
             ("세금", "증권거래세율", _pct(tx), "매도할 때만"),
             ("세금", "농어촌특별세율", _pct(rural), "매도할 때만"),
             ("결제", "결제주기", f"T+{cycle[1]}" if cycle else None, "오늘 체결하면 적용되는 규칙")]
+    family = "ETF" if inst.asset_type.value == "ETN" else inst.asset_type.value   # R-163: ETN 호가단위는 ETF 표
     for asset, lo, hi, tick in tick_table():
-        if asset == inst.asset_type.value:
+        if asset == family:
             band = "모든 가격" if not lo and hi is None else f"{lo:,}원 이상" if hi is None else f"{hi:,}원 미만"
             rows.append(("호가단위", band, f"{tick:,}원", ""))
     return Dataset(("kind", "item", "value", "note"), tuple(rows))
@@ -1597,7 +1598,7 @@ def risk_rules() -> Dataset:
 
 # ---------- STP-4500 분개 모형 ----------
 
-ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "BOND": "채권", "": "전체"}
+ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "ETN": "ETN", "BOND": "채권", "": "전체"}
 MARKET_NAMES = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
 
 
