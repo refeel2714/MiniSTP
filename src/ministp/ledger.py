@@ -85,6 +85,11 @@ class BondLedgerError(ValueError):
     """R-135~R-139: a bond event the books cannot take (not held, a paid period, interest still to settle)."""
 
 
+class TermError(ValueError):
+    """R-164: a step of a short-term product contract (RP·발행어음·CP) the books cannot take: a contract number
+    used twice, more principal than is left, a date before the contract's last change."""
+
+
 class LedgerHaltedError(RuntimeError):
     """A listener (e.g. the DB store) failed; this in-memory ledger may no longer
     match the durable record and must be rebuilt from it."""
@@ -349,15 +354,63 @@ class BondRedemptionEvent:
     principal: int
 
 
+# ---------- 단기금융 (R-164): RP·발행어음·CP·전단채·CD 계약 ----------
+# 증권사 화면·지점에서 거래하고 원장에는 등록해요(Open API에 주문이 없어요). 넣는 순간 전표가 돼요(D10). 계약 하나는
+# 계약번호(holding_id) 하나이고 계좌의 기본 장부에 실려요. 이율은 문자열(Decimal)로 실어요.
+
+@dataclass(frozen=True)
+class TermPlacementEvent:
+    """가입 (차 단기금융상품 / 대 증권예치금). 이미 있는 계약번호면 추가 입금이고, 만기가 없는 계약(수시 RP)만 받아요.
+    `rate`는 연 이율 %, `maturity`는 만기일(그날은 이자가 붙지 않아요). `maturity_amount`는 할인 상품(CP·전단채·CD)의
+    만기 액면: 주면 이자는 (액면 − 매입금액)을 날수로 나눠 매일 쌓여요."""
+    date: dt.date
+    holding_id: str
+    product_id: str
+    amount: int
+    rate: str
+    maturity: dt.date | None = None
+    maturity_amount: int | None = None
+
+
+@dataclass(frozen=True)
+class TermRateEvent:
+    """약정 이율이 `date`부터 바뀜 (수시 RP). 전표는 없고 그날부터의 이자 발생만 달라져요."""
+    date: dt.date
+    holding_id: str
+    rate: str
+
+
+@dataclass(frozen=True)
+class TermAccrualEvent:
+    """`date`까지의 이자 발생 (계약마다 차 미수수익 / 대 이자수익). `accruals`는 (계약번호, 금액): 그날까지의 누적 이자
+    (원 미만 절사) − 이미 잡은 금액."""
+    date: dt.date
+    accruals: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class TermRedemptionEvent:
+    """만기 상환·중도 해지·일부 출금·이자 수령. `principal`은 돌려받은 원금(0이면 이자만), `interest`는 세전 이자,
+    `tax`는 원천징수(선납세금). 원금이 다 빠지면 계약이 끝나고 남은 미수수익을 모두 지워요. 받은 이자와 잡아 둔
+    미수수익의 차이는 이자수익으로 가요."""
+    date: dt.date
+    holding_id: str
+    principal: int
+    interest: int
+    tax: int
+
+
 Event = (DepositEvent | OpeningPositionEvent | ExecutionEvent | SettlementEvent | CostCorrectionEvent | RevaluationEvent | NavEvent
          | LateExecutionEvent | DayClosedEvent | DividendAccrualEvent | DividendPaymentEvent | DividendCancelEvent
          | WithdrawalEvent | TransferOutEvent | TransferInEvent | AdjustmentEvent | AdjustmentCancelEvent
          | ShareChangeEvent | BookCashMoveEvent
-         | BondExecutionEvent | BondAccrualEvent | BondCouponEvent | BondRedemptionEvent)
+         | BondExecutionEvent | BondAccrualEvent | BondCouponEvent | BondRedemptionEvent
+         | TermPlacementEvent | TermRateEvent | TermAccrualEvent | TermRedemptionEvent)
 
 
 BOND_EVENTS = (BondExecutionEvent, BondAccrualEvent, BondCouponEvent, BondRedemptionEvent)
 BOND_VALUATION_KINDS = ("BOND_VALUATION", "BOND_VALUATION_REVERSAL")
+TERM_EVENTS = (TermPlacementEvent, TermRateEvent, TermAccrualEvent, TermRedemptionEvent)
 
 
 def bond_coupon_ref(symbol: str, period_end: dt.date) -> str:
@@ -594,6 +647,70 @@ class Dividend:
         return 0 if self.paid_on or self.canceled_on else self.accrued
 
 
+DAYS_IN_YEAR = 365                     # R-164: 이자 일수 기준 (원화 RP·발행어음·CP)
+INTEREST_TAX_RATES = (Decimal("0.14"), Decimal("0.014"))   # 법인 이자 원천징수: 법인세, 지방소득세
+
+
+def interest_withholding(gross: int) -> int:
+    """R-164: 이자 원천징수의 기본값. 법인세 14%와 지방소득세 1.4%를 각각 10원 미만 절사. 실제로 뗀 금액이 다르면
+    입력할 때 적어요."""
+    return sum(truncate_won(gross * r) // 10 * 10 for r in INTEREST_TAX_RATES) if gross > 0 else 0
+
+
+TERM_MOVE_KINDS = ("PLACE", "RATE", "ACCRUAL", "REDEEM")   # 공통코드 TERM_MOVE_KIND
+
+
+@dataclass(frozen=True)
+class TermHolding:
+    """단기금융 계약 하나 (원리금형, 상각후원가)."""
+    holding_id: str
+    product_id: str
+    opened_on: dt.date
+    maturity: dt.date | None
+    rate: Decimal                       # 지금 약정 이율 (연 %)
+    maturity_amount: int | None = None  # 할인 상품의 만기 액면
+    principal: int = 0                  # 남은 원금 (1200)
+    accrued: int = 0                    # 아직 받지 않은 발생 이자 (1050)
+    accrued_total: int = 0              # 지금까지 발생시킨 이자 합 (누적 목표와 비교하는 값)
+    received: int = 0                   # 받은 세전 이자 합
+    tax: int = 0                        # 원천징수 합
+    segments: tuple[tuple[dt.date, int, Decimal], ...] = ()   # (그날부터, 원금, 이율): 이자 계산 구간
+    closed_on: dt.date | None = None
+
+    def interest_through(self, date: dt.date) -> int:
+        """가입일부터 `date`까지(그날 포함) 약정대로 붙는 이자의 누적, 원 미만 절사. 만기일부터는 붙지 않아요."""
+        end = date + dt.timedelta(days=1)
+        if self.maturity is not None:
+            end = min(end, self.maturity)
+        if self.maturity_amount is not None:     # 할인 상품: 할인액을 날수로 고르게
+            days = (self.maturity - self.opened_on).days
+            gone = max((end - self.opened_on).days, 0)
+            return (self.maturity_amount - self.segments[0][1]) * gone // days
+        total = Fraction(0)
+        for i, (start, principal, rate) in enumerate(self.segments):
+            stop = min(end, self.segments[i + 1][0]) if i + 1 < len(self.segments) else end
+            if stop > start:
+                total += Fraction(principal) * Fraction(rate) * (stop - start).days / (100 * DAYS_IN_YEAR)
+        return math.floor(total)
+
+    @property
+    def value(self) -> int:
+        """원금 + 미수수익: 순자산에 들어가는 금액."""
+        return self.principal + self.accrued
+
+
+@dataclass(frozen=True)
+class TermMove:
+    """단기금융 이벤트 하나가 계약에 한 일: 단기금융 보유 원장의 한 줄 (ERD v2.56)."""
+    date: dt.date
+    holding_id: str
+    kind: str                 # TERM_MOVE_KINDS
+    principal_delta: int      # 1200 단기금융상품 변동
+    accrued_delta: int        # 1050 미수수익 변동
+    interest: int = 0         # 이 이벤트가 잡은 이자수익 (4040)
+    tax: int = 0              # 원천징수세액 (1040)
+
+
 @dataclass
 class _State:
     positions: dict[str, Position] = field(default_factory=dict)
@@ -627,6 +744,9 @@ class _State:
     # R-110: symbol -> book cost − broker 매입금액 still held (an opening at a company book value)
     opening_gaps: dict[str, int] = field(default_factory=dict)
     last_entry: dt.date | None = None    # the latest book date of any event, kept as events are recorded
+    terms: dict[str, TermHolding] = field(default_factory=dict)      # R-164: 계약번호 -> 단기금융 계약
+    term_moves: list[TermMove] = field(default_factory=list)          # 단기금융 이벤트마다 계약별 줄
+    term_entries: dict[int, tuple[JournalEntry, ...]] = field(default_factory=dict)   # event position -> its entries
 
 
 class Ledger:
@@ -851,6 +971,108 @@ class Ledger:
     def bond_positions(self) -> dict[str, BondPosition]:
         """Bonds held, and bonds sold whose last coupon is still to come."""
         return {k: v for k, v in self._s.bonds.items() if v.face or v.receivable}
+
+    # ----- 단기금융 (R-164) -----
+
+    def place_term(self, date: dt.date, holding_id: str, product_id: str, amount: int, rate: Decimal | str = "0",
+                   maturity: dt.date | None = None, maturity_amount: int | None = None) -> TermHolding:
+        """R-164: 가입 또는 추가 입금 (차 단기금융상품 / 대 증권예치금). 출금가능금액 안에서만."""
+        rate = Decimal(str(rate))
+        if amount <= 0 or rate < 0 or not product_id:
+            raise TermError("금액은 0보다 크고 이율은 0 이상이어야 해요")
+        h = self._s.terms.get(holding_id)
+        if h is None:
+            if not holding_id:
+                raise TermError("계약번호가 비어 있어요")
+            if maturity is not None and maturity <= date:
+                raise TermError(f"만기일 {maturity}은 가입일 {date} 뒤여야 해요")
+            if maturity_amount is not None and (maturity is None or maturity_amount <= amount or rate):
+                raise TermError("할인 상품은 만기일과 매입금액보다 큰 만기 액면이 있고 이율은 비워요")
+        else:
+            if h.closed_on:
+                raise TermError(f"{holding_id}는 {h.closed_on}에 끝난 계약이에요")
+            if h.maturity is not None or maturity is not None or maturity_amount is not None:
+                raise TermError(f"{holding_id}는 만기가 있는 계약이라 추가 입금을 받지 않아요. 새 계약으로 가입해 주세요")
+            if product_id != h.product_id or rate != h.rate:
+                raise TermError(f"{holding_id}의 상품·이율과 달라요 (이율 변경은 따로 기록해요)")
+            if date < h.segments[-1][0]:
+                raise TermError(f"{holding_id}: {date}는 마지막 원금·이율 변경일 {h.segments[-1][0]}보다 앞이에요")
+        self.check_cash(date, amount, out=True)
+        self._record(TermPlacementEvent(date, holding_id, product_id, amount, format(rate, "f"), maturity,
+                                        maturity_amount))
+        return self._s.terms[holding_id]
+
+    def _open_term(self, holding_id: str) -> TermHolding:
+        h = self._s.terms.get(holding_id)
+        if h is None or h.closed_on:
+            raise TermError(f"{holding_id}는 보유 중인 단기금융 계약이 아니에요")
+        return h
+
+    def set_term_rate(self, date: dt.date, holding_id: str, rate: Decimal | str) -> TermHolding:
+        """R-164: 약정 이율 변경 (만기 없는 계약만). 그날부터의 이자 발생에 쓰여요."""
+        h, rate = self._open_term(holding_id), Decimal(str(rate))
+        if h.maturity is not None:
+            raise TermError(f"{holding_id}는 만기가 있는 계약이라 이율이 바뀌지 않아요")
+        if rate < 0 or rate == h.rate:
+            raise TermError(f"{holding_id}: 이율 {rate}%는 지금 이율과 같거나 0보다 작아요")
+        if date < h.segments[-1][0]:
+            raise TermError(f"{holding_id}: {date}는 마지막 원금·이율 변경일 {h.segments[-1][0]}보다 앞이에요")
+        self.check_not_behind(date, "a rate change")
+        self._record(TermRateEvent(date, holding_id, format(rate, "f")))
+        return self._s.terms[holding_id]
+
+    def interest_due(self, date: dt.date) -> dict[str, int]:
+        """`date`까지 더 잡아야 할 이자: 계약마다 누적 목표 − 이미 잡은 금액 (0보다 큰 것만)."""
+        out = {}
+        for hid, h in self._s.terms.items():
+            if not h.closed_on and date >= h.opened_on:
+                more = h.interest_through(date) - h.accrued_total
+                if more > 0:
+                    out[hid] = more
+        return out
+
+    def accrue_terms(self, date: dt.date) -> dict[str, int]:
+        """R-164: 그날까지의 이자를 발생시켜요 (차 미수수익 / 대 이자수익). 더 잡을 것이 없으면 기록하지 않아요."""
+        due = self.interest_due(date)
+        if due:
+            self.check_not_behind(date, "an interest accrual")
+            self._record(TermAccrualEvent(date, tuple(sorted(due.items()))))
+        return due
+
+    def redeem_term(self, date: dt.date, holding_id: str, principal: int, interest: int = 0,
+                    tax: int | None = None) -> TermHolding:
+        """R-164: 만기 상환·해지·일부 출금·이자 수령 (차 증권예치금·선납세금 / 대 단기금융상품·미수수익·이자수익).
+        세금을 비우면 기본 원천징수(`interest_withholding`)예요."""
+        h = self._open_term(holding_id)
+        tax = interest_withholding(interest) if tax is None else tax
+        if principal < 0 or interest < 0 or principal + interest <= 0:
+            raise TermError("돌려받은 원금이나 이자 가운데 하나는 0보다 커야 해요")
+        if principal > h.principal:
+            raise TermError(f"{holding_id}: 원금 {principal:,}은 남은 원금 {h.principal:,}보다 커요")
+        if h.maturity_amount is not None and principal not in (0, h.principal):
+            raise TermError(f"{holding_id}: 할인 상품은 일부만 돌려받을 수 없어요")
+        if tax < 0 or (interest and tax >= interest) or (not interest and tax):
+            raise TermError(f"{holding_id}: 원천징수 {tax:,}은 이자 {interest:,}보다 작아야 해요")
+        if date < h.segments[-1][0]:
+            raise TermError(f"{holding_id}: {date}는 마지막 원금·이율 변경일 {h.segments[-1][0]}보다 앞이에요")
+        self.check_not_behind(date, "a redemption")
+        self._record(TermRedemptionEvent(date, holding_id, principal, interest, tax))
+        return self._s.terms[holding_id]
+
+    def term_holdings(self, open_only: bool = False) -> dict[str, TermHolding]:
+        """단기금융 계약, 가입한 차례대로 (R-164)."""
+        return {k: v for k, v in self._s.terms.items() if not (open_only and v.closed_on)}
+
+    def term_moves(self) -> list[TermMove]:
+        return list(self._s.term_moves)
+
+    def term_entries(self, n: int) -> tuple[JournalEntry, ...]:
+        """`n`번째 이벤트(0부터)가 만든 단기금융 전표. 장부 원장이 기본 장부에 그대로 실어요."""
+        return self._s.term_entries.get(n, ())
+
+    def term_value(self) -> int:
+        """단기금융 원금 + 미수수익 합."""
+        return sum(h.value for h in self._s.terms.values())
 
     def next_settlement_date(self, up_to: dt.date) -> dt.date | None:
         """Earliest unsettled settlement date on or before `up_to`."""
@@ -1265,6 +1487,8 @@ class Ledger:
         made = tuple(e for e in self._s.journal[n:] if isinstance(ev, BOND_EVENTS) or e.kind in BOND_VALUATION_KINDS)
         if made:   # the book ledger carries these to the default book as they are (R-135)
             self._s.bond_entries[len(self._events)] = made
+        if isinstance(ev, TERM_EVENTS) and len(self._s.journal) > n:   # 단기금융도 기본 장부에 그대로 (R-164)
+            self._s.term_entries[len(self._events)] = tuple(self._s.journal[n:])
         self._events.append(ev)
         if self._s.last_entry is None or book_date(ev) > self._s.last_entry:
             self._s.last_entry = book_date(ev)
@@ -1339,6 +1563,28 @@ class Ledger:
                 self._apply_bond_coupon(ev)
             case BondRedemptionEvent():
                 self._apply_bond_redemption(ev)
+            case TermPlacementEvent():
+                self._apply_term_placement(ev)
+            case TermRateEvent():
+                h = self._open_term(ev.holding_id)
+                if h.maturity is not None or ev.date < h.segments[-1][0]:
+                    raise TermError(f"{ev.holding_id}: {ev.date}에는 이율을 바꿀 수 없어요")
+                self._s.terms[ev.holding_id] = replace(
+                    h, rate=Decimal(ev.rate), segments=h.segments + ((ev.date, h.principal, Decimal(ev.rate)),))
+                self._s.term_moves.append(TermMove(ev.date, ev.holding_id, "RATE", 0, 0))
+            case TermAccrualEvent():
+                for hid, amount in ev.accruals:
+                    h = self._open_term(hid)
+                    if amount <= 0:
+                        raise TermError(f"{hid}: 이자 발생 {amount:,}원을 기록할 수 없어요")
+                for hid, amount in ev.accruals:
+                    h = self._s.terms[hid]
+                    self._s.terms[hid] = replace(h, accrued=h.accrued + amount, accrued_total=h.accrued_total + amount)
+                    self._s.journal.append(entry(ev.date, "TERM_ACCRUAL", hid, Dr(Account.ACCRUED_INTEREST, amount),
+                                                 Cr(Account.INTEREST_INCOME, amount)))
+                    self._s.term_moves.append(TermMove(ev.date, hid, "ACCRUAL", 0, amount, amount))
+            case TermRedemptionEvent():
+                self._apply_term_redemption(ev)
             case DayClosedEvent():
                 self._s.closed_through = ev.date
                 self._s.closed_days[ev.date] = self._s.last_nav_row
@@ -1410,7 +1656,8 @@ class Ledger:
         """No cash, no holding, nothing to receive or to pay."""
         return not self.positions() and not self.bond_positions() and not any(
             self.account_balance(a) for a in (Account.CASH, Account.SELL_RECEIVABLE, Account.BUY_PAYABLE,
-                                              Account.DIVIDEND_RECEIVABLE, Account.ACCRUED_INTEREST))
+                                              Account.DIVIDEND_RECEIVABLE, Account.ACCRUED_INTEREST,
+                                              Account.TERM_DEPOSIT))
 
     def _apply_opening(self, ev: OpeningPositionEvent) -> None:
         self._s.positions[ev.symbol] = Position(ev.qty, ev.book_cost)
@@ -1625,6 +1872,42 @@ class Ledger:
         self._s.bond_moves.append(BondMove(ev.date, ev.symbol, "REDEMPTION", f"REDEEM-{ev.symbol}", -ev.face,
                                            -pos.book_cost, 0, pnl))
 
+    def _apply_term_placement(self, ev: TermPlacementEvent) -> None:
+        h = self._s.terms.get(ev.holding_id)
+        rate = Decimal(ev.rate)
+        if h is None:
+            h = TermHolding(ev.holding_id, ev.product_id, ev.date, ev.maturity, rate, ev.maturity_amount)
+        elif h.closed_on or h.maturity is not None or ev.date < h.segments[-1][0]:
+            raise TermError(f"{ev.holding_id}: {ev.date}에는 추가 입금을 받을 수 없어요")
+        principal = h.principal + ev.amount
+        self._s.terms[ev.holding_id] = replace(h, principal=principal,
+                                               segments=h.segments + ((ev.date, principal, h.rate),))
+        self._s.journal.append(entry(ev.date, "TERM_PLACEMENT", ev.holding_id,
+                                     Dr(Account.TERM_DEPOSIT, ev.amount), Cr(Account.CASH, ev.amount)))
+        self._s.term_moves.append(TermMove(ev.date, ev.holding_id, "PLACE", ev.amount, 0))
+
+    def _apply_term_redemption(self, ev: TermRedemptionEvent) -> None:
+        h = self._open_term(ev.holding_id)
+        if ev.principal > h.principal:
+            raise TermError(f"{ev.holding_id}: 원금 {ev.principal:,}을 돌려받을 수 없어요 (남은 원금 {h.principal:,})")
+        left = h.principal - ev.principal
+        closing = left == 0
+        cleared = h.accrued if closing else min(h.accrued, ev.interest)   # 끝나는 계약은 남은 미수수익을 모두 지워요
+        more = ev.interest - cleared
+        segments = h.segments if closing or not ev.principal else h.segments + ((ev.date, left, h.rate),)
+        self._s.terms[ev.holding_id] = replace(
+            h, principal=left, accrued=h.accrued - cleared, accrued_total=h.accrued_total + more,
+            received=h.received + ev.interest, tax=h.tax + ev.tax, segments=segments,
+            closed_on=ev.date if closing else None)
+        self._s.journal.append(entry(ev.date, "TERM_REDEMPTION", ev.holding_id,
+                                     Dr(Account.CASH, ev.principal + ev.interest - ev.tax),
+                                     Dr(Account.PREPAID_TAX, ev.tax),
+                                     Cr(Account.TERM_DEPOSIT, ev.principal),
+                                     Cr(Account.ACCRUED_INTEREST, cleared),
+                                     Cr(Account.INTEREST_INCOME, max(more, 0)),
+                                     Dr(Account.INTEREST_INCOME, max(-more, 0))))
+        self._s.term_moves.append(TermMove(ev.date, ev.holding_id, "REDEEM", -ev.principal, -cleared, more, ev.tax))
+
     def _nav_row(self, date: dt.date, closes: dict[str, int], bond_prices=()) -> NavRow:
         cash = self.cash_balance()
         recv = self.account_balance(Account.SELL_RECEIVABLE) + self.account_balance(Account.DIVIDEND_RECEIVABLE)
@@ -1639,6 +1922,8 @@ class Ledger:
             rule = asset_rules.rule_for(AssetType.BOND, date)
             mv += sum(rule.amount(p.face, prices[sym]) for sym, p in bonds.items() if p.face)
             recv += sum(p.coupon_due for p in bonds.values())
+        mv += sum(h.principal for h in self._s.terms.values())     # R-164: 단기금융은 원금 + 미수수익
+        recv += sum(h.accrued for h in self._s.terms.values())
         net = cash + recv - pay + mv  # R-60
         units = self._s.units
         per1000 = round2(Decimal(net) / units * 1000) if units else INITIAL_NAV  # R-62

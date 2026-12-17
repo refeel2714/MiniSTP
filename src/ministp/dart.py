@@ -242,8 +242,8 @@ def watch(holdings: list[tuple[str, str, str]], key: str, root: Path, date_from:
     if (date_to - date_from).days >= MAX_DAYS:
         raise DartError(f"기간은 {MAX_DAYS}일까지예요.")
     result = Watch(date_from, date_to)
-    stocks = [(s, n) for s, n, t in holdings if t != "ETF"]
-    result.skipped += [(s, n, "ETF: 발행회사 공시 대상 아님") for s, n, t in holdings if t == "ETF"]
+    stocks = [(s, n) for s, n, t in holdings if t not in ("ETF", "ETN")]
+    result.skipped += [(s, n, f"{t}: 발행회사 공시 대상 아님") for s, n, t in holdings if t in ("ETF", "ETN")]
     if not stocks:
         return result
     codes, result.corp_codes_day = load_corp_codes(root, key, today, download)

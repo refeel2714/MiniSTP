@@ -35,6 +35,7 @@ OVER_BUY = {"NONE": "그대로", "WARN": "경고", "BLOCK": "막음"}
 CASH = "CASH"
 DEPOSIT = "CASH_DEPOSIT"
 STOCK_DEFAULT = ("KR_EQ", "KR_EQ_COMMON")
+REIT_DEFAULT = ("ALT", "ALT_REIT")      # R-163: 리츠·인프라 투자회사
 SYMBOL_RE = re.compile(r"^[0-9A-Z]{6,12}$")
 HUNDRED = Decimal(100)
 
@@ -89,10 +90,16 @@ def classify(conn, items, day: dt.date) -> dict[str, ClassOf]:
     """items: (종목, 자산 유형 'STOCK'·'ETF'·…). 지정 행이 있으면 그것, 없으면 주권은 자동, 나머지는 미분류."""
     items = list(items)
     found = assigned(conn, [s for s, _ in items], day)
+    stocks = [s for s, t in items if t == "STOCK" and s not in found]
+    reits = {s for (s,) in conn.execute(      # R-163: 리츠·인프라(증권그룹 RT·IF)는 주식이지만 자산군은 대체·리츠
+        "select symbol from instrument_master_current_v where symbol = any(%s) and sec_group in ('RT', 'IF')",
+        (stocks,))} if stocks else set()
     out = {}
     for symbol, asset_type in items:
         if symbol in found:
             out[symbol] = ClassOf(symbol, *found[symbol][:2], SET, *found[symbol][2:])
+        elif symbol in reits:
+            out[symbol] = ClassOf(symbol, *REIT_DEFAULT, AUTO)
         elif asset_type == "STOCK":
             out[symbol] = ClassOf(symbol, *STOCK_DEFAULT, AUTO)
         else:
@@ -153,7 +160,8 @@ def known_symbol(conn, symbol: str) -> tuple[str, str] | None:
     row = conn.execute("select name, sec_group from instrument_master_current_v where symbol = %s and listed",
                        (symbol,)).fetchone()
     if row:
-        return row[0], {"ST": "STOCK", "EF": "ETF"}.get(row[1], row[1])
+        from .master import GROUP_ASSET
+        return row[0], GROUP_ASSET[row[1]].value if row[1] in GROUP_ASSET else row[1]
     return None
 
 

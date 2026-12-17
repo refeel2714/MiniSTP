@@ -55,7 +55,8 @@ KIND_NAMES = {"DEPOSIT": "본사 자금 입금", "OPENING": "기초 보유", "EX
               "BOOK_COST_MOVE": "병합 장부금액 대체", "INTEREST_ACCRUAL": "채권 이자 발생", "COUPON": "채권 이자 지급",
               "REDEMPTION": "채권 만기 상환", "BOND_VALUATION": "채권 공정가치 평가",
               "BOND_VALUATION_REVERSAL": "전일 채권 평가 역분개",
-              "BOND_AMORTIZATION": "채권 상각"}
+              "BOND_AMORTIZATION": "채권 상각", "TERM_PLACEMENT": "단기금융 가입",
+              "TERM_ACCRUAL": "단기금융 이자 발생", "TERM_REDEMPTION": "단기금융 상환"}
 # The 적요 of a reversal names the kind of the entry it is; the code table (JOURNAL_KIND) wins over these.
 SIDE_NAMES = {"BUY": "매수", "SELL": "매도"}
 MINISTP_NAMES = {a.code: a.value[1] for a in Account}

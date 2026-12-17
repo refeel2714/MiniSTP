@@ -1264,6 +1264,10 @@ def book_ledger(conn: psycopg.Connection, ledger, account_id: str, *, upto: dt.d
         _book_event(bl, ledger, ev, n, default, bks, stored, specified, pay, pos)
         for book, day, kind, ref, sym, lines in bond_books.apply(bl.bonds, conn, ledger, ev, bks, default):
             bl.entries.append(BookEntry(book, day, kind, ref, sym, tuple(BookLine(c, dr, cr) for c, dr, cr in lines)))
+        if default:   # 단기금융 (R-164): 계좌 전표를 기본 장부에 그대로 (계약은 아직 장부를 고르지 않아요)
+            for te in ledger.term_entries(n):
+                bl.entries.append(BookEntry(default, te.date, te.kind, te.source_id, "",
+                                            tuple(BookLine(ln.account.code, ln.debit, ln.credit) for ln in te.lines)))
         bl.entries[e0:] = [dataclasses.replace(e, event=n) for e in bl.entries[e0:]]
         bl.moves[m0:] = [dataclasses.replace(m, event=n) for m in bl.moves[m0:]]
     return bl

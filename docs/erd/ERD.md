@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.53 · 스키마 해시: `96bb53289d2c`
+ERD 버전: v2.56 · 스키마 해시: `454a7ac000a1`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -26,7 +26,7 @@ erDiagram
         text alias "계좌 별칭"
         text broker "증권사 (KIS)"
         text env "환경 (PAPER 모의 / LIVE 실전)"
-        text account_type "계좌 유형 (GENERAL 위탁종합)"
+        text account_type "계좌 유형 (GENERAL 위탁종합 / FUTOPT 선물옵션 / GOLD 금현물)"
         text credential_ref "인증정보 참조 (PC 환경변수 이름 머리말)"
         date opened_on "개설일"
         timestamptz created_at "등록 시각"
@@ -123,14 +123,29 @@ erDiagram
         text prev_hash "앞 행의 해시"
         text hash UK "이 행의 해시 (앞 행 해시 + 이 행 내용)"
     }
+    asset_groups {
+        smallint group_no PK "묶음 번호"
+        text name "묶음 이름"
+        text description "설명"
+    }
+    asset_types {
+        text asset_type PK "상품 유형 코드"
+        smallint group_no FK "묶음 번호"
+        text name "상품 유형 이름"
+        text order_route "주문 경로 (API 증권사 주문 / BOOKED 거래 등록)"
+        text account_type "거래 계좌 종류"
+        boolean in_use "사용 (처리 규칙을 만든 유형)"
+        text description "설명"
+        text[] master_groups "종목 마스터 증권그룹 구분 (이 유형인 것)"
+    }
     instruments {
         text symbol PK "종목코드"
         text name "종목명"
         text market "시장 (KOSPI / KOSDAQ / KRX_BOND 일반채권시장)"
-        text asset_type "자산 유형 (STOCK / ETF / BOND)"
+        text asset_type FK "상품 유형 (사용 중인 유형만)"
     }
     asset_rules {
-        text asset_type PK "자산 유형 (STOCK / ETF / BOND)"
+        text asset_type PK "상품 유형"
         date effective_from PK "적용시작일 (매매일 기준, 1900-01-01은 처음부터)"
         integer qty_unit "수량 단위 (주식 1주, 채권 액면 1,000원)"
         integer price_base "가격 기준 수량 (주식 1주당, 채권 액면 10,000원당)"
@@ -325,6 +340,26 @@ erDiagram
         text inst_type "기관 구분"
         text inst_class "기관 상세 분류 (ID 앞 두 글자)"
         timestamptz created_at "등록 시각"
+    }
+    term_products {
+        text product_id PK "상품 ID"
+        text asset_type FK "상품 유형 (RP·발행어음·CP·전단채·CD)"
+        text name "상품명"
+        text inst_id FK "발행·판매 기관 ID"
+        text created_by "등록자"
+        timestamptz created_at "등록 시각"
+    }
+    term_position_ledger {
+        bigint id PK "행 번호"
+        bigint event_seq FK "원장 이벤트 순번"
+        text account_id FK "계좌 ID"
+        date date "일자"
+        text holding_id "계약번호"
+        text kind "변동 유형 (공통코드 TERM_MOVE_KIND)"
+        bigint principal_delta "원금 증감"
+        bigint accrued_delta "미수수익 증감"
+        bigint interest "이자수익"
+        bigint tax "원천징수세액"
     }
     institution_profiles {
         bigint id PK "행 번호"
@@ -1022,7 +1057,7 @@ erDiagram
         text template_code "분개 모형 코드 (JT- + 이벤트 성격·보유 목적·순번 네 자리)"
         char1 side "차대 (D 차변 / C 대변)"
         text ministp_account FK "MiniSTP 계정코드"
-        text asset_type "자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두)"
+        text asset_type "상품 유형 조건 (비어 있으면 모두)"
         text company_account "법인 계정코드 (비어 있으면 이 예외를 끔)"
         text memo "적요 (비어 있으면 MiniSTP 적요)"
         date effective_from "적용 시작일"
@@ -1615,6 +1650,8 @@ erDiagram
     ledger_events ||--o{ cash_ledger : "event_seq, account_id"
     ledger_events ||--o{ day_closes : "event_seq, account_id"
     trading_accounts ||--o{ audit_log : "account_id"
+    asset_groups ||--o{ asset_types : "group_no"
+    asset_types ||--o{ instruments : "asset_type"
     instruments ||--o{ bond_issues : "isin"
     bond_issues ||--o{ bond_cashflows : "isin, version"
     ledger_events ||--o{ bond_position_ledger : "event_seq, account_id"
@@ -1625,6 +1662,9 @@ erDiagram
     master_loads ||--o{ master_volumes : "load_id"
     master_loads ||--o{ instrument_master_details : "load_id"
     etf_pdf_loads ||--o{ etf_pdf_items : "load_id"
+    asset_types ||--o{ term_products : "asset_type"
+    institutions ||--o{ term_products : "inst_id"
+    ledger_events ||--o{ term_position_ledger : "event_seq, account_id"
     institutions ||--o{ institution_profiles : "inst_id"
     institutions ||--o{ institution_roles : "inst_id"
     institution_loads ||--o{ institution_load_items : "load_id"
@@ -1834,7 +1874,7 @@ erDiagram
 | `alias` | 계좌 별칭 | text | Y |  |
 | `broker` | 증권사 (KIS) | text | Y |  |
 | `env` | 환경 (PAPER 모의 / LIVE 실전) | text | Y |  |
-| `account_type` | 계좌 유형 (GENERAL 위탁종합) | text | Y |  |
+| `account_type` | 계좌 유형 (GENERAL 위탁종합 / FUTOPT 선물옵션 / GOLD 금현물) | text | Y |  |
 | `credential_ref` | 인증정보 참조 (PC 환경변수 이름 머리말) | text | Y |  |
 | `opened_on` | 개설일 | date | Y |  |
 | `created_at` | 등록 시각 | timestamp with time zone | Y |  |
@@ -1961,6 +2001,27 @@ erDiagram
 | `prev_hash` | 앞 행의 해시 | text | Y |  |
 | `hash` | 이 행의 해시 (앞 행 해시 + 이 행 내용) | text | Y | UK |
 
+### asset_groups — 자산 묶음 (화면 번호의 자산 자리, 1~9) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `group_no` | 묶음 번호 | smallint | Y | PK |
+| `name` | 묶음 이름 | text | Y |  |
+| `description` | 설명 | text | Y |  |
+
+### asset_types — 상품 유형 (처리 규칙이 갈리는 단위, 사용 전 유형은 종목 등록 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `asset_type` | 상품 유형 코드 | text | Y | PK |
+| `group_no` | 묶음 번호 | smallint | Y | FK → asset_groups.group_no |
+| `name` | 상품 유형 이름 | text | Y |  |
+| `order_route` | 주문 경로 (API 증권사 주문 / BOOKED 거래 등록) | text | Y |  |
+| `account_type` | 거래 계좌 종류 | text | Y |  |
+| `in_use` | 사용 (처리 규칙을 만든 유형) | boolean | Y |  |
+| `description` | 설명 | text | Y |  |
+| `master_groups` | 종목 마스터 증권그룹 구분 (이 유형인 것) | text[] | Y |  |
+
 ### instruments — 종목 마스터 (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -1968,13 +2029,13 @@ erDiagram
 | `symbol` | 종목코드 | text | Y | PK |
 | `name` | 종목명 | text | Y |  |
 | `market` | 시장 (KOSPI / KOSDAQ / KRX_BOND 일반채권시장) | text | Y |  |
-| `asset_type` | 자산 유형 (STOCK / ETF / BOND) | text | Y |  |
+| `asset_type` | 상품 유형 (사용 중인 유형만) | text | Y | FK → asset_types.asset_type |
 
 ### asset_rules — 자산별 거래 규칙 (자산 유형마다 수량 단위·가격 기준 수량·결제 주기, 매매일에 적용 중인 행으로 계산) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
-| `asset_type` | 자산 유형 (STOCK / ETF / BOND) | text | Y | PK |
+| `asset_type` | 상품 유형 | text | Y | PK |
 | `effective_from` | 적용시작일 (매매일 기준, 1900-01-01은 처음부터) | date | Y | PK |
 | `qty_unit` | 수량 단위 (주식 1주, 채권 액면 1,000원) | integer | Y |  |
 | `price_base` | 가격 기준 수량 (주식 1주당, 채권 액면 10,000원당) | integer | Y |  |
@@ -2202,6 +2263,32 @@ erDiagram
 | `inst_type` | 기관 구분 | text | Y |  |
 | `inst_class` | 기관 상세 분류 (ID 앞 두 글자) | text | Y |  |
 | `created_at` | 등록 시각 | timestamp with time zone | Y |  |
+
+### term_products — 단기금융 상품 (RP·발행어음·CP, 상품 ID는 M + 순번 4자리, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `product_id` | 상품 ID | text | Y | PK |
+| `asset_type` | 상품 유형 (RP·발행어음·CP·전단채·CD) | text | Y | FK → asset_types.asset_type |
+| `name` | 상품명 | text | Y |  |
+| `inst_id` | 발행·판매 기관 ID | text |  | FK → institutions.inst_id |
+| `created_by` | 등록자 | text | Y |  |
+| `created_at` | 등록 시각 | timestamp with time zone | Y |  |
+
+### term_position_ledger — 단기금융 보유 원장 (단기금융 이벤트마다 계약별 한 줄, 합계가 보유) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `event_seq` | 원장 이벤트 순번 | bigint | Y | FK → ledger_events.seq |
+| `account_id` | 계좌 ID | text | Y | FK → ledger_events.account_id |
+| `date` | 일자 | date | Y |  |
+| `holding_id` | 계약번호 | text | Y |  |
+| `kind` | 변동 유형 (공통코드 TERM_MOVE_KIND) | text | Y |  |
+| `principal_delta` | 원금 증감 | bigint | Y |  |
+| `accrued_delta` | 미수수익 증감 | bigint | Y |  |
+| `interest` | 이자수익 | bigint | Y |  |
+| `tax` | 원천징수세액 | bigint | Y |  |
 
 ### institution_profiles — 기관 정보 이력 (변경은 새 행으로 추가) (테이블)
 
@@ -3118,7 +3205,7 @@ erDiagram
 | `template_code` | 분개 모형 코드 (JT- + 이벤트 성격·보유 목적·순번 네 자리) | text | Y |  |
 | `side` | 차대 (D 차변 / C 대변) | character(1) | Y |  |
 | `ministp_account` | MiniSTP 계정코드 | text | Y | FK → accounts_chart.code |
-| `asset_type` | 자산 유형 조건 (STOCK / ETF / BOND, 비어 있으면 모두) | text |  |  |
+| `asset_type` | 상품 유형 조건 (비어 있으면 모두) | text |  |  |
 | `company_account` | 법인 계정코드 (비어 있으면 이 예외를 끔) | text |  |  |
 | `memo` | 적요 (비어 있으면 MiniSTP 적요) | text |  |  |
 | `effective_from` | 적용 시작일 | date | Y |  |
@@ -3962,6 +4049,21 @@ erDiagram
 | `interest` | 이자수익 누계 | numeric |  |  |
 | `tax` | 원천징수세액 누계 | numeric |  |  |
 
+### term_holdings_v — 단기금융 계약 (단기금융 보유 원장의 합, 끝난 계약 포함) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `account_id` | 계좌 ID | text |  |  |
+| `holding_id` | 계약번호 | text |  |  |
+| `product_id` | 상품 ID | text |  |  |
+| `opened_on` | 가입일 | date |  |  |
+| `maturity` | 만기일 (수시 상품은 비어 있음) | date |  |  |
+| `principal` | 남은 원금 | numeric |  |  |
+| `accrued` | 미수수익 | numeric |  |  |
+| `interest` | 이자수익 누계 | numeric |  |  |
+| `tax` | 원천징수세액 누계 | numeric |  |  |
+| `closed_on` | 끝난 날 (원금을 다 돌려받은 날) | date |  |  |
+
 ### cash_balance_v — 계좌별 예수금 잔액 (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -4530,3 +4632,6 @@ erDiagram
 | v2.51 | 2026-12-12 | 개발 요청(스펙 R-158 v1.116, 마이그레이션 `0051_dev_requests`, 12/12 사용자 '현업 개발 요구 → IT 확인 → AI 해석 → 설계·개발 → 테스트 → 운영 배포를 회의·메일 대신 시스템에서', 결정 '추천안 그대로', 초안). 개발 요청 `dev_requests`(DR- + 네 자리, 요청일·요청자), 요청서 판 `dev_request_texts`(제목·구분·내용·관련·희망 시행일, 판은 차례로, IT 접수 뒤엔 보완 요청 때만 요청자가: 트리거 `ministp_dev_request_text`), 단계 이력 `dev_request_events`(상태 18개, 마지막 행이 지금 상태, 순서·요청은 요청자만·AI 결과는 마지막 해석 요청에·테스트 결과는 검수자만·배포 승인은 개발자 아닌 사람(다른 승인권자가 없으면 `same_person` 표시)·제도 도입·원장 로직은 회의록이 있어야 설계 확정: 트리거 `ministp_dev_request_event`), AI 해석서 `dev_interpretations`(LLM 요청번호, 읽은 요청서 판, 해석안·질문만, 요약·해석서·구조, 소스 커밋·스펙·ERD 판, 판은 차례로: 트리거 `ministp_dev_interpretation`), 증적 `dev_evidence`(회의록·의견·메일 원문·링크·첨부 파일과 sha256), 개발 기록 `dev_records`(설계 확정·PR·테스트 결과·운영 배포의 커밋·적용 마이그레이션·verify), 소스 반출 설정 `ai_source_settings`(마지막 행이 지금 값, 없으면 꺼짐) 신설, 일곱 다 수정·삭제·비우기 금지. `user_rights.right_code`에 DEV_REQUEST·DEV_IT·DEV_RELEASE, `ai_jobs.kind`·`ai_model_settings.job_kind`에 DEV(개발 해석), `ai_jobs` 계좌 조건을 CHECK·DEV로. 공통코드 그룹 다섯(구분·상태·해석서 상태·증적·기록)과 감사 행위 여섯. 기존 행은 그대로다. 테이블 139개. |
 | v2.52 | 2026-12-16 | 저장 바스켓(R-159, 초안). 저장 바스켓 `saved_baskets`(바스켓 ID S+숫자 4자리마다 판: 이름 40자·메모 200자·사용 여부·저장한 사람, 삭제는 사용 안 함 판)와 종목 줄 `saved_basket_lines`(판 × 종목 × 배분 비율 %: 쓰는 판은 합계 100, 사용 안 함 판은 줄 없음은 지연 제약 트리거 `ministp_saved_basket_total`) 신설, 둘 다 수정·삭제·비우기 금지. 뷰 `saved_baskets_v`(바스켓마다 마지막 판과 종목 수). 감사 행위 `BASKET_SAVE`. 기존 행은 그대로. 마이그레이션 `0052_saved_baskets`. |
 | v2.53 | 2026-12-17 | 날짜별 거래시간(스펙 R-160 v1.120, 12/12 코어 재점검 F4, 초안). `market_hours`(거래일마다 판: 개장 07:00~12:00·마감 12:00~18:00 시각, 사유 100자, 사용 여부, 등록한 사람, 평일만, 지우면 사용 안 함 판, 수정·삭제·비우기 금지)와 마지막 판 뷰 `market_hours_v`, 감사 행위 `MARKET_HOURS`. 행이 없는 날은 평소 09:00~15:30(새해 첫 거래일 10:00 개장)이라 적용 직후 동작은 전과 같다. 마이그레이션 `0053_market_hours`. |
+| v2.54 | 2026-12-17 | 상품 유형과 묶음(스펙 R-162 v1.121, 12/17 사용자 결정 '9묶음 그대로 확정', 초안). 묶음 `asset_groups`(1 주식 ~ 9 금현물, 화면 번호의 자산 자리)와 상품 유형 `asset_types`(열다섯: 묶음, 주문 경로 API·BOOKED, 계좌 종류, 사용 여부, 종목 마스터 증권그룹). 등록 종목·시장 마스터 대조 뷰가 증권그룹을 이 표로 맞춰 본다(결과는 전과 같다). 지금 처리 규칙이 있는 STOCK·ETF·BOND만 사용이고 사용 전 유형은 종목 등록을 막는다(트리거 `ministp_asset_type_in_use`). 종목의 상품 유형을 `asset_types`에 묶고, 상품 유형 CHECK 넷(종목, 자산별 거래 규칙, 모형 줄 매핑, 관리 분개 모형)과 계좌 유형 CHECK(위탁종합·선물옵션·금현물)를 넓힌다. 공통코드 그룹 주문 경로와 코드 열여섯. 적용 직후 동작은 전과 같다. 마이그레이션 `0054_asset_catalog`. |
+| v2.55 | 2026-12-17 | ETN과 리츠(스펙 R-163 v1.122, 도입 순서 2단계, 초안). 표는 늘지 않는다. 상품 유형 ETN을 사용으로 바꾸고 거래 규칙 한 행(1주 단위, T+2)을 더하고, 주식(STOCK)의 종목 마스터 증권그룹에 리츠 RT·증권투자회사 MF·선박투자회사 SC·인프라투융자회사 IF를 더한다. 기존 행은 그대로. 마이그레이션 `0055_etn_reits`. |
+| v2.56 | 2026-12-17 | 단기금융 RP·발행어음·CP(스펙 R-164 v1.123, 도입 순서 3단계, 초안). 상품 `term_products`(상품 ID M+4자리, 유형 RP·NOTE·BILL, 기관)와 단기금융 보유 원장 `term_position_ledger`(이벤트마다 계약별 한 줄: 원금·미수수익 증감, 이자수익, 원천징수) 신설, 둘 다 수정·삭제·비우기 금지. 뷰 `term_holdings_v`(계약별 합계, 가입 조건은 첫 가입 이벤트에서). 상품 유형 RP·NOTE·BILL을 사용으로 바꾸고, 종목 등록 트리거는 단기금융 유형을 종목으로 받지 않는다. 계정 1200 단기금융상품, 공통코드 그룹 단기금융 보유 변동 유형과 이벤트·전표·예수금 사유 코드 9개 추가(마이그레이션 `0056_term_products`). 기존 행은 바뀌지 않는다. |

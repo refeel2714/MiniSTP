@@ -51,9 +51,9 @@ class damaged:
 
 def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
-    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "bonds", "ties", "cost_rule", "book_journal"]
+    assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "bonds", "terms", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "131개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "133개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -128,7 +128,7 @@ def test_an_event_the_rules_reject_is_reported_not_raised(conn):
 def test_verify_command_prints_the_report_and_exits_zero(conn, capsys):
     rc = cli.run(["verify"], environ={"MINISTP_DATABASE_URL": URL})
     out = capsys.readouterr().out
-    assert rc == 0 and "이상 없음" in out and out.count("OK") == 20 and "문제" not in out
+    assert rc == 0 and "이상 없음" in out and out.count("OK") == 21 and "문제" not in out
 
 
 def test_verify_command_exits_one_when_a_guard_is_off(conn, capsys):
@@ -527,6 +527,16 @@ def _a_bond_fill(conn, tmp_path):
     bonds.book_fill(led, issue, flows, "BOND-1", day, Side.BUY, 1_000_000, "10150", 0)
 
 
+def _a_term_contract(conn, tmp_path):
+    """단기금융 상품 하나와 가입 하나 (R-164): 상품 한 행, 단기금융 보유 원장 한 줄. 표본 장부의 마지막 날 뒤 영업일에."""
+    from ministp import term_products
+    if not conn.execute("select count(*) from term_products").fetchone()[0]:
+        term_products.register(conn, "RP", "수시 RP", "tester")
+    books = load_books(conn, CAL, FEES)
+    day = CAL.add_business_days(books.ledger.last_entry_date(), 1)
+    term_products.place(books, conn, day, "M0001", 100_000, "2.5")
+
+
 def _a_bond_order(conn, tmp_path):
     """채권 주문 하나와 그 취소 (R-140): 주문 의도, 접수 결과, 취소가 한 줄씩."""
     from ministp import bond_issues, bond_orders
@@ -580,6 +590,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        "account_openings": _an_opening, "account_fee_rates": _a_fee_rate,
                        **dict.fromkeys(("bond_issues", "bond_cashflows"), _a_bond_issue),
                        "bond_position_ledger": _a_bond_fill,
+                       **dict.fromkeys(("term_products", "term_position_ledger"), _a_term_contract),
                        **dict.fromkeys(("bond_orders", "bond_order_acks", "bond_order_cancels"), _a_bond_order),
                        **dict.fromkeys(("bond_order_requests", "bond_order_approvals", "bond_order_send_fails"),
                                        _a_bond_request),

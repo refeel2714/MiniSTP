@@ -361,7 +361,7 @@ def test_a_symbol_picked_from_the_master_is_registered_when_requested(sample, co
     found = {r["symbol"]: r for r in rows(run_tx("STP1300R03", ctx, {}))}
     assert found["005930"]["found_in"] == "원장"
     assert found["900060"]["found_in"].startswith("종목 마스터 ") and found["900060"]["asset_type"] == "STOCK"
-    assert "900050" not in found and "900040" not in found          # ETN은 다루지 않고, 상장폐지는 빠져요
+    assert found["900050"]["asset_type"] == "ETN" and "900040" not in found   # ETN도 다루고(R-163), 상장폐지는 빠져요
     assert conn.execute("select 1 from instruments where symbol = '900060'").fetchone() is None
     client = writer(sample)
     r = client.post("/api/action/STP1210U01", json={"params": {"lines": "N1:900060:BUY:1:10000", "picked": "N1"}})
@@ -369,4 +369,5 @@ def test_a_symbol_picked_from_the_master_is_registered_when_requested(sample, co
     assert conn.execute("select name, market, asset_type from instruments where symbol = '900060'").fetchone() == (
         "샘플에너지", "KOSDAQ", "STOCK")
     r = client.post("/api/action/STP1210U01", json={"params": {"lines": "N1:900050:BUY:1:10000", "picked": "N1"}})
-    assert r.status_code == 400 and "주권·ETF만" in r.json()["error"]
+    assert r.status_code == 200, r.json()                            # R-163: ETN도 마스터에서 요청하면 등록돼요
+    assert conn.execute("select asset_type from instruments where symbol = '900050'").fetchone() == ("ETN",)

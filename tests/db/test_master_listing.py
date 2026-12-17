@@ -18,7 +18,7 @@ pytestmark = [pytest.mark.db, pytest.mark.skipif(not URL, reason="MINISTP_TEST_D
 
 HYNIX = line(Market.KOSPI, "000660", "SK하이닉스", base_price=180_000)
 HALTED = line(Market.KOSPI, "123450", "정지된회사", base_price=5_000, halted="Y")
-ETN = line(Market.KOSPI, "580001", "어느 ETN", group="EN", base_price=10_000)
+ETN = line(Market.KOSPI, "580001", "어느 ELW", group="EW", base_price=10_000)   # R-163 뒤 ETN은 다뤄서 ELW로
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def test_a_symbol_not_held_is_bought_and_registered_from_the_master(opened, list
 
 def test_a_symbol_the_master_cannot_give_is_refused_before_the_broker(opened, listing):  # noqa: F811
     conn, broker = opened
-    for sym, why in (("123450", "거래정지"), ("580001", "ETN"), ("999999", "종목 마스터에 없는")):
+    for sym, why in (("123450", "거래정지"), ("580001", "ELW"), ("999999", "종목 마스터에 없는")):
         with pytest.raises(OpsError, match=why):
             place_order(with_master(conn, listing), broker, DAY, sym, Side.BUY, 1)
     assert broker.calls == [] and registered(conn).isdisjoint({"123450", "580001", "999999"})

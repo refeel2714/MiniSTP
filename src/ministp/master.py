@@ -30,6 +30,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
+from . import asset_catalog
 from .instruments import AssetType, Instrument, Market
 
 BASE_URL = "https://new.real.download.dws.co.kr/common/master/"
@@ -157,7 +158,6 @@ GROUPS = {
     "IF": "인프라투융자회사", "DR": "주식예탁증서", "BC": "수익증권", "FS": "외국주권", "FE": "해외ETF",
     "SW": "신주인수권증권", "SR": "신주인수권증서", "EW": "ELW", "PF": "상장 공모펀드",
 }
-ASSET_GROUP = {AssetType.STOCK: "ST", AssetType.ETF: "EF"}   # how the books' asset types map to group codes
 
 
 @dataclass(frozen=True)
@@ -383,7 +383,8 @@ def load_day(root: Path, day: dt.date) -> dict[str, MasterRow]:
 
 # ---------- R-115: the master as the source of instruments ----------
 
-GROUP_ASSET = {g: a for a, g in ASSET_GROUP.items()}   # 다루는 구분: 주권(ST), ETF(EF)
+# 다루는 구분 -> 상품 유형 (R-162: 사용 중인 상품 유형의 증권그룹, asset_catalog)
+GROUP_ASSET = {g: t.asset_type for t in asset_catalog.TYPES if t.in_use for g in t.master_groups}
 
 
 class NotTradable(Exception):
@@ -404,7 +405,7 @@ class Listing:
             raise NotTradable(f"{self.day} 종목 마스터에 없는 종목코드예요: {symbol}")
         asset = GROUP_ASSET.get(r.group)
         if asset is None:
-            raise NotTradable(f"{symbol} {r.name}: {r.group_name}은(는) 아직 다루지 않아요 (주권·ETF만)")
+            raise NotTradable(f"{symbol} {r.name}: {r.group_name}은(는) 아직 다루지 않아요")
         return Instrument(symbol, r.name, r.market, asset)
 
     def base_price(self, symbol: str) -> int | None:
@@ -529,7 +530,7 @@ def check(day: dt.date, rows: dict[str, MasterRow], prev_day: dt.date | None, pr
         diffs = []
         if r.market != inst.market:
             diffs.append(f"시장 {inst.market.value} → 마스터 {r.market.value}")
-        if ASSET_GROUP.get(inst.asset_type) != r.group:
+        if r.group not in asset_catalog.master_groups(inst.asset_type):
             diffs.append(f"구분 {inst.asset_type.value} → 마스터 {r.group_name}")
         if diffs:
             findings.append(Finding(BAD, "등록 종목", f"{sym} {inst.name}: " + ", ".join(diffs)))

@@ -30,9 +30,9 @@ from . import audit
 from .journal_templates import CO_FIT, REVERSALS, TEMPLATES, TEMPLATES_BY_CODE, USER_SEQ, fitting, is_user_code
 from .ops import OpsError
 
-ASSETS = {"STOCK": "주식", "ETF": "ETF", "BOND": "채권"}
+ASSETS = {"STOCK": "주식", "ETF": "ETF", "ETN": "ETN", "BOND": "채권"}
 MARKETS = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
-ASSET_WORDS = {"주식": "STOCK", "ETF": "ETF", "STOCK": "STOCK", "채권": "BOND", "BOND": "BOND"}
+ASSET_WORDS = {"주식": "STOCK", "ETF": "ETF", "STOCK": "STOCK", "ETN": "ETN", "채권": "BOND", "BOND": "BOND"}
 MARKET_WORDS = {"코스피": "KOSPI", "코스닥": "KOSDAQ", "KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ"}
 ANY_WORDS = {"", "전체", "-"}
 # 종목이 있는 이벤트의 전표만 자산 유형·시장으로 갈라요. 입출금·대체·조정·평가(계좌 합계)는 종목이 없어요.

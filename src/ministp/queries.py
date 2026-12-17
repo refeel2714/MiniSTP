@@ -965,7 +965,7 @@ def holdings_view(base: Dataset, ledger: Ledger, quotes=None, now: dt.datetime |
                     "day_change"), rows)
 
 
-ASSET_TYPE_NAMES = {"STOCK": "주식", "ETF": "ETF"}
+ASSET_TYPE_NAMES = {"STOCK": "주식", "ETF": "ETF", "ETN": "ETN"}
 
 
 def holdings_mix(view: Dataset) -> Dataset:
@@ -1465,8 +1465,9 @@ def instrument_rules(books, symbol: str, today: dt.date, inst=None) -> Dataset:
             ("세금", "증권거래세율", _pct(tx), "매도할 때만"),
             ("세금", "농어촌특별세율", _pct(rural), "매도할 때만"),
             ("결제", "결제주기", f"T+{cycle[1]}" if cycle else None, "오늘 체결하면 적용되는 규칙")]
+    family = "ETF" if inst.asset_type.value == "ETN" else inst.asset_type.value   # R-163: ETN 호가단위는 ETF 표
     for asset, lo, hi, tick in tick_table():
-        if asset == inst.asset_type.value:
+        if asset == family:
             band = "모든 가격" if not lo and hi is None else f"{lo:,}원 이상" if hi is None else f"{hi:,}원 미만"
             rows.append(("호가단위", band, f"{tick:,}원", ""))
     return Dataset(("kind", "item", "value", "note"), tuple(rows))
@@ -1597,7 +1598,7 @@ def risk_rules() -> Dataset:
 
 # ---------- STP-4500 분개 모형 ----------
 
-ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "BOND": "채권", "": "전체"}
+ASSET_NAMES = {"STOCK": "주식", "ETF": "ETF", "ETN": "ETN", "BOND": "채권", "": "전체"}
 MARKET_NAMES = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
 
 
@@ -1865,10 +1866,10 @@ def _as_of(conn: psycopg.Connection, day: dt.date | None) -> dt.date | None:
     return conn.execute("select max(base_date) from master_loads").fetchone()[0]
 
 
-GROUP_OF = {"STOCK": "ST", "ETF": "EF"}   # a registered asset type and the 증권그룹 the master gives it
 _MATCH_SQL = """case when n.symbol is null then 'MISSING'
             when not n.listed then 'DELISTED'
-            when n.market <> i.market or n.sec_group <> case i.asset_type when 'STOCK' then 'ST' when 'ETF' then 'EF' end
+            when n.market <> i.market
+                 or n.sec_group <> all (coalesce((select t.master_groups from asset_types t where t.asset_type = i.asset_type), '{}'))
                  then 'DIFFERENT'
             when replace(n.name, ' ', '') <> replace(i.name, ' ', '') then 'RENAMED'
             else 'MATCH' end"""
@@ -1915,7 +1916,8 @@ def market_instruments(conn: psycopg.Connection, day: dt.date | None = None, mar
                       order by m.symbol, m.valid_from desc),
              shown as (select coalesce(n.symbol, i.symbol) as symbol, coalesce(n.name, i.name) as name,
                               coalesce(n.market, i.market) as market,
-                              coalesce(n.sec_group, case i.asset_type when 'STOCK' then 'ST' when 'ETF' then 'EF' end)
+                              coalesce(n.sec_group, (select t.master_groups[1] from asset_types t
+                                                                  where t.asset_type = i.asset_type))
                                   as sec_group,
                               n.state, coalesce(n.listed, true) as listed, n.valid_from,
                               case when i.symbol is not null then '등록' end as registered,
@@ -1936,11 +1938,12 @@ def market_instruments(conn: psycopg.Connection, day: dt.date | None = None, mar
 def master_instrument(conn: psycopg.Connection, symbol: str, day: dt.date | None = None):
     """The code as the market master has it on `day`, as an Instrument the fee and tick rules take; None when the
     master does not hold it or it is not a 주권 or an ETF (the only kinds the books trade)."""
-    from .instruments import AssetType, Instrument, Market
+    from .instruments import Instrument, Market
     row = conn.execute("select name, market, sec_group from instrument_master where symbol = %s and valid_from <= %s"
                        " order by valid_from desc limit 1", (symbol, _as_of(conn, day))).fetchone()
-    asset = {v: k for k, v in GROUP_OF.items()}.get(row[2]) if row else None
-    return Instrument(symbol, row[0], Market(row[1]), AssetType(asset)) if asset else None
+    from .asset_catalog import asset_of_group
+    asset = asset_of_group(row[2]) if row else None
+    return Instrument(symbol, row[0], Market(row[1]), asset) if asset else None
 
 
 def _master_rows(conn: psycopg.Connection, symbol: str, day: dt.date | None) -> list[dict]:

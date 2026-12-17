@@ -198,5 +198,7 @@ def test_rule_is_chosen_by_trade_date():
         asset_rules.rule_for(AssetType.BOND, D("1899-12-31"))
 
 
-def test_every_asset_type_has_a_rule():
-    assert {r.asset_type for r in asset_rules.RULES} == set(AssetType)
+def test_every_asset_type_in_use_has_a_rule():
+    from ministp import asset_catalog          # R-162: 사용 전 유형은 처리 규칙을 만들 때 행을 더해요
+    # R-164: 단기금융은 종목이 아니라 계약이라 거래 규칙이 없어요
+    assert {r.asset_type for r in asset_rules.RULES} == set(asset_catalog.instrument_types())

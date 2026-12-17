@@ -44,6 +44,7 @@ _MIN = dt.date(1900, 1, 1)      # '처음부터'. DB 표의 적용시작일과 �
 RULES: tuple[AssetRule, ...] = (
     AssetRule(AssetType.STOCK, _MIN, 1, 1, 2, "주식 수", "국내 주식 현물: 1주 단위, T+2 결제 (R-11)"),
     AssetRule(AssetType.ETF, _MIN, 1, 1, 2, "주식 수", "ETF: 1주 단위, T+2 결제 (R-11)"),
+    AssetRule(AssetType.ETN, _MIN, 1, 1, 2, "주식 수", "ETN: 1주 단위, T+2 결제 (R-163)"),
     AssetRule(AssetType.BOND, _MIN, 1_000, 10_000, 0, "액면",
               "KRX 일반채권시장: 액면 1,000원 단위, 가격은 액면 10,000원당 원, 당일 결제 (R-133)"),
 )

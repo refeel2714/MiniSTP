@@ -21,6 +21,7 @@ class Account(Enum):
     FVPL_VALUATION = ("1110", "FVPL 금융자산 평가조정", "D")
     FVOCI_STOCK = ("1120", "FVOCI 금융자산", "D")                 # R-120: 장부 배분의 FVOCI 장부만 써요
     FVOCI_VALUATION = ("1130", "FVOCI 금융자산 평가조정", "D")
+    TERM_DEPOSIT = ("1200", "단기금융상품", "D")                  # R-164: RP·발행어음·CP 원금 (상각후원가)
     FVPL_BOND = ("1300", "FVPL 채무증권", "D")                    # R-135: 경과이자를 뺀 취득원가
     FVPL_BOND_VALUATION = ("1310", "FVPL 채무증권 평가조정", "D")
     FVOCI_BOND = ("1320", "FVOCI 채무증권", "D")                  # R-144: FVOCI 장부의 채권, 상각후원가

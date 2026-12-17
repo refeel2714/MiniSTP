@@ -68,6 +68,8 @@ class FeeSchedule:
                 (Market.KOSDAQ, AssetType.STOCK): (Decimal("0.0020"), Decimal("0")),
                 (Market.KOSPI, AssetType.ETF): zero,
                 (Market.KOSDAQ, AssetType.ETF): zero,
+                (Market.KOSPI, AssetType.ETN): zero,          # R-163: ETN 매도에는 거래세가 없어요
+                (Market.KOSDAQ, AssetType.ETN): zero,
                 (Market.KRX_BOND, AssetType.BOND): zero,      # R-133: 채권 매도에는 거래세가 없어요
             },
         ).with_tax_rules(SELL_TAX_CHANGES)
