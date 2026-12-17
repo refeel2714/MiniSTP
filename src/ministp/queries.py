@@ -1865,10 +1865,10 @@ def _as_of(conn: psycopg.Connection, day: dt.date | None) -> dt.date | None:
     return conn.execute("select max(base_date) from master_loads").fetchone()[0]
 
 
-GROUP_OF = {"STOCK": "ST", "ETF": "EF"}   # a registered asset type and the 증권그룹 the master gives it
 _MATCH_SQL = """case when n.symbol is null then 'MISSING'
             when not n.listed then 'DELISTED'
-            when n.market <> i.market or n.sec_group <> case i.asset_type when 'STOCK' then 'ST' when 'ETF' then 'EF' end
+            when n.market <> i.market
+                 or n.sec_group <> all (coalesce((select t.master_groups from asset_types t where t.asset_type = i.asset_type), '{}'))
                  then 'DIFFERENT'
             when replace(n.name, ' ', '') <> replace(i.name, ' ', '') then 'RENAMED'
             else 'MATCH' end"""
@@ -1915,7 +1915,8 @@ def market_instruments(conn: psycopg.Connection, day: dt.date | None = None, mar
                       order by m.symbol, m.valid_from desc),
              shown as (select coalesce(n.symbol, i.symbol) as symbol, coalesce(n.name, i.name) as name,
                               coalesce(n.market, i.market) as market,
-                              coalesce(n.sec_group, case i.asset_type when 'STOCK' then 'ST' when 'ETF' then 'EF' end)
+                              coalesce(n.sec_group, (select t.master_groups[1] from asset_types t
+                                                                  where t.asset_type = i.asset_type))
                                   as sec_group,
                               n.state, coalesce(n.listed, true) as listed, n.valid_from,
                               case when i.symbol is not null then '등록' end as registered,
@@ -1936,11 +1937,12 @@ def market_instruments(conn: psycopg.Connection, day: dt.date | None = None, mar
 def master_instrument(conn: psycopg.Connection, symbol: str, day: dt.date | None = None):
     """The code as the market master has it on `day`, as an Instrument the fee and tick rules take; None when the
     master does not hold it or it is not a 주권 or an ETF (the only kinds the books trade)."""
-    from .instruments import AssetType, Instrument, Market
+    from .instruments import Instrument, Market
     row = conn.execute("select name, market, sec_group from instrument_master where symbol = %s and valid_from <= %s"
                        " order by valid_from desc limit 1", (symbol, _as_of(conn, day))).fetchone()
-    asset = {v: k for k, v in GROUP_OF.items()}.get(row[2]) if row else None
-    return Instrument(symbol, row[0], Market(row[1]), AssetType(asset)) if asset else None
+    from .asset_catalog import asset_of_group
+    asset = asset_of_group(row[2]) if row else None
+    return Instrument(symbol, row[0], Market(row[1]), asset) if asset else None
 
 
 def _master_rows(conn: psycopg.Connection, symbol: str, day: dt.date | None) -> list[dict]:

@@ -5,7 +5,7 @@
 -- ERD v2.53 -> v2.54 (스펙 R-162 v1.121, 12/17 사용자 결정 '9묶음 그대로 확정'). 표 둘(asset_groups 묶음,
 -- asset_types 상품 유형)을 만들고 묶음 아홉과 상품 유형 열다섯을 넣는다. 지금 처리 규칙이 있는 STOCK·ETF·BOND만
 -- 사용이고, 나머지는 사용 전이라 종목으로 등록할 수 없다(트리거). 상품 유형 CHECK 넷과 계좌 유형 CHECK를 넓히고,
--- 종목의 상품 유형을 asset_types에 묶고, 공통코드 그룹 하나(주문 경로)와 코드 열여섯(주문 경로 둘, 상품 유형 열둘, 계좌 유형 둘)을 더한다. 기존 행은 그대로이고
+-- 종목의 상품 유형을 asset_types에 묶고, 마스터 대조 뷰가 상품 유형 표의 증권그룹으로 구분을 맞춰 보게 하고, 공통코드 그룹 하나(주문 경로)와 코드 열여섯(주문 경로 둘, 상품 유형 열둘, 계좌 유형 둘)을 더한다. 기존 행은 그대로이고
 -- 적용 직후 동작은 전과 같다.
 
 create table asset_groups (
@@ -21,7 +21,8 @@ create table asset_types (
     order_route  text not null check (order_route in ('API', 'BOOKED')),
     account_type text not null check (account_type in ('GENERAL', 'FUTOPT', 'GOLD')),
     in_use       boolean not null default false,
-    description  text not null default ''
+    description  text not null default '',
+    master_groups text[] not null default '{}'
 );
 
 insert into asset_groups (group_no, name, description) values
@@ -36,22 +37,22 @@ insert into asset_groups (group_no, name, description) values
     (9, '금현물', 'KRX 금현물 (금현물 계좌)')
 on conflict (group_no) do nothing;
 
-insert into asset_types (asset_type, group_no, name, order_route, account_type, in_use, description) values
-    ('STOCK', 1, '주식', 'API', 'GENERAL', true, '보통주·우선주·리츠. 매도할 때 증권거래세가 붙어요'),
-    ('ETF', 2, 'ETF', 'API', 'GENERAL', true, '상장지수펀드. 매도할 때 거래세가 없어요'),
-    ('ETN', 2, 'ETN', 'API', 'GENERAL', false, '상장지수증권. 증권사가 발행한 채무증권이라 FVPL만'),
-    ('BOND', 3, '채권', 'API', 'GENERAL', true, '장내 채권은 증권사 주문, 장외·해외 채권은 등록'),
-    ('FUND', 4, '펀드', 'BOOKED', 'GENERAL', false, '수량은 좌, 가격은 1,000좌당 기준가. 환매 대금은 펀드마다 T+2~T+8'),
-    ('FUTURE', 5, '선물', 'API', 'FUTOPT', false, '계약 수 × 승수. 증거금과 매일 정산'),
-    ('OPTION', 5, '옵션', 'API', 'FUTOPT', false, '계약 수 × 승수. 프리미엄을 주고받아요'),
-    ('ELS', 6, 'ELS·DLS', 'BOOKED', 'GENERAL', false, '청약하고 발행일에 확정. 평가가격은 증권사 제공가'),
-    ('ELW', 6, 'ELW', 'API', 'GENERAL', false, '주식워런트증권. 거래소에서 주식처럼 사고팔아요'),
-    ('GSTOCK', 7, '해외주식', 'API', 'GENERAL', false, '외화 예수금·환전·환율 평가가 함께 필요해요'),
-    ('RP', 8, 'RP', 'BOOKED', 'GENERAL', false, '환매조건부채권. 약정 이율로 이자가 쌓여요'),
-    ('NOTE', 8, '발행어음', 'BOOKED', 'GENERAL', false, '증권사가 발행한 어음. 약정 이율로 이자가 쌓여요'),
-    ('MMF', 8, 'MMF', 'BOOKED', 'GENERAL', false, '머니마켓펀드. 법인은 다음 날 기준가로 환매해요'),
-    ('BILL', 8, 'CP·전단채·CD', 'BOOKED', 'GENERAL', false, '할인해서 사고 만기에 액면을 받아요'),
-    ('GOLD', 9, '금현물', 'BOOKED', 'GOLD', false, '1g 단위, 당일 결제. 금융상품이 아니라 원가 기준')
+insert into asset_types (asset_type, group_no, name, order_route, account_type, in_use, description, master_groups) values
+    ('STOCK', 1, '주식', 'API', 'GENERAL', true, '보통주·우선주·리츠. 매도할 때 증권거래세가 붙어요', '{ST}'),
+    ('ETF', 2, 'ETF', 'API', 'GENERAL', true, '상장지수펀드. 매도할 때 거래세가 없어요', '{EF}'),
+    ('ETN', 2, 'ETN', 'API', 'GENERAL', false, '상장지수증권. 증권사가 발행한 채무증권이라 FVPL만', '{EN}'),
+    ('BOND', 3, '채권', 'API', 'GENERAL', true, '장내 채권은 증권사 주문, 장외·해외 채권은 등록', '{}'),
+    ('FUND', 4, '펀드', 'BOOKED', 'GENERAL', false, '수량은 좌, 가격은 1,000좌당 기준가. 환매 대금은 펀드마다 T+2~T+8', '{}'),
+    ('FUTURE', 5, '선물', 'API', 'FUTOPT', false, '계약 수 × 승수. 증거금과 매일 정산', '{}'),
+    ('OPTION', 5, '옵션', 'API', 'FUTOPT', false, '계약 수 × 승수. 프리미엄을 주고받아요', '{}'),
+    ('ELS', 6, 'ELS·DLS', 'BOOKED', 'GENERAL', false, '청약하고 발행일에 확정. 평가가격은 증권사 제공가', '{}'),
+    ('ELW', 6, 'ELW', 'API', 'GENERAL', false, '주식워런트증권. 거래소에서 주식처럼 사고팔아요', '{EW}'),
+    ('GSTOCK', 7, '해외주식', 'API', 'GENERAL', false, '외화 예수금·환전·환율 평가가 함께 필요해요', '{}'),
+    ('RP', 8, 'RP', 'BOOKED', 'GENERAL', false, '환매조건부채권. 약정 이율로 이자가 쌓여요', '{}'),
+    ('NOTE', 8, '발행어음', 'BOOKED', 'GENERAL', false, '증권사가 발행한 어음. 약정 이율로 이자가 쌓여요', '{}'),
+    ('MMF', 8, 'MMF', 'BOOKED', 'GENERAL', false, '머니마켓펀드. 법인은 다음 날 기준가로 환매해요', '{}'),
+    ('BILL', 8, 'CP·전단채·CD', 'BOOKED', 'GENERAL', false, '할인해서 사고 만기에 액면을 받아요', '{}'),
+    ('GOLD', 9, '금현물', 'BOOKED', 'GOLD', false, '1g 단위, 당일 결제. 금융상품이 아니라 원가 기준', '{}')
 on conflict (asset_type) do nothing;
 
 alter table instruments drop constraint instruments_asset_type_check;
@@ -65,6 +66,20 @@ alter table journal_template_versions drop constraint journal_template_versions_
 alter table journal_template_versions add constraint journal_template_versions_asset_type_check check (asset_type in ('STOCK', 'ETF', 'BOND', 'ETN', 'FUND', 'FUTURE', 'OPTION', 'ELS', 'ELW', 'GSTOCK', 'RP', 'NOTE', 'MMF', 'BILL', 'GOLD'));
 alter table trading_accounts drop constraint trading_accounts_account_type_check;
 alter table trading_accounts add constraint trading_accounts_account_type_check check (account_type in ('GENERAL', 'FUTOPT', 'GOLD'));
+
+-- 등록 종목과 시장 마스터 대조 (R-91): 구분이 같은지는 상품 유형 표의 증권그룹으로 본다(전과 같은 결과).
+create or replace view instrument_master_match_v as
+select i.symbol, i.name, i.market, i.asset_type,
+       c.name as master_name, c.market as master_market, c.sec_group as master_group, c.listed,
+       c.halted, c.liquidation, c.managed, c.warning, c.valid_from,
+       case when c.symbol is null then 'MISSING'
+            when not c.listed then 'DELISTED'
+            when c.market <> i.market
+              or c.sec_group <> all (coalesce((select t.master_groups from asset_types t where t.asset_type = i.asset_type), '{}'))
+                 then 'DIFFERENT'                                                  -- v2.54: 상품 유형 표의 증권그룹
+            when replace(c.name, ' ', '') <> replace(i.name, ' ', '') then 'RENAMED'
+            else 'MATCH' end as status
+  from instruments i left join instrument_master_current_v c using (symbol);
 
 comment on column instruments.asset_type is '상품 유형 (사용 중인 유형만)';
 comment on column trading_accounts.account_type is '계좌 유형 (GENERAL 위탁종합 / FUTOPT 선물옵션 / GOLD 금현물)';
@@ -84,6 +99,7 @@ comment on column asset_types.order_route is '주문 경로 (API 증권사 주�
 comment on column asset_types.account_type is '거래 계좌 종류';
 comment on column asset_types.in_use is '사용 (처리 규칙을 만든 유형)';
 comment on column asset_types.description is '설명';
+comment on column asset_types.master_groups is '종목 마스터 증권그룹 구분 (이 유형인 것)';
 
 -- 사용 전 상품 유형은 종목으로 등록하지 못한다 (R-162): 처리 규칙(수량·결제·세금·분개)이 아직 없다.
 create or replace function ministp_asset_type_in_use() returns trigger language plpgsql as $$

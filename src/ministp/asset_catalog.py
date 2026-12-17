@@ -36,6 +36,7 @@ class AssetTypeInfo:
     account_type: str     # GENERAL(위탁종합) | FUTOPT(선물옵션) | GOLD(금현물)
     in_use: bool
     description: str
+    master_groups: tuple[str, ...] = ()   # 종목 마스터(KIS)의 증권그룹 구분 코드 가운데 이 유형인 것
 
 
 ORDER_ROUTES = {"API": "증권사 주문", "BOOKED": "거래 등록"}
@@ -56,15 +57,15 @@ GROUPS: tuple[AssetGroup, ...] = (
 
 T = AssetType
 TYPES: tuple[AssetTypeInfo, ...] = (
-    AssetTypeInfo(T.STOCK, 1, "주식", "API", "GENERAL", True, "보통주·우선주·리츠. 매도할 때 증권거래세가 붙어요"),
-    AssetTypeInfo(T.ETF, 2, "ETF", "API", "GENERAL", True, "상장지수펀드. 매도할 때 거래세가 없어요"),
-    AssetTypeInfo(T.ETN, 2, "ETN", "API", "GENERAL", False, "상장지수증권. 증권사가 발행한 채무증권이라 FVPL만"),
+    AssetTypeInfo(T.STOCK, 1, "주식", "API", "GENERAL", True, "보통주·우선주·리츠. 매도할 때 증권거래세가 붙어요", ("ST",)),
+    AssetTypeInfo(T.ETF, 2, "ETF", "API", "GENERAL", True, "상장지수펀드. 매도할 때 거래세가 없어요", ("EF",)),
+    AssetTypeInfo(T.ETN, 2, "ETN", "API", "GENERAL", False, "상장지수증권. 증권사가 발행한 채무증권이라 FVPL만", ("EN",)),
     AssetTypeInfo(T.BOND, 3, "채권", "API", "GENERAL", True, "장내 채권은 증권사 주문, 장외·해외 채권은 등록"),
     AssetTypeInfo(T.FUND, 4, "펀드", "BOOKED", "GENERAL", False, "수량은 좌, 가격은 1,000좌당 기준가. 환매 대금은 펀드마다 T+2~T+8"),
     AssetTypeInfo(T.FUTURE, 5, "선물", "API", "FUTOPT", False, "계약 수 × 승수. 증거금과 매일 정산"),
     AssetTypeInfo(T.OPTION, 5, "옵션", "API", "FUTOPT", False, "계약 수 × 승수. 프리미엄을 주고받아요"),
     AssetTypeInfo(T.ELS, 6, "ELS·DLS", "BOOKED", "GENERAL", False, "청약하고 발행일에 확정. 평가가격은 증권사 제공가"),
-    AssetTypeInfo(T.ELW, 6, "ELW", "API", "GENERAL", False, "주식워런트증권. 거래소에서 주식처럼 사고팔아요"),
+    AssetTypeInfo(T.ELW, 6, "ELW", "API", "GENERAL", False, "주식워런트증권. 거래소에서 주식처럼 사고팔아요", ("EW",)),
     AssetTypeInfo(T.GSTOCK, 7, "해외주식", "API", "GENERAL", False, "외화 예수금·환전·환율 평가가 함께 필요해요"),
     AssetTypeInfo(T.RP, 8, "RP", "BOOKED", "GENERAL", False, "환매조건부채권. 약정 이율로 이자가 쌓여요"),
     AssetTypeInfo(T.NOTE, 8, "발행어음", "BOOKED", "GENERAL", False, "증권사가 발행한 어음. 약정 이율로 이자가 쌓여요"),
@@ -90,6 +91,16 @@ def group_of(asset_type: AssetType | str) -> AssetGroup:
     return _BY_GROUP[info(asset_type).group_no]
 
 
+def master_groups(asset_type: AssetType | str) -> tuple[str, ...]:
+    """종목 마스터의 증권그룹 구분 가운데 이 상품 유형인 것 (대조 R-91·마스터에서 등록 R-115)."""
+    return info(asset_type).master_groups
+
+
+def asset_of_group(sec_group: str) -> AssetType | None:
+    """증권그룹 구분 -> 사용 중인 상품 유형 (원장이 다루지 않는 구분이면 None)."""
+    return next((t.asset_type for t in TYPES if t.in_use and sec_group in t.master_groups), None)
+
+
 def in_use() -> tuple[AssetType, ...]:
     return tuple(t.asset_type for t in TYPES if t.in_use)
 
@@ -100,6 +111,7 @@ def group_rows() -> list[tuple]:
 
 
 def type_rows() -> list[tuple]:
-    """DB 표 asset_types와 같은 모양의 행 (asset_type, group_no, name, order_route, account_type, in_use, description)."""
-    return [(t.asset_type.value, t.group_no, t.name, t.order_route, t.account_type, t.in_use, t.description)
-            for t in TYPES]
+    """DB 표 asset_types와 같은 모양의 행 (asset_type, group_no, name, order_route, account_type, in_use, description,
+    master_groups)."""
+    return [(t.asset_type.value, t.group_no, t.name, t.order_route, t.account_type, t.in_use, t.description,
+             list(t.master_groups)) for t in TYPES]

@@ -13,7 +13,7 @@ from ministp.instruments import AssetType
 def test_tables_hold_the_catalog(conn):  # noqa: F811
     groups = conn.execute("select group_no, name, description from asset_groups order by group_no").fetchall()
     assert [tuple(r) for r in groups] == asset_catalog.group_rows()
-    types = conn.execute("select asset_type, group_no, name, order_route, account_type, in_use, description"
+    types = conn.execute("select asset_type, group_no, name, order_route, account_type, in_use, description, master_groups"
                          " from asset_types").fetchall()
     assert sorted(map(tuple, types)) == sorted(asset_catalog.type_rows())
     assert codes.check(conn) == []

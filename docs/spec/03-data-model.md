@@ -435,7 +435,7 @@ R-162. 원본은 코드(`asset_catalog`)이고 표는 같은 값을 싣는다. �
 | 테이블 | 컬럼 | 설명 |
 |---|---|---|
 | asset_groups | group_no, name, description | 묶음 1~9 (화면 번호의 자산 자리) |
-| asset_types | asset_type, group_no, name, order_route, account_type, in_use, description | 상품 유형 열다섯. 주문 경로 API·BOOKED, 계좌 종류 GENERAL·FUTOPT·GOLD. `instruments.asset_type`이 참조 |
+| asset_types | asset_type, group_no, name, order_route, account_type, in_use, description, master_groups | 상품 유형 열다섯. 주문 경로 API·BOOKED, 계좌 종류 GENERAL·FUTOPT·GOLD. `instruments.asset_type`이 참조 |
 
 ## 원장 무결성 점검 (v1.11)
 
