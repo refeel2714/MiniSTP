@@ -42,7 +42,6 @@ EXECUTES = {"NEXT_OPEN": "다음 영업일 시가 (시장가)"}
 GUIDE = "GUIDE"                      # 최대 편입의 한도: 계좌 투자 지침의 종목 비중 한도
 SYMBOL_RE = re.compile(r"^[0-9A-Z]{6,12}$")
 MAX_SYMBOLS = 20
-CLOSE_TIME = dt.time(15, 30)          # 장 마감: 영업일 이 앞은 장중 가격이에요
 HUNDRED = Decimal(100)
 # 다시 결재 요청하지 않는 요청 상태: 반려·취소·만료된 요청이면 같은 신호일에 다시 올릴 수 있어요
 DEAD = ("REJECTED", "CANCELED", "EXPIRED")
@@ -662,8 +661,8 @@ def plan_lines(plan: dict, pf, names: dict[str, str] | None = None) -> tuple[lis
 
 
 def is_intraday(calendar, now: dt.datetime) -> bool:
-    """영업일 장 마감(15:30) 전이면 장중이에요. 종가 기준 전략은 그 뒤에 계산해요."""
-    return calendar.is_business_day(now.date()) and now.time() < CLOSE_TIME
+    """영업일 장 마감(평소 15:30, 거래시간이 바뀐 날은 그날 마감, R-160) 전이면 장중이에요. 종가 기준 전략은 그 뒤에 계산해요."""
+    return calendar.is_business_day(now.date()) and now.time() < calendar.hours(now.date()).close
 
 
 def _requested(conn, strategy_id: str, day: dt.date) -> str:

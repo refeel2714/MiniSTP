@@ -52,6 +52,7 @@ grids:
         fields:
           - {name: day, label: 영업일, type: date, column: date, readonly: true}
           - {name: closes, label: "그날 종가 (종목=종가)"}
+          - {name: skip_missed, label: 앞의 빠진 날 건너뛰기, type: bool}
       - id: close
         label: 장부 마감
         tx: STP2400U02

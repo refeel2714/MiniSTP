@@ -42,7 +42,7 @@ import urllib.parse
 
 import psycopg
 
-from . import adjustments, approval, audit, cash
+from . import adjustments, approval, audit, cash, market_hours
 from .broker import KisClient, KisConfig, KisError, trading_env
 from .calendar import CalendarNotLoadedError
 from .cli import ask_missing, krx_calendar
@@ -52,8 +52,8 @@ from .oms import OrderStatus
 from .accounts import (STATUSES, add_account, add_company, erp_code_on, list_accounts, profile_on, set_erp_code,
                        set_profile, set_status)
 from .ops import (IntradayRunner, OpsError, acquire_writer, cancel_order,
-                  close_books, confirm_order, daily_close, daily_refusal, gate_status, load_books, open_books,
-                  parse_closes,
+                  catch_up, close_books, confirm_order, daily_close, daily_refusal, days_text, gate_status,
+                  load_books, missed_days, missed_refusal, open_books, parse_closes,
                   refuse_sample_database, require_current_schema, resolve_break)
 from .recon import Cause, Status
 from . import dev, rights
@@ -62,7 +62,26 @@ from .store import DEFAULT_ACCOUNT, PostgresLedgerStore, SchemaError
 from .store import migrate as mg
 
 DB_NAME = "ministp"
-MARKET_OPEN, MARKET_CLOSE = dt.time(9, 0), dt.time(15, 20)
+
+
+def _in_session(calendar, at: dt.datetime) -> bool:
+    """주문·취소·장중 run을 받는 때: 영업일 개장부터 주문 마감(평소 09:00~15:20)까지. 거래시간이 바뀐 날은 그날 시간(R-160)."""
+    if not calendar.is_business_day(at.date()):
+        return False
+    h = calendar.hours(at.date())
+    return h.open <= at.time() <= h.order_cutoff
+
+
+def _session_text(calendar, at: dt.datetime) -> str:
+    """'영업일 09:00~15:20': 오늘 거래시간이 바뀌었으면 그 시각과 까닭을 함께."""
+    from .calendar import REGULAR_HOURS
+    day = at.date()
+    try:
+        h = calendar.hours(day) if calendar.is_business_day(day) else REGULAR_HOURS
+    except CalendarNotLoadedError:
+        h = REGULAR_HOURS
+    note = f", 오늘은 {h.note}" if h.special and h.note else (", 오늘은 거래시간이 바뀐 날" if h.special else "")
+    return f"영업일 {h.open:%H:%M}~{h.order_cutoff:%H:%M}{note}"
 
 
 def _cost_fix(books, today: dt.date, args) -> int:
@@ -172,6 +191,9 @@ def audited(args, today: dt.date):
         return cmd.upper(), args.account, (args.date or today).isoformat(), None
     if cmd == "resolve":
         return "RESOLVE", None, str(args.result_id), {"cause": args.cause, "note": args.note}
+    if cmd == "hours" and what in ("set", "clear"):
+        return "MARKET_HOURS", None, args.date.isoformat(), (
+            {"open": args.open, "close": args.close, "note": args.note} if what == "set" else {"change": "삭제"})
     if cmd == "company" and what == "add":
         return "COMPANY_ADD", None, args.company_id, {"alias": args.alias, "erp_code": args.erp_code,
                                                      "legal_name": args.name}
@@ -1332,6 +1354,11 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p.add_argument("--date", type=dt.date.fromisoformat, help="지난 영업일을 다시 대사할 때")
     p.add_argument("--close", action="append", default=[], metavar="종목=종가", dest="closes",
                    help="지난 날짜를 그 뒤 장이 열린 다음에 돌릴 때 그날 종가 (종목마다 한 번씩, 예: --close 069500=80540)")
+    p.add_argument("--catch-up", action="store_true",
+                   help="일 마감을 빠뜨린 지난 영업일을 보여 줘요. --apply를 붙이면 날짜 순서대로 채워요 (R-161)")
+    p.add_argument("--apply", action="store_true", help="--catch-up과 함께: 빠진 날을 정말 채워요 (없으면 미리 보기)")
+    p.add_argument("--skip-missed", action="store_true",
+                   help="앞에 빠진 영업일이 있어도 채우지 않고 이 날을 마감해요 (그 날들은 다시 채울 수 없어요)")
     p = sub.add_parser("close", parents=[by_account],
                        help="장부 마감: 불일치가 있던 날을 원인 판단(resolve) 뒤에 직접 마감 (깨끗한 날은 daily가 마감해요)")
     p.add_argument("--date", type=dt.date.fromisoformat, help="마감할 영업일 (기본: 오늘)")
@@ -1353,6 +1380,18 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--asset-type", help="이 자산 유형을 거래·보유한 계좌에만 (빈 값이면 모든 계좌)")
     q.add_argument("--description", help="설명")
     sub.add_parser("status", parents=[by_account])
+    p = sub.add_parser("hours", help="날짜별 거래시간: 수능일처럼 장 시간이 바뀌는 날 (R-160). 주문 마감·장중 run·일 마감 시각이 따라가요")
+    what = p.add_subparsers(dest="what", required=True)
+    q = what.add_parser("list", help="오늘부터 평소와 다른 날 (등록한 날 + 새해 첫 거래일)")
+    q.add_argument("--days", type=int, default=400, metavar="N", help="오늘부터 며칠 안 (기본 400)")
+    q.add_argument("--all", action="store_true", help="지난 날과 지운 판까지 등록 이력 전부")
+    q = what.add_parser("set", help="그날 개장·마감 시각을 적어요 (있으면 다음 판)")
+    q.add_argument("date", type=dt.date.fromisoformat, metavar="날짜")
+    q.add_argument("--open", required=True, metavar="HH:MM", help="개장 (예: 10:00)")
+    q.add_argument("--close", required=True, metavar="HH:MM", help="마감 (예: 16:30)")
+    q.add_argument("--note", required=True, metavar="사유", help="예: 2027학년도 수능")
+    q = what.add_parser("clear", help="그날 등록을 지워 평소 시간으로 (지난 판은 남아요)")
+    q.add_argument("date", type=dt.date.fromisoformat, metavar="날짜")
     p = sub.add_parser("company", help="법인 목록·등록, 법인 정보 변경, ERP 회사코드 지정 (장부를 가진 회사)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -2244,6 +2283,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 conn, lambda: audited(args, today), refused=(OpsError,),
                 failed=(KisError, CalendarNotLoadedError, SchemaError, psycopg.Error)):
             require_current_schema(conn)    # v1.95: 모든 명령이 맨 먼저, 어느 DB인지와 함께 (resolve도 빠지지 않게)
+            market_hours.attach(conn, calendar)     # R-160: 수능일처럼 거래시간이 바뀐 날은 그 시간으로
             if args.cmd == "audit":
                 require_current_schema(conn)
                 return _audit(conn, args)
@@ -2278,6 +2318,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
             if args.cmd == "guide":
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _guides(conn, args, today)
+
+            if args.cmd == "hours":             # 거래시간은 원장에 쓰지 않아요: run이 떠 있어도 돼요
+                return _hours(conn, args, calendar, today)
 
             if args.cmd == "book" and args.what not in ("cash-move-approve", "cash-move-reject"):
                 require_current_schema(conn)    # 장부 등록은 원장에 쓰지 않아요: run이 떠 있어도 돼요
@@ -2382,6 +2425,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 else:
                     print("장부 마감: 아직 마감한 날이 없어요")
                 _holiday_deadline(calendar, led, today, always=True)
+                missed = missed_days(books, today)       # R-161: 일 마감을 빠뜨린 지난 영업일
+                if missed:
+                    print(f"일 마감을 하지 않은 지난 영업일 {len(missed)}일: {days_text(missed)}. "
+                          "`daily --catch-up`으로 미리 보고 `--apply`로 채우거나, 오늘 일 마감을 `daily --skip-missed`로 돌려 넘어가요.")
+                for day, h in market_hours.upcoming(calendar, today, 14):    # R-160: 2주 안에 거래시간이 바뀌는 날
+                    print(f"거래시간 변경 {day}: {market_hours.describe(h)} {h.note}")
                 return 0
 
             if args.cmd == "cash":
@@ -2430,15 +2479,15 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 return 0
 
             if args.cmd == "run":
-                if not (MARKET_OPEN <= started.time() <= MARKET_CLOSE) or not calendar.is_business_day(today):
-                    print("장중(영업일 09:00~15:20)에 실행해 주세요.")
+                if not _in_session(calendar, started):
+                    print(f"장중({_session_text(calendar, started)})에 실행해 주세요.")
                     return 2
                 return _run_intraday(books, broker, today, environ, feed_factory, console, now, acct.env_prefix,
                                      getattr(args, "move_alert", None))
 
             if args.cmd == "order":
-                if not (MARKET_OPEN <= started.time() <= MARKET_CLOSE) or not calendar.is_business_day(today):
-                    return _not_now(conn, args, today, "장중(영업일 09:00~15:20)에만 주문해요.")
+                if not _in_session(calendar, started):
+                    return _not_now(conn, args, today, f"장중({_session_text(calendar, started)})에만 주문해요.")
                 polls = iter(range(15))  # up to ~30 seconds
 
                 def wait() -> bool:
@@ -2467,8 +2516,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 return 0
 
             if args.cmd == "cancel":
-                if not (MARKET_OPEN <= started.time() <= MARKET_CLOSE) or not calendar.is_business_day(today):
-                    print("장중(영업일 09:00~15:20)에만 취소해요.")
+                if not _in_session(calendar, started):
+                    print(f"장중({_session_text(calendar, started)})에만 취소해요.")
                     return 2
                 polls = iter(range(10))  # up to ~20 seconds
 
@@ -2503,25 +2552,21 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                     print("답이 없던 주문을 모두 확인했어요. 장중 run이 승인된 요청을 이어서 보내요.")
                 return 0
 
+            if args.cmd == "daily" and args.catch_up:
+                return _catch_up(conn, calendar, fees, books, broker, args, today, started)
+
             if args.cmd == "daily":
                 day = args.date or today
+                if args.apply:
+                    raise OpsError("--apply는 --catch-up과 함께 써요.")
                 refusal = daily_refusal(calendar, day, started)   # 화면의 '일 마감 실행'과 같은 규칙 (v1.98, v1.110)
+                if not refusal and not args.skip_missed:
+                    refusal = missed_refusal(books, day, command="daily" + (f" --date {day}" if args.date else ""))
                 if refusal:
                     return _not_now(conn, args, today, refusal)
                 given = parse_closes(args.closes)
                 report = daily_close(books, broker, day, now=started, closes=given)
-                print(f"[{day}] 결제 {len(report.settled)}건, 신규 체결 {len(report.booked)}건")
-                if report.nav:
-                    print(f"순자산 {report.nav.net_assets:,} (설정 이후 수익률 {since_start(report.nav):+.2f}%)")
-                for n in report.notes:
-                    print(n)
-                print("대사 결과:")
-                _print_recon(report)
-                verdict = "무오류" if report.clean else "불일치 있음"
-                print(f"{verdict}. {gate_status(conn, calendar, books.ledger, day, args.account).line()}")
-                if report.closed:
-                    print(f"장부 마감: {day}까지. 이 날짜로는 더 기록되지 않아요.")
-                _holiday_deadline(calendar, books.ledger, today)
+                _print_daily(conn, calendar, books, args, today, day, report)
                 if day == today:              # R-152: 오늘이 정기 리밸런싱 기준일이면 종가로 주문안 → 결재 요청
                     _rebalance_due(books, calendar, day, started)
                 _close_check(conn, calendar, fees, today, day, args.account, "daily", quiet=True)
@@ -2537,6 +2582,89 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     except psycopg.OperationalError as e:
         print(db_error_hint(str(e)))
         return 1
+    return 0
+
+
+def _print_daily(conn, calendar, books, args, today: dt.date, day: dt.date, report) -> None:
+    print(f"[{day}] 결제 {len(report.settled)}건, 신규 체결 {len(report.booked)}건")
+    if report.nav:
+        print(f"순자산 {report.nav.net_assets:,} (설정 이후 수익률 {since_start(report.nav):+.2f}%)")
+    for n in report.notes:
+        print(n)
+    print("대사 결과:")
+    _print_recon(report)
+    verdict = "무오류" if report.clean else "불일치 있음"
+    print(f"{verdict}. {gate_status(conn, calendar, books.ledger, day, args.account).line()}")
+    if report.closed:
+        print(f"장부 마감: {day}까지. 이 날짜로는 더 기록되지 않아요.")
+    _holiday_deadline(calendar, books.ledger, today)
+    if day == today:                     # R-160: 다음 영업일 거래시간이 평소와 다르면 미리 알려요
+        try:
+            nxt = calendar.add_business_days(today, 1)
+        except CalendarNotLoadedError:
+            return
+        h = calendar.hours(nxt)
+        if h.special:
+            print(f"다음 영업일 {nxt} 거래시간: {market_hours.describe(h)} {h.note}")
+
+
+def _catch_up(conn, calendar, fees, books, broker, args, today: dt.date, started: dt.datetime) -> int:
+    """R-161 `daily --catch-up [--apply]`: 일 마감을 빠뜨린 지난 영업일을 보여 주고, --apply면 날짜 순서대로 채워요."""
+    if args.date or args.closes or args.skip_missed:
+        raise OpsError("--catch-up은 --date·--close·--skip-missed와 함께 쓰지 않아요. 빠진 날을 날짜 순서대로 모두 돌려요.")
+    days = missed_days(books, today)
+    if not days:
+        where = f"{books.ledger.closed_through} 마감 뒤로" if books.ledger.closed_through else "원장을 시작한 뒤로"
+        print(f"채울 날이 없어요: {where} 오늘 앞의 영업일은 모두 일 마감을 돌렸어요.")
+        return 0
+    print(f"일 마감을 하지 않은 지난 영업일 {len(days)}일: {days_text(days)}")
+    if not args.apply:
+        print("미리 보기예요. 아무것도 기록하지 않았어요. `daily --catch-up --apply`로 날짜 순서대로 채워요: 날마다 결제·체결 반영, "
+              "증권사 일자별 시세의 그날 종가로 평가·기준가, 대사, 깨끗하면 마감. 한 날이라도 불일치가 나거나 종가를 받지 못하면 "
+              "거기서 멈춰요. 채우지 않고 넘어가려면 오늘 일 마감을 `daily --skip-missed`로 돌려요.")
+        return 0
+
+    def show(report):
+        _print_daily(conn, calendar, books, args, today, report.day, report)
+        _close_check(conn, calendar, fees, today, report.day, args.account, "daily", quiet=True)
+        print()
+
+    result = catch_up(books, broker, started, on_day=show)    # 날마다 감사 로그 DAILY 한 행씩 (daily --date와 같아요)
+    if result.stopped:
+        print(f"멈춤: {result.stopped}")
+        if result.left:
+            print(f"남은 날 {len(result.left)}일: {days_text(result.left)}")
+        return 3
+    print(f"빠진 {len(result.reports)}일을 모두 채웠어요. 이제 오늘 일 마감(daily)을 평소처럼 돌리면 돼요.")
+    return 0
+
+
+def _hours(conn, args, calendar, today: dt.date) -> int:
+    """R-160 날짜별 거래시간."""
+    if args.what == "set":
+        r = market_hours.set_hours(conn, calendar, args.date, args.open, args.close, args.note, audit.os_user(), today)
+        print(f"{r.trade_date} 거래시간 {market_hours.describe(r.hours)}: {r.note} (판 {r.version}). "
+              "그날 주문 마감·장중 run·일 마감이 이 시각을 따라요.")
+        return 0
+    if args.what == "clear":
+        r = market_hours.clear(conn, calendar, args.date, audit.os_user(), today)
+        print(f"{r.trade_date} 거래시간 등록을 지웠어요 (사용 안 함 판 {r.version}). 그날은 {calendar.hours(r.trade_date).text()}이에요.")
+        return 0
+    if args.all:
+        rows = market_hours.current(conn, None, in_use_only=False)
+        if not rows:
+            print("등록한 거래시간이 없어요.")
+        for r in rows:
+            for h in market_hours.history(conn, r.trade_date):
+                state = f"{h.open_time:%H:%M}~{h.close_time:%H:%M}" if h.in_use else "지움"
+                print(f"{h.trade_date} 판 {h.version}: {state} {h.note} ({h.set_by}, {h.created_at:%Y-%m-%d %H:%M})")
+        return 0
+    found = market_hours.upcoming(calendar, today, args.days)
+    if not found:
+        print(f"오늘부터 {args.days}일 안에 거래시간이 평소(09:00~15:30)와 다른 날이 없어요.")
+    for day, h in found:
+        how = "등록" if h.source == "SET" else "거래소 관례"
+        print(f"{day} {market_hours.describe(h)} {h.note} [{how}]")
     return 0
 
 
@@ -2575,7 +2703,6 @@ def db_error_hint(message: str) -> str:
     return f"DB 접속 실패: {message}"
 
 
-RUN_UNTIL = dt.time(15, 30)
 
 
 def _run_intraday(books, broker, today, environ, feed_factory, console, now, prefix="MINISTP_KIS",
@@ -2606,7 +2733,7 @@ def _run_intraday(books, broker, today, environ, feed_factory, console, now, pre
     runner = IntradayRunner(books, broker, today, events, now=now,
                             move_alert=DEFAULT_MOVE_ALERT if move_alert is None else move_alert)
     try:
-        runner.run(until=RUN_UNTIL)
+        runner.run(until=books.ledger.calendar.hours(today).close)   # 장 마감까지 (평소 15:30, R-160)
     finally:
         feed.stop()
     return 0

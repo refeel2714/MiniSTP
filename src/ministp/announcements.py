@@ -41,6 +41,15 @@ SOURCES = {
     "HOLIDAY": ("휴장일", False, {"quarter"}, "STP-4300"),
     "MONTH_END": ("월말 영업일", False, {"quarter"}, None),
 }
+AUTO_SOURCES = {"MARKET_HOURS": "날짜별 거래시간"}    # 조건 공지의 원천은 아니고 자동 공지만 내는 것 (R-160)
+
+
+def source_name(source: str | None) -> str | None:
+    if not source:
+        return None
+    return SOURCES[source][0] if source in SOURCES else AUTO_SOURCES.get(source, source)
+
+
 FILTERS = {
     "symbol": "종목",
     "side": "매매구분 (BUY 매수 / SELL 매도)",
@@ -396,6 +405,13 @@ def _common(ctx: Context, start, end) -> list[Item]:
         if first and start <= first <= end:
             out.append(Item(first, "COMMON", "IMPORTANT", "새해 첫 거래일 개장 1시간 지연",
                             "정규장이 10:00에 열려요(마감은 그대로 15:30). 장 시작 동시호가도 1시간 늦춰져요.", time="10:00 개장"))
+    special = getattr(ctx.calendar, "special_hours", None)     # R-160: 등록한 날짜별 거래시간
+    for d, h in sorted((special() if special else {}).items()):
+        if start <= d <= end:
+            out.append(Item(d, "COMMON", "IMPORTANT", f"거래시간 변경 ({h.note})" if h.note else "거래시간 변경",
+                            f"정규장이 {h.text()}이에요. 주문은 {h.order_cutoff:%H:%M}까지 받고, 장중 run은 "
+                            f"{h.close:%H:%M}까지, 일 마감은 {h.daily_from:%H:%M}부터예요.",
+                            source="MARKET_HOURS", time=h.text()))
     until = getattr(ctx.calendar, "verified_until", None)
     if until and start <= until <= end:
         out.append(Item(until, "COMMON", "IMPORTANT", "휴장일 확인 기한",

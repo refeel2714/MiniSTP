@@ -20,6 +20,29 @@ class BusinessCalendar:
         self._years = frozenset(loaded_years)
         self._holidays = frozenset(holidays)
         self.verified_until = verified_until
+        self._hours: dict[dt.date, "TradingHours"] = {}
+
+    # ---------- 날짜별 거래시간 (R-160, v1.120) ----------
+
+    def set_hours(self, special: dict[dt.date, "TradingHours"]) -> None:
+        """등록한 날짜별 거래시간(`market_hours`)을 달아요. DB를 읽는 쪽(`market_hours.attach`)이 명령·화면 요청마다 불러요."""
+        self._hours = dict(special)
+
+    def hours(self, day: dt.date) -> "TradingHours":
+        """그날의 정규장 시간. 등록한 날이 먼저이고, 없으면 새해 첫 거래일은 10:00 개장(거래소 관례), 나머지는 09:00~15:30.
+        휴장일을 모르는 해(R-10)는 평소 시간으로 봐요(그날은 어차피 주문·마감을 하지 않아요)."""
+        if day in self._hours:
+            return self._hours[day]
+        try:
+            if day.month == 1 and self.is_business_day(day) and not any(
+                    self.is_business_day(dt.date(day.year, 1, d)) for d in range(1, day.day)):
+                return NEW_YEAR_HOURS
+        except CalendarNotLoadedError:
+            pass
+        return REGULAR_HOURS
+
+    def special_hours(self) -> dict[dt.date, "TradingHours"]:
+        return dict(self._hours)
 
     @property
     def loaded_years(self) -> tuple[int, ...]:
@@ -78,6 +101,38 @@ class BusinessCalendar:
             day -= dt.timedelta(days=1)
             if day.year not in self._years:
                 return None
+
+
+@dataclass(frozen=True)
+class TradingHours:
+    """하루의 정규장 시간 (R-160). 장 마감 앞 10분은 마감 동시호가라 주문을 받는 끝(`order_cutoff`)은 마감 10분 전이고,
+    일 마감(daily)은 증권사 체결·잔고가 굳는 마감 10분 뒤(`daily_from`)부터예요. 평소 09:00~15:30이면 15:20·15:40이에요."""
+    open: dt.time = dt.time(9, 0)
+    close: dt.time = dt.time(15, 30)
+    note: str = ""
+    source: str = "REGULAR"        # REGULAR 평소 · NEW_YEAR 새해 첫 거래일 · SET 등록한 날
+
+    def _shift(self, minutes: int) -> dt.time:
+        return (dt.datetime.combine(dt.date(2000, 1, 1), self.close) + dt.timedelta(minutes=minutes)).time()
+
+    @property
+    def order_cutoff(self) -> dt.time:
+        return self._shift(-10)
+
+    @property
+    def daily_from(self) -> dt.time:
+        return self._shift(10)
+
+    @property
+    def special(self) -> bool:
+        return self.source != "REGULAR"
+
+    def text(self) -> str:
+        return f"{self.open:%H:%M}~{self.close:%H:%M}"
+
+
+REGULAR_HOURS = TradingHours()
+NEW_YEAR_HOURS = TradingHours(dt.time(10, 0), dt.time(15, 30), "새해 첫 거래일 개장 1시간 지연", "NEW_YEAR")
 
 
 @dataclass(frozen=True)

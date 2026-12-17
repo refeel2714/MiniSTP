@@ -162,6 +162,7 @@ ACTIONS = {
     "DEV_DEPLOY": "운영 배포 기록",
     "AI_SOURCE": "AI 소스 반출 설정",
     "BASKET_SAVE": "바스켓 저장",
+    "MARKET_HOURS": "거래시간 저장",
 }
 MESSAGE_MAX = 500
 

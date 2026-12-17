@@ -81,7 +81,7 @@ def test_the_sample_has_a_running_strategy_and_one_waiting_for_the_pc_user(ctx):
     assert [g["strategy_id"] for g in rows(run_tx("STP8300R01", ctx, {}))] == ["T001"]
 
 def test_a_strategy_goes_from_a_version_to_a_requested_basket(sample, conn, ctx, monkeypatch):
-    monkeypatch.setattr(so, "CLOSE_TIME", dt.time(0))       # 시계와 상관없이 장 마감 뒤처럼
+    monkeypatch.setattr(so, "is_intraday", lambda calendar, now: False)    # 시계와 상관없이 장 마감 뒤처럼
     client = writer(sample)
     state = approval.account_state(ctx.books, ctx.today)
     sym = sorted(state.prices)[0]

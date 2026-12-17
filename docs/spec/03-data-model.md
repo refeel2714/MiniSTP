@@ -419,6 +419,15 @@ R-159. 둘 다 수정·삭제 금지(판으로만 쌓음).
 | saved_basket_lines | basket_id, version, symbol, weight_pct | 판의 종목 줄. 쓰는 판은 합계 100, 사용 안 함 판은 줄 없음(지연 제약 트리거) |
 | saved_baskets_v (뷰) | basket_id, version, name, note, in_use, set_by, created_at, line_count | 바스켓마다 마지막 판 |
 
+## 날짜별 거래시간 (v1.120, ERD v2.53, 초안)
+
+R-160. 수정·삭제 금지(판으로만 쌓음). 행이 없는 날은 평소 09:00~15:30(새해 첫 거래일 10:00 개장).
+
+| 테이블 | 컬럼 | 설명 |
+|---|---|---|
+| market_hours | trade_date, version, open_time, close_time, note, in_use, set_by, created_at | 날짜마다 판. 개장 07:00~12:00, 마감 12:00~18:00, 평일만. 지우면 in_use = false 판 |
+| market_hours_v (뷰) | trade_date, version, open_time, close_time, note, in_use, set_by, created_at | 날짜마다 마지막 판 |
+
 ## 원장 무결성 점검 (v1.11)
 
 `python -m ministp verify`는 저장된 원장이 이벤트를 처음부터 다시 계산한 결과와 같은지 읽기 전용으로 확인한다. 쓰기 잠금을 잡지 않으므로 `run`이 떠 있어도 실행할 수 있다. 하나라도 어긋나면 종료 코드 1을 돌려준다.
