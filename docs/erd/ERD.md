@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.55 · 스키마 해시: `36fbe5e81186`
+ERD 버전: v2.56 · 스키마 해시: `454a7ac000a1`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -340,6 +340,26 @@ erDiagram
         text inst_type "기관 구분"
         text inst_class "기관 상세 분류 (ID 앞 두 글자)"
         timestamptz created_at "등록 시각"
+    }
+    term_products {
+        text product_id PK "상품 ID"
+        text asset_type FK "상품 유형 (RP·발행어음·CP·전단채·CD)"
+        text name "상품명"
+        text inst_id FK "발행·판매 기관 ID"
+        text created_by "등록자"
+        timestamptz created_at "등록 시각"
+    }
+    term_position_ledger {
+        bigint id PK "행 번호"
+        bigint event_seq FK "원장 이벤트 순번"
+        text account_id FK "계좌 ID"
+        date date "일자"
+        text holding_id "계약번호"
+        text kind "변동 유형 (공통코드 TERM_MOVE_KIND)"
+        bigint principal_delta "원금 증감"
+        bigint accrued_delta "미수수익 증감"
+        bigint interest "이자수익"
+        bigint tax "원천징수세액"
     }
     institution_profiles {
         bigint id PK "행 번호"
@@ -1642,6 +1662,9 @@ erDiagram
     master_loads ||--o{ master_volumes : "load_id"
     master_loads ||--o{ instrument_master_details : "load_id"
     etf_pdf_loads ||--o{ etf_pdf_items : "load_id"
+    asset_types ||--o{ term_products : "asset_type"
+    institutions ||--o{ term_products : "inst_id"
+    ledger_events ||--o{ term_position_ledger : "event_seq, account_id"
     institutions ||--o{ institution_profiles : "inst_id"
     institutions ||--o{ institution_roles : "inst_id"
     institution_loads ||--o{ institution_load_items : "load_id"
@@ -2240,6 +2263,32 @@ erDiagram
 | `inst_type` | 기관 구분 | text | Y |  |
 | `inst_class` | 기관 상세 분류 (ID 앞 두 글자) | text | Y |  |
 | `created_at` | 등록 시각 | timestamp with time zone | Y |  |
+
+### term_products — 단기금융 상품 (RP·발행어음·CP, 상품 ID는 M + 순번 4자리, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `product_id` | 상품 ID | text | Y | PK |
+| `asset_type` | 상품 유형 (RP·발행어음·CP·전단채·CD) | text | Y | FK → asset_types.asset_type |
+| `name` | 상품명 | text | Y |  |
+| `inst_id` | 발행·판매 기관 ID | text |  | FK → institutions.inst_id |
+| `created_by` | 등록자 | text | Y |  |
+| `created_at` | 등록 시각 | timestamp with time zone | Y |  |
+
+### term_position_ledger — 단기금융 보유 원장 (단기금융 이벤트마다 계약별 한 줄, 합계가 보유) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `event_seq` | 원장 이벤트 순번 | bigint | Y | FK → ledger_events.seq |
+| `account_id` | 계좌 ID | text | Y | FK → ledger_events.account_id |
+| `date` | 일자 | date | Y |  |
+| `holding_id` | 계약번호 | text | Y |  |
+| `kind` | 변동 유형 (공통코드 TERM_MOVE_KIND) | text | Y |  |
+| `principal_delta` | 원금 증감 | bigint | Y |  |
+| `accrued_delta` | 미수수익 증감 | bigint | Y |  |
+| `interest` | 이자수익 | bigint | Y |  |
+| `tax` | 원천징수세액 | bigint | Y |  |
 
 ### institution_profiles — 기관 정보 이력 (변경은 새 행으로 추가) (테이블)
 
@@ -4000,6 +4049,21 @@ erDiagram
 | `interest` | 이자수익 누계 | numeric |  |  |
 | `tax` | 원천징수세액 누계 | numeric |  |  |
 
+### term_holdings_v — 단기금융 계약 (단기금융 보유 원장의 합, 끝난 계약 포함) (뷰)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `account_id` | 계좌 ID | text |  |  |
+| `holding_id` | 계약번호 | text |  |  |
+| `product_id` | 상품 ID | text |  |  |
+| `opened_on` | 가입일 | date |  |  |
+| `maturity` | 만기일 (수시 상품은 비어 있음) | date |  |  |
+| `principal` | 남은 원금 | numeric |  |  |
+| `accrued` | 미수수익 | numeric |  |  |
+| `interest` | 이자수익 누계 | numeric |  |  |
+| `tax` | 원천징수세액 누계 | numeric |  |  |
+| `closed_on` | 끝난 날 (원금을 다 돌려받은 날) | date |  |  |
+
 ### cash_balance_v — 계좌별 예수금 잔액 (뷰)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
@@ -4570,3 +4634,4 @@ erDiagram
 | v2.53 | 2026-12-17 | 날짜별 거래시간(스펙 R-160 v1.120, 12/12 코어 재점검 F4, 초안). `market_hours`(거래일마다 판: 개장 07:00~12:00·마감 12:00~18:00 시각, 사유 100자, 사용 여부, 등록한 사람, 평일만, 지우면 사용 안 함 판, 수정·삭제·비우기 금지)와 마지막 판 뷰 `market_hours_v`, 감사 행위 `MARKET_HOURS`. 행이 없는 날은 평소 09:00~15:30(새해 첫 거래일 10:00 개장)이라 적용 직후 동작은 전과 같다. 마이그레이션 `0053_market_hours`. |
 | v2.54 | 2026-12-17 | 상품 유형과 묶음(스펙 R-162 v1.121, 12/17 사용자 결정 '9묶음 그대로 확정', 초안). 묶음 `asset_groups`(1 주식 ~ 9 금현물, 화면 번호의 자산 자리)와 상품 유형 `asset_types`(열다섯: 묶음, 주문 경로 API·BOOKED, 계좌 종류, 사용 여부, 종목 마스터 증권그룹). 등록 종목·시장 마스터 대조 뷰가 증권그룹을 이 표로 맞춰 본다(결과는 전과 같다). 지금 처리 규칙이 있는 STOCK·ETF·BOND만 사용이고 사용 전 유형은 종목 등록을 막는다(트리거 `ministp_asset_type_in_use`). 종목의 상품 유형을 `asset_types`에 묶고, 상품 유형 CHECK 넷(종목, 자산별 거래 규칙, 모형 줄 매핑, 관리 분개 모형)과 계좌 유형 CHECK(위탁종합·선물옵션·금현물)를 넓힌다. 공통코드 그룹 주문 경로와 코드 열여섯. 적용 직후 동작은 전과 같다. 마이그레이션 `0054_asset_catalog`. |
 | v2.55 | 2026-12-17 | ETN과 리츠(스펙 R-163 v1.122, 도입 순서 2단계, 초안). 표는 늘지 않는다. 상품 유형 ETN을 사용으로 바꾸고 거래 규칙 한 행(1주 단위, T+2)을 더하고, 주식(STOCK)의 종목 마스터 증권그룹에 리츠 RT·증권투자회사 MF·선박투자회사 SC·인프라투융자회사 IF를 더한다. 기존 행은 그대로. 마이그레이션 `0055_etn_reits`. |
+| v2.56 | 2026-12-17 | 단기금융 RP·발행어음·CP(스펙 R-164 v1.123, 도입 순서 3단계, 초안). 상품 `term_products`(상품 ID M+4자리, 유형 RP·NOTE·BILL, 기관)와 단기금융 보유 원장 `term_position_ledger`(이벤트마다 계약별 한 줄: 원금·미수수익 증감, 이자수익, 원천징수) 신설, 둘 다 수정·삭제·비우기 금지. 뷰 `term_holdings_v`(계약별 합계, 가입 조건은 첫 가입 이벤트에서). 상품 유형 RP·NOTE·BILL을 사용으로 바꾸고, 종목 등록 트리거는 단기금융 유형을 종목으로 받지 않는다. 계정 1200 단기금융상품, 공통코드 그룹 단기금융 보유 변동 유형과 이벤트·전표·예수금 사유 코드 9개 추가(마이그레이션 `0056_term_products`). 기존 행은 바뀌지 않는다. |

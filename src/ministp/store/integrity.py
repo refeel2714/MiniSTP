@@ -61,7 +61,8 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "etf_pdf_loads", "etf_pdf_items",   # ETF 구성종목 (v2.47)
                       "app_user_profiles", "screen_roles", "screen_role_versions", "role_screens", "user_roles",
                       "app_user_credentials", "login_events",
-                      "announcement_rules")   # 공지 (v2.49)
+                      "announcement_rules",   # 공지 (v2.49)
+                      "term_products", "term_position_ledger")   # 단기금융 (v2.56)
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
                     "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
@@ -526,6 +527,7 @@ def check_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFA
     diff += [f"{s} 저장 {totals.get(s)} / 재생 {mem.get(s)}" for s in sorted(set(totals) | set(mem))
              if totals.get(s) != mem.get(s)]
     cost, accrued = sum(c for _, c, _ in mem.values()), sum(a for _, _, a in mem.values())
+    accrued += sum(h.accrued for h in ledger.term_holdings().values())   # 1050에는 단기금융 미수수익도 있어요 (R-164)
     for account, have in ((Account.FVPL_BOND, cost), (Account.ACCRUED_INTEREST, accrued)):
         if ledger.account_balance(account) != have:
             diff.append(f"{account.code} {account.value[1]} {ledger.account_balance(account):,} / 보유 합계 {have:,}")
@@ -549,6 +551,31 @@ def check_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFA
         return Check("bonds", "채권 보유", True, "채권 기록이 아직 없어요")
     return Check("bonds", "채권 보유", True,
                  f"채권 보유 원장 {len(stored):,}행, {len(mem)}종목의 액면·장부금액·미수수익 일치")
+
+
+def check_terms(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
+    """R-164: the short-term product ledger holds one row per contract per event, the rows a replay makes, and its
+    totals are the contracts (원금·미수수익); 1200 단기금융상품 is the principal left."""
+    stored = conn.execute("select date, holding_id, kind, principal_delta, accrued_delta, interest, tax"
+                          " from term_position_ledger where account_id = %s order by id", (account_id,)).fetchall()
+    expected = [(m.date, m.holding_id, m.kind, m.principal_delta, m.accrued_delta, m.interest, m.tax)
+                for m in ledger.term_moves()]
+    diff = _row_diff(stored, expected, lambda r: f"{r[0]} {r[2]} {r[1]}(원금 {r[3]:+,} 미수수익 {r[4]:+,})")
+    totals = {h: (int(p), int(a)) for h, p, a in conn.execute(
+        "select holding_id, principal, accrued from term_holdings_v where account_id = %s", (account_id,))}
+    mem = {k: (h.principal, h.accrued) for k, h in ledger.term_holdings().items()}
+    diff += [f"{k} 저장 {totals.get(k)} / 재생 {mem.get(k)}" for k in sorted(set(totals) | set(mem))
+             if totals.get(k) != mem.get(k)]
+    principal = sum(p for p, _ in mem.values())
+    if ledger.account_balance(Account.TERM_DEPOSIT) != principal:
+        diff.append(f"1200 단기금융상품 {ledger.account_balance(Account.TERM_DEPOSIT):,} / 원금 합계 {principal:,}")
+    if diff:
+        return Check("terms", "단기금융 계약", False, f"다른 행: {_some(diff)}")
+    if not stored:
+        return Check("terms", "단기금융 계약", True, "단기금융 기록이 아직 없어요")
+    live = sum(1 for h in ledger.term_holdings(open_only=True).values())
+    return Check("terms", "단기금융 계약", True,
+                 f"단기금융 보유 원장 {len(stored):,}행, 계약 {len(mem)}건(보유 {live}건)의 원금·미수수익 일치")
 
 
 def check_adjustments(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
@@ -583,7 +610,7 @@ def projection_checks(conn: psycopg.Connection, ledger: Ledger, account_id: str 
               check_positions(conn, ledger, account_id), check_cash(conn, ledger, account_id),
               check_closes(conn, ledger, account_id), check_dividends(conn, ledger, account_id),
               check_movements(conn, ledger, account_id), check_adjustments(conn, ledger, account_id),
-              check_bonds(conn, ledger, account_id)]
+              check_bonds(conn, ledger, account_id), check_terms(conn, ledger, account_id)]
     return [replace(c, account=account_id) for c in checks]
 
 

@@ -636,6 +636,61 @@ def _bond(conn, args, today: dt.date) -> int:
         raise OpsError(str(exc)) from None
 
 
+def _term_products(conn, args) -> int:
+    """`term products | product-add` (R-164): 단기금융 상품."""
+    from . import term_products
+    from .ledger import TermError
+    if args.what == "product-add":
+        try:
+            p = term_products.register(conn, args.kind, args.name, audit.origin()[1], args.inst)
+        except TermError as exc:
+            raise OpsError(str(exc)) from None
+        print(f"단기금융 상품 등록: {p.product_id} {p.name} ({p.kind_name})")
+        return 0
+    found = term_products.products(conn)
+    if not found:
+        print("등록된 단기금융 상품이 없어요. 등록: python -m ministp term product-add RP 상품명")
+    for p in found.values():
+        print(f"{p.product_id}  {p.kind_name:<10} {p.name}" + (f"  기관 {p.inst_id}" if p.inst_id else ""))
+    return 0
+
+
+def _terms(conn, args, books, today: dt.date) -> int:
+    """`term list | place | rate | redeem` (R-164): 한 계좌의 단기금융 계약."""
+    from . import term_products
+    from .ledger import BehindBooksError, CashError, ClosedDayError, TermError
+    led = books.ledger
+    try:
+        if args.what == "place":
+            h = term_products.place(books, conn, args.date or today, args.product_id, args.amount, args.rate,
+                                    args.maturity, args.maturity_amount, args.holding_id)
+            print(f"단기금융 가입 {h.holding_id} ({h.product_id}): 원금 {h.principal:,}원"
+                  + (f", 만기 {h.maturity}" if h.maturity else ", 수시") + ". 증권예치금에서 나갔어요.")
+            return 0
+        if args.what == "rate":
+            h = led.set_term_rate(args.date or today, args.holding_id.strip().upper(), term_products.parse_rate(args.rate))
+            print(f"{h.holding_id} 약정 이율 {h.rate}%: {args.date or today}부터의 이자에 써요.")
+            return 0
+        if args.what == "redeem":
+            h, gross, tax = term_products.redeem(books, args.date or today, args.holding_id, args.principal,
+                                                  args.interest, args.tax)
+            print(f"{h.holding_id} 상환: 이자 {gross:,}원(원천징수 {tax:,}원)"
+                  + (" 계약이 끝났어요." if h.closed_on else f", 남은 원금 {h.principal:,}원."))
+            return 0
+    except (TermError, CashError, ClosedDayError, BehindBooksError) as exc:
+        raise OpsError(f"기록하지 않았어요: {exc}") from None
+    names = term_products.products(conn)
+    held = led.term_holdings()
+    if not held:
+        print("단기금융 계약이 없어요. 가입 기록: python -m ministp term place 상품ID 금액 --rate 연이율 --maturity 만기일")
+    for hid, h in held.items():
+        p = names.get(h.product_id)
+        state = f"{h.closed_on} 상환 완료" if h.closed_on else (f"만기 {h.maturity}" if h.maturity else "수시")
+        print(f"{hid}  {p.kind_name if p else ''} {p.name if p else h.product_id}  원금 {h.principal:,}  "
+              f"미수수익 {h.accrued:,}  이율 {h.rate}%  {state}")
+    return 0
+
+
 def _price(conn, args, today: dt.date) -> int:
     """`price list | add | accept | reject | carry | load` (R-149~R-151): 평가가격 원장."""
     from . import bond_issues, bonds
@@ -1395,6 +1450,30 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p = sub.add_parser("asset", help="상품 유형과 묶음 (R-162): 증권 계좌가 담을 수 있는 자산 아홉 묶음과 사용 여부")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("types", help="묶음별 상품 유형, 주문 경로(증권사 주문·거래 등록), 계좌 종류, 사용 여부")
+    p = sub.add_parser("term", help="단기금융 (R-164): RP·발행어음·CP 상품 등록, 가입·이율 변경·상환 기록, 계약 목록")
+    what = p.add_subparsers(dest="what", required=True)
+    what.add_parser("products", help="등록된 단기금융 상품")
+    q = what.add_parser("product-add", help="상품 등록 (상품 ID는 M + 순번)")
+    q.add_argument("kind", metavar="유형", help="RP, 발행어음(NOTE), CP(BILL: CP·전단채·CD)")
+    q.add_argument("name", metavar="상품명")
+    q.add_argument("--inst", metavar="기관ID", help="발행·판매 기관 (inst list로 확인)")
+    what.add_parser("list", parents=[by_account], help="이 계좌의 계약 (원금·미수수익·만기)")
+    q = what.add_parser("place", parents=[by_account], help="가입 기록 (증권예치금에서 나가요). 만기 없는 계약은 같은 계약번호로 추가 입금")
+    q.add_argument("product_id", metavar="상품ID"), q.add_argument("amount", type=int, metavar="금액")
+    q.add_argument("--rate", metavar="연이율", help="연 %% (RP·발행어음)")
+    q.add_argument("--maturity", type=dt.date.fromisoformat, metavar="만기일", help="YYYY-MM-DD (수시 상품은 비워요)")
+    q.add_argument("--maturity-amount", type=int, metavar="만기액면", help="CP·전단채·CD: 만기에 받을 액면")
+    q.add_argument("--no", dest="holding_id", metavar="계약번호", help="추가 입금할 계약 (비우면 새 계약번호)")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="가입일 (기본: 오늘)")
+    q = what.add_parser("rate", parents=[by_account], help="수시 계약의 약정 이율 변경 (그날부터)")
+    q.add_argument("holding_id", metavar="계약번호"), q.add_argument("rate", metavar="연이율")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="바뀐 날 (기본: 오늘)")
+    q = what.add_parser("redeem", parents=[by_account], help="상환·해지·일부 출금 기록 (만기 상환은 일 마감이 해요)")
+    q.add_argument("holding_id", metavar="계약번호")
+    q.add_argument("--principal", type=int, metavar="원금", help="돌려받은 원금 (기본: 남은 원금 전부)")
+    q.add_argument("--interest", type=int, metavar="이자", help="세전 이자 (기본: 약정대로 붙은 이자)")
+    q.add_argument("--tax", type=int, metavar="세금", help="원천징수 (기본: 15.4%% 추정)")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="받은 날 (기본: 오늘)")
     p = sub.add_parser("company", help="법인 목록·등록, 법인 정보 변경, ERP 회사코드 지정 (장부를 가진 회사)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -2322,6 +2401,10 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                 require_current_schema(conn)    # 지침은 원장에 쓰지 않아요: run이 떠 있어도 돼요
                 return _guides(conn, args, today)
 
+            if args.cmd == "term" and args.what in ("products", "product-add"):
+                require_current_schema(conn)    # 상품은 기준정보예요: 원장에 쓰지 않아요
+                return _term_products(conn, args)
+
             if args.cmd == "asset":             # 상품 유형 표는 읽기만 해요 (R-162)
                 require_current_schema(conn)
                 return _asset_types(conn)
@@ -2362,7 +2445,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                     args.cmd == "book" and args.what in ("cash-move-approve", "cash-move-reject")) or (
                     args.cmd in ("account", "company") and args.what != "list") or (
                     args.cmd == "code" and args.what not in ("list", "check")) or (
-                    args.cmd == "close-step" and args.what == "set"):
+                    args.cmd == "close-step" and args.what == "set") or (
+                    args.cmd == "term" and args.what in ("place", "rate", "redeem")):
                 acquire_writer(conn)
 
             if args.cmd == "close-step":
@@ -2445,6 +2529,9 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
 
             if args.cmd == "adjust":
                 return _adjust(conn, args, books, today)
+
+            if args.cmd == "term":
+                return _terms(conn, args, books, today)
 
             if args.cmd == "book":       # cash-move-approve/reject: 승인하면 원장 이벤트를 쓰니 쓰기 잠금 뒤에서
                 no = int(str(args.move_no).upper().lstrip("M") or 0)

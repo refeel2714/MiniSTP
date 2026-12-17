@@ -16,7 +16,7 @@ from importlib.resources import files
 import psycopg
 
 from ..accounting import Account
-from ..ledger import (BOND_EVENTS, AdjustmentCancelEvent, AdjustmentEvent, BondAccrualEvent, BondCouponEvent, BondExecutionEvent,
+from ..ledger import (BOND_EVENTS, TERM_EVENTS, TermAccrualEvent, TermPlacementEvent, TermRateEvent, TermRedemptionEvent, AdjustmentCancelEvent, AdjustmentEvent, BondAccrualEvent, BondCouponEvent, BondExecutionEvent,
                       BondRedemptionEvent, BookCashMoveEvent, CostCorrectionEvent, DayClosedEvent, DepositEvent, DividendAccrualEvent,
                       DividendCancelEvent, DividendPaymentEvent, ExecutionEvent, LateExecutionEvent, Ledger, NavEvent,
                       OpeningPositionEvent, RevaluationEvent, SettlementEvent, ShareChangeEvent, Side, TransferInEvent,
@@ -27,8 +27,9 @@ EVENT_TYPES = {cls.__name__: cls for cls in
                 NavEvent, LateExecutionEvent, DayClosedEvent, DividendAccrualEvent, DividendPaymentEvent,
                 DividendCancelEvent, WithdrawalEvent, TransferOutEvent, TransferInEvent, AdjustmentEvent,
                 AdjustmentCancelEvent, CostCorrectionEvent, ShareChangeEvent, BookCashMoveEvent,
-                BondExecutionEvent, BondAccrualEvent, BondCouponEvent, BondRedemptionEvent)}
-DATE_FIELDS = {"date", "trade_date", "booked_on", "effective", "period_end"}
+                BondExecutionEvent, BondAccrualEvent, BondCouponEvent, BondRedemptionEvent,
+                TermPlacementEvent, TermRateEvent, TermAccrualEvent, TermRedemptionEvent)}
+DATE_FIELDS = {"date", "trade_date", "booked_on", "effective", "period_end", "maturity"}
 DEFAULT_ACCOUNT = "A0001"    # the account every pre-v2.0 row belongs to
 DEFAULT_COMPANY = "C0001"
 # The 0033 migration's seed (R-125): each account's company and each book's account as their first mapping rows.
@@ -44,7 +45,7 @@ class SchemaError(RuntimeError):
     pass
 
 
-OMIT_IF_NONE = {"broker_cost", "booked_on"}   # booked_on: a bond fill of an open day; v2.20: an opening from the broker keeps the payload it always had
+OMIT_IF_NONE = {"broker_cost", "booked_on", "maturity_amount"}   # booked_on: a bond fill of an open day; v2.20: an opening from the broker keeps the payload it always had
 OMIT_IF_EMPTY = {"bond_prices"}  # v2.40: a valuation without bonds keeps the payload it always had
 
 
@@ -56,7 +57,7 @@ def to_payload(ev) -> dict:
             v = v.isoformat()
         elif isinstance(v, Side):
             v = v.value
-        elif f.name in ("closes", "bond_prices"):
+        elif f.name in ("closes", "bond_prices", "accruals"):
             v = [list(x) for x in v]
         if v is None and f.name in OMIT_IF_NONE:
             continue
@@ -81,6 +82,8 @@ def from_payload(event_type: str, payload: dict):
             v = tuple((s, int(p)) for s, p in v)
         elif k == "bond_prices":
             v = tuple((s, str(p)) for s, p in v)
+        elif k == "accruals":
+            v = tuple((h, int(a)) for h, a in v)
         kw[k] = v
     try:
         return cls(**kw)
@@ -109,6 +112,13 @@ def bond_row(move) -> tuple:
     """What a bond event adds to bond_position_ledger, from the ledger's `BondMove` of that event."""
     return (move.date, move.symbol, move.kind, move.ref_id, move.face_delta, move.cost_delta, move.accrued_delta,
             move.realized_pnl, move.interest, move.tax)
+
+
+def term_rows(ledger: Ledger, ev) -> list[tuple]:
+    """What a short-term product event adds to term_position_ledger (R-164): one row per contract it touched."""
+    moves = ledger.term_moves()
+    n = len(ev.accruals) if isinstance(ev, TermAccrualEvent) else 1
+    return [(m.date, m.holding_id, m.kind, m.principal_delta, m.accrued_delta, m.interest, m.tax) for m in moves[-n:]]
 
 
 def close_row(ledger: Ledger, ev) -> tuple:
@@ -264,6 +274,12 @@ class PostgresLedgerStore:
                     " accrued_delta, realized_pnl, interest, tax, account_id)"
                     " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     (seq, *bond_row(ledger.last_bond_move()), acct))
+            if isinstance(ev, TERM_EVENTS):      # ERD v2.56 (R-164): 단기금융 보유 원장, 계약마다 한 줄
+                with self.conn.cursor() as cur:
+                    cur.executemany(
+                        "insert into term_position_ledger (event_seq, date, holding_id, kind, principal_delta,"
+                        " accrued_delta, interest, tax, account_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        [(seq, *row, acct) for row in term_rows(ledger, ev)])
             if isinstance(ev, ExecutionEvent):   # R-120: 체결을 장부에 나눈 몫도 같은 트랜잭션에서
                 from ..allocation import allocate_execution
                 r = ledger.execution_result(ev.exec_id)

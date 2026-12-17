@@ -124,20 +124,20 @@ def test_a_sell_with_no_gain_fits_both_sell_templates_and_they_share_their_lines
 
 
 def test_template_codes_follow_the_numbering_rule():
-    # 12/12 사용자: 모형 코드는 JT- + 네 자리 = 이벤트 성격 + 보유 목적 + 순번(주식·ETF·자산 무관 01~20, 채권 21~40)
-    from ministp.journal_templates import (BASE_SEQ, CATEGORIES, KIND_CATEGORY, KIND_NAMES, PURPOSE_DIGITS,
-                                           category_of, code_prefix, is_user_code)
+    # 12/12 사용자: 모형 코드는 JT- + 네 자리 = 이벤트 성격 + 보유 목적 + 순번(주식·ETF·자산 무관 01~20, 채권 21~40, 단기금융 41~50)
+    from ministp.journal_templates import (CATEGORIES, KIND_CATEGORY, KIND_NAMES, PURPOSE_DIGITS,
+                                           category_of, code_prefix, is_user_code, seq_range)
     assert set(KIND_CATEGORY) == set(KIND_NAMES) and set(KIND_CATEGORY.values()) <= set(CATEGORIES)
     for t in TEMPLATES:
         assert re.fullmatch(r"JT-[1-9][0-3]\d\d", t.code), t.code
         assert t.code.startswith(code_prefix(t.kind, t.purpose)), (t.code, t.kind, t.purpose)
-        assert int(t.code[5:]) in BASE_SEQ["BOND" if t.asset == "BOND" else ""], t.code
+        assert int(t.code[5:]) in seq_range(t), t.code
         assert category_of(t.code) == CATEGORIES[KIND_CATEGORY[t.kind]] and not is_user_code(t.code)
     assert [t.code for t in TEMPLATES] == sorted(t.code for t in TEMPLATES)        # 목록은 코드 순서
     # 한 묶음(성격·보유 목적·자산) 안의 순번은 빈 번호 없이 처음부터
     groups: dict[tuple[str, int], list[int]] = {}
     for t in TEMPLATES:
-        groups.setdefault((t.code[:5], BASE_SEQ["BOND" if t.asset == "BOND" else ""].start), []).append(int(t.code[5:]))
+        groups.setdefault((t.code[:5], seq_range(t).start), []).append(int(t.code[5:]))
     for (head, start), seqs in groups.items():
         assert seqs == list(range(start, start + len(seqs))), head
     assert set(PURPOSE_DIGITS) == {t.purpose for t in TEMPLATES} | {""}
@@ -147,7 +147,8 @@ def test_template_codes_follow_the_numbering_rule():
 def test_old_two_digit_codes_map_one_to_one_and_the_migration_says_the_same():
     from ministp.journal_templates import OLD_CODES, TEMPLATES_BY_CODE
     assert sorted(OLD_CODES) == [f"JT-{n:02d}" for n in range(1, 78)]
-    assert sorted(OLD_CODES.values()) == sorted(TEMPLATES_BY_CODE)
+    # 다시 채번(0046) 뒤에 생긴 모형은 옛 코드가 없어요: 단기금융(R-164)
+    assert sorted(OLD_CODES.values()) == sorted(set(TEMPLATES_BY_CODE) - {"JT-1041", "JT-5041", "JT-5042"})
     assert (OLD_CODES["JT-03"], OLD_CODES["JT-04"], OLD_CODES["JT-48"], OLD_CODES["JT-16"]) == (
         "JT-2101", "JT-2102", "JT-2121", "JT-6001")
     sql = files("ministp.store").joinpath("migrations/0046_journal_masters.sql").read_text(encoding="utf-8")

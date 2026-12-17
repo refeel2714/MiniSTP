@@ -8,6 +8,7 @@ STP-ABCD의 자산 자리(C)와 같아요(0은 전 자산 대표 화면).
 - 주문 경로: API는 증권사 Open API로 주문·체결을 받고, BOOKED는 증권사 화면·지점에서 거래한 것을 원장에 등록해요
   (펀드·ELS·RP·발행어음·금현물 등은 한국투자증권 Open API에 주문이 없어요).
 - 계좌 종류: 선물·옵션은 선물옵션 계좌, 금현물은 금현물 계좌를 따로 열어요. 나머지는 위탁종합 계좌예요.
+- 단기금융(R-164): RP·발행어음·CP는 종목이 아니라 계약이에요. 상품(term_products)에 가입하고 이자가 쌓이다 상환돼요.
 - 사용 여부(R-163에서 ETN 추가): 처리 규칙을 만든 유형만 종목으로 등록할 수 있어요(DB 트리거 `ministp_asset_type_in_use`). 유형을 하나씩
   구현할 때 마이그레이션이 사용으로 바꿔요.
 - 예수금은 상품 유형이 아니라 계좌의 현금이에요. CMA는 계좌 속성이고 안의 RP·발행어음·MMF로 잡아요.
@@ -68,10 +69,10 @@ TYPES: tuple[AssetTypeInfo, ...] = (
     AssetTypeInfo(T.ELS, 6, "ELS·DLS", "BOOKED", "GENERAL", False, "청약하고 발행일에 확정. 평가가격은 증권사 제공가"),
     AssetTypeInfo(T.ELW, 6, "ELW", "API", "GENERAL", False, "주식워런트증권. 거래소에서 주식처럼 사고팔아요", ("EW",)),
     AssetTypeInfo(T.GSTOCK, 7, "해외주식", "API", "GENERAL", False, "외화 예수금·환전·환율 평가가 함께 필요해요"),
-    AssetTypeInfo(T.RP, 8, "RP", "BOOKED", "GENERAL", False, "환매조건부채권. 약정 이율로 이자가 쌓여요"),
-    AssetTypeInfo(T.NOTE, 8, "발행어음", "BOOKED", "GENERAL", False, "증권사가 발행한 어음. 약정 이율로 이자가 쌓여요"),
+    AssetTypeInfo(T.RP, 8, "RP", "BOOKED", "GENERAL", True, "환매조건부채권. 약정 이율로 이자가 쌓여요"),
+    AssetTypeInfo(T.NOTE, 8, "발행어음", "BOOKED", "GENERAL", True, "증권사가 발행한 어음. 약정 이율로 이자가 쌓여요"),
     AssetTypeInfo(T.MMF, 8, "MMF", "BOOKED", "GENERAL", False, "머니마켓펀드. 법인은 다음 날 기준가로 환매해요"),
-    AssetTypeInfo(T.BILL, 8, "CP·전단채·CD", "BOOKED", "GENERAL", False, "할인해서 사고 만기에 액면을 받아요"),
+    AssetTypeInfo(T.BILL, 8, "CP·전단채·CD", "BOOKED", "GENERAL", True, "할인해서 사고 만기에 액면을 받아요"),
     AssetTypeInfo(T.GOLD, 9, "금현물", "BOOKED", "GOLD", False, "1g 단위, 당일 결제. 금융상품이 아니라 원가 기준"),
 )
 del T
@@ -104,6 +105,19 @@ def asset_of_group(sec_group: str) -> AssetType | None:
 
 def in_use() -> tuple[AssetType, ...]:
     return tuple(t.asset_type for t in TYPES if t.in_use)
+
+
+CONTRACT_GROUPS = frozenset({8})   # R-164: 단기금융은 종목이 아니라 계약(가입·이자·상환)으로 다뤄요
+
+
+def instrument_types() -> tuple[AssetType, ...]:
+    """종목(instruments)으로 등록하는 사용 중 유형: 거래 규칙(asset_rules)이 있어요. 단기금융은 계약이라 빠져요."""
+    return tuple(t.asset_type for t in TYPES if t.in_use and t.group_no not in CONTRACT_GROUPS)
+
+
+def term_types() -> tuple[AssetType, ...]:
+    """단기금융 계약으로 다루는 사용 중 유형 (R-164: RP·발행어음·CP·전단채·CD)."""
+    return tuple(t.asset_type for t in TYPES if t.in_use and t.group_no in CONTRACT_GROUPS)
 
 
 def group_rows() -> list[tuple]:

@@ -23,7 +23,8 @@ def test_catalog_covers_every_asset_type_and_nine_groups():
     assert {t.asset_type for t in asset_catalog.TYPES} == set(AssetType)
     assert [g.group_no for g in asset_catalog.GROUPS] == list(range(1, 10))
     assert {t.group_no for t in asset_catalog.TYPES} == set(range(1, 10))
-    assert set(asset_catalog.in_use()) == {AssetType.STOCK, AssetType.ETF, AssetType.ETN, AssetType.BOND}
+    assert set(asset_catalog.in_use()) == {AssetType.STOCK, AssetType.ETF, AssetType.ETN, AssetType.BOND,
+                                             AssetType.RP, AssetType.NOTE, AssetType.BILL}
     assert asset_catalog.group_of("MMF").name == "단기금융" and asset_catalog.info("GOLD").account_type == "GOLD"
 
 
@@ -38,7 +39,7 @@ def test_asset_types_command_lists_groups(conn, capsys):  # noqa: F811
     assert cli.run(["asset", "types"], environ={"MINISTP_DATABASE_URL": URL},
                    now=lambda: dt.datetime(2026, 12, 17, 10, 0)) == 0
     out = capsys.readouterr().out
-    assert "8 단기금융" in out and "발행어음" in out and "거래 등록" in out and "사용 4개 / 전체 15개" in out
+    assert "8 단기금융" in out and "발행어음" in out and "거래 등록" in out and "사용 7개 / 전체 15개" in out
 
 
 def test_etn_trades_like_an_etf_and_reits_are_stocks():

@@ -655,6 +655,8 @@ def daily_close(books: Books, broker: BrokerGateway, day: dt.date, *, now: dt.da
         if bond_broker:
             booked = booked + bond_orders.sync(books, broker, day)
         notes += bond_orders.daily(books, day)
+        from . import term_products   # 2a'. 단기금융 (R-164): 만기 상환과 그날까지의 이자
+        notes += term_products.daily(books, day)
     bond_held = [s for s, p in sorted(ledger.bond_positions().items()) if p.face]
 
     # 2b. dividends from the register: recognised, paid, taken back (R-57~59). A closed day takes none, and

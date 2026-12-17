@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.55  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.56  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -222,10 +222,10 @@ insert into asset_types (asset_type, group_no, name, order_route, account_type, 
     ('ELS', 6, 'ELS·DLS', 'BOOKED', 'GENERAL', false, '청약하고 발행일에 확정. 평가가격은 증권사 제공가', '{}'),
     ('ELW', 6, 'ELW', 'API', 'GENERAL', false, '주식워런트증권. 거래소에서 주식처럼 사고팔아요', '{EW}'),
     ('GSTOCK', 7, '해외주식', 'API', 'GENERAL', false, '외화 예수금·환전·환율 평가가 함께 필요해요', '{}'),
-    ('RP', 8, 'RP', 'BOOKED', 'GENERAL', false, '환매조건부채권. 약정 이율로 이자가 쌓여요', '{}'),
-    ('NOTE', 8, '발행어음', 'BOOKED', 'GENERAL', false, '증권사가 발행한 어음. 약정 이율로 이자가 쌓여요', '{}'),
+    ('RP', 8, 'RP', 'BOOKED', 'GENERAL', true, '환매조건부채권. 약정 이율로 이자가 쌓여요', '{}'),
+    ('NOTE', 8, '발행어음', 'BOOKED', 'GENERAL', true, '증권사가 발행한 어음. 약정 이율로 이자가 쌓여요', '{}'),
     ('MMF', 8, 'MMF', 'BOOKED', 'GENERAL', false, '머니마켓펀드. 법인은 다음 날 기준가로 환매해요', '{}'),
-    ('BILL', 8, 'CP·전단채·CD', 'BOOKED', 'GENERAL', false, '할인해서 사고 만기에 액면을 받아요', '{}'),
+    ('BILL', 8, 'CP·전단채·CD', 'BOOKED', 'GENERAL', true, '할인해서 사고 만기에 액면을 받아요', '{}'),
     ('GOLD', 9, '금현물', 'BOOKED', 'GOLD', false, '1g 단위, 당일 결제. 금융상품이 아니라 원가 기준', '{}')
 on conflict (asset_type) do nothing;
 
@@ -518,6 +518,38 @@ create table if not exists institutions (
         when 'BIZ' then 'B' when 'PUB' then 'P' else 'X' end),
     constraint institutions_prefix_check check (left(inst_id, 2) = inst_class)
 );
+
+-- ERD v2.56 (R-164): 단기금융. RP·발행어음·CP·전단채·CD는 종목이 아니라 계약이다. 상품(증권사가 파는 상품 하나)을 한 번
+-- 등록하고, 계약은 원장 이벤트(TermPlacementEvent 등, 계약번호 holding_id)로 남는다. 보유 원장은 이벤트마다 계약별 한 줄이고
+-- 합계가 보유다(term_holdings_v). 원장을 재생한 값과 같은지 무결성 점검이 확인한다.
+create table if not exists term_products (
+    product_id  text primary key check (product_id ~ '^M[0-9]{4}$'),
+    asset_type  text not null references asset_types (asset_type) check (asset_type in ('RP', 'NOTE', 'BILL')),
+    name        text not null check (btrim(name) <> ''),
+    inst_id     text references institutions (inst_id),
+    created_by  text not null check (created_by <> ''),
+    created_at  timestamptz not null default now()
+);
+
+create table if not exists term_position_ledger (
+    id              bigserial primary key,
+    event_seq       bigint not null,
+    account_id      text not null,
+    date            date not null,
+    holding_id      text not null check (holding_id <> ''),
+    kind            text not null check (kind in ('PLACE', 'RATE', 'ACCRUAL', 'REDEEM')),
+    principal_delta bigint not null,
+    accrued_delta   bigint not null,
+    interest        bigint not null default 0,
+    tax             bigint not null default 0 check (tax >= 0),
+    constraint term_position_ledger_event_account_fkey
+        foreign key (event_seq, account_id) references ledger_events (seq, account_id),
+    unique (event_seq, holding_id),
+    check (kind in ('PLACE', 'REDEEM') or principal_delta = 0),
+    check (kind <> 'RATE' or (accrued_delta = 0 and interest = 0 and tax = 0))
+);
+create index if not exists term_position_ledger_account_idx on term_position_ledger (account_id, holding_id, id);
+
 
 create table if not exists institution_profiles (
     id             bigserial primary key,
@@ -2412,7 +2444,7 @@ begin
                              'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs', 'etf_pdf_loads', 'etf_pdf_items',
                              'app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens',
                              'user_roles', 'app_user_credentials', 'login_events',
-                             'announcement_rules'] loop
+                             'announcement_rules', 'term_products', 'term_position_ledger'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -3021,6 +3053,18 @@ select account_id, symbol, sum(face_delta) as face, sum(cost_delta) as book_cost
   from bond_position_ledger group by account_id, symbol
 having sum(face_delta) <> 0 or sum(accrued_delta) <> 0;
 
+-- ERD v2.56 (R-164): 단기금융 계약 = 보유 원장의 합. 상환이 끝난 계약도 보인다(원금 0, 끝난 날). 가입 조건은 첫 가입 이벤트에서.
+create or replace view term_holdings_v as
+select l.account_id, l.holding_id, p.payload ->> 'product_id' as product_id, min(l.date) as opened_on,
+       (p.payload ->> 'maturity')::date as maturity, sum(l.principal_delta) as principal,
+       sum(l.accrued_delta) as accrued, sum(l.interest) as interest, sum(l.tax) as tax,
+       case when sum(l.principal_delta) = 0 then max(l.date) filter (where l.kind = 'REDEEM') end as closed_on
+  from term_position_ledger l
+  join lateral (select e.payload from ledger_events e where e.account_id = l.account_id
+                   and e.event_type = 'TermPlacementEvent' and e.payload ->> 'holding_id' = l.holding_id
+                 order by e.seq limit 1) p on true
+ group by l.account_id, l.holding_id, p.payload;
+
 create or replace view cash_balance_v as
 select t.account_id, coalesce(sum(c.amount), 0) as balance
   from trading_accounts t left join cash_ledger c on c.account_id = t.account_id
@@ -3353,10 +3397,14 @@ comment on column asset_types.description is '설명';
 comment on column asset_types.master_groups is '종목 마스터 증권그룹 구분 (이 유형인 것)';
 
 -- 사용 전 상품 유형은 종목으로 등록하지 못한다 (R-162): 처리 규칙(수량·결제·세금·분개)이 아직 없다.
+-- 단기금융(묶음 8)은 종목이 아니라 계약이라 받지 않는다 (R-164, v2.56).
 create or replace function ministp_asset_type_in_use() returns trigger language plpgsql as $$
 begin
     if not exists (select 1 from asset_types where asset_type = new.asset_type and in_use) then
         raise exception '아직 사용 전인 상품 유형이에요: %. 처리 규칙을 만든 뒤 등록할 수 있어요 (R-162)', new.asset_type;
+    end if;
+    if exists (select 1 from asset_types where asset_type = new.asset_type and group_no = 8) then
+        raise exception '단기금융(%)은 종목이 아니라 상품으로 등록해요 (R-164)', new.asset_type;
     end if;
     return new;
 end $$;
@@ -5780,6 +5828,24 @@ comment on column bond_cashflows.period_start is '이자 기간 시작일 (포�
 comment on column bond_cashflows.period_end is '이자 기간 끝일 (약정 지급일, 불포함)';
 comment on column bond_cashflows.interest is '이자 (액면 10,000원당 원)';
 comment on column bond_cashflows.principal is '원금 (액면 10,000원당 원, 마지막 회차만)';
+comment on table term_products is '단기금융 상품 (RP·발행어음·CP, 상품 ID는 M + 순번 4자리, 수정·삭제 불가)';
+comment on column term_products.product_id is '상품 ID';
+comment on column term_products.asset_type is '상품 유형 (RP·발행어음·CP·전단채·CD)';
+comment on column term_products.name is '상품명';
+comment on column term_products.inst_id is '발행·판매 기관 ID';
+comment on column term_products.created_by is '등록자';
+comment on column term_products.created_at is '등록 시각';
+comment on table term_position_ledger is '단기금융 보유 원장 (단기금융 이벤트마다 계약별 한 줄, 합계가 보유)';
+comment on column term_position_ledger.id is '행 번호';
+comment on column term_position_ledger.event_seq is '원장 이벤트 순번';
+comment on column term_position_ledger.account_id is '계좌 ID';
+comment on column term_position_ledger.date is '일자';
+comment on column term_position_ledger.holding_id is '계약번호';
+comment on column term_position_ledger.kind is '변동 유형 (공통코드 TERM_MOVE_KIND)';
+comment on column term_position_ledger.principal_delta is '원금 증감';
+comment on column term_position_ledger.accrued_delta is '미수수익 증감';
+comment on column term_position_ledger.interest is '이자수익';
+comment on column term_position_ledger.tax is '원천징수세액';
 comment on table bond_position_ledger is '채권 보유 원장 (채권 이벤트마다 한 줄, 합계가 보유)';
 comment on column bond_position_ledger.id is '행 번호';
 comment on column bond_position_ledger.event_seq is '원장 이벤트 순번';
@@ -5893,6 +5959,17 @@ comment on column valuation_prices_v.auto_accepted is '자동 채택';
 comment on column valuation_prices_v.decided_by is '판정한 사람';
 comment on column valuation_prices_v.reason is '판정 사유';
 comment on column valuation_prices_v.decided_at is '판정 시각';
+comment on view term_holdings_v is '단기금융 계약 (단기금융 보유 원장의 합, 끝난 계약 포함)';
+comment on column term_holdings_v.account_id is '계좌 ID';
+comment on column term_holdings_v.holding_id is '계약번호';
+comment on column term_holdings_v.product_id is '상품 ID';
+comment on column term_holdings_v.opened_on is '가입일';
+comment on column term_holdings_v.maturity is '만기일 (수시 상품은 비어 있음)';
+comment on column term_holdings_v.principal is '남은 원금';
+comment on column term_holdings_v.accrued is '미수수익';
+comment on column term_holdings_v.interest is '이자수익 누계';
+comment on column term_holdings_v.tax is '원천징수세액 누계';
+comment on column term_holdings_v.closed_on is '끝난 날 (원금을 다 돌려받은 날)';
 comment on view bond_positions_v is '채권 보유 (채권 보유 원장의 합)';
 comment on column bond_positions_v.account_id is '계좌 ID';
 comment on column bond_positions_v.symbol is '종목번호';

@@ -9,7 +9,7 @@
 모형 코드 (12/12 사용자 '이벤트 성격에 따라 4자리로'): `JT-` + 네 자리 = 이벤트 성격 한 자리 + 보유 목적 한 자리 + 순번
 두 자리. 성격은 `CATEGORIES`(1 자금·기초, 2 체결, 3 결제, 4 평가, 5 이자·상각·상환, 6 권리, 7 정정·조정), 보유 목적은
 `PURPOSE_DIGITS`(0 보유 목적과 무관, 1 FVPL, 2 FVOCI, 3 상각후원가). 순번은 주식·ETF와 자산 무관 모형이 01~20, 채권이
-21~40, 사용자 모형(STP-4500에서 더함)이 51~99예요. 사용자 모형은 바탕 모형과 앞 두 자리가 같아서 목록에서 바로 아래
+21~40, 단기금융이 41~50, 사용자 모형(STP-4500에서 더함)이 51~99예요. 사용자 모형은 바탕 모형과 앞 두 자리가 같아서 목록에서 바로 아래
 놓여요. 옛 두 자리 코드(JT-01~JT-77)는 `OLD_CODES`로 새 코드를 찾아요(업로드한 모형매핑, 마이그레이션 0046).
 """
 from dataclasses import dataclass, replace
@@ -80,6 +80,7 @@ KIND_NAMES = {
     "BOOK_COST_MOVE": "병합 장부금액 대체",
     "INTEREST_ACCRUAL": "이자 발생", "COUPON": "이자 지급", "REDEMPTION": "만기 상환",
     "BOND_VALUATION": "채권 평가", "BOND_VALUATION_REVERSAL": "채권 평가 환입", "BOND_AMORTIZATION": "채권 상각",
+    "TERM_PLACEMENT": "단기금융 가입", "TERM_ACCRUAL": "단기금융 이자 발생", "TERM_REDEMPTION": "단기금융 상환",
 }
 SIDE_NAMES = {"D": "차변", "C": "대변"}
 
@@ -88,6 +89,7 @@ CATEGORIES = {"1": "자금·기초", "2": "체결", "3": "결제", "4": "평가"
               "7": "정정·조정"}
 KIND_CATEGORY = {
     "DEPOSIT": "1", "WITHDRAWAL": "1", "TRANSFER_IN": "1", "TRANSFER_OUT": "1", "OPENING": "1", "BOOK_CASH_MOVE": "1",
+    "TERM_PLACEMENT": "1", "TERM_ACCRUAL": "5", "TERM_REDEMPTION": "5",
     "EXECUTION": "2", "LATE_EXECUTION": "2",
     "SETTLEMENT": "3",
     "VALUATION": "4", "VALUATION_REVERSAL": "4", "BOND_VALUATION": "4", "BOND_VALUATION_REVERSAL": "4",
@@ -98,7 +100,12 @@ KIND_CATEGORY = {
 # 둘째 자리: 보유 목적 (모형 줄의 계정으로 정해져요, JournalTemplate.purpose).
 PURPOSE_DIGITS = {"": "0", "FVPL": "1", "FVOCI": "2", "AC": "3"}
 # 순번(끝 두 자리): 기본 모형은 자산마다 범위, 사용자 모형은 51부터.
-BASE_SEQ = {"": range(1, 21), "BOND": range(21, 41)}
+BASE_SEQ = {"": range(1, 21), "BOND": range(21, 41), "TERM": range(41, 51)}
+
+
+def seq_range(t: "JournalTemplate") -> range:
+    """기본 모형 순번 범위: 채권 21~40, 단기금융(R-164) 41~50, 나머지 01~20."""
+    return BASE_SEQ["BOND" if t.asset == "BOND" else "TERM" if t.event_type.startswith("Term") else ""]
 USER_SEQ = range(51, 100)
 
 
@@ -136,7 +143,7 @@ OLD_CODES = {
 EVENT_NAMES = {
     # 1 자금·기초
     "JT-1001": "투자원금 입금", "JT-1002": "투자원금 출금", "JT-1003": "대체 입금", "JT-1004": "대체 출금", "JT-1005": "장부 자금 내보냄",
-    "JT-1006": "장부 자금 받음", "JT-1101": "기초 보유 등록",
+    "JT-1006": "장부 자금 받음", "JT-1041": "단기금융 가입", "JT-1101": "기초 보유 등록",
     # 2 체결
     "JT-2101": "매수 체결", "JT-2102": "매도 체결 이익", "JT-2103": "매도 체결 손실", "JT-2104": "마감 후 매수 체결",
     "JT-2105": "마감 후 매도 체결 이익", "JT-2106": "마감 후 매도 체결 손실", "JT-2121": "채권 매수 체결", "JT-2122": "채권 매도 체결 이익",
@@ -156,6 +163,7 @@ EVENT_NAMES = {
     "JT-5122": "채권 만기 상환 손실", "JT-5221": "FVOCI 채권 할인 상각", "JT-5222": "FVOCI 채권 할증 상각",
     "JT-5223": "FVOCI 채권 만기 상환 이익", "JT-5224": "FVOCI 채권 만기 상환 손실", "JT-5321": "상각후원가 채권 할인 상각",
     "JT-5322": "상각후원가 채권 할증 상각", "JT-5323": "상각후원가 채권 만기 상환 이익", "JT-5324": "상각후원가 채권 만기 상환 손실",
+    "JT-5041": "단기금융 이자 발생", "JT-5042": "단기금융 상환",
     # 6 권리
     "JT-6001": "배당 인식", "JT-6002": "배당 입금", "JT-6003": "배당 인식 취소", "JT-6004": "분배금 인식", "JT-6005": "분배금 입금",
     "JT-6006": "분배금 인식 취소", "JT-6101": "병합 장부금액 내보냄", "JT-6102": "병합 장부금액 받음", "JT-6201": "FVOCI 병합 장부금액 내보냄",
@@ -554,6 +562,26 @@ TEMPLATES += (
         D(A.FVOCI_BOND_OCI, "Σ(상각후원가 + 미수수익 − 액면 × 가격 ÷ 10,000)", "R-146"),
         C(A.FVOCI_BOND_VALUATION, "같은 금액", "R-146")),
         asset="BOND"),
+)
+
+# 단기금융 (R-164): RP·발행어음·CP 계약. 상각후원가라 평가는 없고, 보유 목적과 무관(장부는 계좌의 기본 장부)해요.
+TEMPLATES += (
+    JournalTemplate("JT-1041", "TermPlacementEvent", "TERM_PLACEMENT", "단기금융 가입·추가 입금", (
+        D(A.TERM_DEPOSIT, "가입 금액 (할인 상품은 매입금액)", "R-164"),
+        C(A.CASH, "같은 금액", "R-164")),
+        "증권사 화면·지점에서 가입한 것을 등록하는 순간 전표가 돼요"),
+    JournalTemplate("JT-5041", "TermAccrualEvent", "TERM_ACCRUAL", "단기금융 이자 발생", (
+        D(A.ACCRUED_INTEREST, "그날까지의 누적 이자 − 이미 잡은 미수수익 (원금 × 이율 × 날수 ÷ 365, 할인 상품은 할인액을 날수로)", "R-164"),
+        C(A.INTEREST_INCOME, "같은 금액", "R-164")),
+        "계약마다 한 전표. 일 마감이 그날까지 잡아요"),
+    JournalTemplate("JT-5042", "TermRedemptionEvent", "TERM_REDEMPTION", "단기금융 상환·해지·이자 수령", (
+        D(A.CASH, "돌려받은 원금 + 이자 − 원천징수세액", "R-164"),
+        D(A.PREPAID_TAX, "원천징수세액 (기본 법인세 14% + 지방소득세 1.4%)", "R-164"),
+        C(A.TERM_DEPOSIT, "돌려받은 원금", "R-164"),
+        C(A.ACCRUED_INTEREST, "잡아 둔 미수수익 (계약이 끝나면 전부)", "R-164"),
+        C(A.INTEREST_INCOME, "받은 이자가 미수수익보다 많은 만큼", "R-164"),
+        D(A.INTEREST_INCOME, "받은 이자가 미수수익보다 적은 만큼 (중도 해지)", "R-164")),
+        "이자는 받은 금액을 따라가요"),
 )
 
 # 목록은 코드 순서(이벤트 성격 → 보유 목적 → 순번)예요.

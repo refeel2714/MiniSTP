@@ -320,14 +320,29 @@ def compare_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DE
             Compared("채무증권 장부금액 합계", int(sum(r[5] for r in stored)),
                      ledger.account_balance(Account.FVPL_BOND), "계정 1300 잔액"),
             Compared("미수수익 합계", int(sum(r[6] for r in stored)),
-                     ledger.account_balance(Account.ACCRUED_INTEREST), "계정 1050 잔액")]
+                     ledger.account_balance(Account.ACCRUED_INTEREST)
+                     - sum(h.accrued for h in ledger.term_holdings().values()), "계정 1050 잔액 − 단기금융 미수수익")]
+
+
+def compare_terms(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Compared]:
+    """R-164: the short-term product ledger against a replay, and its totals against the accounts."""
+    stored = conn.execute("select date, holding_id, kind, principal_delta, accrued_delta, interest, tax"
+                          " from term_position_ledger where account_id = %s", (account_id,)).fetchall()
+    expected = [(m.date, m.holding_id, m.kind, m.principal_delta, m.accrued_delta, m.interest, m.tax)
+                for m in ledger.term_moves()]
+    held = ledger.term_holdings().values()
+    return [Compared("단기금융 보유 원장 행 수", len(stored), len(expected), REPLAY),
+            Compared("한쪽에만 있는 단기금융 행 수", _unlike(stored, expected), 0, "하나도 없어야 함"),
+            Compared("단기금융 원금 합계", int(sum(r[3] for r in stored)),
+                     ledger.account_balance(Account.TERM_DEPOSIT), "계정 1200 잔액"),
+            Compared("단기금융 미수수익 합계", int(sum(r[4] for r in stored)), sum(h.accrued for h in held), REPLAY)]
 
 
 PLAIN = {"events": compare_events, "guards": compare_guards, "balanced": compare_balanced, "rights": compare_rights,
          "transfers": compare_transfers, "master": compare_master, "erp": compare_erp,
          "audit": compare_audit}
 REPLAYED = {"journal": compare_journal, "accounts": compare_accounts, "positions": compare_positions,
-            "cash": compare_cash, "closes": compare_closes, "dividends": compare_dividends, "movements": compare_movements, "adjustments": compare_adjustments, "bonds": compare_bonds, "ties": compare_ties, "cost_rule": compare_cost_rule,
+            "cash": compare_cash, "closes": compare_closes, "dividends": compare_dividends, "movements": compare_movements, "adjustments": compare_adjustments, "bonds": compare_bonds, "terms": compare_terms, "ties": compare_ties, "cost_rule": compare_cost_rule,
             "book_journal": compare_book_journal}
 
 
