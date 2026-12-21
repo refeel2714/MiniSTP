@@ -91,7 +91,9 @@ def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
         "J0001": ("전략 번역", "완료"), "J0002": ("전략 번역", "완료"), "J0003": ("질문", "완료"),
         "J0004": ("질문", "완료"), "J0005": ("질문", "완료"), "J0006": ("전략 번역", "질문 있음"),
         "J0007": ("회귀 시험", "완료"), "J0008": ("실행 요청", "완료"), "J0009": ("질문", "완료"),
-        "J0010": ("개발 해석", "완료")}                 # 개발 요청 DR-0004의 해석 (R-158, 개발 관리에서 봐요)
+        "J0010": ("개발 해석", "완료"),                 # 개발 요청 DR-0004의 해석 (R-158, 개발 관리에서 봐요)
+        "J0011": ("전략 번역", "질문 있음"), "J0012": ("전략 번역", "완료")}   # 페어: 묻고, 김운용이 답해 초안 (R-166)
+    assert jobs["J0012"]["parent_text"] == "J0011" and jobs["J0011"]["can_answer"] is False
     assert jobs["J0010"]["can_answer"] is False and not jobs["J0010"]["account_id"]
     assert jobs["J0006"]["can_answer"] is True and jobs["J0006"]["requested_by"] == ME   # 이 PC 사용자가 답해 볼 수 있어요
     assert jobs["J0001"]["can_answer"] is False and jobs["J0005"]["can_review"] is True
@@ -105,7 +107,9 @@ def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
     assert "**저장한 버전** T003 v1" in doc[2]["text"] and "| 지표 | 종목 | 005930 |" in doc[2]["text"]
     assert "| “삼성전자” | symbol | 005930 |" in doc[2]["text"]                       # 대응표도 마크다운 표
     blocked = " ".join(d["text"] for d in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 2})))
-    assert "K001" in blocked and "`pair_spread`" in blocked
+    assert "K001" in blocked and "`per_pbr`" in blocked and "K003" in blocked
+    pair = " ".join(d["text"] for d in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 12})))
+    assert "T005 v1" in pair and "PAIR_SWITCH" in pair
     asked = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 6}))
     assert asked[1]["who"] == "ai" and asked[1]["head"].endswith("· 질문") and "- '적당히 줄인다'는" in asked[1]["text"]
     calls = rows(run_tx("STP9100R03", ctx, {"job_date": ctx.today, "job_no": 3}))
@@ -176,7 +180,7 @@ def test_a_person_without_rights_sees_only_their_own_jobs(conn, sample):
         assert rows(run_tx("STP9100R01", c, {})) == [] and rows(run_tx("STP9310R01", c, {})) == []
     with audit.acting_as("UI", "kim.trader"):       # 계좌 권한이 있으면 그 계좌의 일은 보여요 (회귀 시험은 계좌 없음)
         c = TxContext(conn, CAL, FEES, sample.last_day)
-        assert {j["job_text"] for j in rows(run_tx("STP9100R01", c, {}))} == {f"J000{n}" for n in (1, 2, 3, 4, 5, 6, 8, 9)}
+        assert {j["job_text"] for j in rows(run_tx("STP9100R01", c, {}))} == {f"J{n:04d}" for n in (1, 2, 3, 4, 5, 6, 8, 9, 11, 12)}
 
 
 def test_tools_blocks_and_the_block_request(ctx, sample, conn):
@@ -202,26 +206,28 @@ def test_tools_blocks_and_the_block_request(ctx, sample, conn):
     users = {u["strategy_id"] for u in rows(run_tx("STP9200R04", ctx, {"block_code": "guide_symbol_cap"}))}
     assert users == {"T003"}                                          # AI 초안이 지침 종목 한도를 써요
     req = rows(run_tx("STP9200R05", ctx, {}))
-    assert [(r["request_id"], r["status"], r["strategies"]) for r in req] == [("K001", "검토 중", 1)]
+    assert [(r["request_id"], r["status"], r["strategies"]) for r in req] == [
+        ("K001", "데이터 필요", 1), ("K002", "접수", 1), ("K003", "접수", 1)]          # PER·PBR 문장이 기다리는 블록 셋
     assert rows(run_tx("STP9200R06", ctx, {"request_id": "K001"}))[0]["job_text"].endswith("J0002")
+    assert blocks["pair_ratio_gap"]["versions"] == 1                    # 페어 전환 초안 T005 (R-166)
     client = writer(sample)
-    r = press(client, "STP9200U01", request_id="K001", status="범위 밖")
+    r = press(client, "STP9200U01", request_id="K002", status="범위 밖")
     assert r.status_code == 400 and "사유" in r.json()["error"]
-    r = press(client, "STP9200U01", request_id="K001", status="데이터 필요", note="페어 테이블 먼저")
+    r = press(client, "STP9200U01", request_id="K002", status="데이터 필요", note="업종 분류 출처 먼저")
     assert r.status_code == 200, r.json()
-    assert rows(run_tx("STP9200R07", ctx, {"request_id": "K001"}))[0]["status"] == "데이터 필요"
+    assert rows(run_tx("STP9200R07", ctx, {"request_id": "K002"}))[0]["status"] == "데이터 필요"
 
 
 def test_a_question_is_answered_and_a_job_is_queued_then_canceled(ctx, sample, conn):
     client = writer(sample)
     r = press(client, "STP9100U02", job_date=ctx.today, job_no=6, text="10%를 넘으면 8%까지 줄여요")
-    assert r.status_code == 200 and "J0011" in r.json()["message"], r.json()
+    assert r.status_code == 200 and "J0013" in r.json()["message"], r.json()
     jobs = {j["job_text"]: j for j in rows(run_tx("STP9100R01", ctx, {}))}
-    assert jobs["J0011"]["status"] == "대기" and jobs["J0011"]["parent_text"] == "J0006"
+    assert jobs["J0013"]["status"] == "대기" and jobs["J0013"]["parent_text"] == "J0006"
     assert jobs["J0006"]["can_answer"] is False                       # 한 번만 답해요
-    talk = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 11}))
+    talk = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 13}))
     assert [(t["who"], t["head"].split(" · ")[0]) for t in talk] == [
-        ("person", "J0006 요청"), ("ai", "J0006 AI 질문"), ("person", "J0011 답"), ("wait", "AI")]
+        ("person", "J0006 요청"), ("ai", "J0006 AI 질문"), ("person", "J0013 답"), ("wait", "AI")]
     assert talk[2]["text"] == "10%를 넘으면 8%까지 줄여요"
     # 답 자리에 차례 기다림 (12/10 사용자 "AI 관련 트랜지션은 AI 친화적 UI"): 앞에 몇 건, 작업자가 떠 있는지, 답은 저절로
     assert talk[3]["head"] == "AI · 차례 기다림" and "저절로" in talk[3]["text"], talk[3]

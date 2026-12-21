@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.57  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.58  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -1967,7 +1967,7 @@ create index if not exists strategies_account_idx on strategies (account_id);
 create table if not exists strategy_versions (
     strategy_id  text not null references strategies (strategy_id),
     version      integer not null check (version > 0),
-    kind         text not null check (kind in ('MAX_WEIGHT', 'TARGET_WEIGHTS')),
+    kind         text not null check (kind in ('MAX_WEIGHT', 'TARGET_WEIGHTS', 'PAIR_SWITCH')),
     source_text  text not null check (length(btrim(source_text)) between 1 and 2000),
     spec         jsonb not null check (jsonb_typeof(spec) ~ '^object$'),
     spec_hash    text not null check (spec_hash ~ '^[0-9a-f]{64}$'),
@@ -5030,7 +5030,7 @@ comment on column strategies.created_at is '만든 시각';
 comment on table strategy_versions is '전략 버전 (원문·명세·명세 해시, 1부터 빈칸 없이, 수정·삭제 불가)';
 comment on column strategy_versions.strategy_id is '전략 ID';
 comment on column strategy_versions.version is '버전';
-comment on column strategy_versions.kind is '전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중)';
+comment on column strategy_versions.kind is '전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중 / PAIR_SWITCH 페어 전환)';
 comment on column strategy_versions.source_text is '원문 (운용역 문장)';
 comment on column strategy_versions.spec is '명세 (검증한 규칙, JSON)';
 comment on column strategy_versions.spec_hash is '명세 해시 (SHA-256)';

@@ -1277,7 +1277,8 @@ def _strategy_add(c: ActionContext, p) -> str:
 def _strategy_version(c: ActionContext, p) -> str:
     from .. import strategy_ops as so
     spec = so.from_fields(p["kind"], p["symbols"], p.get("cap"), p.get("buffer_pp"), p.get("band_pp"),
-                          SIDE_FIELD.get(p.get("side") or "사고팖", p.get("side")))
+                          SIDE_FIELD.get(p.get("side") or "사고팖", p.get("side")), p.get("lookback_days"),
+                          p.get("threshold_pct"))
     v = so.save_version(c.conn, p["strategy_id"], p["source_text"], spec, c.today, p.get("note") or "")
     return (f"{v.strategy_id} v{v.version}을 저장했어요 ({so.KINDS[v.kind]}, 명세 해시 {v.short_hash}). 작성 중이에요."
             " 확인했으면 '승인 요청'을 눌러요.")
@@ -1839,8 +1840,10 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP8100U01", "전략 추가", {"name": "text"}, _strategy_add, audit="STRATEGY_ADD", target=("name",),
            writer=False),
     Action("STP8100U02", "버전 추가", {"strategy_id": "text", "source_text": "text", "kind": "text", "symbols": "text",
-                                   "cap": "text", "buffer_pp": "text", "band_pp": "text", "side": "text", "note": "text"},
-           _strategy_version, optional=("cap", "buffer_pp", "band_pp", "side", "note"), audit="STRATEGY_VERSION",
+                                   "cap": "text", "buffer_pp": "text", "band_pp": "text", "side": "text", "note": "text",
+                                   "lookback_days": "text", "threshold_pct": "text"},
+           _strategy_version, optional=("cap", "buffer_pp", "band_pp", "side", "note", "lookback_days", "threshold_pct"),
+           audit="STRATEGY_VERSION",
            target=("strategy_id",), writer=False),
     Action("STP8100U03", "전략 승인 요청", {"strategy_id": "text", "version": "int"}, _strategy_event("REQUEST"),
            optional=("version",), audit="STRATEGY_REQUEST", target=("strategy_id", "version"), writer=False),

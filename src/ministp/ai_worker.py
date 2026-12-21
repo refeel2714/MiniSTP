@@ -42,11 +42,18 @@ TRANSLATE = """지금 할 일: 운용역이 쓴 전략 문장을 전략 명세(J
 명세 모양 (값은 문자열 숫자):
 - 최대 편입: {{"kind": "MAX_WEIGHT", "symbol": "005930", "cap": "GUIDE" 또는 "25", "buffer_pp": "0.5", "band_pp": "0.5", "side": "BOTH|BUY|SELL", "basis": "CLOSE", "execute": "NEXT_OPEN"}}
 - 목표 비중: {{"kind": "TARGET_WEIGHTS", "weights": {{"005930": "20", "069500": "30"}}, "band_pp": "1", "side": "BOTH|BUY|SELL", "basis": "CLOSE", "execute": "NEXT_OPEN"}}
-종목 이름은 find_instrument로 코드를 찾고, '지침 한도'는 guide_limits로 확인해(cap: "GUIDE").
+- 페어 전환: {{"kind": "PAIR_SWITCH", "symbol_a": "005930", "symbol_b": "069500", "lookback_days": 20, "threshold_pct": "1", "weight_pct": "20", "band_pp": "0.5", "side": "BOTH", "basis": "CLOSE", "execute": "NEXT_OPEN"}}
+  괴리 = 오늘 종가 비율(A÷B) ÷ 최근 lookback_days영업일 평균 비율 − 1. 괴리가 기준을 넘으면 비싼 쪽 보유분을 팔고 싼 쪽을 페어 몫
+  (weight_pct, 총자산 %)까지 사요. 공매도는 없어요: '숏'·'롱숏'은 비싼 쪽 보유분 매도로만 옮길 수 있으니 그렇게 옮겼다고 note에 적어.
+종목 이름은 find_instrument로 코드를 찾고, '지침 한도'는 guide_limits로 확인해(cap: "GUIDE"). 원장에 종가가 쌓였는지는
+price_history·pair_spread로 볼 수 있어(없어도 명세는 만들 수 있고, 신호는 종가가 쌓인 뒤 계산돼).
 끝낼 때는 submit_translation을 한 번 불러:
-- status "draft": 명세가 문장을 빠짐없이 담을 때. mapping에 문장 조각마다 어느 명세 항목이 되었는지 적어.
-- status "questions": 문장이 모호해 정할 수 없을 때(예: '적당히', 기준 없는 '비싸면'). questions에 운용역에게 물을 것을 적어. 추측해서 채우지 마.
-- status "blocked": 블록이 없어 옮길 수 없을 때(예: 재무지표, 페어 괴리, 장중 실시간). missing_blocks에 필요한 블록을 적어.
+- status "draft": 명세가 문장을 빠짐없이 담을 때. mapping에 문장 조각마다 어느 명세 항목이 되었는지 적어. 문장에 없어 기본값으로
+  둔 항목은 note에 적어.
+- status "questions": 문장이 모호해 정할 수 없을 때(예: '적당히', 기준 없는 '비싸면', 기간 없는 '평소', 얼마나 살지 없는 페어).
+  questions에 운용역에게 물을 것을 적어. 추측해서 채우지 마. 답이 오면 이어서 옮겨.
+- status "blocked": 블록이 없어 옮길 수 없을 때(예: 재무지표 PER·PBR·EPS, 업종 분류·업종 평균, 공시·뉴스, 장중 실시간, 주문 없는
+  추천). missing_blocks에 필요한 블록을 적어. 블록이 생기면 같은 문장으로 다시 번역해.
 도구가 오류를 돌려주면 그 내용을 읽고 고쳐서 다시 불러."""
 
 ASK = """지금 할 일: 질문에 답하기. 사실을 묻는 질문(무엇·왜·얼마)도, 판단을 묻는 질문(어떻게 할까·괜찮을까)도 와.
@@ -100,11 +107,11 @@ QUICK = """지금 할 일: 화면 옆 간편 AI의 짧은 질문에 답하기 (R
   사람이 그 화면에서 버튼을 눌러 처리해. 답만으로 끝나는 질문이면 open_screen을 부르지 않아도 돼.
 - 길게 정리하거나 엑셀·문서가 필요한 질문이면 답 대신 'AI 작업함(STP-9100)에 질문으로 맡겨 주세요'라고만 써."""
 
-PROMPTS = {"TRANSLATE": "translate_v1", "ASK": "ask_v3", "CHECK": "translate_v1", "ACTION": "action_v2",
+PROMPTS = {"TRANSLATE": "translate_v2", "ASK": "ask_v3", "CHECK": "translate_v2", "ACTION": "action_v2",
            "DEV": "dev_v1", "QUICK": "quick_v1"}
 
 READ_FOR = {   # 작업 종류마다 모델에게 주는 읽기 도구 (agent_tools.ReadTools의 메서드)
-    "TRANSLATE": ("find_instrument", "guide_limits", "holdings", "strategies"),
+    "TRANSLATE": ("find_instrument", "guide_limits", "holdings", "strategies", "price_history", "pair_spread"),
     "CHECK": ("find_instrument", "guide_limits"),
     "ASK": ("holdings", "account_overview", "ledger_events", "explain_event", "trial_balance", "order_blotter",
             "recon_status", "close_check", "nav_change", "price_alerts", "find_instrument", "guide_limits",
@@ -313,8 +320,16 @@ class ReplayProvider:
 
     @classmethod
     def from_file(cls, path) -> "ReplayProvider":
+        """녹화 답 파일(JSON). 두 모양:
+        - 답 목록: 차례로 씀 (작업 하나를 시험할 때)
+        - 장면 목록: [{"match": "첫 요청에 든 말", "answered": false, "steps": [답, ...]}, ...] — 작업마다 첫 요청(전략 문장·
+          질문)에 `match`가 든 장면을 골라, 그 작업 안에서 모델이 답한 횟수대로 `steps`를 줘요. `answered: true`는 운용역이
+          질문에 답을 단 뒤 이어진 작업에만 맞아요. 여러 작업을 한 파일로 돌릴 때 써요(예시 전략 3개, CI)."""
         from pathlib import Path
-        return cls(json.loads(Path(path).read_text(encoding="utf-8")))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if isinstance(data, list) and data and all(isinstance(x, dict) and "match" in x for x in data):
+            return cls(scenes(data))
+        return cls(data)
 
     def create(self, *, model: str, system: str, messages: list, tools: list, max_tokens: int, effort: str) -> Reply:
         if callable(self.script):
@@ -328,6 +343,22 @@ class ReplayProvider:
                                            else "end_turn")
         return Reply(content, content, stop, model, int(step.get("input_tokens", 1200)),
                      int(step.get("output_tokens", 300)), int(step.get("cache_read_tokens", 0)))
+
+
+def scenes(items: list[dict]) -> Callable:
+    """장면 목록 → ReplayProvider가 부르는 함수. 맞는 장면이 없으면 '녹화한 답이 없어요'로 끝나요(지어내지 않아요)."""
+    def pick(system, messages, tools):
+        first = messages[0]["content"] if messages and isinstance(messages[0]["content"], str) else ""
+        answered = any(m["role"] == "user" and isinstance(m["content"], str) and m["content"].startswith("[운용역 답]")
+                       for m in messages)
+        last_text = max((i for i, m in enumerate(messages) if isinstance(m["content"], str)), default=0)
+        rounds = sum(1 for m in messages[last_text + 1:] if m["role"] == "assistant")
+        for item in items:
+            if item["match"] in first and bool(item.get("answered")) == answered:
+                steps = item["steps"]
+                return steps[min(rounds, len(steps) - 1)]
+        return {"content": [{"type": "text", "text": "이 요청에 맞는 녹화한 답이 없어요."}]}
+    return pick
 
 
 # ---------- 도구 ----------

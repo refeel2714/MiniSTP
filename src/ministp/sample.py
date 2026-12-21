@@ -312,11 +312,14 @@ def _sample_strategies(conn, day: dt.date) -> None:
 
 
 # AI 지원 (R-129~R-132): 녹화 답(ReplayProvider)으로 AI 작업자를 한 번 돌려 둬요. 밖으로 나간 것은 없어요.
-# 법인 C0001은 AI·외부 반출·위임을 켜고, 김운용이 맡긴 번역(초안 T003 v1)·블록이 없어 멈춘 번역(T004 → 블록 요청 K001)·
+# 법인 C0001은 AI·외부 반출·위임을 켜고, 김운용이 맡긴 번역(초안 T003 v1)·블록이 없어 멈춘 번역(T004 PER·PBR → 블록 요청
+# K001~K003, 블록 대기)·질문에 답해 이어진 페어 번역(T005: 기간·몫을 묻고 답을 받아 페어 전환 초안 v1, R-166)·
 # 의견을 묻는 질문 둘(하나는 최재무가 보류), 이 PC 사용자가 맡긴 사실 질문 하나(답함)와 모호한 번역 하나(질문 있음, STP-9100에서 답해 볼 수
 # 있음)·회귀 시험 하나가 있어요. T001에는 최재무가 승인한 자동 실행 위임 M001과 실험 L0001이 있어요.
 AI_TRANSLATE_T003 = "투자 지침 종목 한도 안에서 삼성전자 편입비를 최대로 채우고, 종가로 한도를 넘으면 다음 날 시가에 넘은 만큼 판다."
 AI_TRANSLATE_PAIR = "삼성전자와 KODEX 200의 가격 괴리가 평소보다 1% 넘게 벌어지면 비싼 쪽을 팔고 싼 쪽을 산다."
+AI_PAIR_ANSWER = "평소는 최근 20영업일 평균으로 봐 줘. 페어에는 총자산의 20%를 두고, 비싼 쪽은 가진 만큼만 팔면 돼."
+AI_TRANSLATE_VALUE = "보유 종목과 관심 종목 가운데 PER과 PBR이 업종 평균보다 10% 이상 낮은 종목을 매수 추천해 줘."
 AI_TRANSLATE_VAGUE = "삼성전자 비중이 너무 커지면 적당히 줄인다."
 AI_OPINION_1 = "기본 법인 보유 종목 가운데 투자 지침 한도에 가까운 것을 점검해 줘."   # 법인 이름은 C0001로 가려서 나가요
 AI_OPINION_2 = "KODEX 200 최대 편입 전략(T001)을 지금 한도로 계속 운용해도 될지 의견을 줘."
@@ -352,13 +355,17 @@ AI_SCRIPT = (   # (첫 메시지에 든 말, 차례로 줄 답)
                         {"quote": "종가로 한도를 넘으면 다음 날 시가에 넘은 만큼 판다", "field": "execute",
                          "value": "NEXT_OPEN"}],
             "note": "여유는 기본 0.5%p로 뒀어요. 다르면 알려 주세요."}, 2)], "output_tokens": 640}]),
-    ("가격 괴리가", [
-        {"content": [_text("이 문장은 지금 블록으로 옮길 수 없어요. '평소보다 1% 넘게 벌어진 괴리'를 계산할 **두 종목 가격 괴리율** "
-                           "블록이 카탈로그에 없어요.\n\n지어내지 않고 블록 요청서에 모았어요. 블록이 생기면 같은 문장으로 다시 번역해요."),
+    ("PER과 PBR", [
+        {"content": [_text("이 문장은 지금 블록으로 옮길 수 없어요. PER·PBR(재무 EPS·BPS), 업종 분류와 업종 평균, 주문 없이 추천만 "
+                           "내는 동작이 카탈로그에 없어요.\n\n지어내지 않고 블록 요청서에 모았어요. 블록이 생기면 같은 문장으로 다시 번역해요."),
                      _tool("submit_translation", {
             "status": "blocked", "missing_blocks": [
-                {"block_code": "pair_spread", "block_kind": "METRIC", "summary": "두 종목 가격 괴리율 (평소 대비)",
-                 "quote": "삼성전자와 KODEX 200의 가격 괴리가 평소보다 1% 넘게 벌어지면"}]})], "output_tokens": 420}]),
+                {"block_code": "per_pbr", "block_kind": "METRIC", "summary": "종목 PER·PBR (종가 ÷ EPS·BPS, 재무 데이터 필요)",
+                 "quote": "PER과 PBR이"},
+                {"block_code": "sector_average", "block_kind": "SOURCE", "summary": "업종 분류와 업종 평균 PER·PBR",
+                 "quote": "업종 평균보다 10% 이상 낮은"},
+                {"block_code": "recommend_only", "block_kind": "ACTION", "summary": "주문 없이 매수 추천 의견만 내기",
+                 "quote": "매수 추천해 줘"}]})], "output_tokens": 420}]),
     ("너무 커지면", [
         {"content": [_text("기준이 정해지지 않은 말이 두 곳 있어 추측하지 않고 여쭤볼게요."), _tool("submit_translation", {
             "status": "questions", "questions": ["'너무 커지면'은 총자산 대비 몇 %를 넘을 때인가요?",
@@ -419,8 +426,34 @@ AI_SCRIPT = (   # (첫 메시지에 든 말, 차례로 줄 답)
 )
 
 
+PAIR_SCENES = (   # 페어 번역 (R-166): 처음엔 기간·몫을 묻고, 운용역 답 뒤에 페어 전환 초안
+    {"match": "가격 괴리가", "steps": [
+        {"content": [_text("페어 전환(`PAIR_SWITCH`)으로 옮길 수 있는데, 문장에 정해지지 않은 것이 있어 여쭤볼게요. 공매도는 할 수 "
+                           "없어서 '비싼 쪽을 판다'는 가진 만큼만 팔 수 있어요."),
+                     _tool("submit_translation", {"status": "questions", "questions": [
+                         "'평소'는 최근 며칠(영업일) 평균으로 볼까요? 예: 20영업일",
+                         "페어에 총자산의 몇 %를 둘까요? 싼 쪽을 그만큼까지 사요",
+                         "비싼 쪽은 가진 수량까지만 팔아요(공매도 없음). 이대로 괜찮나요?"]})], "output_tokens": 300}]},
+    {"match": "가격 괴리가", "answered": True, "steps": [
+        {"content": [_text("답대로 옮겼어요. 신호는 두 종목 종가가 원장에 20일 이상 쌓여야 계산돼요."),
+                     _tool("submit_translation", {
+            "status": "draft", "spec": {"kind": "PAIR_SWITCH", "symbol_a": "005930", "symbol_b": "069500",
+                                        "lookback_days": 20, "threshold_pct": "1", "weight_pct": "20"},
+            "mapping": [{"quote": "삼성전자와 KODEX 200", "field": "symbol_a / symbol_b", "value": "005930 / 069500"},
+                        {"quote": "평소보다", "field": "lookback_days", "value": "20"},
+                        {"quote": "1% 넘게 벌어지면", "field": "threshold_pct", "value": "1"},
+                        {"quote": "비싼 쪽을 팔고 싼 쪽을 산다", "field": "kind", "value": "PAIR_SWITCH"},
+                        {"quote": "(답) 총자산의 20%", "field": "weight_pct", "value": "20"}],
+            "note": "'숏'은 보유분 매도로만 옮겼어요(공매도 없음). 허용 폭 0.5%p는 기본값이에요."}, 2)],
+         "output_tokens": 520}]},
+)
+
+
 def _sample_reply(system, messages, tools):
+    from .ai_worker import scenes
     first = messages[0]["content"]
+    if "가격 괴리가" in first:
+        return scenes(list(PAIR_SCENES))(system, messages, tools)
     rounds = sum(1 for m in messages if m["role"] == "assistant")
     if "익금불산입" in first:
         return _dev_reply(messages, rounds)
@@ -589,9 +622,9 @@ def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
         ai_ops.set_model(conn, "ASK", "claude-sonnet-5-5", "medium", 8000, "샘플: 질문은 단가 낮은 모델로", day)
     with audit.acting_as("SYSTEM", "kim.trader"):
         t3 = so.add(conn, DEFAULT_ACCOUNT, "삼성전자 최대 편입 (AI 번역)", day)
-        t4 = so.add(conn, DEFAULT_ACCOUNT, "삼성전자·KODEX 200 페어", day)
+        t4 = so.add(conn, DEFAULT_ACCOUNT, "PER·PBR 저평가 추천", day)
         ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_T003, day, strategy_id=t3, screen_id="STP-8100")
-        ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_PAIR, day, strategy_id=t4, screen_id="STP-8100")
+        ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_VALUE, day, strategy_id=t4, screen_id="STP-8100")
         ai_ops.submit(conn, "ASK", AI_OPINION_1, day, account_id=DEFAULT_ACCOUNT, screen_id="STP-9100")
         o2 = ai_ops.submit(conn, "ASK", AI_OPINION_2, day, account_id=DEFAULT_ACCOUNT, strategy_id="T001",
                            screen_id="STP-9100")
@@ -606,14 +639,22 @@ def _sample_ai(conn, calendar, fees, first: dt.date, day: dt.date) -> None:
                       today=lambda: day)
     ai_worker.serve(conn, ai_worker.ReplayProvider(_sample_reply), read_tools=tools, once=True, wid="sample-worker",
                     today=lambda: day, log=lambda *_: None)
+    with audit.acting_as("SYSTEM", "kim.trader"):     # 페어: 기간·몫을 물어 오면 답을 달아 이어서 (R-166)
+        t5 = so.add(conn, DEFAULT_ACCOUNT, "삼성전자·KODEX 200 페어", day)
+        pair = ai_ops.submit(conn, "TRANSLATE", AI_TRANSLATE_PAIR, day, strategy_id=t5, screen_id="STP-8100")
+    ai_worker.serve(conn, ai_worker.ReplayProvider(_sample_reply), read_tools=tools, once=True, wid="sample-worker",
+                    today=lambda: day, log=lambda *_: None)
+    with audit.acting_as("SYSTEM", "kim.trader"):
+        ai_ops.answer(conn, pair.job_date, pair.job_no, AI_PAIR_ANSWER, day)
+    ai_worker.serve(conn, ai_worker.ReplayProvider(_sample_reply), read_tools=tools, once=True, wid="sample-worker",
+                    today=lambda: day, log=lambda *_: None)
     with audit.acting_as("SYSTEM", me):     # 해석서의 확인 질문을 회의로 정하고 회의록을 남겨요 (설계 확정은 화면에서 눌러 봐요)
         from . import dev
         dev.add_evidence(conn, dev_no, "MEETING", day, title="익금불산입 구분 방향 회의", body=DEV_MEETING)
     with audit.acting_as("SYSTEM", "choi.cfo"):
         ai_ops.review(conn, o2.job_date, o2.job_no, "HOLD", "샘플: 다음 주 변동성 보고 다시 봐요", day)
     with audit.acting_as("SYSTEM", me):
-        rid = blocks.requests(conn)[0].request_id
-        blocks.set_status(conn, rid, "REVIEW", "샘플: 페어 정의(두 종목·기준 기간)부터 정해야 해요", day)
+        blocks.set_status(conn, "K001", "NEED_DATA", "샘플: 재무 EPS·BPS 출처(DART 재무 또는 유료 데이터)부터 정해야 해요", day)
     with audit.acting_as("SYSTEM", "kim.trader"):
         m = mandates.request(conn, "T001", day, daily_value=5_000_000, daily_orders=2, valid_from=day,
                              valid_to=day + dt.timedelta(days=90), note="샘플: 석 달 시범 위임")

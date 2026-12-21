@@ -3826,9 +3826,10 @@ def _strategies(c: TxContext, p) -> TxResult:
         act, last = s.active, s.latest
         shown = act or last
         rows.append((s.strategy_id, s.name, so.STATUSES[s.status], f"v{act.version}" if act else "",
-                     so.KINDS[shown.kind] if shown else "", len(s.versions), s.created_by, s.created_at))
-    return TxResult({"main": Dataset(("strategy_id", "name", "state", "active_version", "kind_name", "versions",
-                                      "created_by", "created_at"), tuple(rows))},
+                     so.KINDS[shown.kind] if shown else "", ", ".join(s.waiting), len(s.versions), s.created_by,
+                     s.created_at))
+    return TxResult({"main": Dataset(("strategy_id", "name", "state", "active_version", "kind_name", "waiting",
+                                      "versions", "created_by", "created_at"), tuple(rows))},
                     {"rights": _strategy_rights(c)})
 
 
@@ -3948,6 +3949,13 @@ def _signal_inputs(c: TxContext, p) -> TxResult:
             ("투자 지침", i.get("guide") or "없음")]
     if "cap_pct" in i:
         rows += [("한도", f"{i['cap_pct']}% ({i['cap_source']})"), ("목표 비중", f"{i['target_pct']}%")]
+    pair = i.get("pair")
+    if pair:            # 페어 전환 (R-166): 종가 이력과 괴리
+        rows.append(("종가 이력", f"{pair.get('from') or '-'} ~ {pair.get('to') or '-'} ({pair.get('days', 0)}일, "
+                                  f"평균 기간 {pair.get('lookback_days')}영업일)"))
+        if pair.get("gap_pct") is not None:
+            rows += [("종가 비율", f"{pair['symbol_a']}÷{pair['symbol_b']} = {pair['ratio']} (평균 {pair['mean']})"),
+                     ("괴리", f"{pair['gap_pct']}%"), ("판단", pair.get("decision", ""))]
     for sym, x in i.get("symbols", {}).items():
         rows.append((f"{sym} 종가·보유", f"{(x.get('price') or 0):,} × {x.get('held', 0):,}주 = 비중 {x.get('weight')}%"))
     rows += [(f"규칙 {block}", f"{item}: {value}") for block, item, value in so.rules(g.version.spec)

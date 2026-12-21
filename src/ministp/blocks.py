@@ -32,24 +32,33 @@ class Block:
     note: str
 
 
+ALL = ("MAX_WEIGHT", "TARGET_WEIGHTS", "PAIR_SWITCH")
 CATALOG = (
-    Block("price_close", "SOURCE", "종가", "basis: CLOSE", ("MAX_WEIGHT", "TARGET_WEIGHTS"),
+    Block("price_close", "SOURCE", "종가", "basis: CLOSE", ALL,
           "원장 평가 이벤트의 종가. 장 마감(15:30) 뒤에만 계산해요"),
-    Block("total_assets", "SOURCE", "총자산", "(항상)", ("MAX_WEIGHT", "TARGET_WEIGHTS"),
+    Block("total_assets", "SOURCE", "총자산", "(항상)", ALL,
           "비중의 분모 = 보유 평가 + 결제 후 예수금"),
     Block("guide_symbol_cap", "SOURCE", "지침 종목 비중 한도", "cap: GUIDE", ("MAX_WEIGHT",),
           "계좌에 매핑된 투자 지침의 종목 비중 한도"),
-    Block("symbol_weight", "METRIC", "종목 비중", "symbol / weights", ("MAX_WEIGHT", "TARGET_WEIGHTS"),
+    Block("close_history", "SOURCE", "종가 이력", "lookback_days", ("PAIR_SWITCH",),
+          "신호일까지 원장이 받은 날짜별 종가(보유해 평가한 날만). 모자라면 계산하지 않아요 (R-166)"),
+    Block("symbol_weight", "METRIC", "종목 비중", "symbol / weights", ALL,
           "종목 평가금액 ÷ 총자산"),
+    Block("pair_ratio_gap", "METRIC", "페어 괴리", "symbol_a, symbol_b, lookback_days", ("PAIR_SWITCH",),
+          "오늘 종가 비율(A÷B) ÷ 최근 N영업일 평균 비율 − 1 (%)"),
     Block("weight_above_cap", "CONDITION", "한도 초과", "cap", ("MAX_WEIGHT",), "비중 > 한도면 판다"),
     Block("weight_below_target", "CONDITION", "목표 미달", "buffer_pp, band_pp", ("MAX_WEIGHT",),
           "비중 < 한도 − 여유 − 허용 폭이면 산다"),
     Block("weight_out_of_band", "CONDITION", "허용 폭 이탈", "band_pp", ("TARGET_WEIGHTS",),
           "|비중 − 목표| > 허용 폭인 종목만 고친다"),
+    Block("gap_over_threshold", "CONDITION", "괴리 기준 초과", "threshold_pct", ("PAIR_SWITCH",),
+          "|괴리| > 기준이면 비싼 쪽·싼 쪽이 정해지고, 기준 안이면 그대로 둔다"),
     Block("trade_to_target", "ACTION", "목표까지 사고팔기", "side: BOTH/BUY/SELL", ("MAX_WEIGHT", "TARGET_WEIGHTS"),
           "매도 먼저, 매수는 주문가능금액까지. 공매도 없음"),
-    Block("close_then_next_open", "TIMING", "마감 뒤 계산 → 다음 영업일 시가", "execute: NEXT_OPEN",
-          ("MAX_WEIGHT", "TARGET_WEIGHTS"), "다음 영업일 시장가 바스켓 결재 요청 한 건"),
+    Block("switch_to_cheaper", "ACTION", "싼 쪽으로 갈아타기", "weight_pct, band_pp", ("PAIR_SWITCH",),
+          "비싼 쪽 보유분을 팔고 싼 쪽을 페어 몫(총자산 %)까지 산다. 공매도 없음, 매도 대금은 결제 뒤에 써요"),
+    Block("close_then_next_open", "TIMING", "마감 뒤 계산 → 다음 영업일 시가", "execute: NEXT_OPEN", ALL,
+          "다음 영업일 시장가 바스켓 결재 요청 한 건"),
 )
 BY_CODE = {b.code: b for b in CATALOG}
 

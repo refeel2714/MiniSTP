@@ -9,9 +9,11 @@ LLM 전략 설계안(S1)의 첫 층이에요. LLM은 이 층 밖에 있어요. �
   승인권자(그 계좌의 주문 승인 권한)만 해요(직무 분리, DB 트리거도 막아요). 승인 요청은 가장 새 버전만 해요.
 - 상태: 이력의 마지막 행에서 정해요. 승인된 버전보다 새 버전이 승인되면 앞 버전은 끝남이에요. 운용 중인 버전은
   전략마다 하나예요.
-- 명세 종류 둘(S1): 최대 편입(MAX_WEIGHT: 한 종목을 한도 − 여유까지 채우고, 한도를 넘으면 팜)과 목표 비중
-  (TARGET_WEIGHTS: 여러 종목을 목표 %에 맞추고 허용 폭을 벗어난 종목만). 가격은 종가(장 마감 뒤 계산),
-  실행은 다음 영업일 시가(시장가 바스켓 결재 요청)뿐이에요. 명세에 모르는 항목이 있으면 저장하지 않아요.
+- 명세 종류 셋: 최대 편입(MAX_WEIGHT: 한 종목을 한도 − 여유까지 채우고, 한도를 넘으면 팜), 목표 비중
+  (TARGET_WEIGHTS: 여러 종목을 목표 %에 맞추고 허용 폭을 벗어난 종목만), 페어 전환(PAIR_SWITCH, R-166: 두 종목
+  종가 비율이 최근 N영업일 평균에서 기준 % 넘게 벌어지면 비싸진 쪽 보유분을 팔고 싸진 쪽을 정한 몫까지 삼. 공매도
+  없음). 가격은 종가(장 마감 뒤 계산), 실행은 다음 영업일 시가(시장가 바스켓 결재 요청)뿐이에요. 명세에 모르는
+  항목이 있으면 저장하지 않아요.
 - 신호: 바스켓 시뮬레이션과 같은 계좌의 지금 모습(`basket.load_portfolio`)으로 계산해요. 비중 = 보유 평가 ÷
   총자산(보유 평가 + 결제 후 예수금). 같은 날 같은 데이터면 같은 주문안이 나와요.
 - 신호는 결재 요청(바스켓 한 건)으로만 나가요. 묶음 검증(R-98)을 거치고, 승인과 전송은 다른 주문과 같아요.
@@ -32,10 +34,14 @@ import yaml
 from . import approval, audit, terms
 from .ops import OpsError
 
-KINDS = {"MAX_WEIGHT": "최대 편입", "TARGET_WEIGHTS": "목표 비중"}
+KINDS = {"MAX_WEIGHT": "최대 편입", "TARGET_WEIGHTS": "목표 비중", "PAIR_SWITCH": "페어 전환"}
 EVENTS = {"REQUEST": "승인 요청", "APPROVE": "승인", "REJECT": "반려", "STOP": "중지"}
 STATUSES = {"DRAFT": "작성 중", "REQUESTED": "승인 요청", "ACTIVE": "운용 중", "REJECTED": "반려",
-            "STOPPED": "중지", "SUPERSEDED": "끝남"}
+            "STOPPED": "중지", "SUPERSEDED": "끝남", "WAITING": "블록 대기"}
+# 블록 대기(R-166): 버전이 아직 없고, 번역이 블록이 없어 멈춰 블록 요청서(R-131)를 기다리는 전략. 요청서가 완료·범위 밖이
+# 되면 대기가 풀려요(완료면 같은 문장으로 다시 번역해요).
+WAITING_DONE = ("DONE", "OUT_OF_SCOPE")
+LOOKBACK = (5, 250)                  # 페어 전환의 평균 기간 (영업일)
 SIDES = {"BOTH": "사고팖", "BUY": "사기만", "SELL": "팔기만"}
 BASES = {"CLOSE": "종가 (장 마감 뒤 계산)"}
 EXECUTES = {"NEXT_OPEN": "다음 영업일 시가 (시장가)"}
@@ -82,6 +88,8 @@ def _choice(spec: dict, key: str, allowed: dict, default: str, what: str) -> str
 
 MAX_KEYS = {"kind", "symbol", "cap", "buffer_pp", "band_pp", "side", "basis", "execute"}
 TARGET_KEYS = {"kind", "weights", "band_pp", "side", "basis", "execute"}
+PAIR_KEYS = {"kind", "symbol_a", "symbol_b", "lookback_days", "threshold_pct", "weight_pct", "band_pp", "side", "basis",
+             "execute"}
 
 
 def normalize(spec) -> dict:
@@ -96,7 +104,7 @@ def normalize(spec) -> dict:
     kind = str(spec.get("kind", "")).strip().upper()
     if kind not in KINDS:
         raise StrategyError(f"전략 종류(kind)는 {', '.join(KINDS)} 가운데 하나예요: {spec.get('kind')}")
-    allowed = MAX_KEYS if kind == "MAX_WEIGHT" else TARGET_KEYS
+    allowed = {"MAX_WEIGHT": MAX_KEYS, "TARGET_WEIGHTS": TARGET_KEYS, "PAIR_SWITCH": PAIR_KEYS}[kind]
     unknown = sorted(set(map(str, spec)) - allowed)
     if unknown:
         raise StrategyError(f"명세에 모르는 항목이 있어요: {', '.join(unknown)} (지어내지 않고 돌려보내요. 쓸 수 있는 항목: "
@@ -105,7 +113,7 @@ def normalize(spec) -> dict:
            "side": _choice(spec, "side", SIDES, "BOTH", "매매 방향(side)"),
            "basis": _choice(spec, "basis", BASES, "CLOSE", "가격 기준(basis)"),
            "execute": _choice(spec, "execute", EXECUTES, "NEXT_OPEN", "실행 시점(execute)"),
-           "band_pp": _pct(spec.get("band_pp", "0.5" if kind == "MAX_WEIGHT" else "1"), "허용 폭(band_pp)",
+           "band_pp": _pct(spec.get("band_pp", "1" if kind == "TARGET_WEIGHTS" else "0.5"), "허용 폭(band_pp)",
                            high=Decimal(50))}
     if kind == "MAX_WEIGHT":
         if "symbol" not in spec:
@@ -117,6 +125,8 @@ def normalize(spec) -> dict:
         if out["cap"] != GUIDE and Decimal(out["buffer_pp"]) >= Decimal(out["cap"]):
             raise StrategyError(f"여유 {out['buffer_pp']}%p가 한도 {out['cap']}%보다 작아야 해요")
         return out
+    if kind == "PAIR_SWITCH":
+        return _pair(spec, out)
     weights = spec.get("weights")
     if isinstance(weights, str):
         weights = parse_weights(weights)
@@ -137,6 +147,35 @@ def normalize(spec) -> dict:
     return out
 
 
+def _pair(spec: dict, out: dict) -> dict:
+    """페어 전환: 두 종목, 평균 기간(영업일), 괴리 기준(%), 페어에 둘 몫(총자산 %). 몫은 문장에 없으면 AI가 물어요(기본값 없음)."""
+    for key in ("symbol_a", "symbol_b"):
+        if key not in spec:
+            raise StrategyError(f"페어 전환에는 두 종목(symbol_a, symbol_b)이 있어야 해요")
+        out[key] = _symbol(spec[key])
+    if out["symbol_a"] == out["symbol_b"]:
+        raise StrategyError("페어의 두 종목이 같아요")
+    days = str(spec.get("lookback_days", 20)).strip()
+    if not re.fullmatch(r"[0-9]{1,3}", days) or not LOOKBACK[0] <= int(days) <= LOOKBACK[1]:
+        raise StrategyError(f"평균 기간(lookback_days)은 {LOOKBACK[0]}~{LOOKBACK[1]}영업일이에요: {spec.get('lookback_days')}")
+    out["lookback_days"] = int(days)
+    out["threshold_pct"] = _pct(spec.get("threshold_pct", "1"), "괴리 기준(threshold_pct)", high=Decimal(50),
+                                low_open=True)
+    if spec.get("weight_pct") in (None, ""):
+        raise StrategyError("페어에 둘 몫(weight_pct: 총자산의 %)이 있어야 해요")
+    out["weight_pct"] = _pct(spec["weight_pct"], "페어 몫(weight_pct)", low_open=True)
+    return out
+
+
+def symbols(spec: dict) -> list[str]:
+    """명세가 보는 종목."""
+    if spec["kind"] == "MAX_WEIGHT":
+        return [spec["symbol"]]
+    if spec["kind"] == "PAIR_SWITCH":
+        return [spec["symbol_a"], spec["symbol_b"]]
+    return list(spec["weights"])
+
+
 def parse_weights(text: str) -> dict[str, str]:
     """`005930=20/069500=30` (쉼표도 돼요) → {종목코드: %}."""
     out: dict[str, str] = {}
@@ -151,11 +190,21 @@ def parse_weights(text: str) -> dict[str, str]:
 
 
 def from_fields(kind: str, symbols: str, cap: str | None = None, buffer_pp: str | None = None,
-                band_pp: str | None = None, side: str | None = None) -> dict:
-    """화면 입력 칸으로 명세를 만들어요. 최대 편입은 종목 하나, 목표 비중은 `005930=20/069500=30`."""
+                band_pp: str | None = None, side: str | None = None, lookback_days: str | None = None,
+                threshold_pct: str | None = None) -> dict:
+    """화면 입력 칸으로 명세를 만들어요. 최대 편입은 종목 하나, 목표 비중은 `005930=20/069500=30`,
+    페어 전환은 `005930/069500`과 한도 칸에 페어 몫(%)."""
     kind = (kind or "").strip().upper()
     spec: dict = {"kind": kind}
-    if kind == "MAX_WEIGHT":
+    if kind == "PAIR_SWITCH":
+        pair = [x.strip() for x in re.split(r"[/,]", symbols or "") if x.strip()]
+        if len(pair) != 2:
+            raise StrategyError("페어 전환은 두 종목을 005930/069500처럼 넣어요")
+        spec.update(symbol_a=pair[0], symbol_b=pair[1], weight_pct=(cap or "").strip())
+        for key, v in (("lookback_days", lookback_days), ("threshold_pct", threshold_pct)):
+            if v not in (None, ""):
+                spec[key] = v
+    elif kind == "MAX_WEIGHT":
         spec["symbol"] = (symbols or "").strip()
         spec["cap"] = (cap or "").strip() or GUIDE
         if buffer_pp not in (None, ""):
@@ -198,6 +247,17 @@ def rules(spec: dict) -> list[tuple[str, str, str]]:
         if side in ("BOTH", "BUY"):
             rows += [("조건", "매수", f"비중 < 목표 − {spec['band_pp']}%p"),
                      ("동작", "매수", "목표 비중까지 (주문가능금액까지)")]
+    elif spec["kind"] == "PAIR_SWITCH":
+        a, b, thr = spec["symbol_a"], spec["symbol_b"], spec["threshold_pct"]
+        rows += [("출처", "종가 이력", f"최근 {spec['lookback_days']}영업일 (두 종목 모두 원장 종가가 있는 날)"),
+                 ("지표", "페어", f"{a} / {b}"),
+                 ("지표", "괴리", f"오늘 종가 비율({a}÷{b}) ÷ 기간 평균 비율 − 1"),
+                 ("지표", "페어 몫", f"총자산의 {spec['weight_pct']}%"),
+                 ("조건", f"{a}가 비쌈", f"괴리 > +{thr}%"),
+                 ("조건", f"{b}가 비쌈", f"괴리 < −{thr}%"),
+                 ("조건", "그대로", f"괴리가 ±{thr}% 안 (사고팔지 않음)"),
+                 ("동작", SIDES[side], f"비싼 쪽 보유분을 팔고, 싼 쪽을 페어 몫까지 삼 (허용 폭 {spec['band_pp']}%p, "
+                                       "공매도 없음, 매도 대금은 결제 뒤에 써요)")]
     else:
         for sym, w in spec["weights"].items():
             rows.append(("지표", f"목표 {sym}", f"{w}%"))
@@ -242,6 +302,7 @@ class Strategy:
     created_by: str
     created_at: dt.datetime
     versions: tuple[Version, ...] = ()
+    waiting: tuple[str, ...] = ()     # 기다리는 블록 요청서 (완료·범위 밖이 아닌 것, R-166)
 
     @property
     def latest(self) -> Version | None:
@@ -255,7 +316,9 @@ class Strategy:
     def status(self) -> str:
         if self.active:
             return "ACTIVE"
-        return self.latest.status if self.latest else "DRAFT"
+        if self.latest:
+            return self.latest.status
+        return "WAITING" if self.waiting else "DRAFT"
 
     def version(self, no: int | None) -> Version:
         if no is None:
@@ -300,11 +363,19 @@ def load(conn, *, account_id: str | None = None, strategy_id: str | None = None)
             "   and x.version = v.version and x.action = 'APPROVE' order by id desc limit 1) a on true"
             + cond + " order by v.strategy_id, v.version", args):
         vers.setdefault(row[0], []).append(Version(*row))
+    waiting: dict[str, list[str]] = {}
+    for sid, rid in conn.execute(
+            "select distinct l.strategy_id, l.request_id from block_request_links l join strategies s using (strategy_id)"
+            " left join lateral (select status from block_request_events x where x.request_id = l.request_id"
+            "   order by id desc limit 1) e on true"
+            " where coalesce(e.status, 'OPEN') <> all(%s)" + cond.replace(" where ", " and ")
+            + " order by l.strategy_id, l.request_id", [list(WAITING_DONE), *args]):
+        waiting.setdefault(sid, []).append(rid)
     out = []
     for sid, acct, name, by, at in heads:
         rows = vers.get(sid, [])
         approved = {v.version for v in rows if v.approved_by}
-        out.append(Strategy(sid, acct, name, by, at, tuple(_statuses(rows, approved))))
+        out.append(Strategy(sid, acct, name, by, at, tuple(_statuses(rows, approved)), tuple(waiting.get(sid, ()))))
     return out
 
 
@@ -483,11 +554,12 @@ def _floor_qty(amount: Decimal, price: int) -> int:
     return int((amount / price).to_integral_value(rounding=ROUND_DOWN)) if price > 0 and amount > 0 else 0
 
 
-def compute(spec: dict, pf, names: dict[str, str] | None = None, cash_buffer: Decimal = Decimal("0.001")
-            ) -> tuple[list[SignalLine], dict, str]:
+def compute(spec: dict, pf, names: dict[str, str] | None = None, cash_buffer: Decimal = Decimal("0.001"),
+            history: dict[dt.date, dict[str, int]] | None = None) -> tuple[list[SignalLine], dict, str]:
     """명세 하나를 계좌의 지금 모습(`basket.Portfolio`)에 대 봐요: (주문안 줄, 근거, 계산하지 못한 까닭).
     DB를 읽지 않는 순수 계산이에요. 수량은 1주 단위로 내려요. 매도는 매도가능수량까지, 매수는 주문가능금액
-    (가격 변동·수수료 여유분을 빼고)까지예요. 매도 대금은 결제 전이라 매수에 쓰지 않아요."""
+    (가격 변동·수수료 여유분을 빼고)까지예요. 매도 대금은 결제 전이라 매수에 쓰지 않아요.
+    페어 전환은 `history`(날짜별 종가, 신호일까지)가 있어야 해요. 없거나 모자라면 지어내지 않고 까닭을 돌려줘요."""
     names = names or {}
     total = pf.total_assets
     guide = pf.guide
@@ -495,6 +567,7 @@ def compute(spec: dict, pf, names: dict[str, str] | None = None, cash_buffer: De
               "available_cash": pf.available_cash, "guide": guide.guide_id or "", "symbols": {}}
     if total <= 0:
         return [], inputs, "총자산이 0이에요"
+    cap = None
     if spec["kind"] == "MAX_WEIGHT":
         if spec["cap"] == GUIDE:
             if guide.weight_pct is None:
@@ -506,11 +579,67 @@ def compute(spec: dict, pf, names: dict[str, str] | None = None, cash_buffer: De
         inputs.update(cap_pct=str(cap), cap_source="지침 종목 비중" if spec["cap"] == GUIDE else "명세",
                       target_pct=str(target))
         targets = {spec["symbol"]: target}
+    elif spec["kind"] == "PAIR_SWITCH":
+        targets, why = pair_targets(spec, history or {}, inputs)
+        if why:
+            return [], inputs, why
     else:
-        cap = None
         targets = {s: Decimal(w) for s, w in spec["weights"].items()}
+    return _trade(targets, cap, spec, pf, names, inputs, cash_buffer)
+
+
+def pair_gap(spec: dict, history: dict[dt.date, dict[str, int]]) -> dict:
+    """페어 괴리: 두 종목 모두 종가가 있는 최근 `lookback_days`일의 종가 비율(A÷B)과 그 평균, 오늘(마지막 날) 괴리(%).
+    날이 모자라면 `short`에 모자란 날 수. 계산은 소수 여섯째 자리, 괴리는 둘째 자리까지."""
+    a, b, n = spec["symbol_a"], spec["symbol_b"], spec["lookback_days"]
+    days = [d for d in sorted(history) if history[d].get(a) and history[d].get(b)][-n:]
+    out = {"symbol_a": a, "symbol_b": b, "lookback_days": n, "days": len(days),
+           "from": str(days[0]) if days else None, "to": str(days[-1]) if days else None}
+    if len(days) < n:
+        return out | {"short": n - len(days)}
+    ratios = [Decimal(history[d][a]) / Decimal(history[d][b]) for d in days]
+    mean = sum(ratios) / len(ratios)
+    gap = ((ratios[-1] / mean - 1) * HUNDRED).quantize(Decimal("0.01"))
+    q = Decimal("0.000001")
+    return out | {"ratio": str(ratios[-1].quantize(q)), "mean": str(mean.quantize(q)), "gap_pct": str(gap),
+                  "close_a": history[days[-1]][a], "close_b": history[days[-1]][b]}
+
+
+def pair_targets(spec: dict, history: dict, inputs: dict) -> tuple[dict[str, Decimal], str]:
+    """괴리로 두 종목의 목표 비중을 정해요: 비싼 쪽 0, 싼 쪽 페어 몫. 기준 안이면 목표 없음(그대로)."""
+    gap = pair_gap(spec, history)
+    inputs["pair"] = gap
+    if gap.get("short"):
+        return {}, (f"종가 이력이 모자라요: 두 종목 모두 원장 종가가 있는 날이 {gap['days']}일 "
+                    f"(평균 기간 {spec['lookback_days']}영업일). 종가가 쌓이면 계산해요")
+    a, b, thr, w = spec["symbol_a"], spec["symbol_b"], Decimal(spec["threshold_pct"]), Decimal(spec["weight_pct"])
+    g = Decimal(gap["gap_pct"])
+    if g > thr:
+        inputs["pair"]["decision"] = f"{a}가 평균보다 {g}% 비싸요 → {a} 팔고 {b} 삼"
+        return {a: Decimal(0), b: w}, ""
+    if g < -thr:
+        inputs["pair"]["decision"] = f"{b}가 평균보다 {-g}% 비싸요 → {b} 팔고 {a} 삼"
+        return {a: w, b: Decimal(0)}, ""
+    inputs["pair"]["decision"] = f"괴리 {g}%가 기준 ±{thr}% 안이라 그대로 둬요"
+    return {}, ""
+
+
+def _trade(targets: dict[str, Decimal], cap: Decimal | None, spec: dict, pf, names: dict, inputs: dict,
+           cash_buffer: Decimal) -> tuple[list[SignalLine], dict, str]:
+    """목표 비중으로 주문안 줄을 계산해요 (세 명세 공통)."""
+    total = pf.total_assets
     band = Decimal(spec["band_pp"])
     side = spec["side"]
+    if spec["kind"] == "PAIR_SWITCH" and not targets:      # 괴리가 기준 안: 두 종목을 보여만 줘요
+        lines = []
+        for s in symbols(spec):
+            price, held = pf.prices.get(s), pf.held_qty.get(s, 0)
+            w = _weight(held * price, total) if price else None
+            inputs["symbols"][s] = {"price": price, "held": held, "sellable": pf.sellable_qty.get(s, 0),
+                                    "weight": str(w) if w is not None else None, "target": None}
+            lines.append(SignalLine(s, names.get(s, s), None, 0, price, held, w, None, w, "괴리가 기준 안"))
+        inputs["result"] = []
+        return lines, inputs, ""
     missing = [s for s in targets if not pf.prices.get(s)]
     for s in targets:
         price = pf.prices.get(s)
@@ -580,7 +709,10 @@ def normalize_plan(plan) -> dict:
             spec = yaml.safe_load(spec)
         if not isinstance(spec, dict):
             raise StrategyError("비중 명세(spec)는 항목: 값 모양이에요")
-        return {"spec": normalize({"band_pp": "0", **spec})}
+        norm = normalize({"band_pp": "0", **spec})
+        if norm["kind"] == "PAIR_SWITCH":
+            raise StrategyError("페어 전환은 전략으로 맡겨요(전략 번역). 실행 요청의 주문안은 비중 맞추기나 주문 지정이에요")
+        return {"spec": norm}
     if not isinstance(orders, list):
         raise StrategyError("주문 목록(orders)은 [{symbol, side, qty}] 모양이에요")
     if len(orders) > MAX_SYMBOLS:
@@ -609,8 +741,7 @@ def normalize_plan(plan) -> dict:
 def plan_symbols(plan: dict) -> list[str]:
     if "orders" in plan:
         return [o["symbol"] for o in plan["orders"]]
-    spec = plan["spec"]
-    return [spec["symbol"]] if spec["kind"] == "MAX_WEIGHT" else list(spec["weights"])
+    return symbols(plan["spec"])
 
 
 def plan_text(plan: dict, names: dict[str, str] | None = None) -> str:
@@ -699,7 +830,7 @@ def signals(books, pf, today: dt.date, calendar, now: dt.datetime, *, strategy_i
         v = s.active
         if v is None:
             continue
-        for sym in ([v.spec["symbol"]] if v.kind == "MAX_WEIGHT" else list(v.spec["weights"])):
+        for sym in symbols(v.spec):
             if sym not in names:
                 row = conn.execute("select name from instrument_master where symbol = %s"
                                    " order by valid_from desc, master_id desc limit 1",
@@ -708,12 +839,21 @@ def signals(books, pf, today: dt.date, calendar, now: dt.datetime, *, strategy_i
         if spec_hash(v.spec) != v.spec_hash:     # 승인한 명세와 다른 명세로는 계산하지 않아요
             lines, inputs, problem = [], {}, "명세 해시가 승인한 명세와 맞지 않아요 (strategy show로 확인)"
         else:
-            lines, inputs, problem = compute(v.spec, pf, names)
+            lines, inputs, problem = compute(v.spec, pf, names, history=_history(conn, v.spec, today))
         inputs.update(strategy_id=s.strategy_id, version=v.version, spec_hash=v.spec_hash, signal_date=str(today))
         check = "" if problem else preview_check(books, pf, lines, today)
         out.append(Signal(s, v, today, tuple(lines), inputs, problem, check, _requested(conn, s.strategy_id, today),
                           intraday))
     return out
+
+
+def _history(conn, spec: dict, today: dt.date) -> dict | None:
+    """페어 전환이 쓰는 종가 이력: 신호일까지 원장 종가(실험실과 같은 출처). 다른 명세는 이력을 쓰지 않아요."""
+    if spec["kind"] != "PAIR_SWITCH":
+        return None
+    from .strategy_lab import closes
+    span = dt.timedelta(days=spec["lookback_days"] * 7 // 5 + 30)
+    return closes(conn, symbols(spec), today - span, today)
 
 
 def request_signal(books, pf, strategy_id: str, today: dt.date, calendar, now: dt.datetime) -> tuple[list, Signal]:

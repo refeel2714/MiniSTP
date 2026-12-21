@@ -77,7 +77,10 @@ def test_the_screens_are_in_the_menu_and_have_their_buttons():
 def test_the_sample_has_a_running_strategy_and_one_waiting_for_the_pc_user(ctx):
     listed = {x["strategy_id"]: (x["state"], x["created_by"]) for x in rows(run_tx("STP8100R01", ctx, {}))}
     assert listed == {"T001": ("운용 중", "kim.trader"), "T002": ("승인 요청", "kim.trader"),
-                      "T003": ("작성 중", "kim.trader"), "T004": ("작성 중", "kim.trader")}   # T003은 AI 초안, T004는 블록 대기
+                      "T003": ("작성 중", "kim.trader"), "T004": ("블록 대기", "kim.trader"),
+                      "T005": ("작성 중", "kim.trader")}   # T003·T005는 AI 초안(T005 페어 전환), T004는 블록 대기
+    waiting = {x["strategy_id"]: x["waiting"] for x in rows(run_tx("STP8100R01", ctx, {}))}
+    assert waiting["T004"] == "K001, K002, K003" and waiting["T003"] == ""
     assert [g["strategy_id"] for g in rows(run_tx("STP8300R01", ctx, {}))] == ["T001"]
 
 def test_a_strategy_goes_from_a_version_to_a_requested_basket(sample, conn, ctx, monkeypatch):

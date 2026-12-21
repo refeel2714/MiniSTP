@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.57 · 스키마 해시: `66671ce3520c`
+ERD 버전: v2.58 · 스키마 해시: `f309b4564ace`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -1189,7 +1189,7 @@ erDiagram
     strategy_versions {
         text strategy_id PK,FK "전략 ID"
         integer version PK "버전"
-        text kind "전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중)"
+        text kind "전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중 / PAIR_SWITCH 페어 전환)"
         text source_text "원문 (운용역 문장)"
         jsonb spec "명세 (검증한 규칙, JSON)"
         text spec_hash "명세 해시 (SHA-256)"
@@ -3373,7 +3373,7 @@ erDiagram
 |---|---|---|---|---|
 | `strategy_id` | 전략 ID | text | Y | PK, FK → strategies.strategy_id |
 | `version` | 버전 | integer | Y | PK |
-| `kind` | 전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중) | text | Y |  |
+| `kind` | 전략 종류 (MAX_WEIGHT 최대 편입 / TARGET_WEIGHTS 목표 비중 / PAIR_SWITCH 페어 전환) | text | Y |  |
 | `source_text` | 원문 (운용역 문장) | text | Y |  |
 | `spec` | 명세 (검증한 규칙, JSON) | jsonb | Y |  |
 | `spec_hash` | 명세 해시 (SHA-256) | text | Y |  |
@@ -4636,3 +4636,4 @@ erDiagram
 | v2.55 | 2026-12-17 | ETN과 리츠(스펙 R-163 v1.122, 도입 순서 2단계, 초안). 표는 늘지 않는다. 상품 유형 ETN을 사용으로 바꾸고 거래 규칙 한 행(1주 단위, T+2)을 더하고, 주식(STOCK)의 종목 마스터 증권그룹에 리츠 RT·증권투자회사 MF·선박투자회사 SC·인프라투융자회사 IF를 더한다. 기존 행은 그대로. 마이그레이션 `0055_etn_reits`. |
 | v2.56 | 2026-12-17 | 단기금융 RP·발행어음·CP(스펙 R-164 v1.123, 도입 순서 3단계, 초안). 상품 `term_products`(상품 ID M+4자리, 유형 RP·NOTE·BILL, 기관)와 단기금융 보유 원장 `term_position_ledger`(이벤트마다 계약별 한 줄: 원금·미수수익 증감, 이자수익, 원천징수) 신설, 둘 다 수정·삭제·비우기 금지. 뷰 `term_holdings_v`(계약별 합계, 가입 조건은 첫 가입 이벤트에서). 상품 유형 RP·NOTE·BILL을 사용으로 바꾸고, 종목 등록 트리거는 단기금융 유형을 종목으로 받지 않는다. 계정 1200 단기금융상품, 공통코드 그룹 단기금융 보유 변동 유형과 이벤트·전표·예수금 사유 코드 9개 추가(마이그레이션 `0056_term_products`). 기존 행은 바뀌지 않는다. |
 | v2.57 | 2026-12-21 | 간편 AI(스펙 R-165 v1.124, 12/11 사용자 결정, 초안). 표는 늘지 않는다. AI 작업과 모델 설정의 작업 종류 CHECK에 QUICK(간편 질문)을 더하고 공통코드 AI_JOB_KIND에 한 줄. 기존 행은 바뀌지 않는다. 마이그레이션 `0057_quick_ai`. |
+| v2.58 | 2026-12-21 | 전략 번역 써 보기(스펙 R-166 v1.125, 12/21 사용자 결정, 초안). 표는 늘지 않는다. 전략 버전의 종류 CHECK에 PAIR_SWITCH(페어 전환)를 더하고 공통코드 STRATEGY_KIND·STRATEGY_STATUS에 한 줄씩. 블록 대기 상태는 블록 요청서에서 계산한다. 기존 행은 바뀌지 않는다. 마이그레이션 `0058_pair_switch`. |
