@@ -141,7 +141,8 @@ def test_mcp_server_lists_only_read_only_tools_and_answers(tools, sample, conn):
     assert not [t.name for t in listed if any(b in t.name for b in banned)]
     assert {p.name for p in prompts} == set(agent_tools.PROMPTS)
     assert not result.is_error and not other.is_error
-    assert "STP-3300" in result.content[0].text and '"account_id": "A0001"' in other.content[0].text
+    # 응답 JSON은 모양(띄어쓰기)이 mcp 판마다 달라요(2.4부터 빈칸 없이). 글자가 아니라 값으로 봐요
+    assert "STP-3300" in result.content[0].text and json.loads(other.content[0].text)["account_id"] == "A0001"
     logged = mcp_guard.calls(conn)[1:3]                                    # 호출마다 한 행 (새 것부터, 막음도)
     assert [(r[5], r[4], r[10]) for r in logged] == [("holdings", "A0001", "OK"), ("trial_balance", "A0001", "OK")]
     assert logged[0][1] == guard.session_id and logged[0][3] == audit.os_user()
