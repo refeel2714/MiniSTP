@@ -11,6 +11,7 @@ from importlib.resources import files
 
 import yaml
 
+from .. import asset_catalog
 from .actions import ACTIONS
 from .transactions import TRANSACTIONS
 
@@ -368,6 +369,9 @@ class Grid:
     feature: str | None = None    # 이 기능을 쓰는 계좌에서만 보여요 (FEATURES)
     # 고정 조회조건: 이 그리드가 늘 같은 값으로 보내는 트랜잭션 조건 (12/4: 종목정보 자산별 탭이 같은 조회를 자산군만 달리 불러요)
     fixed: dict[str, str] = field(default_factory=dict)
+    # 자산 탭이 거르는 열 (화면에 assets가 있을 때): 종목코드 열이나 상품 유형 열. 고른 묶음의 줄만 남아요
+    # (상품 유형을 모르는 줄, 예 예수금은 늘 남아요). 비우면 이 그리드는 자산 탭과 무관하게 같은 줄이에요.
+    asset_col: str | None = None
 
 
 @dataclass
@@ -426,6 +430,10 @@ class Screen:
     right: str = "stack"
     # 처음 연 날 (YYYY-MM-DD): 화면 안내(STP-0100)의 '새 화면' 표시와 추가일 열. 저장소 기록이 11/26에 시작해 그 전 화면은 11/26이에요
     added: str = ""
+    # 자산 탭 (12/17 화면 원칙: 조회·종목·결재·대사는 한 화면에 자산 탭, 주문 입력과 보유 상세는 자산별 화면):
+    # 이 화면이 보여 주는 자산 묶음 번호(asset_catalog.GROUPS, 0은 전체). 사용 중인 유형이 있는 묶음만 탭으로 나와요.
+    # 탭(tabs)에 assets: [묶음…]을 적으면 그 탭은 그 묶음에서만 보여요. 보이는 탭이 하나면 탭 머리는 숨어요.
+    assets: list[int] = field(default_factory=list)
 
 
 def _build(raw: dict, file: str) -> Screen:
@@ -440,7 +448,7 @@ def _build(raw: dict, file: str) -> Screen:
         return Screen(raw["id"], raw["title"], raw.get("purpose", ""), conds, grids, file,
                       raw.get("layout", "stack"), raw.get("left", 45), raw.get("tabs", []),
                       raw.get("summary", ""), guide, raw.get("right", "stack"),
-                      str(raw.get("added", "")))
+                      str(raw.get("added", "")), list(raw.get("assets", [])))
     except (KeyError, TypeError) as e:
         raise DefinitionError(f"{file}: 형식 오류 {e}") from e
 
@@ -655,9 +663,9 @@ def _tab_problems(s: Screen, where: str) -> list[str]:
                 + [f"{where} 조건 {c.name}: 탭이 없는 화면에서 tab을 썼어요" for c in s.conditions if c.tab])
     errs = []
     ids = [t.get("id") for t in s.tabs]
-    if any(not isinstance(t, dict) or not {"id", "title"} <= set(t) <= {"id", "title", "layout"} or not t["id"]
+    if any(not isinstance(t, dict) or not {"id", "title"} <= set(t) <= {"id", "title", "layout", "assets"} or not t["id"]
            or not t["title"] or t.get("layout", "split") not in TAB_LAYOUTS for t in s.tabs):
-        errs.append(f"{where}: tabs의 탭마다 id와 title이 있어야 해요 (더 적을 수 있는 건 layout: stack 또는 row뿐)")
+        errs.append(f"{where}: tabs의 탭마다 id와 title이 있어야 해요 (더 적을 수 있는 건 layout: stack 또는 row, assets뿐)")
     if len(set(ids)) != len(ids) or len(ids) < 2:
         errs.append(f"{where}: 탭은 둘 이상이고 id가 겹치지 않아야 해요")
     by_id = {g.id: g for g in s.grids}
@@ -674,6 +682,41 @@ def _tab_problems(s: Screen, where: str) -> list[str]:
     for t, grids in tab_groups(s):
         if not grids:
             errs.append(f"{where}: 탭 {t.get('id')}에 그리드가 없어요")
+    return errs
+
+
+def asset_tabs(screen: Screen) -> list[dict]:
+    """화면의 자산 탭: [{no, name}]. 사용 중인 상품 유형이 있는 묶음만(새 자산을 구현하면 저절로 나와요), 0은 전체."""
+    live = {t.group_no for t in asset_catalog.TYPES if t.in_use}
+    return [{"no": 0, "name": "전체"} if n == 0 else {"no": n, "name": asset_catalog.group(n).name}
+            for n in screen.assets if n == 0 or n in live]
+
+
+def _asset_problems(s: Screen, where: str) -> list[str]:
+    known = {0} | {g.group_no for g in asset_catalog.GROUPS}
+    errs = []
+    if not s.assets:
+        errs += [f"{where} 그리드 {g.id}: 자산 탭(assets)이 없는 화면에서 asset_col을 썼어요" for g in s.grids if g.asset_col]
+        errs += [f"{where} 탭 {t.get('id')}: 자산 탭(assets)이 없는 화면에서 탭에 assets를 썼어요"
+                 for t in s.tabs if isinstance(t, dict) and "assets" in t]
+        return errs
+    if (not all(isinstance(n, int) for n in s.assets) or not set(s.assets) <= known
+            or len(set(s.assets)) != len(s.assets)):
+        errs.append(f"{where}: assets는 겹치지 않는 자산 묶음 번호 0~9 (0은 전체)")
+        return errs
+    if len(asset_tabs(s)) < 2:
+        errs.append(f"{where}: 자산 탭은 사용 중인 묶음이 둘 이상일 때 써요")
+    for g in s.grids:
+        if g.asset_col and g.asset_col not in {c.name for c in g.columns}:
+            errs.append(f"{where} 그리드 {g.id}: asset_col {g.asset_col}은 이 그리드의 열이어야 해요")
+    for t in s.tabs:
+        if isinstance(t, dict) and "assets" in t and (not isinstance(t["assets"], list) or not t["assets"]
+                                                    or not set(t["assets"]) <= set(s.assets)):
+            errs.append(f"{where} 탭 {t.get('id')}: assets는 화면의 assets {s.assets} 가운데에서 골라요")
+    if s.tabs:
+        for a in asset_tabs(s):
+            if not any("assets" not in t or a["no"] in t["assets"] for t in s.tabs if isinstance(t, dict)):
+                errs.append(f"{where}: 자산 탭 {a['name']}에서 보이는 탭이 없어요")
     return errs
 
 
@@ -1283,6 +1326,7 @@ def validate(screens: dict[str, Screen], catalog: dict, lookups: dict[str, Looku
         ids = set()
         search_params: set[str] = set()
         errs += _tab_problems(s, where)
+        errs += _asset_problems(s, where)
         errs += _layout_problems(s, where)
         errs += _guide_problems(s, where)
         errs += _feature_problems(s, where)
@@ -1448,6 +1492,7 @@ def resolve(screen: Screen, catalog: dict, lookups: dict[str, Lookup] | None = N
         return x.label or short(column_comment(catalog, x.source))
 
     out = asdict(screen)
+    out["assets"] = asset_tabs(screen)
     for g, gd in zip(screen.grids, out["grids"]):
         gd["tx_params"] = list(TRANSACTIONS[g.tx].params)
         for c, cd in zip(g.columns, gd["columns"]):

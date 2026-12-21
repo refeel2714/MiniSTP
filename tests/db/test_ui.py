@@ -695,7 +695,7 @@ def test_recon_screen_is_a_calendar_with_that_days_results_next_to_it(client):
 
 def test_blotter_shows_where_each_order_stands_and_its_settlements(client, conn, sample):
     screen = client.get("/api/screen/STP-1200").json()
-    orders, order, fills, lines = screen["grids"]
+    orders, order, fills, lines, bonds, bond_fills = screen["grids"]
     cols = {c["name"]: c for c in orders["columns"]}
     assert screen["layout"] == "split" and (order["view"], order["dataset"], fills["dataset"]) == ("cards", "order", "fills")
     assert cols["progress"]["steps"] == ["전송", "접수", "체결", "결제"] and cols["qty"]["inside"] == "filled_qty"
@@ -818,3 +818,32 @@ def test_basket_screen_starts_from_current_weights_and_recomputes_what_is_typed(
     assert client.post("/api/tx/STP1310R01", json={"params": {"start": "전부"}}).status_code == 400
     after = conn.execute("select (select count(*) from ledger_events), (select count(*) from broker_snapshots)").fetchone()
     assert before == after   # 계산만, DB에는 아무것도 쓰지 않아요
+
+
+# ---------- 자산 탭 (12/17 화면 원칙) ----------
+
+def test_an_asset_tab_narrows_reconciliation_rows_to_that_asset(client, sample):
+    def items(asset=None):
+        params = {"date_from": str(sample.first_day), "date_to": str(sample.last_day), "kind": "DAILY_RECON"}
+        if asset is not None:
+            params["_asset"] = asset
+        res = client.post("/api/tx/STP2100R01", json={"params": params}).json()["datasets"]["main"]
+        return [dict(zip(res["columns"], r)) for r in res["rows"]]
+
+    every = items()
+    assert {r["item"] for r in every} >= {"CASH_D0", "POSITION_QTY", "EXEC_QTY"}
+    assert items("0:asset_type") == every
+    bonds = items("3:asset_type")
+    assert bonds and {r["item"] for r in bonds} <= {"CASH_D0", "CASH_PROJECTED", "BOND_FACE", "BOND_EXEC_FACE"}
+    etf = items("2:asset_type")
+    assert all(r["asset_type"] in (None, "ETF", "ETN", "STOCK,ETF,ETN") for r in etf) and len(etf) < len(every)
+    res = client.post("/api/tx/STP2100R01", json={"params": {"_asset": "x:asset_type"}})
+    assert res.status_code == 400
+
+
+def test_the_blotter_shows_bond_orders_on_its_bond_tab(client, sample):
+    screen = client.get("/api/screen/STP-1200").json()
+    assert [a["name"] for a in screen["assets"]] == ["전체", "주식", "ETF·ETN", "채권"]
+    assert {t["id"]: t["assets"] for t in screen["tabs"]} == {"stock": [0, 1, 2], "bond": [0, 3]}
+    res = client.post("/api/tx/STP1200R03", json={"params": {"day": str(sample.last_day)}})
+    assert res.status_code == 200 and "orders" in res.json()["meta"]

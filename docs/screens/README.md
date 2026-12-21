@@ -62,7 +62,7 @@
 | [STP-0700](STP-0700.md) | 시스템 상태 | 1 | `STP0700R01` |
 | [STP-1100](STP-1100.md) | 실시간 잔고 | 3 | `STP1100R02`, `STP1100R01` |
 | [STP-1120](STP-1120.md) | 포트폴리오 관리 | 7 | `STP1120R01`, `STP1120R02`, `STP1120R04`, `STP1120R05`, `STP1120R03`, `STP1120R06`, `STP1120R07`, `STP1120U02`, `STP1120U01`, `STP1120U03`, `STP1120U04` |
-| [STP-1200](STP-1200.md) | 주문·체결 블로터 | 4 | `STP1200R01`, `STP1200R02` |
+| [STP-1200](STP-1200.md) | 주문·체결 블로터 | 6 | `STP1200R01`, `STP1200R02`, `STP1200R03`, `STP1200R04` |
 | [STP-1210](STP-1210.md) | 주식 주문 | 2 | `STP1210R01`, `STP1210R02`, `STP1210U01`, `STP1210U02` |
 | [STP-1220](STP-1220.md) | 체결 배분 | 7 | `STP1220R06`, `STP1220R07`, `STP1220R02`, `STP1220R01`, `STP1220R03`, `STP1220R04`, `STP1220U02`, `STP1220U01`, `STP1220U03`, `STP1220U04` |
 | [STP-1230](STP-1230.md) | 장부 배분 주문 | 3 | `STP1230R01`, `STP1230R04`, `STP1230R02`, `STP1230U01`, `STP1230U02` |
@@ -293,26 +293,26 @@
 | `bond_issues.isin` | 종목번호 | STP-7100 bond |
 | `bond_issues.issue_date` | 발행일 | STP-7100 bond |
 | `bond_issues.maturity_date` | 만기일 | STP-1420 holdings, STP-7100 bond |
-| `bond_issues.name` | 종목명 | STP-1240 orders, STP-1420 holdings, STP-1420 book_holdings, STP-2310 prices, STP-5100 bonds, STP-7100 bond |
+| `bond_issues.name` | 종목명 | STP-1200 bonds, STP-1240 orders, STP-1420 holdings, STP-1420 book_holdings, STP-2310 prices, STP-5100 bonds, STP-7100 bond |
 | `bond_issues.version` | 버전 | STP-7100 bond |
-| `bond_order_acks.order_no` | 증권사 주문번호 | STP-1240 orders |
+| `bond_order_acks.order_no` | 증권사 주문번호 | STP-1200 bonds, STP-1240 orders |
 | `bond_order_approvals.reason` | 사유 | STP-1240 orders 버튼 reject, STP-1240 orders 버튼 cancel, STP-5100 bonds 버튼 bond_reject |
 | `bond_order_requests.book_id` | 받을 장부 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
 | `bond_order_requests.created_by` | 작성자 | STP-1240 orders, STP-5100 bonds |
-| `bond_order_requests.face` | 주문 액면 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
+| `bond_order_requests.face` | 주문 액면 | STP-1200 bonds, STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
 | `bond_order_requests.limit_price` | 지정가 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
-| `bond_order_requests.request_no` | 요청 번호 | STP-1240 orders, STP-5100 bonds |
-| `bond_order_requests.side` | 매매구분 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
-| `bond_order_requests.symbol` | 종목번호 | STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
-| `bond_order_requests.trade_date` | 주문일 | STP-1240 orders, STP-5100 bonds |
+| `bond_order_requests.request_no` | 요청 번호 | STP-1200 bonds, STP-1240 orders, STP-5100 bonds |
+| `bond_order_requests.side` | 매매구분 | STP-1200 bonds, STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
+| `bond_order_requests.symbol` | 종목번호 | STP-1200 bonds, STP-1240 orders, STP-1240 orders 버튼 request, STP-1240 orders 버튼 send, STP-5100 bonds |
+| `bond_order_requests.trade_date` | 주문일 | STP-1200 bonds, STP-1240 orders, STP-5100 bonds |
 | `bond_order_requests_v.approved_by` | 승인자 | STP-1240 orders, STP-5100 bonds |
 | `bond_order_requests_v.last_reason` | 마지막 사유 | STP-1240 orders, STP-5100 bonds |
 | `bond_order_requests_v.status` | 상태 | STP-1240 orders, STP-5100 bonds |
-| `bond_orders.client_id` | 내부 주문번호 | STP-1240 orders, STP-5100 bonds |
+| `bond_orders.client_id` | 내부 주문번호 | STP-1200 bonds, STP-1240 orders, STP-5100 bonds |
 | `bond_orders.side` | 매매구분 | STP-1240 fills |
 | `bond_position_ledger.accrued_delta` | 미수수익 증감 | STP-1420 moves |
 | `bond_position_ledger.cost_delta` | 장부금액 증감 | STP-1420 moves |
-| `bond_position_ledger.date` | 일자 | STP-1240 fills, STP-1420 moves |
+| `bond_position_ledger.date` | 일자 | STP-1200 bond_fills, STP-1240 fills, STP-1420 moves |
 | `bond_position_ledger.event_seq` | 원장 이벤트 순번 | STP-1420 moves |
 | `bond_position_ledger.face_delta` | 액면 증감 | STP-1420 moves |
 | `bond_position_ledger.interest` | 이자수익 | STP-1420 moves |

@@ -1,7 +1,7 @@
 id: STP-2100
 title: 일일 대사 결과
 added: 2026-11-26
-purpose: 왼쪽 달력에서 날마다의 대사 결과와 게이트까지 남은 날을 한눈에 보고, 날짜를 누르면 오른쪽에 그날의 항목별 내부 값과 증권사 값, 불일치와 판단 이력이 나와요. 달력은 불일치가 있던 날만 색으로 표시해요(빨강 불일치, 노랑 불일치를 모두 판단한 날). 그날 목록은 판단 전 불일치, 판단한 불일치, 일치 순이라 보유 종목이 많아도 불일치가 맨 위에 있어요. 대사 항목은 예수금 D+0·D+2(계좌 전체), 체결 수량(일자), 보유 수량·장부금액(종목) 다섯 가지예요. 불일치 행을 고르고 오른쪽 위 원인 판단 버튼을 누르면 판단을 기록해요 (CLI의 resolve 명령과 같은 처리). 불일치 행은 고치지 않고 판단을 새 행으로 덧붙여요.
+purpose: 왼쪽 달력에서 날마다의 대사 결과와 게이트까지 남은 날을 한눈에 보고, 날짜를 누르면 오른쪽에 그날의 항목별 내부 값과 증권사 값, 불일치와 판단 이력이 나와요. 달력은 불일치가 있던 날만 색으로 표시해요(빨강 불일치, 노랑 불일치를 모두 판단한 날). 그날 목록은 판단 전 불일치, 판단한 불일치, 일치 순이라 보유 종목이 많아도 불일치가 맨 위에 있어요. 대사 항목은 예수금 D+0·D+2(계좌 전체), 체결 수량(일자), 보유 수량·장부금액(종목) 다섯 가지예요. 불일치 행을 고르고 오른쪽 위 원인 판단 버튼을 누르면 판단을 기록해요 (CLI의 resolve 명령과 같은 처리). 불일치 행은 고치지 않고 판단을 새 행으로 덧붙여요. 위쪽 자산 탭으로 대사 결과를 그 자산의 종목 줄만 볼 수 있어요. 예수금처럼 계좌 전체의 줄은 어느 탭에서나 보여요. 달력의 날짜 색은 그날 전체 결과예요.
 summary: 날마다의 증권사 대사 결과를 달력으로 보고, 불일치는 원인을 판단해 기록해요.
 guide:
   - target: grid.days.meta.clean_streak
@@ -19,6 +19,7 @@ guide:
     text: 불일치 행을 고르고 누르면 판단을 기록해요(`resolve` 명령과 같은 처리). 불일치 행은 고치지 않고 판단을 새 행으로 덧붙여요.
 layout: split
 left: 32
+assets: [0, 1, 2, 3]
 conditions:
   - {name: date_from, type: date, label: 시작일, default: today}
   - {name: date_to, type: date, label: 종료일, default: today}
@@ -44,6 +45,7 @@ grids:
     title: 대사 결과
     key: id
     tx: STP2100R01
+    asset_col: asset_type
     load: master
     master: days
     link: {date_from: date, date_to: date, kind: kind}
@@ -66,6 +68,7 @@ grids:
       - {name: resolved_at, label: 판단 시각, format: datetime}
       - {name: taken_at, source: broker_snapshots.taken_at, format: datetime}
       - {name: id, source: recon_results.id, format: number, hidden: true}
+      - {name: asset_type, label: 상품 유형, format: code, hidden: true}
     actions:
       - id: resolve
         label: 원인 판단

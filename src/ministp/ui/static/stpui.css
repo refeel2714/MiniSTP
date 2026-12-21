@@ -203,6 +203,15 @@ button.act.del:not(:disabled) { color: var(--bad); }
 .tab:hover { color: var(--ink); }
 .tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .tab:focus-visible { outline: 2px solid var(--sel-line); outline-offset: -2px; border-radius: 4px 4px 0 0; }
+/* 자산 탭 (12/17 화면 원칙): 조회조건 위 한 줄. 화면 탭보다 한 단계 위라 알약 모양으로 구분해요 */
+.atabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 0 10px; }
+.atabs .alabel { font-size: 12px; color: var(--muted); margin-right: 4px; }
+.atab { font: inherit; font-weight: 600; color: var(--muted); background: var(--panel); border: 1px solid var(--line-strong);
+  border-radius: 999px; padding: 4px 14px; cursor: pointer; }
+.atab:hover { color: var(--ink); background: var(--hover); }
+.atab[aria-checked="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.atab:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 2px; }
+.tabs[hidden], .tab[hidden] { display: none; }
 .tabpane { display: flex; flex-direction: column; gap: 12px; }
 .tabpane[hidden] { display: none; }
 /* 오른쪽 탭 (right: tabs): 고른 행의 상세를 하나씩. 탭 이름이 패널 제목을 대신하고, 옆에 건수 */

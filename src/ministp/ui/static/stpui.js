@@ -1582,6 +1582,8 @@
       if (!list.length) return;
       for (const g of list) {
         const params = { ...paramsOf(g), ...(g.fixed || {}) };   // 고정 조회조건은 늘 같은 값
+        delete params._asset;
+        if (g.asset_col && asset) params._asset = `${asset}:${g.asset_col}`;   // 자산 탭: 고른 묶음의 줄만
         grids[g.id].params = params;
         const key = g.tx + JSON.stringify(params);
         if (!calls.has(key)) calls.set(key, { tx: g.tx, params, grids: [] });
@@ -1784,6 +1786,49 @@
       if (urlParams.toString()) history.replaceState(null, "", location.pathname);
       opening();
       toast("화면을 처음 상태로 되돌렸어요");
+    }
+    // 자산 탭 (12/17 화면 원칙): 조회·종목·결재·대사는 한 화면에서 자산 묶음을 탭으로 골라요. asset_col이 있는 그리드는
+    // 고른 묶음의 줄만 받고(서버가 거름), assets가 붙은 화면 탭은 그 묶음에서만 보여요. 주소의 ?asset=번호로 열 수 있어요.
+    const ASSETS = def.assets || [];
+    const knownAsset = n => ASSETS.some(a => a.no === n);
+    const askedAsset = urlParams.has("asset") ? Number(urlParams.get("asset")) : NaN;
+    const savedAsset = prefs.get("asset." + def.id) === null ? NaN : Number(prefs.get("asset." + def.id));
+    let asset = knownAsset(askedAsset) ? askedAsset : knownAsset(savedAsset) ? savedAsset : ((ASSETS[0] || {}).no ?? 0);
+    let assetPanes = null;   // tabbed()가 채워요: 고른 묶음에 맞는 화면 탭만 보이게
+    function assetStrip() {
+      if (ASSETS.length < 2) return null;
+      const buttons = {};
+      const pick = no => {
+        if (no === asset) return;
+        asset = no;
+        prefs.set("asset." + def.id, String(no));
+        const u = new URL(location.href);
+        u.searchParams.set("asset", String(no));
+        history.replaceState(null, "", u.pathname + u.search);
+        mark();
+        if (assetPanes) assetPanes();
+        const shown = g => grids[g.id].params !== undefined || g.load === "open" || g.load === "input";
+        const list = def.grids.filter(g => g.asset_col && g.load !== "master" && shown(g));
+        def.grids.filter(g => g.asset_col && g.load === "master").forEach(g => grids[g.id].clear("목록에서 행을 고르세요"));
+        if (list.length) load(list, g => (g.load === "input" ? searchParams(g) : grids[g.id].params || searchParams(g)));
+      };
+      const mark = () => ASSETS.forEach(a => {
+        buttons[a.no].setAttribute("aria-checked", String(a.no === asset));
+        buttons[a.no].tabIndex = a.no === asset ? 0 : -1;
+      });
+      const strip = h("div", { class: "atabs", role: "radiogroup", "aria-label": "자산" },
+        h("span", { class: "alabel", text: "자산" }),
+        ASSETS.map(a => buttons[a.no] = h("button", { type: "button", role: "radio", class: "atab", "data-asset": a.no,
+          onclick: () => pick(a.no) }, a.name)));
+      strip.addEventListener("keydown", e => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        const i = ASSETS.findIndex(a => a.no === asset);
+        const next = ASSETS[(i + (e.key === "ArrowRight" ? 1 : ASSETS.length - 1)) % ASSETS.length];
+        pick(next.no);
+        buttons[next.no].focus();
+      });
+      mark();
+      return strip;
     }
     const conds = def.conditions.length ? h("form", { class: "conds", onsubmit: e => { e.preventDefault(); search(); } },
       h("div", { class: "condlist" }, def.conditions.flatMap(condField)),   // 조건이 넘치면 이 안에서만 두 줄, 버튼은 첫 줄 오른쪽
@@ -2022,15 +2067,17 @@
           buttons[t.id].tabIndex = t.id === id ? 0 : -1;
         });
         prefs.set(key, id);
+        if (ASSETS.length) prefs.set(key + "." + asset, id);
         window.dispatchEvent(new Event("resize"));   // the shown tab fits itself to the room it has
       };
       const strip = h("div", { class: "tabs", role: "tablist", "aria-label": def.title },
         def.tabs.map(t => buttons[t.id] = h("button", { type: "button", role: "tab", class: "tab", id: "tab-" + t.id,
           onclick: () => show(t.id) }, t.title)));
       strip.addEventListener("keydown", e => {   // ←/→ move between tabs
-        const i = def.tabs.findIndex(t => buttons[t.id] === document.activeElement);
+        const seen = def.tabs.filter(t => !buttons[t.id].hidden);
+        const i = seen.findIndex(t => buttons[t.id] === document.activeElement);
         if (i < 0 || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
-        const next = def.tabs[(i + (e.key === "ArrowRight" ? 1 : def.tabs.length - 1)) % def.tabs.length];
+        const next = seen[(i + (e.key === "ArrowRight" ? 1 : seen.length - 1)) % seen.length];
         show(next.id);
         buttons[next.id].focus();
       });
@@ -2038,11 +2085,25 @@
       const out = def.tabs.map(t => panes[t.id] = h("div", { class: "tabpane", role: "tabpanel", "aria-labelledby": "tab-" + t.id },
         t.layout === "row" ? rowView(list(t))
           : def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).flatMap(g => [grids[g.id].pre, grids[g.id].el].filter(Boolean))));
+      // 자산 탭: assets가 붙은 탭은 그 묶음에서만 보여요. 지금 탭이 숨으면 보이는 첫 탭으로, 하나만 남으면 탭 머리를 숨겨요
+      const fits = t => !ASSETS.length || !t.assets || t.assets.includes(asset);
       const saved = prefs.get(key);
-      const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
+      const first = def.tabs.some(t => t.id === saved && fits(t)) ? saved : (def.tabs.find(fits) || def.tabs[0]).id;
       condsFor(first);
       def.tabs.forEach(t => { panes[t.id].hidden = t.id !== first; buttons[t.id].setAttribute("aria-selected", String(t.id === first));
         buttons[t.id].tabIndex = t.id === first ? 0 : -1; });
+      assetPanes = () => {
+        const seen = def.tabs.filter(fits);
+        def.tabs.forEach(t => { buttons[t.id].hidden = !fits(t); });
+        strip.hidden = seen.length < 2;
+        const now = def.tabs.find(t => !panes[t.id].hidden);
+        if (seen.length && (!now || !fits(now))) {
+          const back = seen.find(t => t.id === prefs.get(key + "." + asset)) || seen[0];
+          show(back.id);
+        }
+      };
+      def.tabs.forEach(t => { buttons[t.id].hidden = !fits(t); });
+      strip.hidden = def.tabs.filter(fits).length < 2;
       return [strip, ...out];
     }
     // The two sides fill what is left of the window, so a long list scrolls in place.
@@ -2215,6 +2276,7 @@
         h("a", { class: "spec", href: "/spec/" + def.id, title: "정의 파일과 DB 주석에서 생성한 화면정의서" }, "화면정의서")),
       def.summary ? h("p", { class: "purpose oneline" }, h("span", { text: def.summary }), guideButton())
         : h("p", { class: "purpose", text: def.purpose }),
+      assetStrip(),
       conds,
       (gridBox => (bottomGrips(gridBox), gridBox))(
         h("div", { class: "grids" }, def.tabs && def.tabs.length ? tabbed() : def.layout === "split" ? splitView() : panels)),

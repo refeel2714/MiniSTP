@@ -131,10 +131,19 @@ def _order(c: TxContext, p) -> TxResult:
     return TxResult({"order": order, "fills": d.fills, "lines": r.lines})
 
 
+# 자산 탭이 대사 줄을 가르는 상품 유형: 종목 줄은 그 종목의 유형, 채권 항목은 채권, 체결 수량(일자 줄)은 거래소 주식·ETF·ETN,
+# 예수금처럼 계좌 전체인 줄은 비워 둬서 어느 탭에서나 보여요
+_RECON_ASSET = {"BOND_FACE": "BOND", "BOND_EXEC_FACE": "BOND", "EXEC_QTY": "STOCK,ETF,ETN"}
+
+
 def _recon(c: TxContext, p) -> TxResult:
-    return TxResult({"main": q.recon_history(c.conn, p.get("date_from"), p.get("date_to"),
-                                             p.get("kind") or "DAILY_RECON", bool(p.get("only_breaks")),
-                                             c.account_id)})
+    ds = q.recon_history(c.conn, p.get("date_from"), p.get("date_to"), p.get("kind") or "DAILY_RECON",
+                         bool(p.get("only_breaks")), c.account_id)
+    item, key = ds.columns.index("item"), ds.columns.index("key")
+    keys = sorted({r[key] for r in ds.rows if r[item] not in _RECON_ASSET})
+    kinds = dict(c.conn.execute("select symbol, asset_type from instruments where symbol = any(%s)", (keys,)).fetchall()) if keys else {}
+    rows = tuple((*r, _RECON_ASSET.get(r[item]) or kinds.get(r[key])) for r in ds.rows)
+    return TxResult({"main": Dataset((*ds.columns, "asset_type"), rows)})
 
 
 MAX_CALENDAR_DAYS = 800   # 달력 보기는 두 해 남짓까지
@@ -514,6 +523,13 @@ def _bond_orders(c: TxContext, p) -> TxResult:
                                      "waiting": f"{sum(r['status'] == 'PENDING' for r in rows):,}건", "user": user,
                                      "request_lock": write, "send_lock": send, "approve_lock": approve,
                                      "cancel_order_lock": write})
+
+
+def _blotter_bonds(c: TxContext, p) -> TxResult:
+    """블로터의 채권 탭 (자산 탭 틀): 채권 주문(STP-1240)의 목록을 그날 하루로, 읽기만 해요. 주문과 결재는 STP-1240에서."""
+    day = p.get("day") or c.today
+    res = _bond_orders(c, {"date_from": day, "date_to": day})
+    return TxResult(res.datasets, {k: res.meta[k] for k in ("orders", "waiting", "filled", "open")})
 
 
 def _approval_bonds(c: TxContext, p) -> TxResult:
@@ -5305,6 +5321,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1320R05", "그룹 주문의 계좌별 요청", {"group_key": "text"}, _group_members),
     Tx("STP1200R01", "주문·체결 블로터", {"day": "date"}, _blotter),
     Tx("STP1200R02", "주문의 접수와 체결별 결제, 나간 요청과 그 줄", {"client_id": "text"}, _order),
+    Tx("STP1200R03", "채권 주문 (그날)", {"day": "date"}, _blotter_bonds),
+    Tx("STP1200R04", "채권 주문의 체결", {"client_id": "text"}, _bond_order_fills),
     Tx("STP2100R01", "대사 결과", {"date_from": "date", "date_to": "date", "kind": "text", "only_breaks": "bool"},
        _recon),
     Tx("STP2100R02", "날짜별 대사 요약", {"date_from": "date", "date_to": "date", "kind": "text"}, _recon_days),
@@ -5528,10 +5546,15 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
 ]}
 
 
+ASSET_PARAM = "_asset"   # 자산 탭(화면의 assets): "묶음번호:열" — 트랜잭션 조건이 아니라 결과를 거르는 값
+
+
 def run_tx(tx_id: str, ctx: TxContext, raw: dict) -> TxResult:
     tx = TRANSACTIONS.get(tx_id)
     if tx is None:
         raise TxError(f"없는 트랜잭션: {tx_id}")
+    raw = dict(raw)
+    asset = raw.pop(ASSET_PARAM, None)
     unknown = set(raw) - set(tx.params)
     if unknown:
         raise TxError(f"{tx_id}에 없는 조회조건: {', '.join(sorted(unknown))}")
@@ -5545,7 +5568,44 @@ def run_tx(tx_id: str, ctx: TxContext, raw: dict) -> TxResult:
         except (TypeError, ValueError) as e:
             raise TxError(f"{name} 값이 올바르지 않아요: {v}") from e
     res = tx.run(ctx, params)
-    return TxResult({k: _with_numbers(ctx, ds) for k, ds in res.datasets.items()}, res.meta)
+    datasets = res.datasets
+    if asset:
+        datasets = by_asset_group(ctx.conn, datasets, asset)
+    return TxResult({k: _with_numbers(ctx, ds) for k, ds in datasets.items()}, res.meta)
+
+
+def by_asset_group(conn, datasets: dict[str, Dataset], asset: str) -> dict[str, Dataset]:
+    """자산 탭 (12/17 화면 원칙: 조회·종목·결재·대사는 한 화면에 자산 탭): 그리드가 정한 열(`asset_col`)로 그 묶음의 줄만 남겨요.
+
+    열이 상품 유형(…asset_type)이면 그 값으로, 아니면 종목코드로 보고 종목(instruments)의 상품 유형으로 가려요.
+    상품 유형을 모르는 줄(예수금 같은 계좌 공통 줄, 빈 칸)은 어느 탭에서나 남겨요. 묶음 0은 전체라 거르지 않아요.
+    """
+    from .. import asset_catalog
+    group, _, col = str(asset).partition(":")
+    try:
+        group_no = int(group)
+    except ValueError:
+        raise TxError(f"자산 탭 값이 올바르지 않아요: {asset}") from None
+    if group_no == 0:
+        return datasets
+    if group_no not in {g.group_no for g in asset_catalog.GROUPS} or not col:
+        raise TxError(f"자산 탭 값이 올바르지 않아요: {asset}")
+    types = {str(t.asset_type) for t in asset_catalog.TYPES if t.group_no == group_no}
+    out = {}
+    for name, ds in datasets.items():
+        if col not in ds.columns:
+            out[name] = ds
+            continue
+        i = ds.columns.index(col)
+        if col.endswith("asset_type"):   # 여러 유형에 걸친 줄은 "STOCK,ETF"처럼 써요: 하나라도 그 묶음이면 남아요
+            kind = {r[i]: (r[i] if r[i] is None or not any(t in types for t in str(r[i]).split(","))
+                           else next(t for t in str(r[i]).split(",") if t in types)) for r in ds.rows}
+        else:
+            codes = sorted({r[i] for r in ds.rows if r[i]})
+            kind = dict(conn.execute("select symbol, asset_type from instruments where symbol = any(%s)",
+                                     (codes,)).fetchall()) if codes else {}
+        out[name] = Dataset(ds.columns, tuple(r for r in ds.rows if kind.get(r[i]) is None or str(kind[r[i]]) in types))
+    return out
 
 
 _REQUEST_KEY = re.compile(r"^(?P<day>\d{8})-(?P<rno>\d+)$")
