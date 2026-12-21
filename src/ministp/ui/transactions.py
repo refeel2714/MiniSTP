@@ -290,7 +290,7 @@ def _close_steps(c: TxContext, p) -> TxResult:
     from ..ops import OpsError, days_text, missed_days
     try:
         missed = missed_days(c.books, min(p["date"], c.today))
-    except (OpsError, KeyError):   # 원장 검증에 실패한 장부: 단계 표가 그 까닭을 보여 주니 빠진 날 알림만 쉬어요
+    except (OpsError, LookupError, ValueError):   # 원장 검증에 실패한 장부: 단계 표가 그 까닭을 보여 주니 빠진 날 알림만 쉬어요
         missed = []
     return TxResult({"main": steps}, {"missed": days_text(missed) if missed else "", "missed_count": len(missed),
                                       "missed_first": missed[0].isoformat() if missed else "",
