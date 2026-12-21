@@ -487,6 +487,9 @@ class MenuGroup:
     id: str                     # 중분류: two digits, the first is its 대분류
     name: str
     first: tuple[str, ...] = ()  # screens shown first, in this order (the rest follow in number order)
+    # 소제목 (12/21 사용자: 주문·체결이 번잡하니 자산별로): ((소제목, (화면, …)), …). 적으면 그 중분류의 대표 화면을
+    # 소제목 순서대로 모두 나눠 담아요. 화면 번호는 그대로라 권한·북마크·트랜잭션이 바뀌지 않아요.
+    sections: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -500,9 +503,11 @@ class MenuArea:
 def load_menu(path=None) -> list[MenuArea]:
     f = path or files("ministp.ui").joinpath("menu.yaml")
     raw = yaml.safe_load(f.read_text(encoding="utf-8")) or []
+    def group(g: dict) -> MenuGroup:
+        sections = tuple((str(x["name"]), tuple(x["screens"])) for x in g.get("sections") or ())
+        return MenuGroup(str(g["id"]), g["name"], tuple(g.get("first", ())), sections)
     try:
-        return [MenuArea(str(a["id"]), a["name"], a.get("note", ""),
-                         tuple(MenuGroup(str(g["id"]), g["name"], tuple(g.get("first", ()))) for g in a["groups"])) for a in raw]
+        return [MenuArea(str(a["id"]), a["name"], a.get("note", ""), tuple(group(g) for g in a["groups"])) for a in raw]
     except (KeyError, TypeError) as e:
         raise DefinitionError(f"menu.yaml: 형식 오류 {e}") from e
 
@@ -575,12 +580,36 @@ def menu_problems(menu: list[MenuArea], screens: dict[str, Screen]) -> list[str]
     errs += [f"menu.yaml: 중분류 {g.id}의 first에 적은 {sid}는 그 중분류의 화면이 아니에요"
              for a in menu for g in a.groups for sid in g.first
              if sid not in screens or sid.removeprefix("STP-")[:2] != g.id]
+    for a in menu:
+        for g in a.groups:
+            errs += _section_problems(g, screens)
+    return errs
+
+
+def _section_problems(g: MenuGroup, screens: dict[str, Screen]) -> list[str]:
+    """소제목은 그 중분류의 대표 화면을 한 번씩 빠짐없이 나눠 담아요(새 화면이 소제목 없이 끼지 않게)."""
+    if not g.sections:
+        return []
+    errs, where = [], f"menu.yaml: 중분류 {g.id} {g.name}"
+    if g.first:
+        errs.append(f"{where}: 소제목(sections)이 순서를 정하니 first는 함께 적지 않아요")
+    names = [n for n, _ in g.sections]
+    errs += [f"{where}: 소제목 이름이 비었어요" for n in names if not n.strip()]
+    errs += [f"{where}: 소제목 {n}이 두 번 있어요" for n in sorted({n for n in names if names.count(n) > 1})]
+    placed = [sid for _, ids in g.sections for sid in ids]
+    errs += [f"{where}: 소제목 {n}에 화면이 없어요" for n, ids in g.sections if not ids]
+    errs += [f"{where}: 소제목에 적은 {sid}는 그 중분류의 대표 화면이 아니에요" for sid in dict.fromkeys(placed)
+             if sid not in screens or sid.removeprefix("STP-")[:2] != g.id or parent_id(sid)]
+    errs += [f"{where}: {sid}가 소제목에 두 번 있어요" for sid in sorted({x for x in placed if placed.count(x) > 1})]
+    own = sorted(s.id for s in screens.values()
+                 if SCREEN_ID.match(s.id) and s.id.removeprefix("STP-")[:2] == g.id and not parent_id(s.id))
+    errs += [f"{where}: {sid} {screens[sid].title}가 어느 소제목에도 없어요" for sid in own if sid not in placed]
     return errs
 
 
 def menu_tree(menu: list[MenuArea], screens: dict[str, Screen]) -> list[dict]:
-    """대분류 → 중분류 → 화면 in menu.yaml's order (a group's `first` screens, then the rest in number order):
-    what the left menu, the home page and the index doc draw.
+    """대분류 → 중분류 → 화면 in menu.yaml's order (a group's `first` screens, then the rest in number order;
+    with `sections`, in section order and each screen carries its "section" name): what the left menu, the home page and the index doc draw.
     A 딸린 화면 is not a line of its own: it sits in its representative screen's "subs"."""
     by_group: dict[str, list[dict]] = {}
     subs: dict[str, list[dict]] = {}
@@ -594,8 +623,11 @@ def menu_tree(menu: list[MenuArea], screens: dict[str, Screen]) -> list[dict]:
 
     def ordered(g: MenuGroup) -> list[dict]:
         listed = by_group.get(g.id, [])
-        rank = {sid: i for i, sid in enumerate(g.first)}
-        return sorted(listed, key=lambda x: (rank.get(x["id"], len(rank)), x["id"]))
+        order = g.first or tuple(sid for _, ids in g.sections for sid in ids)
+        section = {sid: name for name, ids in g.sections for sid in ids}
+        rank = {sid: i for i, sid in enumerate(order)}
+        return [{**x, "section": section.get(x["id"])}
+                for x in sorted(listed, key=lambda x: (rank.get(x["id"], len(rank)), x["id"]))]
     return [{"id": a.id, "name": a.name, "note": a.note,
              "groups": [{"id": g.id, "name": g.name, "screens": ordered(g)} for g in a.groups]}
             for a in menu]

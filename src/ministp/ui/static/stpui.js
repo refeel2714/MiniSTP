@@ -1147,8 +1147,9 @@
     const here = screen ? screen.id.slice(4, 5) : null;
     const areas = DATA.tree.map(a => {
       const branched = a.groups.some(g => g.screens.length > 1);
+      // 소제목(자산별, menu.yaml sections)이 있는 중분류는 소제목 줄을 그 화면들 앞에
       const kids = a.groups.flatMap(g => branched
-        ? [h("li", { class: "grp" }, h("span", { class: "gname", text: g.name }), h("ul", {}, g.screens.map(m => leaf(m, screen))))]
+        ? [h("li", { class: "grp" }, h("span", { class: "gname", text: g.name }), h("ul", {}, sectioned(g.screens, screen)))]
         : g.screens.map(m => leaf(m, screen)));
       const d = h("details", { class: "area", open: a.id === here || !folded.has(a.id) },   // the branch you are in is never shut
         h("summary", { title: a.note }, h("span", { class: "an", text: a.id }), h("span", { class: "lt", text: a.name })),
@@ -1161,6 +1162,11 @@
       return d;
     });
     return h("nav", { class: "tree", id: "nav-tree", "aria-label": "화면 메뉴" }, quickMenu(screen), areas, lookSwitch());
+  }
+  // 중분류 안의 소제목(menu.yaml sections, 예: 주문·체결 › 주식·채권·단기금융·전 자산): 소제목이 바뀌는 자리마다 작은 이름 줄
+  function sectioned(screens, screen) {
+    return screens.flatMap((m, i) => m.section && m.section !== (screens[i - 1] || {}).section
+      ? [h("li", { class: "sec", role: "presentation", text: m.section }), leaf(m, screen)] : [leaf(m, screen)]);
   }
   // 자주 쓰는 화면 (새 모양): 이 브라우저에서 많이 연 화면 다섯 개가 메뉴 맨 위에. 아직 연 적이 없으면 하루 흐름의 대표 화면.
   const QUICK_START = ["STP-1210", "STP-1200", "STP-1400", "STP-3200", "STP-2400"];
@@ -1395,7 +1401,7 @@
       h("details", { class: "tall" }, h("summary", { text: "모든 화면" }), DATA.tree.map(a => h("section", { class: "harea" },
         h("h2", {}, a.name, h("span", { class: "hnote", text: a.note })),
         h("div", { class: "tiles" }, a.groups.flatMap(g => g.screens.map(m => h("a", { class: "tile", href: "/screen/" + m.id },
-          h("span", { class: "tt", text: m.title }), h("span", { class: "tg", text: g.name + " · " + m.id.slice(4) }))))))))));
+          h("span", { class: "tt", text: m.title }), h("span", { class: "tg", text: [g.name, m.section, m.id.slice(4)].filter(Boolean).join(" · ") }))))))))));
     load();
     window.addEventListener("focus", load);
     setInterval(() => { if (!document.hidden) load(); }, 30000);
@@ -1409,7 +1415,7 @@
         h("h2", {}, h("span", { class: "an", text: a.id }), " " + a.name, h("span", { class: "hnote", text: a.note })),
         h("div", { class: "tiles" }, a.groups.flatMap(g => g.screens.map(m => h("a", { class: "tile", href: "/screen/" + m.id },
           h("span", { class: "sid", text: m.id }), h("span", { class: "tt", text: m.title }),
-          h("span", { class: "tg", text: g.name })))))))));
+          h("span", { class: "tg", text: m.section ? g.name + " · " + m.section : g.name })))))))));
   }
 
   // ---------- 실시간 연결 ----------
