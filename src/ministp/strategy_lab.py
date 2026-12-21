@@ -42,9 +42,10 @@ def _pct(v: Decimal) -> str:
 
 def simulate(spec: dict, prices: dict[dt.date, dict[str, int]], capital: int, guide, cost_bps: Decimal) -> dict:
     """현금 `capital`로 시작해 날마다 종가로 신호를 계산하고, 다음 날 종가로 체결한 결과."""
-    symbols = [spec["symbol"]] if spec["kind"] == "MAX_WEIGHT" else list(spec["weights"])
+    symbols = so.symbols(spec)
     cash, held = Decimal(capital), {s: 0 for s in symbols}
     pending: list[tuple[str, str, int]] = []
+    seen: dict[dt.date, dict[str, int]] = {}      # 그날까지의 종가 (페어 전환의 평균 기간, 미래 종가는 보지 않아요)
     navs, trades, skipped = [], [], []
     peak, mdd = None, Decimal(0)
     cost_rate = Decimal(cost_bps) / Decimal(10_000)
@@ -74,6 +75,7 @@ def simulate(spec: dict, prices: dict[dt.date, dict[str, int]], capital: int, gu
                 trades.append({"date": str(day), "symbol": sym, "side": side, "qty": qty, "price": price,
                                "fee": int(fee)})
         pending = []
+        seen[day] = px
         last = {s: p for s, p in px.items()}
         value = sum(held[s] * last.get(s, 0) for s in symbols)
         nav = cash + value
@@ -84,7 +86,7 @@ def simulate(spec: dict, prices: dict[dt.date, dict[str, int]], capital: int, gu
             continue
         pf = Portfolio(instruments={}, prices=dict(px), held_qty=dict(held), sellable_qty=dict(held),
                        available_cash=int(cash), projected_cash=int(cash), price_basis=f"{day} 종가", guide=guide)
-        lines, _, problem = so.compute(spec, pf)
+        lines, _, problem = so.compute(spec, pf, history=seen)
         if problem:
             skipped.append({"date": str(day), "why": problem})
             continue
@@ -116,7 +118,7 @@ def run(conn, strategy_id: str, today: dt.date, *, date_from: dt.date, date_to: 
     v = s.version(version)
     if so.spec_hash(v.spec) != v.spec_hash:
         raise LabError(f"v{v.version}의 명세 해시가 맞지 않아 돌리지 않아요")
-    symbols = [v.spec["symbol"]] if v.kind == "MAX_WEIGHT" else list(v.spec["weights"])
+    symbols = so.symbols(v.spec)
     prices = closes(conn, symbols, date_from, date_to)
     if not prices:
         raise LabError(f"{date_from}~{date_to}에 {', '.join(symbols)} 종가가 원장에 없어요")

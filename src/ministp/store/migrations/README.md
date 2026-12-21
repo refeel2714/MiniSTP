@@ -73,3 +73,4 @@
 | 0055_etn_reits | v2.55 | ETN과 리츠(R-163 v1.122). 표는 그대로이고 상품 유형 ETN을 사용으로, 거래 규칙 ETN 한 행, 주식의 마스터 증권그룹에 RT·MF·SC·IF를 더합니다(`changes-data: asset_types, asset_rules`, 기존 행은 그대로). |
 | 0056_term_products | v2.56 | 단기금융(R-164 v1.123). 표 `term_products`·`term_position_ledger`(수정·삭제 금지)와 뷰 `term_holdings_v`, 종목 등록 트리거가 단기금융 유형을 거절, 상품 유형 RP·NOTE·BILL 사용, 계정 1200, 공통코드 그룹 하나와 코드 13(`changes-data: accounts_chart, asset_types, code_groups, common_codes`, 기존 행은 그대로). |
 | 0057_quick_ai | v2.57 | 간편 AI(R-165 v1.124). 표는 그대로이고 AI 작업·모델 설정의 작업 종류 CHECK에 QUICK, 공통코드 AI_JOB_KIND에 QUICK 한 줄(`changes-data: common_codes`, 기존 행은 그대로). |
+| 0058_pair_switch | v2.58 | 전략 번역 써 보기(R-166 v1.125). 표는 그대로이고 전략 버전의 종류 CHECK에 PAIR_SWITCH(페어 전환), 공통코드 STRATEGY_KIND·STRATEGY_STATUS에 한 줄씩(`changes-data: common_codes`, 기존 행은 그대로). 블록 대기는 블록 요청서에서 계산해 표가 필요 없습니다. |

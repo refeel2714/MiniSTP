@@ -478,3 +478,7 @@ R-164. RP·발행어음·CP·전단채·CD는 종목이 아니라 계약이다. 
 ## 간편 AI (v1.124, ERD v2.57, 초안)
 
 R-165. 표는 늘지 않는다. `ai_jobs.kind`·`ai_model_settings.job_kind` CHECK에 QUICK(간편 질문), 공통코드 AI_JOB_KIND에 QUICK 한 줄. 간편 질문의 답 결과(`ai_job_events.result`)에 `links`(화면·이름·조건, 최대 3개)가 더해진다. 모델 기본값은 질문과 같은 모델, 노력 low, 출력 4,096.
+
+## 전략 번역 써 보기 (v1.125, ERD v2.58, 초안)
+
+R-166. 표는 늘지 않는다. `strategy_versions.kind` CHECK에 PAIR_SWITCH(페어 전환), 공통코드 STRATEGY_KIND(페어 전환)·STRATEGY_STATUS(블록 대기)에 한 줄씩. 페어 전환 명세(`spec`)는 `symbol_a`, `symbol_b`, `lookback_days`(정수), `threshold_pct`, `weight_pct`, `band_pp`, `side`, `basis`, `execute`. 전략 주문 근거(`strategy_orders.inputs`)에 `pair`(기간·평균 비율·오늘 비율·괴리·판단)가 더해진다. 블록 대기는 `block_request_links`와 `block_request_events`의 마지막 상태로 계산한다(완료·범위 밖이 아닌 요청서).

@@ -101,7 +101,7 @@ def test_a_translation_becomes_a_draft_of_the_requester_and_the_call_log_shows_w
     assert v.note == "AI 초안 (20261120-J0001)" and alias in v.source_text      # 저장하는 원문은 가리지 않아요
     assert alias not in seen[0] and "C0001" in seen[0]                         # 보낸 글은 가려요
     [call] = ai_ops.calls(conn)
-    assert call[6:10] == ("claude-opus-5-5", "translate_v1", "high", 3) and set(call[10]) == {
+    assert call[6:10] == ("claude-opus-5-5", "translate_v2", "high", 3) and set(call[10]) == {
         "find_instrument", "submit_translation"}
     assert call[11] >= 1 and call[18] == "OK" and call[16] > 0                 # 마스킹 수, 결과, 원
     assert alias not in str(call[22]) and call[22]["provider"] == "녹화 답"

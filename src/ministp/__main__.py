@@ -1836,6 +1836,15 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--once", action="store_true", help="지금 쌓인 작업만 처리하고 끝내기")
     q.add_argument("--replay", metavar="파일", help="녹화한 답(JSON)으로 처리 (밖으로 보내지 않아요, 시험용)")
     q.add_argument("--poll", type=float, default=5.0, metavar="초", help="대기 작업을 보는 간격 (기본 5초)")
+    q = what.add_parser("try", parents=[by_account],
+                        help="전략 문장을 바로 번역해 봐요 (R-166): 맡기고 작업자를 한 번 돌려 결과(초안 규칙·질문·블록 대기)를 보여 줘요")
+    q.add_argument("text", nargs="?", metavar="문장", help="운용역 문장. @파일이면 그 파일(UTF-8)에서 읽어요")
+    q.add_argument("--name", metavar="전략명", help="새 전략을 만들어 번역해요 (전략 ID는 T + 순번)")
+    q.add_argument("--strategy", metavar="전략ID", help="이미 있는 전략에 번역해요")
+    q.add_argument("--answer", metavar="작업", help="AI가 되물은 작업(J0001 또는 20261120-J0001)에 문장 자리의 답을 달아 이어서 번역해요")
+    q.add_argument("--sample", action="store_true", help="샘플 DB(ministp_sample)로")
+    q.add_argument("--replay", metavar="파일", help="녹화한 답(JSON)으로 (밖으로 보내지 않아요). 예시 3개는 "
+                                                   "scripts/ai/strategy_examples.json")
     q = what.add_parser("submit", parents=[by_account], help="AI에게 일을 맡겨요 (처리는 작업자가 따로)")
     q.add_argument("kind", choices=["TRANSLATE", "ASK", "CHECK", "ACTION"], type=str.upper, metavar="종류",
                    help="TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험(문장 자리에 모델 ID)"
@@ -2288,6 +2297,8 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
         return _mcp(environ, calendar, fees, args)
     if args.cmd == "ai" and args.what == "worker":
         return _ai_worker(environ, calendar, fees, args, connect)
+    if args.cmd == "ai" and args.what == "try":
+        return _ai_try(environ, calendar, fees, args, connect, today)
     if args.cmd == "master" and (args.action == "fetch" or (args.no_db and args.action == "check")):
         return _master(args, environ, None, connect, calendar, fees, started, master_download)
     if args.cmd == "upload" and args.what == "template" and not args.current:
@@ -3467,6 +3478,20 @@ def _dev_deploy(conn, args, today: dt.date, calendar, fees, environ) -> int:
     return 0
 
 
+def _ai_provider(args):
+    """녹화 답(--replay) 또는 Claude API. 준비가 안 되면 (None, 오류 글)."""
+    from . import ai_worker
+    if args.replay:
+        return ai_worker.ReplayProvider.from_file(args.replay), ""
+    try:
+        return ai_worker.AnthropicProvider(), ""
+    except ImportError:
+        return None, "오류: Anthropic SDK가 없어요. pip install -e .[ai] 로 설치해 주세요."
+    except Exception as e:      # 인증 정보가 없을 때 SDK가 내는 오류 (키 값은 담기지 않아요)
+        return None, (f"오류: Claude API에 연결할 준비가 안 됐어요 ({type(e).__name__}). ant auth login으로 로그인하거나"
+                      " 이 창에 ANTHROPIC_API_KEY를 넣어 주세요.")
+
+
 def _ai_worker(environ, calendar, fees, args, connect) -> int:
     """`ai worker` (R-129): 화면·주문과 따로 도는 작업자. 키는 이 PC의 로그인(ant auth login)이나 ANTHROPIC_API_KEY."""
     from . import ai_worker
@@ -3476,18 +3501,10 @@ def _ai_worker(environ, calendar, fees, args, connect) -> int:
     if not dsn:
         print("오류: 샘플 DB 주소가 없어요. MINISTP_SAMPLE_DATABASE_URL을 넣어 주세요.")
         return 1
-    if args.replay:
-        provider = ai_worker.ReplayProvider.from_file(args.replay)
-    else:
-        try:
-            provider = ai_worker.AnthropicProvider()
-        except ImportError:
-            print("오류: Anthropic SDK가 없어요. pip install -e .[ai] 로 설치해 주세요.")
-            return 1
-        except Exception as e:      # 인증 정보가 없을 때 SDK가 내는 오류 (키 값은 담기지 않아요)
-            print(f"오류: Claude API에 연결할 준비가 안 됐어요 ({type(e).__name__}). ant auth login으로 로그인하거나"
-                  " 이 창에 ANTHROPIC_API_KEY를 넣어 주세요.")
-            return 1
+    provider, why = _ai_provider(args)
+    if provider is None:
+        print(why)
+        return 1
     today = sample_today(dsn) if args.sample else dt.date.today
     tools = ReadTools(dsn, calendar, fees, today=today)
     print(f"AI 작업자 시작 ({provider.name}, {'샘플 DB' if args.sample else '운영 DB'}). 끝낼 때 Ctrl+C")
@@ -3496,6 +3513,81 @@ def _ai_worker(environ, calendar, fees, args, connect) -> int:
         done = ai_worker.serve(conn, provider, read_tools=tools, once=args.once, poll_seconds=args.poll, today=today)
     print(f"처리한 작업 {done}건.")
     return 0
+
+
+def _ai_try(environ, calendar, fees, args, connect, today: dt.date) -> int:
+    """`ai try` (R-166): 전략 문장을 맡기고 작업자를 이 자리에서 한 번 돌려 번역 결과를 보여 줘요.
+    작업·호출 기록·초안 버전·블록 요청서는 `ai submit` + `ai worker`와 똑같이 남아요(승인은 다른 사람이 STP-8100에서)."""
+    from . import ai_ops, ai_worker
+    from . import strategy_ops as so
+    from .agent_tools import ReadTools
+    from .ui.app import sample_today
+    if not args.text:
+        print("오류: 번역할 문장(또는 --answer의 답)을 넣어 주세요.")
+        return 1
+    if not args.answer and bool(args.name) == bool(args.strategy):
+        print("오류: 새 전략이면 --name 전략명, 있는 전략이면 --strategy 전략ID 가운데 하나를 넣어 주세요.")
+        return 1
+    dsn = mcp_database_url(environ, args.sample) if args.sample else database_url(environ)
+    if not dsn:
+        print("오류: 샘플 DB 주소가 없어요. MINISTP_SAMPLE_DATABASE_URL을 넣어 주세요.")
+        return 1
+    provider, why = _ai_provider(args)
+    if provider is None:
+        print(why)
+        return 1
+    today_fn = sample_today(dsn) if args.sample else (lambda: today)
+    today = today_fn()
+    tools = ReadTools(dsn, calendar, fees, today=today_fn)
+    with connect(dsn, autocommit=True) as conn, audit.acting_as("CLI"):
+        require_current_schema(conn)
+        try:
+            if args.answer:
+                job = ai_ops.answer(conn, *_job_key(args.answer, today), _text_arg(args.text), today)
+            else:
+                sid = args.strategy or so.add(conn, args.account, args.name, today)
+                job = ai_ops.submit(conn, "TRANSLATE", _text_arg(args.text), today, strategy_id=sid)
+        except (so.StrategyError, ai_ops.AiError) as e:
+            print(f"오류: {e}")
+            return 1
+        print(f"{job.job_date:%Y%m%d}-{job.label} 전략 번역을 맡겼어요 ({job.strategy_id}, {provider.name}).")
+        ai_worker.serve(conn, provider, read_tools=tools, once=True, today=today_fn, log=lambda *_: None)
+        _print_translation(conn, ai_ops.get_job(conn, job.job_date, job.job_no))
+    return 0
+
+
+def _print_translation(conn, job) -> None:
+    """번역 결과를 사람이 읽는 모양으로: 초안이면 규칙 표와 문장 대응, 질문이면 질문과 답하는 법, 블록이 없으면 블록 대기."""
+    from . import ai_ops, blocks
+    from . import strategy_ops as so
+    r = job.result or {}
+    label = f"{job.job_date:%Y%m%d}-{job.label}"
+    print(f"결과: {ai_ops.STATUSES[job.status]} · {job.message}")
+    if job.status == "QUESTION":
+        for q in r.get("questions") or [job.message]:
+            print(f"  질문: {q}")
+        print(f'답하려면: ai try --answer {label} "답" (화면은 AI 작업함 STP-9100)')
+    elif r.get("status") == "draft":
+        spec = r["spec"]
+        print(f"초안 명세 ({so.KINDS[spec['kind']]}, 해시 {r['spec_hash'][:8]}…)"
+              + (f" → {job.strategy_id} v{r['version']} 작성 중" if r.get("version") else ""))
+        for block, item, value in so.rules(spec):
+            print(f"  {block:5} {item:10} {value}")
+        for m in r.get("mapping") or []:
+            print(f"  \"{m.get('quote')}\" → {m.get('field')}" + (f" = {m.get('value')}" if m.get("value") else ""))
+        if r.get("note"):
+            print(f"  비고: {r['note']}")
+        print("승인 요청은 운용역이, 승인은 다른 승인권자가 해요 (STP-8100, strategy request·approve). 실험은 strategy lab.")
+    elif r.get("status") == "blocked":
+        for rid in r.get("requests") or []:
+            b = blocks.get(conn, rid)
+            print(f"  블록 요청 {b.request_id} {b.block_code} ({blocks.KINDS[b.block_kind]}) · {b.summary}"
+                  f" · 기다리는 전략 {b.strategies}")
+        if job.strategy_id:
+            s = so.get(conn, job.strategy_id)
+            print(f"전략 {s.strategy_id}: {so.STATUSES[s.status]}. 블록이 생기면 같은 문장으로 다시 번역해요 (block list).")
+    if job.status == "FAILED":
+        print("실패 내용은 ai show와 호출 기록(ai calls, STP-9310)에서 봐요.")
 
 
 def _mandate_run(conn, books, calendar, started: dt.datetime) -> int:

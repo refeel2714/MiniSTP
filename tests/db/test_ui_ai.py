@@ -91,7 +91,9 @@ def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
         "J0001": ("전략 번역", "완료"), "J0002": ("전략 번역", "완료"), "J0003": ("질문", "완료"),
         "J0004": ("질문", "완료"), "J0005": ("질문", "완료"), "J0006": ("전략 번역", "질문 있음"),
         "J0007": ("회귀 시험", "완료"), "J0008": ("실행 요청", "완료"), "J0009": ("질문", "완료"),
-        "J0010": ("개발 해석", "완료")}                 # 개발 요청 DR-0004의 해석 (R-158, 개발 관리에서 봐요)
+        "J0010": ("개발 해석", "완료"),                 # 개발 요청 DR-0004의 해석 (R-158, 개발 관리에서 봐요)
+        "J0011": ("전략 번역", "질문 있음"), "J0012": ("전략 번역", "완료")}   # 페어: 묻고, 김운용이 답해 초안 (R-166)
+    assert jobs["J0012"]["parent_text"] == "J0011" and jobs["J0011"]["can_answer"] is False
     assert jobs["J0010"]["can_answer"] is False and not jobs["J0010"]["account_id"]
     assert jobs["J0006"]["can_answer"] is True and jobs["J0006"]["requested_by"] == ME   # 이 PC 사용자가 답해 볼 수 있어요
     assert jobs["J0001"]["can_answer"] is False and jobs["J0005"]["can_review"] is True
@@ -105,7 +107,14 @@ def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
     assert "**저장한 버전** T003 v1" in doc[2]["text"] and "| 지표 | 종목 | 005930 |" in doc[2]["text"]
     assert "| “삼성전자” | symbol | 005930 |" in doc[2]["text"]                       # 대응표도 마크다운 표
     blocked = " ".join(d["text"] for d in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 2})))
-    assert "K001" in blocked and "`pair_spread`" in blocked
+    assert "K001" in blocked and "`per_pbr`" in blocked and "K003" in blocked
+    pair = " ".join(d["text"] for d in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 12})))
+    # 결과 아래 바로가기 (12/21 사용자: 효력이 생기는 일은 업무 화면에서): 저장한 버전·블록 대기는 그 전략(STP-8100)으로
+    go = lambda no: [d["links"] for d in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": no})) if d["links"]]
+    assert go(12) == [[{"screen": "STP-8100", "label": "전략 T005 v1 확인·승인 요청",
+                        "params": {"account": "A0001", "row": "T005"}}]]
+    assert go(2)[0][0]["label"] == "전략 T004 블록 대기 보기" and go(11) == [] and go(3) == []
+    assert "T005 v1" in pair and "PAIR_SWITCH" in pair
     asked = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 6}))
     assert asked[1]["who"] == "ai" and asked[1]["head"].endswith("· 질문") and "- '적당히 줄인다'는" in asked[1]["text"]
     calls = rows(run_tx("STP9100R03", ctx, {"job_date": ctx.today, "job_no": 3}))
@@ -134,7 +143,7 @@ def test_a_question_for_an_excel_gets_tables_copied_from_the_tools(ctx):
 
 def test_the_call_log_shows_what_went_out_after_masking(ctx):
     calls = rows(run_tx("STP9310R01", ctx, {}))
-    assert len(calls) == 10 and {c["outcome"] for c in calls} == {"정상"}
+    assert len(calls) == 12 and {c["outcome"] for c in calls} == {"정상"}
     opinion = next(c for c in calls if c["job_text"] == "J0003")
     assert opinion["masked"] >= 1
     sent = [r["text"] for r in rows(run_tx("STP9310R02", ctx, {"call_id": opinion["call_id"]}))]
@@ -176,7 +185,7 @@ def test_a_person_without_rights_sees_only_their_own_jobs(conn, sample):
         assert rows(run_tx("STP9100R01", c, {})) == [] and rows(run_tx("STP9310R01", c, {})) == []
     with audit.acting_as("UI", "kim.trader"):       # 계좌 권한이 있으면 그 계좌의 일은 보여요 (회귀 시험은 계좌 없음)
         c = TxContext(conn, CAL, FEES, sample.last_day)
-        assert {j["job_text"] for j in rows(run_tx("STP9100R01", c, {}))} == {f"J000{n}" for n in (1, 2, 3, 4, 5, 6, 8, 9)}
+        assert {j["job_text"] for j in rows(run_tx("STP9100R01", c, {}))} == {f"J{n:04d}" for n in (1, 2, 3, 4, 5, 6, 8, 9, 11, 12)}
 
 
 def test_tools_blocks_and_the_block_request(ctx, sample, conn):
@@ -202,31 +211,33 @@ def test_tools_blocks_and_the_block_request(ctx, sample, conn):
     users = {u["strategy_id"] for u in rows(run_tx("STP9200R04", ctx, {"block_code": "guide_symbol_cap"}))}
     assert users == {"T003"}                                          # AI 초안이 지침 종목 한도를 써요
     req = rows(run_tx("STP9200R05", ctx, {}))
-    assert [(r["request_id"], r["status"], r["strategies"]) for r in req] == [("K001", "검토 중", 1)]
+    assert [(r["request_id"], r["status"], r["strategies"]) for r in req] == [
+        ("K001", "데이터 필요", 1), ("K002", "접수", 1), ("K003", "접수", 1)]          # PER·PBR 문장이 기다리는 블록 셋
     assert rows(run_tx("STP9200R06", ctx, {"request_id": "K001"}))[0]["job_text"].endswith("J0002")
+    assert blocks["pair_ratio_gap"]["versions"] == 1                    # 페어 전환 초안 T005 (R-166)
     client = writer(sample)
-    r = press(client, "STP9200U01", request_id="K001", status="범위 밖")
+    r = press(client, "STP9200U01", request_id="K002", status="범위 밖")
     assert r.status_code == 400 and "사유" in r.json()["error"]
-    r = press(client, "STP9200U01", request_id="K001", status="데이터 필요", note="페어 테이블 먼저")
+    r = press(client, "STP9200U01", request_id="K002", status="데이터 필요", note="업종 분류 출처 먼저")
     assert r.status_code == 200, r.json()
-    assert rows(run_tx("STP9200R07", ctx, {"request_id": "K001"}))[0]["status"] == "데이터 필요"
+    assert rows(run_tx("STP9200R07", ctx, {"request_id": "K002"}))[0]["status"] == "데이터 필요"
 
 
 def test_a_question_is_answered_and_a_job_is_queued_then_canceled(ctx, sample, conn):
     client = writer(sample)
     r = press(client, "STP9100U02", job_date=ctx.today, job_no=6, text="10%를 넘으면 8%까지 줄여요")
-    assert r.status_code == 200 and "J0011" in r.json()["message"], r.json()
+    assert r.status_code == 200 and "J0013" in r.json()["message"], r.json()
     jobs = {j["job_text"]: j for j in rows(run_tx("STP9100R01", ctx, {}))}
-    assert jobs["J0011"]["status"] == "대기" and jobs["J0011"]["parent_text"] == "J0006"
+    assert jobs["J0013"]["status"] == "대기" and jobs["J0013"]["parent_text"] == "J0006"
     assert jobs["J0006"]["can_answer"] is False                       # 한 번만 답해요
-    talk = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 11}))
+    talk = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 13}))
     assert [(t["who"], t["head"].split(" · ")[0]) for t in talk] == [
-        ("person", "J0006 요청"), ("ai", "J0006 AI 질문"), ("person", "J0011 답"), ("wait", "AI")]
+        ("person", "J0006 요청"), ("ai", "J0006 AI 질문"), ("person", "J0013 답"), ("wait", "AI")]
     assert talk[2]["text"] == "10%를 넘으면 8%까지 줄여요"
     # 답 자리에 차례 기다림 (12/10 사용자 "AI 관련 트랜지션은 AI 친화적 UI"): 앞에 몇 건, 작업자가 떠 있는지, 답은 저절로
     assert talk[3]["head"] == "AI · 차례 기다림" and "저절로" in talk[3]["text"], talk[3]
     assert "다음 차례" in talk[3]["text"] or "앞에 기다리는 일이" in talk[3]["text"]
-    assert press(client, "STP9100U03", job_date=ctx.today, job_no=11).status_code == 200
+    assert press(client, "STP9100U03", job_date=ctx.today, job_no=13).status_code == 200
     long = "삼성전자 비중이 한도에 얼마나 가까운지 봐 줘.\n\n넘을 것 같으면 얼마나 팔아야 하는지,\n근거와 화면 번호도 같이."
     r = press(client, "STP9100U01", kind="질문", prompt=long)               # 요청 상자의 줄글: 줄바꿈 그대로
     assert r.status_code == 200, r.json()
@@ -285,7 +296,7 @@ def test_operations_models_checks_limits_and_workers(ctx, sample, conn):
     assert r.status_code == 400 and "회귀 시험" in r.json()["error"]
     assert press(client, "STP9400U02", prompt="claude-haiku-5-5").status_code == 200
     lims = rows(run_tx("STP9400R05", ctx, {}))
-    assert [(x["scope_name"], x["daily_calls"], x["used_calls"]) for x in lims] == [("전체", 200, 10)]
+    assert [(x["scope_name"], x["daily_calls"], x["used_calls"]) for x in lims] == [("전체", 200, 12)]
     assert press(client, "STP9400U03", scope="사용자", scope_key="kim.trader", daily_cost_won="1000",
                  reason="시범").status_code == 200
     assert press(client, "STP9400U04", scope="사용자", scope_key="kim.trader", daily_calls="5",
@@ -294,9 +305,9 @@ def test_operations_models_checks_limits_and_workers(ctx, sample, conn):
     lims = rows(run_tx("STP9400R05", ctx, {}))
     assert [(x["scope_name"], x["scope_key"], x["daily_calls"]) for x in lims] == [("사용자", "kim.trader", 5)]
     usage = {u["kind_name"]: u for u in rows(run_tx("STP9400R06", ctx, {}))}
-    assert usage["전략 번역"]["calls"] == 3 and usage["회귀 시험"]["blocked"] == 0
+    assert usage["전략 번역"]["calls"] == 5 and usage["회귀 시험"]["blocked"] == 0
     workers = rows(run_tx("STP9400R07", ctx, {}))
-    assert workers[0]["worker_id"] == "sample-worker" and workers[0]["alive"] == "멈춤" and workers[0]["done"] == 10
+    assert workers[0]["worker_id"] == "sample-worker" and workers[0]["alive"] == "멈춤" and workers[0]["done"] == 12
     keys = {k["item"]: k["state"] for k in rows(run_tx("STP9400R08", ctx, {}))}
     assert set(keys) == {"ANTHROPIC_API_KEY", "ant auth login", "anthropic SDK"}
 

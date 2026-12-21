@@ -56,7 +56,7 @@
     LOCKED: "warn", RETIRED: "miss", "잠김": "bad", "변경 필요": "warn", "미설정": "miss",   // 사용자 상태·로그인 (R-155·R-156)
     "종목 목표": "ok", "대표 종목": "info", "목표 밖": "miss", "정기": "info", "수동": "info",
     PREVIEW: "warn", APPLIED: "ok", DISCARDED: "miss", NEW: "info", CHANGE: "warn", UNMATCHED: "miss",   // 기관 외부 적재 (R-114)
-    "운용 중": "ok", "승인 요청": "info", "반려": "bad", "중지": "warn", "끝남": "miss",   // 전략 버전 (R-128)
+    "운용 중": "ok", "승인 요청": "info", "반려": "bad", "중지": "warn", "끝남": "miss", "블록 대기": "warn",   // 전략 버전 (R-128, R-166)
     "신호 있음": "warn", "신호 없음": "ok", "요청함": "info", "계산 못 함": "bad",
     "결재 대기": "info", "승인": "info", "전송": "ok", "전송 실패": "bad", "만료": "miss", "취소": "warn",
     "결과 미확인": "bad",
@@ -3680,6 +3680,17 @@
     // AI가 일하는 중(wait)이면 답 자리에 생각 중 표시. 같은 문서를 다시 그릴 때 새로 생긴 글만 차례로 나타나요
     // (생각 중 → 답: 답이 문단마다 차례로). 다른 문서로 바뀌면 생각 중 표시만 나타나요.
     let docSeen = { title: null, keys: new Set() };
+    // 글 아래 화면 바로가기 (doc.links, 12/21 사용자): 결과를 확인하고 효력이 생기는 일은 그 업무 화면에서 해요.
+    // 볼 권한이 없는 화면(DATA.menu에 없음)은 빼요.
+    function docLinks(list) {
+      const ok = (Array.isArray(list) ? list : []).filter(l => l && DATA.menu.some(m => m.id === l.screen));
+      if (!ok.length) return null;
+      return h("div", { class: "qlinks dlinks" }, ok.map(l => {
+        const m = DATA.menu.find(x => x.id === l.screen), q = new URLSearchParams(l.params || {}).toString();
+        return h("a", { class: "qgo", href: "/screen/" + l.screen + (q ? "?" + q : ""), title: `${l.screen} ${m.title} 열기` },
+          (l.label || m.title) + " ›");
+      }));
+    }
     const WHO_NAME = { person: "사람", ai: "AI", system: "시스템", wait: "AI", think: "AI" };
     function renderDoc() {
       if (!rows.length) { docSeen = { title: null, keys: new Set() }; return body.replaceChildren(h("div", { class: "empty", text: "조회된 내역이 없어요" })); }
@@ -3698,7 +3709,8 @@
           who === "person" ? h("div", { class: "dtext plain", text: String(r[dc.text] ?? "") })
             : waiting ? h("div", { class: "dtext md" }, h("div", { class: "dghost", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
                 mdBlocks(r[dc.text]))
-            : h("div", { class: "dtext md" }, mdBlocks(r[dc.text])));
+            : h("div", { class: "dtext md" }, mdBlocks(r[dc.text])),
+          dc.links ? docLinks(r[dc.links]) : null);
         if (same ? !docSeen.keys.has(key) : waiting) fresh.push(sec);
         return sec;
       });
