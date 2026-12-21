@@ -1121,3 +1121,52 @@ body.docprint .dmsg.wait { display: none; }
 .cal.agenda .day.rest .dn, .cal.agenda .day.off.rest { color: var(--muted); }
 .cal.agenda .day.rest.sun .dn, .cal.agenda .day.off.rest.sun { color: #c0392b; }
 .card.long .cv { white-space: pre-line; }   /* 문장마다 줄 바꾼 긴 글 (STP-0500 전문 등) */
+
+/* 간편 AI (R-165): 오른쪽 옆 칸. 메뉴처럼 창 높이에 붙어 있고, 열면 화면이 그만큼 좁아져요 */
+.qaibtn { font: inherit; font-size: 12.5px; height: 28px; padding: 0 10px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); white-space: nowrap; }
+.qaibtn[aria-pressed="true"] { border-color: var(--sel-line); color: var(--sel-line); }
+.qspark { background: linear-gradient(135deg, var(--ai-a, #7c4dff), var(--ai-b, #2f6fd6)); -webkit-background-clip: text;
+  background-clip: text; color: transparent; font-weight: 700; }
+.qai { flex: none; width: 360px; position: sticky; top: 42px; height: calc(100vh - 42px); display: flex; flex-direction: column;
+  background: var(--panel); border-left: 1px solid var(--line); }
+.qai[hidden] { display: none; }
+.qhead { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
+.qhead b { font-size: 14px; }
+.qhint { flex: 1; font-size: 11.5px; color: var(--muted); text-align: right; }
+.qclose, .qclear { font: inherit; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.qclose { font-size: 18px; line-height: 1; }
+.qclear { font-size: 11.5px; }
+.qclose:hover, .qclear:hover { background: var(--hover); color: var(--ink); }
+.qlist { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.qmsg.me { align-self: flex-end; max-width: 86%; background: var(--head); border-radius: 14px 14px 4px 14px; padding: 8px 12px; }
+.qmsg.me p { margin: 0; }
+.qmsg.ai { display: flex; flex-direction: column; gap: 8px; }
+.qmsg.ai .qtext p, .qmsg.ai .qtext li { margin: 0 0 6px; line-height: 1.55; }
+.qmsg.ai .qtext ul, .qmsg.ai .qtext ol { margin: 0 0 6px; padding-left: 18px; }
+.qwait { margin: 0; color: var(--muted); font-size: 12.5px; display: flex; gap: 8px; align-items: center; }
+.qdots { width: 22px; height: 6px; background: radial-gradient(circle, var(--ai-b, #2f6fd6) 2.5px, transparent 3px) 0 0 / 8px 6px repeat-x;
+  animation: qdots 1s steps(3) infinite; }
+@keyframes qdots { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@media (prefers-reduced-motion: reduce) { .qdots { animation: none; } }
+.qlinks { display: flex; flex-wrap: wrap; gap: 6px; }
+.qgo { font: inherit; font-size: 12.5px; text-decoration: none; color: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px;
+  padding: 5px 10px; background: var(--panel); cursor: pointer; }
+.qgo:hover { background: var(--hover); }
+.qcard { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.qcard .qno { font-family: ui-monospace, monospace; font-size: 12px; color: var(--sel-line); }
+.qcard small, .qmeta { color: var(--muted); font-size: 11.5px; margin: 0; }
+.qerr { margin: 0; color: var(--bad); font-size: 12.5px; }
+.qhello p { color: var(--muted); margin: 4px 0 10px; }
+.qhello ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.qsuggest { font: inherit; font-size: 12.5px; text-align: left; width: 100%; border: 1px solid var(--line); background: var(--panel);
+  color: var(--ink); border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+.qsuggest:hover { background: var(--hover); }
+.qinput { display: flex; gap: 6px; align-items: flex-end; padding: 10px 12px 12px; border-top: 1px solid var(--line); }
+.qinput textarea { flex: 1; font: inherit; resize: none; border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px 10px;
+  background: var(--panel); color: var(--ink); min-height: 38px; max-height: 140px; }
+.qinput textarea:focus { outline: 2px solid var(--sel-line); outline-offset: -1px; }
+.qsend { font: inherit; width: 34px; height: 34px; border-radius: 10px; border: 0; cursor: pointer; color: #fff;
+  background: linear-gradient(135deg, var(--ai-a, #7c4dff), var(--ai-b, #2f6fd6)); font-weight: 700; }
+.qsend:disabled { opacity: .45; cursor: default; }
+@media (max-width: 1100px) { .qai { position: fixed; right: 0; top: 42px; z-index: 6; box-shadow: -8px 0 24px rgba(0,0,0,.08); } }

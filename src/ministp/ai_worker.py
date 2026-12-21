@@ -93,8 +93,15 @@ DEV = """지금 할 일: 현업이 쓴 시스템 개발 요청서를 IT 담당�
 요청이 모호해 대안을 낼 수 없으면 status "questions"로 요약·근거·질문만 내.
 끝낼 때 submit_interpretation을 한 번 불러. 글 답은 짧게 써(해석서가 본문이야)."""
 
+QUICK = """지금 할 일: 화면 옆 간편 AI의 짧은 질문에 답하기 (R-165). 사람은 지금 보는 화면에서 물었고, [지금 화면]에 그 화면과
+조회조건·고른 행이 있어. 그 화면 기준으로 답해.
+- 결론부터 세 문장 안팎으로 짧게. 소제목·표는 쓰지 마. 숫자는 도구 결과에서만.
+- 사람이 처리(주문·승인·마감·정정)해야 하면 직접 하지 말고, open_screen으로 그 일을 할 화면을 조건과 함께 열어 줘(1~3개).
+  사람이 그 화면에서 버튼을 눌러 처리해. 답만으로 끝나는 질문이면 open_screen을 부르지 않아도 돼.
+- 길게 정리하거나 엑셀·문서가 필요한 질문이면 답 대신 'AI 작업함(STP-9100)에 질문으로 맡겨 주세요'라고만 써."""
+
 PROMPTS = {"TRANSLATE": "translate_v1", "ASK": "ask_v3", "CHECK": "translate_v1", "ACTION": "action_v2",
-           "DEV": "dev_v1"}
+           "DEV": "dev_v1", "QUICK": "quick_v1"}
 
 READ_FOR = {   # 작업 종류마다 모델에게 주는 읽기 도구 (agent_tools.ReadTools의 메서드)
     "TRANSLATE": ("find_instrument", "guide_limits", "holdings", "strategies"),
@@ -103,6 +110,8 @@ READ_FOR = {   # 작업 종류마다 모델에게 주는 읽기 도구 (agent_to
             "recon_status", "close_check", "nav_change", "price_alerts", "find_instrument", "guide_limits",
             "strategies", "price_history", "pair_spread"),
     "ACTION": ("holdings", "account_overview", "find_instrument", "guide_limits", "order_blotter", "price_history"),
+    "QUICK": ("holdings", "account_overview", "ledger_events", "explain_event", "trial_balance", "order_blotter",
+              "recon_status", "close_check", "nav_change", "price_alerts", "find_instrument", "guide_limits"),
     # 개발 해석은 dev_tools.SourceTools의 메서드 (소스·스펙·화면 정의·기준정보, 거래 원장은 읽지 않아요)
     "DEV": ("list_files", "source_search", "source_read", "spec_rule", "screen_def", "chart_accounts",
             "journal_templates", "dev_requests"),
@@ -208,6 +217,25 @@ TABLE_TOOL = {
             "note": {"type": "string", "description": "이 표의 기준 한 줄 (예: 2026-10-26 종가 평가)"},
         },
         "required": ["title", "tool", "columns"],
+    },
+}
+
+
+MAX_LINKS = 3                # 간편 질문의 답에 붙이는 화면 이동 버튼 수
+SCREEN_TOOL = {
+    "name": "open_screen",
+    "description": "간편 질문의 답 아래에 '이 화면 열기' 버튼을 붙인다. 사람이 그 화면에서 처리하게 할 때 쓴다(이 도구는 아무것도 "
+                   "쓰거나 처리하지 않는다). 화면 번호와 그 화면의 조회조건만 받고, 틀리면 오류로 돌려준다. "
+                   f"{MAX_LINKS}개까지.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "screen": {"type": "string", "description": "화면 번호 (예: STP-5100)"},
+            "label": {"type": "string", "description": "버튼 글 (20자까지, 예: 결재 대기 3건 보기)"},
+            "params": {"type": "object", "description": "그 화면의 조회조건 이름 → 값 (예: {\"trade_date\": \"2026-09-28\"}). "
+                                                         "자산 탭이 있는 화면은 asset(0 전체, 1 주식, 2 ETF·ETN, 3 채권)도 받는다"},
+        },
+        "required": ["screen", "label"],
     },
 }
 
@@ -338,6 +366,7 @@ class Session:
     used: list[str] = field(default_factory=list)
     raw: dict = field(default_factory=dict)       # 읽기 도구 이름 → 마지막 결과 (가리기 전, 붙일 표의 출처)
     tables: list = field(default_factory=list)    # attach_table로 붙인 표 (엑셀 시트)
+    links: list = field(default_factory=list)     # open_screen으로 붙인 화면 이동 버튼 (간편 질문)
 
     def names(self) -> tuple[str, ...]:
         return READ_FOR[self.job.kind] if self.read_tools is not None else ()
@@ -352,6 +381,8 @@ class Session:
             defs.append(TABLE_TOOL)
         if self.job.kind == "DEV":
             defs.append(INTERPRET_TOOL)
+        if self.job.kind == "QUICK":
+            defs.append(SCREEN_TOOL)
         return defs
 
     def call(self, name: str, args: dict) -> tuple[object, bool]:
@@ -378,6 +409,11 @@ class Session:
                 return self.attach(args or {}), False
             except ValueError as e:
                 return {"error": str(e)}, True
+        if name == "open_screen" and self.job.kind == "QUICK":
+            try:
+                return self.open_screen(args or {}), False
+            except ValueError as e:
+                return {"error": str(e)}, True
         if name not in self.names():
             return {"error": f"이 작업에서 쓸 수 없는 도구예요: {name}"}, True
         try:
@@ -386,6 +422,36 @@ class Session:
             return {"error": str(e)}, True
         self.raw[name] = out
         return out, False
+
+    def open_screen(self, args: dict) -> dict:
+        """간편 질문의 답에 붙일 화면 이동 (R-165): 있는 화면과 그 화면의 조회조건만. 처리는 사람이 그 화면에서 해요."""
+        from .ui.definitions import asset_tabs, load_screens
+        if len(self.links) >= MAX_LINKS:
+            raise ValueError(f"화면 이동은 {MAX_LINKS}개까지예요")
+        screens = _screens(load_screens)
+        sid = str(args.get("screen") or "").strip().upper()
+        if sid not in screens:
+            raise ValueError(f"없는 화면이에요: {sid or '(빈 칸)'}")
+        label = " ".join(str(args.get("label") or "").split())
+        if not label or len(label) > 20:
+            raise ValueError("label(버튼 글)은 1~20자로 적어요")
+        s = screens[sid]
+        known = {c.name for c in s.conditions}
+        params = {}
+        for k, v in (args.get("params") or {}).items():
+            if k == "asset" and s.assets:
+                if str(v) not in {str(a["no"]) for a in asset_tabs(s)}:
+                    raise ValueError(f"{sid}의 자산 탭은 {', '.join(str(a['no']) for a in asset_tabs(s))} 가운데 하나예요")
+            elif k not in known:
+                raise ValueError(f"{sid}에 없는 조회조건이에요: {k} (있는 것: {', '.join(sorted(known)) or '없음'})")
+            text = str(v).strip()
+            if len(text) > 40:
+                raise ValueError(f"조회조건 {k}의 값은 40자까지예요")
+            params[k] = text
+        if any(x["screen"] == sid and x["params"] == params for x in self.links):
+            raise ValueError("같은 화면 이동을 이미 붙였어요")
+        self.links.append({"screen": sid, "title": s.title, "label": label, "params": params})
+        return {"ok": True, "screen": sid, "title": s.title}
 
     def attach(self, args: dict) -> dict:
         """답에 붙일 표: 이미 부른 도구의 결과 행을 그대로 (모델이 숫자를 옮겨 적지 않아요). 엑셀 시트 하나가 돼요."""
@@ -565,6 +631,16 @@ class Session:
         return {"ok": True, "version": v.version}
 
 
+_SCREENS: dict = {}
+
+
+def _screens(load) -> dict:
+    """화면 정의 (간편 질문의 화면 이동 확인용, 한 번만 읽어요)."""
+    if not _SCREENS:
+        _SCREENS.update(load())
+    return _SCREENS
+
+
 def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[:n - 1] + "…"
 
@@ -609,7 +685,7 @@ def _messages(conn, job: Job, masker: Masker) -> tuple[list, str]:
             msgs.append({"role": "user", "content": f"[운용역 답] {masker.text(j.prompt)}"})
             source += f"\n(답) {j.prompt}"
         else:
-            head = {"TRANSLATE": "전략 문장", "ASK": "질문", "ACTION": "실행 요청"}.get(j.kind, "요청")
+            head = {"TRANSLATE": "전략 문장", "ASK": "질문", "ACTION": "실행 요청", "QUICK": "간편 질문"}.get(j.kind, "요청")
             msgs.append({"role": "user", "content": f"[{head}] {masker.text(j.prompt)}"})
             source = j.prompt
         if j is not job and j.status == "QUESTION":
@@ -620,7 +696,7 @@ def _messages(conn, job: Job, masker: Masker) -> tuple[list, str]:
 
 def _system(kind: str) -> str:
     task = {"TRANSLATE": TRANSLATE.format(catalog=blocks.describe()), "CHECK": TRANSLATE.format(
-        catalog=blocks.describe()), "ASK": ASK, "ACTION": ACTION, "DEV": DEV}[kind]
+        catalog=blocks.describe()), "ASK": ASK, "ACTION": ACTION, "DEV": DEV, "QUICK": QUICK}[kind]
     return SYSTEM_BASE + "\n\n" + task
 
 
@@ -746,6 +822,8 @@ def run_job(conn, job: Job, provider, *, read_tools=None, worker_id: str = "work
         status, message, result = "DONE", _clip(" ".join(text.split()), 200), {"text": text}
     if session.tables:      # 질문에 붙인 표 (엑셀 시트): 도구 결과 행 그대로
         result = result | {"tables": session.tables}
+    if session.links:       # 간편 질문의 화면 이동 (R-165)
+        result = result | {"links": session.links}
     if job.kind == "DEV" and session.outcome:   # 해석서 머리: 읽은 소스 커밋·스펙·ERD 판·읽은 파일 수
         result = result | {"source": read_tools.versions()}
     with conn.transaction():

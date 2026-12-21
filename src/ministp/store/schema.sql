@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.56  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.57  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -2053,7 +2053,7 @@ end $$;
 create table if not exists ai_jobs (
     job_date      date not null,
     job_no        integer not null check (job_no > 0),
-    kind          text not null check (kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION', 'DEV')),
+    kind          text not null check (kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION', 'DEV', 'QUICK')),
     screen_id     text not null default '' check (screen_id ~ '^(|STP-[0-9]{4})$'),
     account_id    text references trading_accounts (account_id),
     strategy_id   text references strategies (strategy_id),
@@ -2165,7 +2165,7 @@ create table if not exists ai_kill_switch (
 -- AI 운영 (R-130): 작업 종류별 모델(정확한 모델 ID로 고정)과 노력 수준, 하루 호출·비용 한도.
 create table if not exists ai_model_settings (
     id          bigserial primary key,
-    job_kind    text not null check (job_kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION', 'DEV')),
+    job_kind    text not null check (job_kind in ('TRANSLATE', 'ASK', 'CHECK', 'ACTION', 'DEV', 'QUICK')),
     model       text not null check (model ~ '^[a-z0-9][a-z0-9.:-]*$'),
     effort      text not null check (effort in ('low', 'medium', 'high', 'xhigh', 'max')),
     max_tokens  integer not null check (max_tokens between 1024 and 64000),
@@ -5057,7 +5057,7 @@ comment on column strategy_orders.created_at is '기록 시각';
 comment on table ai_jobs is 'AI 작업 (사람이 맡긴 일, 날마다 번호, 수정·삭제 불가)';
 comment on column ai_jobs.job_date is '요청일';
 comment on column ai_jobs.job_no is 'LLM 요청번호';
-comment on column ai_jobs.kind is '작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청 / DEV 개발 해석)';
+comment on column ai_jobs.kind is '작업 종류 (TRANSLATE 전략 번역 / ASK 질문(사실·의견) / CHECK 회귀 시험 / ACTION 실행 요청 / DEV 개발 해석 / QUICK 간편 질문)';
 comment on column ai_jobs.screen_id is '출발 화면';
 comment on column ai_jobs.account_id is '계좌 ID';
 comment on column ai_jobs.strategy_id is '전략 ID';

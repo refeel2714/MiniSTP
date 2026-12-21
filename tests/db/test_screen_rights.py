@@ -13,7 +13,8 @@ from ministp import approval, audit
 from ministp import screen_rights as sr
 from ministp.sample import SAMPLE_PASSWORD, build_sample
 from ministp.ui import app as ui_app
-from ministp.ui.definitions import load_lookups, load_menu, load_screens, representative_screens, tx_screens
+from ministp.ui.definitions import (SHARED_WRITE_TX, load_lookups, load_menu, load_screens, representative_screens,
+                                    tx_screens)
 from ministp.ui.actions import ACTIONS
 
 psycopg = pytest.importorskip("psycopg")
@@ -70,7 +71,8 @@ def screens_in(data) -> set[str]:
 def test_every_button_and_list_belongs_to_a_screen():
     """화면 권한은 트랜잭션을 쓰는 화면으로 검사해요. 어느 화면에도 없는 처리 버튼은 없어야 해요."""
     owners = tx_screens(load_screens(), load_lookups())
-    assert set(ACTIONS) <= set(owners.writes)
+    assert set(ACTIONS) - SHARED_WRITE_TX <= set(owners.writes)
+    assert not SHARED_WRITE_TX & set(owners.writes)          # 간편 AI(R-165)는 화면이 아니라 모든 화면 옆 창의 버튼
     listed = representative_screens(load_menu(), load_screens())
     assert all(sr.SCREEN_RE.match(s["id"]) for s in listed) and sr.MANAGE_SCREEN in {s["id"] for s in listed}
 
@@ -115,6 +117,11 @@ def test_the_server_refuses_a_button_without_write_and_audits_it(sample, conn):
     row = conn.execute("select action, outcome, actor, message from audit_log order by id desc limit 1").fetchone()
     assert row[:3] == ("ROLE_ADD", "REFUSED", "kim.trader") and "처리 권한이 없어요" in row[3]
     assert "몰래 만든 그룹" not in [r.name for r in sr.roles(conn)]
+    r = client.post("/api/action/STP9100U05", json={"params": {"question": "예수금 얼마야?", "screen": "STP-3200"}})
+    assert r.status_code == 200 and r.json()["data"]["kind"] == "QUICK", r.json()   # 간편 AI는 조회만 되는 화면 옆에서도
+    from ministp import ai_ops
+    with audit.acting_as("UI", "kim.trader"):
+        ai_ops.cancel(conn, sample.last_day, r.json()["data"]["job_no"], sample.last_day)
 
 
 def test_groups_screens_and_members_change_from_the_screen(sample, conn):

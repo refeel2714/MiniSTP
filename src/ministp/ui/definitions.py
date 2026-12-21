@@ -1574,7 +1574,9 @@ def usages(screens: dict[str, Screen]) -> dict[str, list[str]]:
 # ---------- 화면 권한 (R-155): 트랜잭션이 어느 화면 것인지 ----------
 # 화면 서버는 조회·처리 트랜잭션마다 그 트랜잭션을 쓰는 화면을 보고 화면 권한을 검사해요. 찾기 팝업과 자동 채번 미리 보기는
 # 여러 화면이 함께 쓰는 것이라(어느 화면의 입력 칸에서든 열려요) 화면을 하나라도 쓸 수 있는 사용자면 돼요.
-SHARED_TX = frozenset({"STP4610R03"})   # 자동 채번 미리 보기 (stpui.js AUTO_TX)
+SHARED_TX = frozenset({"STP4610R03",    # 자동 채번 미리 보기 (stpui.js AUTO_TX)
+                       "STP9100R05"})   # 간편 AI의 답 (R-165): 모든 화면 옆 패널이 읽어요. 맡긴 사람만 봐요
+SHARED_WRITE_TX = frozenset({"STP9100U05"})   # 간편 AI에 묻기 (R-165): 모든 화면 옆 패널. 계좌 권한은 ai_ops.submit이 봐요
 
 
 @dataclass(frozen=True)

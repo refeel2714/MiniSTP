@@ -1096,6 +1096,7 @@
       h("span", { class: "grow" }),
       h("button", { type: "button", class: "jumpbtn", title: "화면이나 종목으로 바로 가기 (Ctrl+K)", onclick: openJump },
         calm() ? "화면·종목·할 일 찾기" : "바로 가기", h("kbd", { text: "Ctrl K" })),
+      QuickAI.button(),
       DATA.user ? whoChip() : null,
       accountPicker(),
       h("span", { class: "env", title: DATA.writable
@@ -1183,11 +1184,137 @@
   function lookSwitch() {
     return h("p", { class: "look" }, h("button", { type: "button", onclick: () => setLook(!calm()) }, calm() ? "예전 모양으로 보기" : "새 모양으로 보기"));
   }
-  // header on top, then the menu tree on the left and the page on the right
+  // header on top, then the menu tree on the left and the page on the right (and 간편 AI on the far right when it is open)
   function frame(screen, main) {
-    app.append(topbar(), h("div", { class: "frame" }, sidebar(screen), main));
+    app.append(topbar(), h("div", { class: "frame" }, sidebar(screen), main, QuickAI.panel()));
     Notices.start();
   }
+
+  // ---------- 간편 AI (R-165, 12/11 사용자 결정) ----------
+  // 화면 옆에서 짧게 묻고, 답과 함께 온 '화면 열기' 버튼으로 그 화면에 가서 사람이 처리해요. 읽기만 해요.
+  // 짧은 질문은 간편 질문으로 맡겨 여기서 답을 기다리고, 무거운 질문(엑셀·문서·긴 기간)은 서버가 AI 작업함(STP-9100)에
+  // 질문으로 맡겨 LLM 요청번호를 알려 줘요. 이 창의 대화는 이 탭에서만(sessionStorage) 이어지고 저장하지 않아요.
+  // 지금 화면의 맥락(화면, 자산 탭, 조회조건, 고른 행)은 화면이 quickContext로 알려 줘요.
+  let quickContext = () => ({ screen: "", text: "첫 화면 '오늘'" });
+  const QuickAI = (() => {
+    const KEY = "stpui.qai", OPEN = "qai.open";
+    const ASK_WHY = "조회 전용으로 열려 있어 물어볼 수 없어요. ui --write 로 다시 열어 주세요.";
+    const DONE = new Set(["DONE", "FAILED", "QUESTION", "CANCELED"]);
+    let box = null, list = null, input = null, sendBtn = null, busy = false;
+    const load = () => { try { return JSON.parse(sessionStorage.getItem(KEY) || "[]"); } catch (e) { return []; } };
+    const save = items => { try { sessionStorage.setItem(KEY, JSON.stringify(items.slice(-20))); } catch (e) { /* private */ } };
+    let items = load();
+    const isOpen = () => prefs.get(OPEN) === "1";
+    function toggle(on = !isOpen()) {
+      prefs.set(OPEN, on ? "1" : "0");
+      if (box) box.hidden = !on;
+      document.body.classList.toggle("qai-on", on);
+      document.querySelectorAll(".qaibtn").forEach(b => b.setAttribute("aria-pressed", String(on)));
+      window.dispatchEvent(new Event("resize"));
+      if (on && input) input.focus();
+    }
+    const linkHref = l => "/screen/" + l.screen + (Object.keys(l.params || {}).length ? "?" + new URLSearchParams(l.params) : "");
+    function bubble(it) {
+      if (it.who === "me") return h("div", { class: "qmsg me" }, h("p", { text: it.text }));
+      const kids = [];
+      if (it.state === "wait") kids.push(h("p", { class: "qwait" }, h("span", { class: "qdots", "aria-hidden": "true" }), it.note || "생각 중이에요"));
+      if (it.text) kids.push(h("div", { class: "qtext" }, mdBlocks(it.text)));
+      if (it.heavy) kids.push(h("div", { class: "qcard" },
+        h("b", { text: "AI 작업함에 맡겼어요" }), h("span", { class: "qno", text: it.label }),
+        h("small", { text: `${it.heavy}이라 길게 답해야 해요. 끝나면 알림이 오고, 답·표·엑셀은 AI 작업함에서 봐요.` }),
+        h("div", { class: "qlinks" },
+          h("a", { class: "qgo", href: "/screen/STP-9100", text: "AI 작업함에서 보기 ›" }),
+          it.question ? h("button", { type: "button", class: "qgo ghost", onclick: () => send(it.question, true), text: "여기서 짧게만 받기" }) : null)));
+      if (it.links && it.links.length) kids.push(h("div", { class: "qlinks" },
+        it.links.map(l => h("a", { class: "qgo", href: linkHref(l), title: `${l.screen} ${l.title}` }, l.label + " ›"))));
+      if (it.error) kids.push(h("p", { class: "qerr", text: it.error }));
+      if (it.label && !it.heavy && it.state !== "wait") kids.push(h("p", { class: "qmeta", text: `${it.label} · 읽기만 했어요 · 숫자는 화면 값 그대로` }));
+      return h("div", { class: "qmsg ai" }, kids);
+    }
+    function draw() {
+      if (!list) return;
+      list.replaceChildren(...(items.length ? items.map(bubble) : [h("div", { class: "qhello" },
+        h("p", { text: "지금 보는 화면에 대해 물어보세요. 답과 함께 처리할 화면을 열어 드려요." }),
+        h("ul", {}, ["오늘 마감하려면 뭐가 남았어?", "결재 대기 중인 요청 중에 한도에 걸리는 게 있어?", "이 종목 왜 대사 차이가 났어?"]
+          .map(q => h("li", {}, h("button", { type: "button", class: "qsuggest", onclick: () => { input.value = q; input.focus(); }, text: q })))))]));
+      list.scrollTop = list.scrollHeight;
+      save(items);
+    }
+    async function follow(it) {     // 답이 올 때까지: 처음에는 자주, 그다음은 천천히 (3분까지)
+      const started = Date.now();
+      while (Date.now() - started < 180000) {
+        await new Promise(r => setTimeout(r, Date.now() - started < 20000 ? 1500 : 4000));
+        let row;
+        try {
+          const res = await call("STP9100R05", { job_date: it.job_date, job_no: it.job_no });
+          const ds = res.datasets.main;
+          row = Object.fromEntries(ds.columns.map((c, i) => [c, ds.rows[0][i]]));
+        } catch (e) { it.state = "done"; it.error = e.message; draw(); return; }
+        if (DONE.has(row.status)) {
+          it.state = "done";
+          it.text = row.text || (row.status === "DONE" ? row.message : "");
+          if (row.status !== "DONE") it.error = `${row.status_name}: ${row.message}`;
+          try { it.links = JSON.parse(row.links || "[]"); } catch (e) { it.links = []; }
+          draw();
+          return;
+        }
+        it.note = row.status === "RUNNING" ? "답을 쓰고 있어요" : Date.now() - started > 15000
+          ? "차례를 기다리고 있어요. AI 작업자가 떠 있지 않으면 답이 오지 않아요 (AI 운영 STP-9400)" : "생각 중이에요";
+        draw();
+      }
+      it.state = "done";
+      it.error = "3분 안에 답이 오지 않았어요. AI 작업함(STP-9100)에서 이어서 보세요";
+      draw();
+    }
+    async function send(text, short = false) {
+      const q = (text ?? input.value).trim();
+      if (!q || busy) return;
+      if (!DATA.can_ask) { toast(ASK_WHY, true); return; }
+      busy = true; sendBtn.disabled = true;
+      if (!short) input.value = "";
+      const ctx = quickContext();
+      items.push({ who: "me", text: short ? q + " (여기서 짧게만)" : q });
+      const it = { who: "ai", state: "wait", note: "맡기는 중이에요" };
+      items.push(it);
+      draw();
+      try {
+        const res = await act("STP9100U05", { question: q, screen: ctx.screen, context: ctx.text, short });
+        Object.assign(it, res.data || {});
+        if (it.heavy) { it.state = "done"; it.question = q; draw(); }
+        else { it.note = "생각 중이에요"; draw(); follow(it); }
+      } catch (e) {
+        it.state = "done"; it.error = e.message; draw();
+      } finally { busy = false; sendBtn.disabled = false; }
+    }
+    function panel() {
+      input = h("textarea", { rows: 2, placeholder: DATA.can_ask ? "이 화면에 대해 물어보세요" : ASK_WHY, "aria-label": "간편 AI에 묻기",
+        disabled: !DATA.can_ask });
+      input.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+      });
+      sendBtn = h("button", { type: "button", class: "qsend", title: "보내기 (Enter)", "aria-label": "보내기", onclick: () => send(), disabled: !DATA.can_ask }, "↑");
+      list = h("div", { class: "qlist", "aria-live": "polite" });
+      box = h("aside", { class: "qai", "aria-label": "간편 AI", hidden: !isOpen() },
+        h("div", { class: "qhead" }, h("b", {}, h("span", { class: "qspark", "aria-hidden": "true", text: "✦" }), " 간편 AI"),
+          h("span", { class: "qhint", text: "읽기·이동만 · Ctrl J" }),
+          items.length ? h("button", { type: "button", class: "qclear", title: "이 창의 대화 지우기", onclick: () => { items = []; draw(); } }, "지우기") : null,
+          h("button", { type: "button", class: "qclose", title: "접기 (Ctrl+J)", "aria-label": "간편 AI 접기", onclick: () => toggle(false) }, "×")),
+        list,
+        h("div", { class: "qinput" }, input, sendBtn));
+      document.body.classList.toggle("qai-on", isOpen());
+      draw();
+      items.filter(it => it.who === "ai" && it.state === "wait" && it.job_no).forEach(follow);   // 화면을 옮겨도 기다리던 답은 이어서
+      return box;
+    }
+    function button() {
+      return h("button", { type: "button", class: "qaibtn", title: "간편 AI (Ctrl+J): 이 화면에 대해 묻고 관련 화면으로 가요",
+        "aria-pressed": String(isOpen()), onclick: () => toggle() }, h("span", { class: "qspark", "aria-hidden": "true", text: "✦" }), " 간편 AI");
+    }
+    document.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "j") { e.preventDefault(); toggle(); }
+    });
+    return { panel, button, toggle };
+  })();
   // Keep the current screen's line in view when the tree is taller than the window.
   function revealLeaf() {
     const on = document.querySelector(".tree a.on");
@@ -1682,7 +1809,9 @@
         .then(() => load(list.filter(g => g.load === "input"), searchParams));
     }
 
+    let lastPick = null;     // 간편 AI가 읽는 '고른 행'
     function onSelect(master, row) {
+      lastPick = row ? { g: master, row } : null;
       syncArrows();
       const details = def.grids.filter(g => g.load === "master" && g.master === master.id);
       if (!details.length || !row) return;
@@ -1861,6 +1990,19 @@
       mark();
       return strip;
     }
+    // 간편 AI의 맥락: 이 화면, 자산 탭, 조회조건, 고른 행(보이는 열만, 열두 칸까지)
+    quickContext = () => {
+      const vals = condValues(), lines = [`${def.id} ${def.title}`];
+      const a = ASSETS.find(x => x.no === asset);
+      if (a && ASSETS.length > 1) lines.push(`자산 탭: ${a.name}`);
+      const cv = def.conditions.filter(c => vals[c.name] !== undefined && vals[c.name] !== "").map(c => `${c.label}=${vals[c.name]}`);
+      if (cv.length) lines.push("조회조건: " + cv.join(", "));
+      if (lastPick) {
+        const cols = lastPick.g.columns.filter(c => !c.hidden && lastPick.row[c.name] != null && lastPick.row[c.name] !== "").slice(0, 12);
+        lines.push(`고른 행(${lastPick.g.title || lastPick.g.id}): ` + cols.map(c => `${c.label}=${codeName(c, lastPick.row[c.name]) ?? lastPick.row[c.name]}`).join(", "));
+      }
+      return { screen: def.id, text: lines.join("\n") };
+    };
     const conds = def.conditions.length ? h("form", { class: "conds", onsubmit: e => { e.preventDefault(); search(); } },
       h("div", { class: "condlist" }, def.conditions.flatMap(condField)),   // 조건이 넘치면 이 안에서만 두 줄, 버튼은 첫 줄 오른쪽
       h("div", { class: "condbtns" },

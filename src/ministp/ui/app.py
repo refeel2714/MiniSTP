@@ -41,7 +41,7 @@ from .. import login as lg
 from .. import screen_rights as sr
 from . import brand, notices
 from .actions import ACTIONS, ActionContext, ActionError, run_action
-from .definitions import (DefinitionError, jump_targets, load_lookups, load_menu, load_screens,
+from .definitions import (SHARED_WRITE_TX, DefinitionError, jump_targets, load_lookups, load_menu, load_screens,
                           cell_link_problems, lookup_problems, menu_path, menu_problems, menu_tree, parent_id, resolve,
                           tx_screens, validate)
 from .spec import screen_markdown
@@ -313,6 +313,8 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         on = (owners.writes if write else owners.reads).get(tx_id)
         if not write and tx_id in owners.shared and any(acc.can_read(s) for s in screens):
             return ""
+        if write and tx_id in SHARED_WRITE_TX and any(acc.can_read(s) for s in screens):
+            return ""           # 간편 AI: 화면 하나라도 볼 수 있으면 (계좌 권한은 그 처리가 따로 봐요)
         if on is None:          # 어느 화면에도 없는 트랜잭션: 권한 관리자만
             return "" if acc.admin else f"{acc.user_id}에게 이 트랜잭션({tx_id})을 쓸 화면 권한이 없어요"
         if any(acc.can_write(s) if write else acc.can_read(s) for s in on):
@@ -348,6 +350,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                 "user": who(uid, acc), "logos": logos(),
                 "tree": visible_tree(acc), "path": menu_path(classes, screen_id) if screen_id else [],   # 화면 분류
                 "writable": can_write, "token": token if write_dsn else "",
+                "can_ask": write_dsn is not None,   # 간편 AI(R-165): 조회만 되는 화면 옆에서도 물을 수 있어요
                 "ro_why": "" if can_write else (
                     "조회 전용으로 열려 있어요. 처리하려면 ui --write 로 다시 열어 주세요." if write_dsn is None
                     else f"{uid}에게 이 화면의 처리 권한이 없어요(조회만). 사용자·권한(STP-5200)에서 권한 그룹을 확인해 주세요."),
@@ -611,6 +614,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
             return JSONResponse({"error": f"DB 오류: {e.diag.message_primary or type(e).__name__}"},
                                 status_code=500)
         return {"tx": tx_id, "message": message, "ask": list(getattr(message, "ask", ())),
+                "data": getattr(message, "data", None),
                 "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
 
     @app.get("/api/live")

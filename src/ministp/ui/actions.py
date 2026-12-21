@@ -69,8 +69,10 @@ class Action:
 
 
 class Reply(str):
-    """처리 결과 문장에, 바로 실행 버튼(direct)이 사람에게 더 물을 칸(`ask`)을 붙인 것. 화면은 그 칸이 있는 창을 띄워요."""
+    """처리 결과 문장에, 바로 실행 버튼(direct)이 사람에게 더 물을 칸(`ask`)을 붙인 것. 화면은 그 칸이 있는 창을 띄워요.
+    `data`는 화면이 이어서 쓸 값이에요(간편 AI: 맡긴 작업의 LLM 요청번호)."""
     ask: tuple[str, ...] = ()
+    data: dict | None = None
 
     @classmethod
     def asking(cls, text: str, *fields: str) -> "Reply":
@@ -1335,6 +1337,23 @@ def _ai_submit(kind: str | None, screen: str):
     return run
 
 
+def _quick_ask(c: ActionContext, p) -> str:
+    """간편 AI (R-165): 짧은 질문은 간편 질문으로, 무거운 질문은 AI 작업함(STP-9100)에 질문으로 맡겨요. 읽기만 해요."""
+    from .. import quick_ai
+    asked = quick_ai.ask(c.conn, p["question"], c.today, account_id=c.account_id, screen_id=p.get("screen") or "",
+                         context=p.get("context") or "", short=bool(p.get("short")))
+    j = asked.job
+    if asked.heavy:
+        text = (f"{asked.heavy}이라 AI 작업함에 질문으로 맡겼어요: {_job_text(j)}. 끝나면 알림이 오고, "
+                "답·표·엑셀은 AI 작업함(STP-9100)에서 봐요.")
+    else:
+        text = f"간편 질문 {_job_text(j)}을 맡겼어요. 답이 오면 여기에 보여요."
+    r = Reply(text)
+    r.data = {"job_date": j.job_date.isoformat(), "job_no": j.job_no, "label": _job_text(j), "kind": j.kind,
+              "heavy": asked.heavy}
+    return r
+
+
 def _ai_answer(c: ActionContext, p) -> str:
     from .. import ai_ops
     j = ai_ops.answer(c.conn, p["job_date"], p["job_no"], p["text"], c.today)
@@ -1843,6 +1862,8 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("version", "cost_bps"), audit="STRATEGY_BACKTEST", target=("strategy_id",), writer=False),
     Action("STP9100U01", "AI에게 맡기기", {"kind": "text", "prompt": "text", "strategy_id": "text"},
            _ai_submit(None, "STP-9100"), optional=("strategy_id",), audit="AI_REQUEST", writer=False),
+    Action("STP9100U05", "간편 AI에 묻기", {"question": "text", "screen": "text", "context": "text", "short": "bool"},
+           _quick_ask, optional=("screen", "context", "short"), audit="AI_REQUEST", writer=False),
     Action("STP9100U02", "AI 질문에 답 달기", {"job_date": "date", "job_no": "int", "text": "text"}, _ai_answer,
            audit="AI_REQUEST", target=("job_date", "job_no"), writer=False),
     Action("STP9100U03", "AI 작업 취소", {"job_date": "date", "job_no": "int"}, _ai_cancel,

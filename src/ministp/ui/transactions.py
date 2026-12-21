@@ -4245,6 +4245,28 @@ def _job_doc_result(c: TxContext, j) -> TxResult:
     return TxResult({"main": Dataset(DOC_COLS, rows)}, {"title": title})
 
 
+QUICK_COLS = ("label", "kind", "status", "status_name", "message", "text", "links", "screen_id")
+
+
+def _quick_answer(c: TxContext, p) -> TxResult:
+    """간편 AI 패널 (R-165): 내가 맡긴 작업 하나의 지금 상태와 답, 화면 이동. 다른 사람의 작업은 보이지 않아요."""
+    import json
+    from .. import ai_ops, approval
+    if not p.get("job_date") or not p.get("job_no"):
+        raise TxError("LLM 요청번호가 필요해요")
+    try:
+        j = ai_ops.get_job(c.conn, p["job_date"], int(p["job_no"]))
+    except ai_ops.AiError as e:
+        raise TxError(str(e)) from None
+    if j.requested_by != approval.actor():
+        raise TxError("내가 맡긴 작업만 여기서 봐요")
+    res = j.result or {}
+    links = [x for x in res.get("links") or [] if isinstance(x, dict)]
+    row = (f"{j.job_date:%Y%m%d}-{j.label}", j.kind, j.status, ai_ops.STATUSES.get(j.status, j.status), j.message,
+           res.get("text") or "", json.dumps(links, ensure_ascii=False), j.screen_id)
+    return TxResult({"main": Dataset(QUICK_COLS, (row,))})
+
+
 def _ai_job_result(c: TxContext, p) -> TxResult:
     """STP-9100 오른쪽: 고른 작업을 문서로 (요청·질문·답, AI 답, 결과, 검토)."""
     return _job_doc_result(c, _job_of(c, p))
@@ -4446,6 +4468,8 @@ def _tool_info(name: str) -> tuple[str, str, str]:
     if name == "submit_order_plan":
         return ("주문안 내기", "작업 결과만", "AI 작업자만 써요. 실행 요청의 주문안을 작업 결과에 남겨요. 주문·결재 요청은 만들지 않고, "
                 "사람이 STP-1210으로 넘겨 결재 요청해요")
+    if name == "open_screen":
+        return ("화면 열어 주기", "읽기", "간편 AI만 써요. 답에 처리할 화면을 조회조건을 채워 최대 3개 붙이고, 처리는 사람이 그 화면에서 해요 (R-165)")
     if name in agent_tools.PLANNED:
         title, why = agent_tools.PLANNED[name]
         return title, "읽기", why
@@ -4457,7 +4481,7 @@ def _tool_info(name: str) -> tuple[str, str, str]:
 
 # ---------- STP-9200 도구·블록 (R-131) ----------
 
-WORKER_TOOLS = {"submit_translation": ("TRANSLATE", "CHECK"), "submit_order_plan": ("ACTION",)}   # 작업자만 쓰는 도구와 그 작업
+WORKER_TOOLS = {"submit_translation": ("TRANSLATE", "CHECK"), "submit_order_plan": ("ACTION",), "open_screen": ("QUICK",)}   # 작업자만 쓰는 도구와 그 작업
 MCP_ONLY = "accounts"      # MCP 서버만 주는 도구: 부른 사람이 볼 수 있는 계좌 (작업자는 맡긴 일의 계좌만 봐요)
 
 def _ai_tools(c: TxContext, p) -> TxResult:
@@ -5512,6 +5536,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP8200R03", "실험 체결", {"run_id": "text"}, _lab_fills),
     Tx("STP9100R01", "AI 작업", {"date_from": "date", "date_to": "date", "kind": "text", "status": "text"}, _ai_jobs),
     Tx("STP9100R02", "AI 작업 결과", {"job_date": "date", "job_no": "int"}, _ai_job_result),
+    Tx("STP9100R05", "간편 AI의 답", {"job_date": "date", "job_no": "int"}, _quick_answer),
     Tx("STP9100R03", "AI 작업의 호출", {"job_date": "date", "job_no": "int"}, _ai_job_calls),
     Tx("STP9100R04", "실행 요청의 주문안", {"job_date": "date", "job_no": "int"}, _ai_job_plan),
     Tx("STP9200R01", "AI 도구", {}, _ai_tools),

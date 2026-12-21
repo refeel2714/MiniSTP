@@ -196,3 +196,6 @@
 .tall > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 6px 0; }
 [data-look="calm"] .tile { border-radius: 10px; padding: 12px 14px; }
 [data-look="calm"] .tile:hover { border-color: var(--line-strong); background: var(--hover); }
+[data-look="calm"] .qaibtn { height: 30px; border-radius: 8px; }
+[data-look="calm"] .qai { top: 46px; height: calc(100vh - 46px); background: var(--side); }
+@media (max-width: 1100px) { [data-look="calm"] .qai { top: 46px; } }
