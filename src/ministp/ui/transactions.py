@@ -290,7 +290,7 @@ def _close_steps(c: TxContext, p) -> TxResult:
     from ..ops import OpsError, days_text, missed_days
     try:
         missed = missed_days(c.books, min(p["date"], c.today))
-    except (OpsError, LookupError, ValueError):   # 원장을 다시 만들지 못하면(검증 실패·재생 불가): 점검판은 그대로 열리고 '원장 내부 대사'가 그 사실을 알려요
+    except (OpsError, LookupError, ValueError):   # 원장 검증에 실패한 장부: 단계 표가 그 까닭을 보여 주니 빠진 날 알림만 쉬어요
         missed = []
     return TxResult({"main": steps}, {"missed": days_text(missed) if missed else "", "missed_count": len(missed),
                                       "missed_first": missed[0].isoformat() if missed else "",
@@ -4088,8 +4088,13 @@ def _job_of(c: TxContext, p):
     return j if _seen(c, [j], lambda x: x.requested_by, lambda x: x.account_id) else None
 
 
-DOC_COLS = ("who", "head", "text", "sheets")
+DOC_COLS = ("who", "head", "text", "sheets", "links")
 TABLE_PREVIEW = 10      # 문서에 보이는 붙인 표의 줄 수 (나머지는 엑셀로)
+
+
+def _doc_rows(rows) -> tuple:
+    """문서 보기 행을 DOC_COLS 길이로 (붙인 표·바로가기가 없는 글은 빈칸)."""
+    return tuple(tuple(r) + (None,) * (len(DOC_COLS) - len(r)) for r in rows)
 
 
 def _cell(v) -> str:
@@ -4218,12 +4223,23 @@ def job_doc(c: TxContext, j) -> list[tuple]:
                     + "\n".join(f"- {q}" for q in qs) + f"\n\n{tail}"))
     elif r.get("text"):
         out.append(("ai", head, r["text"]))
-    out.append(("system", "결과", "\n".join(_job_facts(c, j)), _sheets(j)))
+    out.append(("system", "결과", "\n".join(_job_facts(c, j)), _sheets(j), _job_links(j)))
     reviews = ai_ops.reviews(c.conn, j.job_date, j.job_no)
     if reviews:
         out.append(("system", "검토", "\n".join(f"- **{ai_ops.REVIEWS[v]}** · {by} · {_at(at)}" + (f" · {note}" if note else "")
                                                 for v, note, by, at in reviews)))
     return out
+
+
+def _job_links(j) -> list[dict] | None:
+    """결과 아래 바로가기 (12/21 사용자): AI 작업함은 맡기고 받는 곳이고 효력이 생기는 일은 업무 화면에서 해요.
+    번역이 버전을 저장했거나 블록 대기로 멈췄으면 그 전략(STP-8100, 그 행을 고른 채로)으로 가서 확인·승인 요청해요."""
+    r = j.result or {}
+    if j.kind != "TRANSLATE" or not j.strategy_id or not (r.get("version") or r.get("requests")):
+        return None
+    what = f"v{r['version']} 확인·승인 요청" if r.get("version") else "블록 대기 보기"
+    return [{"screen": "STP-8100", "label": f"전략 {j.strategy_id} {what}",
+             "params": {"account": j.account_id, "row": j.strategy_id}}]
 
 
 WAIT_DOING = {"ASK": "원장·대사·보유·지침을 읽기 도구로 찾아보며 답을 쓰고 있어요.",
@@ -4252,8 +4268,7 @@ def _job_doc_result(c: TxContext, j) -> TxResult:
     from .. import ai_ops
     rows = job_doc(c, j) if j else []
     title = f"AI 작업 {j.job_date:%Y%m%d}-{j.label} {ai_ops.KINDS[j.kind]}" if j else None
-    rows = tuple(r + (None,) * (len(DOC_COLS) - len(r)) for r in rows)
-    return TxResult({"main": Dataset(DOC_COLS, rows)}, {"title": title})
+    return TxResult({"main": Dataset(DOC_COLS, _doc_rows(rows))}, {"title": title})
 
 
 QUICK_COLS = ("label", "kind", "status", "status_name", "message", "text", "links", "screen_id")
@@ -5184,7 +5199,7 @@ def _dev_request_doc(c: TxContext, p, *, it: bool = False) -> TxResult:
             state = f"**{dev_now(r, user, dev.rights(c.conn, user, c.today))}**"
         rows.insert(1, ("system", "지금", state + (f" · {' '.join(r.message.split())}" if r.message else "")
                         + (f" · IT 담당 {r.assignee}" if r.assignee else ""), None))
-    return TxResult({"main": Dataset(DOC_COLS, tuple(rows))},
+    return TxResult({"main": Dataset(DOC_COLS, _doc_rows(rows))},
                     {"title": f"개발 요청 {r.label} {r.title}" if r else None})
 
 
@@ -5244,7 +5259,7 @@ def _dev_interpretation_doc(c: TxContext, p) -> TxResult:
     if r:
         last = dev.interpretations(c.conn, r.no)
         meta["latest"] = f"{last[-1].version}판" if last else None
-    return TxResult({"main": Dataset(DOC_COLS, tuple(rows))}, meta)
+    return TxResult({"main": Dataset(DOC_COLS, _doc_rows(rows))}, meta)
 
 
 def _dev_trail(c: TxContext, r, *, it: bool = True) -> list[tuple]:
@@ -5307,7 +5322,7 @@ def _dev_trail_doc(c: TxContext, p, *, it: bool = False) -> TxResult:
     user = approval.actor()
     lock = ("목록에서 요청을 먼저 고르세요" if r is None else "" if r.requested_by == user
             or dev.rights(c.conn, user, c.today) else f"{user}에게 개발 요청 업무 권한이 없어요 (STP-5200)")
-    return TxResult({"main": Dataset(DOC_COLS, tuple(rows))},
+    return TxResult({"main": Dataset(DOC_COLS, _doc_rows(rows))},
                     {"title": f"개발 요청 {r.label} 진행·증적" if r else None, "evidence_lock": lock})
 
 

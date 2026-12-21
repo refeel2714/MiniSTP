@@ -184,24 +184,42 @@ def test_tick_table_agrees_with_tick_size():
 
 
 def test_dates_after_the_verified_holidays_raise_instead_of_guessing():
-    """2027 is loaded so December trades can settle, but only January's closures are known:
-    a February date must not be silently counted as a business day (설 연휴가 빠져 있음)."""
+    """2027 holidays are registered from the KRX notice, through 12/31. 2028 is not loaded yet,
+    so a trade settling in 2028 raises instead of guessing (R-10)."""
     from ministp.cli import KRX_VERIFIED_UNTIL, krx_calendar
     cal = krx_calendar()
+    assert KRX_VERIFIED_UNTIL == dt.date(2027, 12, 31)
     assert cal.settlement_date(dt.date(2026, 12, 30), SettlementCycle.t_plus(2)) == dt.date(2027, 1, 5)
-    assert cal.is_business_day(KRX_VERIFIED_UNTIL) is False          # 1/31은 일요일, 기한 안이라 계산됨
-    with pytest.raises(CalendarNotLoadedError, match="확인되지 않았어요"):
-        cal.is_business_day(dt.date(2027, 2, 1))
+    assert cal.is_business_day(KRX_VERIFIED_UNTIL) is False          # 12/31 연말휴장일
     with pytest.raises(CalendarNotLoadedError):
-        cal.settlement_date(dt.date(2027, 1, 28), SettlementCycle.t_plus(2))   # 결제일이 2/1로 넘어감
+        cal.is_business_day(dt.date(2028, 1, 3))
+    with pytest.raises(CalendarNotLoadedError):
+        cal.settlement_date(dt.date(2027, 12, 29), SettlementCycle.t_plus(2))   # 결제일이 2028로 넘어감
+
+
+def test_2027_krx_holidays_follow_the_exchange_notice():
+    """한국거래소 휴장일 2027년 16일(정보데이터시스템 증시일정 > 휴장일, 2026-12-21 확인)."""
+    from ministp.cli import KRX_HOLIDAYS, krx_calendar
+    got = sorted(d for d in KRX_HOLIDAYS if d.year == 2027)
+    assert [d.strftime("%m-%d") for d in got] == [
+        "01-01", "02-08", "02-09", "03-01", "05-03", "05-05", "05-13", "07-19",
+        "08-16", "09-14", "09-15", "09-16", "10-04", "10-11", "12-27", "12-31"]
+    assert all(d.weekday() < 5 for d in got)                          # 모두 평일
+    cal = krx_calendar()
+    t2 = SettlementCycle.t_plus(2)
+    assert cal.settlement_date(dt.date(2027, 2, 5), t2) == dt.date(2027, 2, 11)     # 설 연휴
+    assert cal.settlement_date(dt.date(2027, 9, 13), t2) == dt.date(2027, 9, 20)    # 추석 연휴
+    assert cal.settlement_date(dt.date(2027, 12, 24), t2) == dt.date(2027, 12, 29)  # 성탄절 대체휴일
+    business = [dt.date(2027, 1, 1) + dt.timedelta(days=i) for i in range(365)]
+    assert sum(cal.is_business_day(d) for d in business) == 245                     # 2027년 거래일 245일
 
 
 def test_the_last_day_whose_trades_settle_inside_the_verified_holidays():
-    """v1.119: 휴장일 확인 기한 안에 결제되는 마지막 매매일. 2027-01-31(일) 기한이면 T+2로 1/27(수)까지예요."""
+    """v1.119: 휴장일 확인 기한 안에 결제되는 마지막 매매일. 2027-12-31(금, 휴장) 기한이면 T+2로 12/28(화)까지예요."""
     from ministp.cli import krx_calendar
     cal = krx_calendar()
-    assert cal.last_settleable_trade_day(SettlementCycle.t_plus(2)) == dt.date(2027, 1, 27)
-    assert cal.last_settleable_trade_day(SettlementCycle.t_plus(1)) == dt.date(2027, 1, 28)
+    assert cal.last_settleable_trade_day(SettlementCycle.t_plus(2)) == dt.date(2027, 12, 28)
+    assert cal.last_settleable_trade_day(SettlementCycle.t_plus(1)) == dt.date(2027, 12, 29)
     assert BusinessCalendar({2027}, set()).last_settleable_trade_day(SettlementCycle.t_plus(2)) is None
 
 

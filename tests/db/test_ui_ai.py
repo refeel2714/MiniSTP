@@ -109,6 +109,11 @@ def test_the_sample_jobs_show_a_draft_a_question_a_block_and_opinions(ctx):
     blocked = " ".join(d["text"] for d in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 2})))
     assert "K001" in blocked and "`per_pbr`" in blocked and "K003" in blocked
     pair = " ".join(d["text"] for d in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 12})))
+    # 결과 아래 바로가기 (12/21 사용자: 효력이 생기는 일은 업무 화면에서): 저장한 버전·블록 대기는 그 전략(STP-8100)으로
+    go = lambda no: [d["links"] for d in rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": no})) if d["links"]]
+    assert go(12) == [[{"screen": "STP-8100", "label": "전략 T005 v1 확인·승인 요청",
+                        "params": {"account": "A0001", "row": "T005"}}]]
+    assert go(2)[0][0]["label"] == "전략 T004 블록 대기 보기" and go(11) == [] and go(3) == []
     assert "T005 v1" in pair and "PAIR_SWITCH" in pair
     asked = rows(run_tx("STP9100R02", ctx, {"job_date": ctx.today, "job_no": 6}))
     assert asked[1]["who"] == "ai" and asked[1]["head"].endswith("· 질문") and "- '적당히 줄인다'는" in asked[1]["text"]
