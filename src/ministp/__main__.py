@@ -340,6 +340,13 @@ def audited(args, today: dt.date):
             args, "strategy_id", None) or getattr(args, "request", None), None
     if cmd == "block" and what == "status":
         return "BLOCK_STATUS", None, args.request_id, {"status": args.status}
+    if cmd == "term" and what == "product-add":
+        return "TERM_PRODUCT", None, None, {"kind": args.kind, "name": args.name}
+    if cmd == "term" and what in ("place", "rate", "price", "redeem"):
+        return "TERM_RECORD", args.account, getattr(args, "holding_id", None) or getattr(args, "product_id", None), {
+            "what": what, "date": args.date or today}
+    if cmd == "term" and what == "recon" and args.set:
+        return "ASSET_RECON", args.account, None, {"date": args.date or today, "set": args.set}
     if cmd == "bond" and what == "add":
         return "BOND_ISSUE", None, args.isin, {"name": args.name}
     if cmd == "price" and what in ("add", "carry", "load"):
@@ -663,13 +670,27 @@ def _terms(conn, args, books, today: dt.date) -> int:
     try:
         if args.what == "place":
             h = term_products.place(books, conn, args.date or today, args.product_id, args.amount, args.rate,
-                                    args.maturity, args.maturity_amount, args.holding_id)
+                                    args.maturity, args.maturity_amount, args.holding_id, args.units)
             print(f"단기금융 가입 {h.holding_id} ({h.product_id}): 원금 {h.principal:,}원"
-                  + (f", 만기 {h.maturity}" if h.maturity else ", 수시") + ". 증권예치금에서 나갔어요.")
+                  + (f", {h.units:,}좌" if h.is_fund else f", 만기 {h.maturity}" if h.maturity else ", 수시")
+                  + ". 증권예치금에서 나갔어요.")
             return 0
+        if args.what == "price":
+            h, amount = term_products.price(books, args.date or today, args.holding_id, args.price)
+            print(f"{h.holding_id} 기준가 {h.price}: 평가금액 {h.value:,}원"
+                  + (f", 평가손익 {amount:+,}원을 잡았어요." if amount else ", 바뀐 금액이 없어 기록하지 않았어요."))
+            return 0
+        if args.what == "recon":
+            return _term_recon(conn, args, books, today)
         if args.what == "rate":
-            h = led.set_term_rate(args.date or today, args.holding_id.strip().upper(), term_products.parse_rate(args.rate))
+            h = term_products.set_rate(books, args.date or today, args.holding_id, args.rate)
             print(f"{h.holding_id} 약정 이율 {h.rate}%: {args.date or today}부터의 이자에 써요.")
+            return 0
+        if args.what == "redeem" and args.proceeds is not None:
+            h, gain, tax = term_products.redeem_fund(books, args.date or today, args.holding_id, args.units,
+                                                     args.proceeds, args.tax)
+            print(f"{h.holding_id} MMF 환매: 손익 {gain:+,}원(원천징수 {tax:,}원)"
+                  + (" 계약이 끝났어요." if h.closed_on else f", 남은 {h.units:,}좌."))
             return 0
         if args.what == "redeem":
             h, gross, tax = term_products.redeem(books, args.date or today, args.holding_id, args.principal,
@@ -686,8 +707,34 @@ def _terms(conn, args, books, today: dt.date) -> int:
     for hid, h in held.items():
         p = names.get(h.product_id)
         state = f"{h.closed_on} 상환 완료" if h.closed_on else (f"만기 {h.maturity}" if h.maturity else "수시")
+        if h.is_fund:
+            print(f"{hid}  {p.kind_name if p else ''} {p.name if p else h.product_id}  {h.units:,}좌  원가 {h.principal:,}  "
+                  f"평가금액 {h.value:,}  기준가 {h.price or '-'}  {state}")
+            continue
         print(f"{hid}  {p.kind_name if p else ''} {p.name if p else h.product_id}  원금 {h.principal:,}  "
               f"미수수익 {h.accrued:,}  이율 {h.rate}%  {state}")
+    return 0
+
+
+def _term_recon(conn, args, books, today: dt.date) -> int:
+    """`term recon` (R-167): 증권사 자산현황 숫자를 넣어 맞춰 보거나, 마지막 회차를 보여 줘요."""
+    from . import asset_recon as ar
+    day = args.date or today
+    if args.set:
+        try:
+            typed = ar.parse_typed(dict(x.split("=", 1) if "=" in x else (x, "") for x in args.set))
+            no = ar.record(conn, books.account_id, day, "MANUAL", typed, books.ledger, audit.origin()[1])
+        except ar.AssetReconError as exc:
+            raise OpsError(f"기록하지 않았어요: {exc}") from None
+        print(f"{day} {no}회차를 남겼어요.")
+    r = ar.latest(conn, books.account_id, day if args.set or args.date else None)
+    if r is None:
+        print("맞춰 본 기록이 없어요. 증권사 화면(HTS 0891 계좌 자산비중)의 숫자를 넣어요: term recon --set RP=금액 --set MMF=금액")
+        return 0
+    for row in r.rows:
+        mine = "" if row.ledger is None else f"  원장 {row.ledger:,}  차이 {row.diff:+,}"
+        print(f"{row.name:<10} 증권사 {row.broker:,}{mine}  {row.verdict}")
+    print(ar.describe(r))
     return 0
 
 
@@ -1450,11 +1497,12 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     p = sub.add_parser("asset", help="상품 유형과 묶음 (R-162): 증권 계좌가 담을 수 있는 자산 아홉 묶음과 사용 여부")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("types", help="묶음별 상품 유형, 주문 경로(증권사 주문·거래 등록), 계좌 종류, 사용 여부")
-    p = sub.add_parser("term", help="단기금융 (R-164): RP·발행어음·CP 상품 등록, 가입·이율 변경·상환 기록, 계약 목록")
+    p = sub.add_parser("term", help="단기금융 (R-164·R-167): RP·발행어음·MMF·CP 상품 등록, 가입·이율 변경·기준가·상환 기록, "
+                                    "계약 목록, 증권사 자산현황 맞춰 보기")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("products", help="등록된 단기금융 상품")
     q = what.add_parser("product-add", help="상품 등록 (상품 ID는 M + 순번)")
-    q.add_argument("kind", metavar="유형", help="RP, 발행어음(NOTE), CP(BILL: CP·전단채·CD)")
+    q.add_argument("kind", metavar="유형", help="RP, 발행어음(NOTE), MMF, CP(BILL: CP·전단채·CD)")
     q.add_argument("name", metavar="상품명")
     q.add_argument("--inst", metavar="기관ID", help="발행·판매 기관 (inst list로 확인)")
     what.add_parser("list", parents=[by_account], help="이 계좌의 계약 (원금·미수수익·만기)")
@@ -1463,6 +1511,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--rate", metavar="연이율", help="연 %% (RP·발행어음)")
     q.add_argument("--maturity", type=dt.date.fromisoformat, metavar="만기일", help="YYYY-MM-DD (수시 상품은 비워요)")
     q.add_argument("--maturity-amount", type=int, metavar="만기액면", help="CP·전단채·CD: 만기에 받을 액면")
+    q.add_argument("--units", type=int, metavar="좌수", help="MMF: 산 좌수 (가입 확인서)")
     q.add_argument("--no", dest="holding_id", metavar="계약번호", help="추가 입금할 계약 (비우면 새 계약번호)")
     q.add_argument("--date", type=dt.date.fromisoformat, help="가입일 (기본: 오늘)")
     q = what.add_parser("rate", parents=[by_account], help="수시 계약의 약정 이율 변경 (그날부터)")
@@ -1473,7 +1522,16 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
     q.add_argument("--principal", type=int, metavar="원금", help="돌려받은 원금 (기본: 남은 원금 전부)")
     q.add_argument("--interest", type=int, metavar="이자", help="세전 이자 (기본: 약정대로 붙은 이자)")
     q.add_argument("--tax", type=int, metavar="세금", help="원천징수 (기본: 15.4%% 추정)")
+    q.add_argument("--units", type=int, metavar="좌수", help="MMF: 환매한 좌수 (기본: 전부)")
+    q.add_argument("--proceeds", type=int, metavar="환매대금", help="MMF: 받은 세전 환매 대금")
     q.add_argument("--date", type=dt.date.fromisoformat, help="받은 날 (기본: 오늘)")
+    q = what.add_parser("price", parents=[by_account], help="MMF 기준가 반영 (1,000좌당, 평가손익을 잡아요)")
+    q.add_argument("holding_id", metavar="계약번호"), q.add_argument("price", metavar="기준가")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="기준일 (기본: 오늘)")
+    q = what.add_parser("recon", parents=[by_account], help="증권사 자산현황(HTS 0891)과 맞춰 보기: 숫자를 넣거나 마지막 회차 보기")
+    q.add_argument("--set", action="append", default=[], metavar="묶음=금액",
+                   help="증권사 금액 (예: RP=500000000, MMF=..., CP=..., ELS=..., 기타=...)")
+    q.add_argument("--date", type=dt.date.fromisoformat, help="기준일 (기본: 오늘)")
     p = sub.add_parser("company", help="법인 목록·등록, 법인 정보 변경, ERP 회사코드 지정 (장부를 가진 회사)")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("list")
@@ -2457,7 +2515,7 @@ def _run(argv, *, environ=os.environ, client_factory=KisClient, connect=psycopg.
                     args.cmd in ("account", "company") and args.what != "list") or (
                     args.cmd == "code" and args.what not in ("list", "check")) or (
                     args.cmd == "close-step" and args.what == "set") or (
-                    args.cmd == "term" and args.what in ("place", "rate", "redeem")):
+                    args.cmd == "term" and args.what in ("place", "rate", "redeem", "price", "recon")):
                 acquire_writer(conn)
 
             if args.cmd == "close-step":

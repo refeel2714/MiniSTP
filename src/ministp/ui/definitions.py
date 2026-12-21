@@ -102,6 +102,7 @@ BUSINESS_BUTTONS = {
     "AI 번역", "답 달기", "검토", "재개", "해제", "사후 확인", "보내기",   # AI 지원 (R-129~R-132)
     "전일 가격 이월",                                                # 평가가격 (R-151)
     "일 마감 실행", "장부 마감",                                       # 일 마감 (v1.110): 명령 창의 daily·close
+    "상환", "환매", "기준가 반영", "증권사에서 받기",                    # 단기금융 (R-164, R-167)
     "잠금 해제",                                                     # 로그인 (R-156)
     "허용", "차단",                                                  # AI 소스 반출 (R-158)
     "요청", "접수", "보완 요청", "AI 해석", "해석 생략", "설계 확정",     # 개발 요청 (R-158): 여섯 단계를 넘기는 동작
@@ -239,11 +240,13 @@ def cell_link_problems(screens: dict[str, "Screen"]) -> list[str]:
 
 def code_group(x) -> str | None:
     """The 공통코드 group a column or a 조회조건 is named from: the one it says, or the one stored in its source."""
-    from ..codes import SAME_CODES, SEED
+    from ..codes import SAME_CODES, SEED, SUBSET_CODES
     explicit = getattr(x, "codes", None)
     if explicit:
         return explicit
-    return next((g.group_id for g in SEED if g.used_by and g.used_by == x.source), None) or SAME_CODES.get(x.source)
+    # 그룹의 일부 코드만 저장되는 컬럼(단기금융 상품 유형 등)도 그 그룹의 이름으로 보여요
+    return (next((g.group_id for g in SEED if g.used_by and g.used_by == x.source), None) or SAME_CODES.get(x.source)
+            or SUBSET_CODES.get(x.source))
 
 
 @dataclass

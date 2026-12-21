@@ -482,3 +482,7 @@ R-165. 표는 늘지 않는다. `ai_jobs.kind`·`ai_model_settings.job_kind` CHE
 ## 전략 번역 써 보기 (v1.125, ERD v2.58, 초안)
 
 R-166. 표는 늘지 않는다. `strategy_versions.kind` CHECK에 PAIR_SWITCH(페어 전환), 공통코드 STRATEGY_KIND(페어 전환)·STRATEGY_STATUS(블록 대기)에 한 줄씩. 페어 전환 명세(`spec`)는 `symbol_a`, `symbol_b`, `lookback_days`(정수), `threshold_pct`, `weight_pct`, `band_pp`, `side`, `basis`, `execute`. 전략 주문 근거(`strategy_orders.inputs`)에 `pair`(기간·평균 비율·오늘 비율·괴리·판단)가 더해진다. 블록 대기는 `block_request_links`와 `block_request_events`의 마지막 상태로 계산한다(완료·범위 밖이 아닌 요청서).
+
+## 단기금융 마무리 (v1.126, ERD v2.59, 초안)
+
+R-167. 표 하나가 는다: `asset_recons`(증권사 자산현황 맞춰 보기, 계좌·기준일·회차·자산 묶음마다 한 줄, 출처 BROKER·MANUAL, 증권사 금액과 그때의 원장 금액(맞춰 보는 묶음만), 수정·삭제 금지). `term_products.asset_type` CHECK에 MMF, `term_position_ledger`에 `units_delta`(좌수 증감)·`valuation_delta`(평가조정 증감)와 변동 유형 PRICE(기준가 반영), 뷰 `term_holdings_v` 끝에 `units`·`valuation`. 계정 1210 단기금융상품 평가조정. 이벤트 `TermPriceEvent`(기준가, 평가손익 금액)가 더해지고 `TermPlacementEvent`·`TermRedemptionEvent`에 `units`(MMF만, 없으면 이전 모양 그대로). 공통코드 그룹 ASSET_RECON_GROUP·ASSET_RECON_SOURCE, 이벤트 유형·분개 종류·보유 변동 유형에 한 줄씩, 감사 행위 TERM_PRODUCT·TERM_RECORD·ASSET_RECON.

@@ -53,7 +53,7 @@ def test_a_database_built_by_the_real_operations_is_clean(conn):
     r = report(conn)
     assert list(r) == ["events", "guards", "balanced", "audit", "rights", "transfers", "master", "erp", "journal", "accounts", "positions", "cash", "closes", "dividends", "movements", "adjustments", "bonds", "terms", "ties", "cost_rule", "book_journal"]
     assert all(c.ok for c in r.values()), [c for c in r.values() if not c.ok]
-    assert "빈 번호 없음" in r["events"].detail and "133개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
+    assert "빈 번호 없음" in r["events"].detail and "134개 테이블" in r["guards"].detail and "마감일 잠금" in r["guards"].detail
 
 
 def test_the_report_only_reads(conn):
@@ -576,6 +576,14 @@ def _a_bond_request(conn, tmp_path):
     load_books(conn, CAL, FEES).ledger.deposit(day, out)      # 뒤의 준비 함수들이 쓸 돈을 돌려놔요
 
 
+def _an_asset_recon(conn, tmp_path):
+    """증권사 자산현황 한 회차 (R-167): 직접 입력한 RP·발행어음 금액."""
+    from ministp import asset_recon
+    books = load_books(conn, CAL, FEES)
+    asset_recon.record(conn, books.account_id, books.ledger.last_entry_date(), "MANUAL", {"RP_NOTE": 0},
+                       books.ledger, "tester")
+
+
 # guarded tables the six-day sample never writes: rows from the table's own operation
 SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_master_load,
                        "instrument_master": _a_master_load,
@@ -591,6 +599,7 @@ SAMPLE_LEAVES_EMPTY = {"corporate_actions": _a_dividend, "master_loads": _a_mast
                        **dict.fromkeys(("bond_issues", "bond_cashflows"), _a_bond_issue),
                        "bond_position_ledger": _a_bond_fill,
                        **dict.fromkeys(("term_products", "term_position_ledger"), _a_term_contract),
+                       "asset_recons": _an_asset_recon,
                        **dict.fromkeys(("bond_orders", "bond_order_acks", "bond_order_cancels"), _a_bond_order),
                        **dict.fromkeys(("bond_order_requests", "bond_order_approvals", "bond_order_send_fails"),
                                        _a_bond_request),

@@ -1565,6 +1565,118 @@ def _dev_evidence(c: ActionContext, p) -> str:
     return f"{dev.label(p['request_no'])}에 {dev.EVIDENCE[kind]}을 남겼어요 (고치거나 지울 수 없어요)."
 
 
+# ---------- 단기금융 (STP-1280, R-164·R-167): 명령 창의 `term` 명령과 같은 함수예요 ----------
+# 가입·이율·기준가·상환·환매는 원장 이벤트(전표)가 되고, 상품 추가와 자산현황 맞춰 보기는 원장 밖 표에 남아요.
+
+def _term_right(c: ActionContext) -> None:
+    if approval.has_users(c.conn):
+        approval.require(c.conn, approval.actor(), "ORDER_WRITE", c.account_id, c.today)
+
+
+def _term_do(c: ActionContext, do):
+    from ..ledger import BehindBooksError, CashError, ClosedDayError, TermError
+    _term_right(c)
+    try:
+        return do(load_books(c.conn, c.calendar, c.fees, c.account_id))
+    except (TermError, CashError, ClosedDayError, BehindBooksError) as e:
+        raise ActionError(f"기록하지 않았어요: {e}") from e
+
+
+def _term_product_add(c: ActionContext, p) -> str:
+    from .. import term_products as tp
+    from ..ledger import TermError
+    _term_right(c)
+    try:
+        got = tp.register(c.conn, p["kind"], p["name"], approval.actor())
+    except TermError as e:
+        raise ActionError(str(e)) from e
+    return f"단기금융 상품 {got.product_id} {got.name}({got.kind_name})을 등록했어요. 계약 탭에서 이 상품으로 가입을 추가해요."
+
+
+def _term_place(c: ActionContext, p) -> str:
+    from .. import term_products as tp
+    day = p.get("date") or c.today
+    h = _term_do(c, lambda books: tp.place(books, c.conn, day, p["product_id"], p["amount"], p.get("rate"),
+                                           p.get("maturity"), p.get("maturity_amount"), None, p.get("units")))
+    tail = f", {h.units:,}좌" if h.is_fund else (f", 만기 {h.maturity}" if h.maturity else ", 수시")
+    return f"{day} 가입 {h.holding_id}: {h.principal:,}원{tail}. 증권예치금에서 나갔고 전표가 만들어졌어요."
+
+
+def _term_rate(c: ActionContext, p) -> str:
+    from .. import term_products as tp
+    day = p.get("date") or c.today
+    h = _term_do(c, lambda books: tp.set_rate(books, day, p["holding_id"], p["rate"]))
+    return f"{h.holding_id} 약정 이율 {h.rate}%: {day}부터의 이자에 써요. 전표는 없어요."
+
+
+def _term_price(c: ActionContext, p) -> str:
+    from .. import term_products as tp
+    day = p.get("date") or c.today
+    h, amount = _term_do(c, lambda books: tp.price(books, day, p["holding_id"], p["price"]))
+    if not amount:
+        return f"{h.holding_id} 기준가 {h.price}: 평가금액 {h.value:,}원이 그대로라 전표 없이 기준가만 남겼어요."
+    return f"{h.holding_id} 기준가 {h.price}: 평가금액 {h.value:,}원, 평가손익 {amount:+,}원을 전표로 잡았어요."
+
+
+def _term_redeem(c: ActionContext, p) -> str:
+    from .. import term_products as tp
+    day = p.get("date") or c.today
+    h, gross, tax = _term_do(c, lambda books: tp.redeem(books, day, p["holding_id"], p.get("principal"),
+                                                         p.get("interest"), p.get("tax")))
+    tail = "계약이 끝났어요" if h.closed_on else f"남은 원금 {h.principal:,}원"
+    return f"{h.holding_id} 상환: 이자 {gross:,}원(원천징수 {tax:,}원)을 받았어요. {tail}."
+
+
+def _term_fund_redeem(c: ActionContext, p) -> str:
+    from .. import term_products as tp
+    day = p.get("date") or c.today
+    h, gain, tax = _term_do(c, lambda books: tp.redeem_fund(books, day, p["holding_id"], p.get("units"),
+                                                             p["proceeds"], p.get("tax")))
+    tail = "계약이 끝났어요" if h.closed_on else f"남은 {h.units:,}좌"
+    return f"{h.holding_id} 환매: 손익 {gain:+,}원(원천징수 {tax:,}원). {tail}."
+
+
+RECON_FIELDS = {"rp_note": "RP_NOTE", "bill": "BILL", "fund": "FUND", "els": "ELS", "other": "OTHER"}
+
+
+def _asset_recon_typed(c: ActionContext, p) -> str:
+    from .. import asset_recon as ar
+    _term_right(c)
+    day = p.get("base_date") or c.today
+    typed = {g: p[k] for k, g in RECON_FIELDS.items() if p.get(k) is not None}
+    if not typed:
+        raise ActionError("증권사 화면의 금액을 하나 이상 넣어 주세요. 없는 자산은 0이에요")
+    books = load_books(c.conn, c.calendar, c.fees, c.account_id)
+    try:
+        no = ar.record(c.conn, c.account_id, day, "MANUAL", ar.parse_typed(typed), books.ledger, approval.actor())
+    except ar.AssetReconError as e:
+        raise ActionError(str(e)) from e
+    return ar.describe(ar.latest(c.conn, c.account_id, day))
+
+
+def _asset_recon_broker(c: ActionContext, p) -> str:
+    """'증권사에서 받기': KIS 투자계좌자산현황(CTRP6548R)을 받아 한 회차를 남겨요. 실전 계좌만 돼요."""
+    from .. import asset_recon as ar
+    from ..broker.kis import KisError
+    _term_right(c)
+    if c.broker is None:
+        raise ActionError("이 화면은 증권사 연결 없이 열려 있어요. 증권사 화면(HTS 0891 계좌 자산비중)의 숫자를 '추가'로 "
+                          "넣어 주세요. 아무것도 기록하지 않았어요.")
+    books = load_books(c.conn, c.calendar, c.fees, c.account_id)
+    client = c.broker(books, c.today)
+    if not getattr(client, "asset_summary_supported", False):
+        raise ActionError("연결된 증권사가 자산현황 조회를 주지 않아요(한국투자증권은 실전 계좌만). 증권사 화면(HTS 0891 "
+                          "계좌 자산비중)의 숫자를 '추가'로 넣어 주세요. 아무것도 기록하지 않았어요.")
+    try:
+        amounts = ar.from_kis(client.get_asset_summary())
+        ar.record(c.conn, c.account_id, c.today, "BROKER", amounts, books.ledger, approval.actor())
+    except KisError as e:
+        raise ActionError(f"증권사 조회가 실패했어요: {e}. 잠시 뒤 다시 눌러 주세요. 아무것도 기록하지 않았어요.") from e
+    except ar.AssetReconError as e:
+        raise ActionError(str(e)) from e
+    return ar.describe(ar.latest(c.conn, c.account_id, c.today))
+
+
 ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
     Action("STP2400U01", "일 마감 실행", {"day": "date", "closes": "text", "skip_missed": "bool"}, _daily,
            optional=("closes", "skip_missed"),
@@ -1706,6 +1818,25 @@ ACTIONS: dict[str, Action] = {a.tx_id: a for a in [
            optional=("saved", "reason"), audit="BASKET_SAVE", target=("saved",), writer=False),
     Action("STP1240U06", "채권 주문 취소", {"request_key": "text"}, _bond_order_cancel,
            audit="ORDER_CANCEL", target=("request_key",)),
+    Action("STP1280U01", "단기금융 가입", {"product_id": "text", "date": "date", "amount": "int", "rate": "text",
+                                     "maturity": "date", "maturity_amount": "int", "units": "int"}, _term_place,
+           optional=("date", "rate", "maturity", "maturity_amount", "units"), audit="TERM_RECORD",
+           target=("product_id",)),
+    Action("STP1280U02", "단기금융 이율 수정", {"holding_id": "text", "rate": "text", "date": "date"}, _term_rate,
+           optional=("date",), audit="TERM_RECORD", target=("holding_id",)),
+    Action("STP1280U03", "MMF 기준가 반영", {"holding_id": "text", "price": "text", "date": "date"}, _term_price,
+           optional=("date",), audit="TERM_RECORD", target=("holding_id",)),
+    Action("STP1280U04", "단기금융 상환", {"holding_id": "text", "date": "date", "principal": "int", "interest": "int",
+                                     "tax": "int"}, _term_redeem, optional=("date", "principal", "interest", "tax"),
+           audit="TERM_RECORD", target=("holding_id",)),
+    Action("STP1280U05", "MMF 환매", {"holding_id": "text", "date": "date", "units": "int", "proceeds": "int",
+                                   "tax": "int"}, _term_fund_redeem, optional=("date", "units", "tax"),
+           audit="TERM_RECORD", target=("holding_id",)),
+    Action("STP1280U06", "단기금융 상품 추가", {"kind": "text", "name": "text"}, _term_product_add,
+           audit="TERM_PRODUCT", target=("name",), writer=False),
+    Action("STP1280U07", "자산현황 숫자 추가", {"base_date": "date", **dict.fromkeys(RECON_FIELDS, "int")},
+           _asset_recon_typed, optional=("base_date", *RECON_FIELDS), audit="ASSET_RECON", writer=False),
+    Action("STP1280U08", "증권사에서 자산현황 받기", {}, _asset_recon_broker, audit="ASSET_RECON", writer=False),
     Action("STP5100U04", "채권 요청 승인", {"request_key": "text"}, _bond_approve,
            audit="ORDER_APPROVE", target=("request_key",), writer=False),
     Action("STP5100U05", "채권 요청 반려", {"request_key": "text", "reason": "text"}, _bond_reject,

@@ -17,7 +17,7 @@
 |  | 07 시스템 상태 | [STP-0700](STP-0700.md) 시스템 상태 |
 | **1 주문·잔고**<br>주문에서 체결까지, 그리고 지금 들고 있는 것 (IBOR) | 11 잔고 | [STP-1100](STP-1100.md) 실시간 잔고, [STP-1120](STP-1120.md) 포트폴리오 관리 |
 |  | 13 주문 준비 | [STP-1300](STP-1300.md) 주문가능 조회, [STP-1310](STP-1310.md) 바스켓 주문 시뮬레이션, [STP-1320](STP-1320.md) 그룹 공동 매수 |
-|  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1230](STP-1230.md) 장부 배분 주문, [STP-1200](STP-1200.md) 주문·체결 블로터, [STP-1220](STP-1220.md) 체결 배분, [STP-1240](STP-1240.md) 채권 주문 |
+|  | 12 주문·체결 | [STP-1210](STP-1210.md) 주식 주문, [STP-1230](STP-1230.md) 장부 배분 주문, [STP-1200](STP-1200.md) 주문·체결 블로터, [STP-1220](STP-1220.md) 체결 배분, [STP-1240](STP-1240.md) 채권 주문, [STP-1280](STP-1280.md) 단기금융 |
 |  | 14 명세 | [STP-1400](STP-1400.md) 보유 명세, [STP-1420](STP-1420.md) 채권 보유 |
 | **8 전략 운용**<br>운용역의 전략을 원문과 명세로 버전마다 승인하고, 승인된 규칙만으로 매일 신호를 계산해 결재로 넘겨요. AI는 매매 판단 밖이에요 (R-128, D11) | 81 전략 | [STP-8100](STP-8100.md) 전략 |
 |  | 82 실험 | [STP-8200](STP-8200.md) 실험실 |
@@ -67,6 +67,7 @@
 | [STP-1220](STP-1220.md) | 체결 배분 | 7 | `STP1220R06`, `STP1220R07`, `STP1220R02`, `STP1220R01`, `STP1220R03`, `STP1220R04`, `STP1220U02`, `STP1220U01`, `STP1220U03`, `STP1220U04` |
 | [STP-1230](STP-1230.md) | 장부 배분 주문 | 3 | `STP1230R01`, `STP1230R04`, `STP1230R02`, `STP1230U01`, `STP1230U02` |
 | [STP-1240](STP-1240.md) | 채권 주문 | 2 | `STP1240R01`, `STP1240R02`, `STP1240U01`, `STP1240U02`, `STP1240U03`, `STP1240U04`, `STP1240U05`, `STP1240U06` |
+| [STP-1280](STP-1280.md) | 단기금융 | 5 | `STP1280R01`, `STP1280R02`, `STP1280R03`, `STP1280R04`, `STP1280R05`, `STP1280U01`, `STP1280U02`, `STP1280U04`, `STP1280U03`, `STP1280U05`, `STP1280U06`, `STP1280U07`, `STP1280U08` |
 | [STP-1300](STP-1300.md) | 주문가능 조회 | 2 | `STP1300R02`, `STP1300R01` |
 | [STP-1310](STP-1310.md) | 바스켓 주문 시뮬레이션 | 3 | `STP1310R01`, `STP1310R02`, `STP1310U01`, `STP1310U02`, `STP1310U03` |
 | [STP-1320](STP-1320.md) | 그룹 공동 매수 | 4 | `STP1320R01`, `STP1320R02`, `STP1320R04`, `STP1320R05`, `STP1320U01` |
@@ -125,7 +126,7 @@
 
 | 찾는 것 | 목록을 주는 트랜잭션 | 열 수 있는 화면 (넘기는 조회조건) |
 |---|---|---|
-| 화면 | - | 화면 65개 모두 |
+| 화면 | - | 화면 66개 모두 |
 | 종목 | `STP1300R03` | STP-1300 주문가능 조회(`symbol`), STP-3100 원장 조회(`symbol`), STP-3200 분개 조회(`symbol`) |
 
 ## 영향도: DB 컬럼 → 화면
@@ -270,6 +271,13 @@
 | `app_users_v.dept` | 부서 | STP-5200 users, STP-5200 all_users, STP-5200 members |
 | `app_users_v.name` | 이름 | STP-5200 users, STP-5200 all_users, STP-5200 members |
 | `app_users_v.status` | 상태 | STP-5200 users, STP-5200 all_users |
+| `asset_recons.base_date` | 기준일 | STP-1280 rounds, STP-1280 rounds 버튼 typed |
+| `asset_recons.broker_amount` | 증권사 금액 | STP-1280 groups |
+| `asset_recons.created_by` | 입력자 | STP-1280 rounds |
+| `asset_recons.group_code` | 자산 묶음 | STP-1280 groups |
+| `asset_recons.ledger_amount` | 원장 금액 | STP-1280 groups |
+| `asset_recons.round_no` | 회차 | STP-1280 rounds |
+| `asset_recons.source` | 출처 | STP-1280 rounds |
 | `block_request_events.acted_at` | 처리 시각 | STP-9200 request_history |
 | `block_request_events.acted_by` | 처리자 | STP-9200 request_history |
 | `block_request_events.note` | 메모 | STP-9200 requests 버튼 status, STP-9200 request_history |
@@ -721,6 +729,23 @@
 | `strategy_versions.version` | 버전 | STP-8100 versions, STP-8100 versions 버튼 request, STP-8100 versions 버튼 approve, STP-8100 versions 버튼 reject, STP-8100 versions 버튼 stop |
 | `strategy_versions.written_at` | 작성 시각 | STP-8100 versions |
 | `strategy_versions.written_by` | 작성자 | STP-8100 versions |
+| `term_holdings_v.closed_on` | 끝난 날 | STP-1280 contracts |
+| `term_holdings_v.holding_id` | 계약번호 | STP-1280 contracts, STP-1280 contracts 버튼 rate, STP-1280 contracts 버튼 redeem, STP-1280 contracts 버튼 price, STP-1280 contracts 버튼 fund_redeem |
+| `term_holdings_v.opened_on` | 가입일 | STP-1280 contracts |
+| `term_holdings_v.units` | 남은 좌수 | STP-1280 contracts |
+| `term_position_ledger.accrued_delta` | 미수수익 증감 | STP-1280 moves |
+| `term_position_ledger.date` | 일자 | STP-1280 moves |
+| `term_position_ledger.interest` | 이자수익 | STP-1280 moves |
+| `term_position_ledger.kind` | 변동 유형 | STP-1280 moves |
+| `term_position_ledger.principal_delta` | 원금 증감 | STP-1280 moves |
+| `term_position_ledger.tax` | 원천징수세액 | STP-1280 moves |
+| `term_position_ledger.units_delta` | 좌수 증감 | STP-1280 moves |
+| `term_position_ledger.valuation_delta` | 평가조정 증감 | STP-1280 moves |
+| `term_products.asset_type` | 상품 유형 | STP-1280 contracts, STP-1280 products, STP-1280 products 버튼 add, STP-1280 조회조건 |
+| `term_products.created_at` | 등록 시각 | STP-1280 products |
+| `term_products.created_by` | 등록자 | STP-1280 products |
+| `term_products.name` | 상품명 | STP-1280 contracts, STP-1280 products, STP-1280 products 버튼 add |
+| `term_products.product_id` | 상품 ID | STP-1280 contracts 버튼 place, STP-1280 products |
 | `trading_accounts.account_id` | 계좌 ID | STP-0200 items, STP-0200 rules, STP-1320 plan, STP-1400 units, STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4400 accounts 버튼 status, STP-4400 accounts 버튼 allocation, STP-4400 accounts 버튼 close, STP-4410 books, STP-4420 all_accounts, STP-4420 mapped_accounts, STP-4420 accounts, STP-4420 all_books, STP-4420 all_books 버튼 add, STP-4420 mapped_books |
 | `trading_accounts.account_type` | 계좌 유형 | STP-4400 accounts |
 | `trading_accounts.alias` | 계좌 별칭 | STP-3400 account, STP-4400 accounts, STP-4400 accounts 버튼 add, STP-4410 books, STP-5300 accounts, STP-5300 mapping |

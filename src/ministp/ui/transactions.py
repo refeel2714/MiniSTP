@@ -5333,6 +5333,124 @@ def _dev_trail_it(c: TxContext, p) -> TxResult:
     return TxResult(out.datasets, out.meta | _dev_locks(c, r, "DEVELOPING", "TEST_REQUESTED", "RELEASE_APPROVED"))
 
 
+# ---------- STP-1280 단기금융 (R-164, R-167): 계약·상품·증권사 자산현황 맞춰 보기. 기록은 처리 트랜잭션(STP1280U..)에서 ----------
+
+def _yn(v: bool) -> str:
+    return "Y" if v else "N"
+
+
+def _term_contracts(c: TxContext, p) -> TxResult:
+    """계약마다 한 줄. 기준일은 남은 일수와 '7일 안 만기'를 세는 날이에요(원장은 지금 값)."""
+    from .. import institutions
+    from .. import term_products as tp
+    day = p.get("day") or c.today
+    products = tp.products(c.conn)
+    cols = ("holding_id", "asset_type", "product_name", "inst_name", "principal", "rate", "units", "price", "accrued",
+            "value", "opened_on", "maturity", "days_left", "state", "closed_on", "fund", "open", "rate_ok")
+    rows, names = [], {}
+    for hid, h in c.books.ledger.term_holdings().items():
+        prod = products.get(h.product_id)
+        kind = prod.asset_type if prod else None
+        if p.get("kind") and kind != p["kind"]:
+            continue
+        state = "끝남" if h.closed_on else ("만기 지남" if h.maturity and h.maturity <= day else "보유 중")
+        if p.get("state") and (state == "끝남") != (p["state"] == "끝남"):
+            continue
+        inst = prod.inst_id if prod else None
+        if inst and inst not in names:
+            names[inst] = institutions.name_on(c.conn, inst, c.today)
+        fund = h.is_fund
+        rows.append((hid, kind, prod.name if prod else h.product_id, names.get(inst) if inst else None, h.principal,
+                     None if fund or h.maturity_amount is not None else h.rate, h.units if fund else None,
+                     h.price if fund else None, h.accrued, h.value, h.opened_on, h.maturity,
+                     (h.maturity - day).days if h.maturity and not h.closed_on else None, state, h.closed_on,
+                     _yn(fund), _yn(not h.closed_on),
+                     _yn(not h.closed_on and not fund and h.maturity is None)))
+    live = [r for r in rows if r[cols.index("open")] == "Y"]
+    due = [r for r in live if r[cols.index("days_left")] is not None and r[cols.index("days_left")] <= 7]
+    stale = [hid for hid, h in c.books.ledger.term_holdings(open_only=True).items() if h.is_fund and h.priced_on != day]
+    user, rights = _who(c)
+    return TxResult({"main": q.Dataset(cols, tuple(rows))}, {
+        "principal": f"{sum(r[cols.index('principal')] for r in live):,}원",
+        "accrued": f"{sum(r[cols.index('accrued')] for r in live):,}원",
+        "value": f"{sum(r[cols.index('value')] for r in live):,}원",
+        "due": f"{len(due)}건 {sum(r[cols.index('value')] for r in due):,}원" if due else "없음",
+        "stale": f"{len(stale)}건" if stale else "없음",
+        "user": user, "write_lock": _term_lock(c, user, rights)})
+
+
+def _term_lock(c: TxContext, user: str, rights: dict) -> str:
+    """단기금융 기록은 그 계좌의 주문 작성 권한이 있는 사람이 해요. 결재 사용자가 없는 원장(처음 쓰는 원장)은 막지 않아요."""
+    from .. import approval
+    if approval.has_users(c.conn) and "ORDER_WRITE" not in rights:
+        return f"{user}에게 이 계좌의 주문 작성 권한이 없어요"
+    return ""
+
+
+def _term_moves(c: TxContext, p) -> TxResult:
+    """고른 계약의 거래 이력: 단기금융 보유 원장 한 줄이 한 사건이에요. 예치금 증감은 그 사건으로 예치금이 움직인 금액
+    (MMF 환매는 매입원가 + 그동안 잡은 평가조정 + 나머지 손익 − 원천징수 = 받은 금액 − 원천징수)."""
+    rows = c.conn.execute(
+        "select l.date, l.kind, l.principal_delta, l.units_delta, l.accrued_delta, l.valuation_delta, l.interest, l.tax,"
+        "       case l.kind when 'PLACE' then -l.principal_delta"
+        "                   when 'REDEEM' then -l.principal_delta - l.valuation_delta + l.interest - l.tax else 0 end as cash,"
+        "       e.recorded_at"
+        "  from term_position_ledger l join ledger_events e on e.seq = l.event_seq and e.account_id = l.account_id"
+        " where l.account_id = %s and l.holding_id = %s order by l.id", (c.account_id, p.get("holding_id") or "")).fetchall()
+    cols = ("date", "kind", "principal_delta", "units_delta", "accrued_delta", "valuation_delta", "interest", "tax",
+            "cash", "recorded_at")
+    return TxResult({"main": q.Dataset(cols, tuple(rows))})
+
+
+def _term_product_list(c: TxContext, p) -> TxResult:
+    """등록한 단기금융 상품 (모든 계좌가 같이 써요). 계약 수는 이 계좌의 계약이에요."""
+    from .. import institutions
+    held = c.books.ledger.term_holdings()
+    rows = []
+    for r in c.conn.execute("select product_id, asset_type, name, inst_id, created_by, created_at from term_products"
+                            " order by product_id").fetchall():
+        mine = [h for h in held.values() if h.product_id == r[0]]
+        rows.append((r[0], r[1], r[2], institutions.name_on(c.conn, r[3], c.today) if r[3] else None,
+                     len(mine), sum(1 for h in mine if not h.closed_on), r[4], r[5]))
+    cols = ("product_id", "asset_type", "name", "inst_name", "contracts", "open_contracts", "created_by", "created_at")
+    user, rights = _who(c)
+    return TxResult({"main": q.Dataset(cols, tuple(rows))}, {"products": f"{len(rows)}개",
+                                                             "write_lock": _term_lock(c, user, rights)})
+
+
+def _asset_recon_rounds(c: TxContext, p) -> TxResult:
+    """기간에 증권사 자산현황과 맞춰 본 회차. 차이 합계는 증권사 − 원장(맞춰 보는 묶음만)."""
+    from .. import asset_recon as ar
+    start, end = _period(p, c.today)
+    found = ar.rounds(c.conn, c.account_id, start, end)
+    rows = tuple((f"{d:%Y%m%d}:{n}", d, n, src, by, compared, gaps, diff, "차이" if gaps else "일치")
+                 for d, n, src, by, compared, gaps, diff in found)
+    cols = ("round_key", "base_date", "round_no", "source", "created_by", "compared", "gaps", "diff", "verdict")
+    user, rights = _who(c)
+    last = ar.latest(c.conn, c.account_id)
+    return TxResult({"main": q.Dataset(cols, rows)}, {
+        "rounds": f"{len(rows)}회", "last": ar.describe(last) if last else "맞춰 본 적 없음",
+        "write_lock": _term_lock(c, user, rights)})
+
+
+def _asset_recon_rows(c: TxContext, p) -> TxResult:
+    """고른 회차의 자산 묶음별 금액. 주식·채권·예수금은 종목별 대사가 맞추니 참고예요."""
+    key = p.get("round_key") or ""
+    day, _, no = key.partition(":")
+    rows = ()
+    if day and no.isdigit():
+        found = c.conn.execute(
+            "select group_code, broker_amount, ledger_amount from asset_recons"
+            " where account_id = %s and base_date = %s and round_no = %s",
+            (c.account_id, dt.datetime.strptime(day, "%Y%m%d").date(), int(no))).fetchall()
+        from .. import asset_recon as ar
+        order = {g: i for i, g in enumerate(ar.GROUPS)}
+        rows = tuple((g, b, led, None if led is None else b - led,
+                      "참고" if led is None else ("일치" if b == led else "차이"))
+                     for g, b, led in sorted(found, key=lambda r: order[r[0]]))
+    return TxResult({"main": q.Dataset(("group_code", "broker_amount", "ledger_amount", "diff", "verdict"), rows)})
+
+
 TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP0100R01", "화면 목록 (메뉴트리 순서)", {"keyword": "text", "only_new": "bool"}, _screen_tree),
     Tx("STP0100R02", "화면 개요", {"node": "text"}, _screen_about),
@@ -5457,6 +5575,11 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1400R02", "법인 보유 합산", {"company_id": "text"}, _company_positions),
     Tx("STP1240R01", "채권 주문", {"date_from": "date", "date_to": "date"}, _bond_orders),
     Tx("STP1240R02", "채권 주문의 체결", {"client_id": "text"}, _bond_order_fills),
+    Tx("STP1280R01", "단기금융 계약", {"day": "date", "kind": "text", "state": "text"}, _term_contracts),
+    Tx("STP1280R02", "단기금융 거래 이력", {"holding_id": "text"}, _term_moves),
+    Tx("STP1280R03", "단기금융 상품", {}, _term_product_list),
+    Tx("STP1280R04", "자산현황 맞춰 본 회차", {"date_from": "date", "date_to": "date"}, _asset_recon_rounds),
+    Tx("STP1280R05", "자산현황 묶음별 금액", {"round_key": "text"}, _asset_recon_rows),
     Tx("STP1220R01", "체결의 장부별 몫", {"date_from": "date", "date_to": "date", "symbol": "text", "book": "text"},
        _fill_allocations),
     Tx("STP1220R02", "주문지 줄의 배분 진행", {"date": "date", "request_key": "text"}, _line_progress),

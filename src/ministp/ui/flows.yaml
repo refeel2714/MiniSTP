@@ -61,6 +61,16 @@ flows:
       - {name: 보유와 이자, who: 시스템, screens: [STP-1420], rule: R-136}
       - {name: 평가가격, who: 재무, screens: [STP-2310], rule: R-149,
          text: "출처별 평가가격을 넣고 하나를 채택해요."}
+  - id: term
+    name: 단기금융
+    note: 증권사에서 가입한 RP·발행어음·MMF·CP를 기록하고 증권사 자산현황과 맞춰 보는 길이에요.
+    steps:
+      - {name: 상품과 가입, who: 재무, screens: [STP-1280], rule: R-164,
+         text: "상품을 한 번 등록하고, 가입 확인서를 보고 가입을 추가해요. 그 순간 전표가 생겨요."}
+      - {name: 이자와 만기, who: 시스템, screens: [STP-2400], rule: R-164}
+      - {name: MMF 기준가, who: 재무, screens: [STP-1280], rule: R-167}
+      - {name: 증권사와 맞추기, who: 재무, screens: [STP-1280], rule: R-167,
+         text: "증권사 자산현황의 자산 종류별 합계를 넣거나 받아 원장과 맞춰 봐요."}
   - id: rebalance
     name: 목표 비중과 리밸런싱
     note: 자산군·종목 목표를 정하고 정해진 날마다 목표로 되돌리는 주문을 올리는 길이에요.

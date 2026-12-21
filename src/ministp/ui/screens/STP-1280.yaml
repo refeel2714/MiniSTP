@@ -1,0 +1,234 @@
+id: STP-1280
+title: 단기금융
+added: 2026-12-21
+layout: split
+left: 62
+tabs:
+  - {id: contracts, title: 계약}
+  - {id: products, title: 상품, layout: stack}
+  - {id: recon, title: 증권사와 맞추기}
+purpose: 증권 계좌에 담기지만 증권사 Open API로 주문하지 않는 단기금융(RP·발행어음·MMF·CP·전단채·CD)을 증권사 화면이나 지점에서 가입한 뒤 여기서 기록하는 화면이에요. 기록하는 순간 전표가 만들어져요(체결이 곧 전표). 계약 탭에서 가입을 추가하고, 고른 계약의 거래 이력을 오른쪽에서 봐요. 이자는 일 마감이 하루치씩 미수수익으로 잡고, 만기가 된 계약은 일 마감이 원금과 약정 이자를 받아요(원천징수 15.4% 추정). 중도 해지나 일부 출금은 상환으로, 수시 RP의 이율이 바뀌면 수정으로 남겨요. MMF는 좌수로 사고팔아서 날마다 증권사 기준가(1,000좌당)를 넣으면 평가금액과 장부금액의 차이를 평가손익으로 잡고, 팔 때는 환매로 좌수와 받은 세전 금액을 적어요. 상품 탭은 증권사가 파는 상품을 한 번 등록하는 곳이에요(모든 계좌가 같이 써요). 증권사와 맞추기 탭은 증권사 투자계좌자산현황(HTS 0891 계좌 자산비중)의 자산 종류별 합계를 받아 원장과 맞춰 봐요. 실전 계좌가 증권사와 연결돼 있으면 증권사에서 받기, 아니면 증권사 화면의 숫자를 추가로 넣어요. 잘못 기록한 계약은 고치거나 지우지 않고 수동 조정(반대 전표)으로 바로잡아요.
+summary: 단기금융 가입·이자·만기·MMF 기준가를 기록하고, 증권사 자산현황과 맞춰 봐요.
+guide:
+  - target: conditions
+    title: 조회조건
+    text: 계약 탭은 기준일(남은 일수와 7일 안 만기를 세는 날), 상품 유형, 상태로 걸러요. 증권사와 맞추기 탭은 기준일 기간이에요.
+  - target: grid.contracts
+    title: 계약
+    text: 가입한 계약마다 한 줄이에요. 계약번호는 계좌마다 T0001부터 자동으로 매겨요. 평가금액은 원금 + 미수이자이고, MMF는 좌수 × 기준가 ÷ 1,000이에요. 고르면 오른쪽에 그 계약의 거래 이력이 나와요.
+    rule: R-164
+  - target: grid.contracts.tools
+    title: 가입·상환·환매
+    text: '**추가**로 가입을 기록해요. 금리형(RP·발행어음)은 연 이율과 만기일(수시면 비움), 할인형(CP·전단채·CD)은 만기일과 만기 액면, MMF는 산 좌수를 넣어요. **수정**은 수시 계약의 이율 변경, **상환**은 중도 해지·일부 출금(비우면 전부, 이자는 약정대로), **기준가 반영**과 **환매**는 MMF예요. 만기 상환은 일 마감이 해요.'
+    rule: R-167
+  - target: grid.contracts.meta.stale
+    title: 기준가 없는 MMF
+    text: 기준일의 기준가가 없는 MMF 수예요. 증권사가 기준가를 주는 조회가 없어서 사람이 넣어요. 넣지 않으면 마지막 기준가로 평가돼 있어요.
+    rule: R-167
+  - target: grid.moves
+    title: 거래 이력
+    text: 고른 계약에 생긴 일이에요. 가입, 이율 변경, 이자 발생, 기준가 반영, 상환·환매가 한 줄씩이고 예치금 증감은 그 일로 증권예치금이 움직인 금액이에요(가입은 −).
+    rule: R-164
+  - target: grid.products
+    title: 상품
+    text: 증권사가 파는 단기금융 상품이에요. 상품 ID는 M0001부터 자동으로 매기고, 한 번 등록하면 고치지 않아요. 같은 상품에 여러 번 가입해도 상품은 하나예요.
+    rule: R-164
+  - target: grid.rounds
+    title: 맞춰 본 회차
+    text: 증권사 자산현황을 받아 원장과 맞춰 본 기록이에요. 같은 날 여러 번 맞춰 보면 회차가 늘어요. **추가**는 증권사 화면(HTS 0891)의 금액을 옮겨 적고, **증권사에서 받기**는 실전 계좌에서 증권사 조회로 받아요(모의투자는 이 조회가 없어요).
+    rule: R-167
+  - target: grid.groups
+    title: 자산 묶음별 금액
+    text: 고른 회차의 자산 묶음마다 증권사 금액과 원장 금액이에요. 펀드·MMF, RP·발행어음, CD·CP·전단채는 원장과 맞춰 보고, ELS·그 밖은 원장에 없는 자산이라 증권사에 있으면 차이로 보여요. 주식·채권·예수금은 잔고 대사가 종목별로 맞추니 참고예요.
+    rule: R-167
+conditions:
+  - {name: day, type: date, label: 기준일, default: today, tab: contracts}
+  - {name: kind, type: select, source: term_products.asset_type, options: [RP, NOTE, MMF, BILL], tab: contracts}
+  - {name: state, type: select, label: 상태, options: [보유 중, 끝남], default: 보유 중, tab: contracts}
+  - {name: date_from, type: date, label: 기준일(부터), default: today, tab: recon}
+  - {name: date_to, type: date, label: 기준일(까지), default: today, tab: recon}
+grids:
+  - id: contracts
+    title: 계약
+    tab: contracts
+    tx: STP1280R01
+    load: open
+    key: holding_id
+    meta: {principal: 원금 합계, accrued: 미수이자, value: 평가금액, due: 7일 안 만기, stale: 기준가 없는 MMF}
+    columns:
+      - {name: holding_id, source: term_holdings_v.holding_id, format: code}
+      - {name: asset_type, source: term_products.asset_type, format: code}
+      - {name: product_name, source: term_products.name}
+      - {name: inst_name, label: 기관}
+      - {name: principal, label: 원금, format: money, help: "남은 원금이에요. MMF는 남은 좌수의 매입원가예요."}
+      - {name: rate, label: 이율, format: rate, help: "연 %. 할인형(CP 등)과 MMF는 비어 있어요."}
+      - {name: units, source: term_holdings_v.units, format: number}
+      - {name: price, label: 기준가, format: rate, help: "MMF의 마지막 기준가 (1,000좌당 원)"}
+      - {name: accrued, label: 미수이자, format: money, help: "일 마감이 하루치씩 잡은 아직 받지 않은 이자"}
+      - {name: value, label: 평가금액, format: money, help: "원금 + 미수이자. MMF는 좌수 × 기준가 ÷ 1,000"}
+      - {name: opened_on, source: term_holdings_v.opened_on, format: date}
+      - {name: maturity, label: 만기일, format: date, help: "수시 상품과 MMF는 비어 있어요"}
+      - {name: days_left, label: 남은 일수, format: number, help: "기준일부터 만기일까지"}
+      - {name: state, label: 상태, color: status, display: pill}
+      - {name: closed_on, source: term_holdings_v.closed_on, format: date}
+      - {name: fund, label: MMF 여부, format: code, hidden: true}
+      - {name: open, label: 보유 여부, format: code, hidden: true}
+      - {name: rate_ok, label: 이율 변경 가능, format: code, hidden: true}
+    actions:
+      - id: place
+        label: 추가
+        tx: STP1280U01
+        lock: write_lock
+        note: 가입 확인서를 보고 넣어요. 증권예치금에서 나가고 전표가 만들어져요. 계약번호는 자동으로 매겨요.
+        fields:
+          - {name: product_id, source: term_products.product_id, lookup: term_product, at: product_name}
+          - {name: date, label: 가입일, type: date, default: today, at: opened_on}
+          - {name: amount, label: 원금, type: number, integer: true, at: principal}
+          - {name: rate, label: 이율, at: rate}
+          - {name: units, label: 좌수, type: number, integer: true, at: units}
+          - {name: maturity, label: 만기일, type: date, at: maturity}
+          - {name: maturity_amount, label: 만기 액면, type: number, integer: true}
+      - id: rate
+        label: 수정
+        tx: STP1280U02
+        lock: write_lock
+        needs_row: true
+        when: {rate_ok: [Y]}
+        shows: [product_name, principal, rate]
+        note: 수시 계약(만기 없는 RP 등)의 약정 이율이 바뀐 날과 새 이율을 넣어요. 그날부터의 이자에 써요. 전표는 없어요.
+        fields:
+          - {name: holding_id, source: term_holdings_v.holding_id, column: holding_id, readonly: true}
+          - {name: rate, label: 새 이율}
+          - {name: date, label: 적용일, type: date, default: today}
+      - id: redeem
+        label: 상환
+        tx: STP1280U04
+        lock: write_lock
+        needs_row: true
+        when: {fund: [N], open: [Y]}
+        shows: [product_name, principal, rate, accrued, maturity]
+        note: 중도 해지나 일부 출금을 기록해요. 원금을 비우면 전부, 이자를 비우면 약정대로 붙은 이자, 세금을 비우면 15.4%로 계산해요. 확인서와 다르면 실제 금액을 적어요. 만기 상환은 일 마감이 해요.
+        fields:
+          - {name: holding_id, source: term_holdings_v.holding_id, column: holding_id, readonly: true}
+          - {name: date, label: 상환일, type: date, default: today}
+          - {name: principal, label: 돌려받는 원금, type: number}
+          - {name: interest, label: 이자(세전), type: number}
+          - {name: tax, label: 원천징수, type: number}
+      - id: price
+        label: 기준가 반영
+        tx: STP1280U03
+        lock: write_lock
+        needs_row: true
+        when: {fund: [Y], open: [Y]}
+        shows: [product_name, units, price, value]
+        note: 증권사가 공시한 그날의 기준가(1,000좌당)를 넣어요. 평가금액과 장부금액의 차이를 평가손익으로 잡아요.
+        fields:
+          - {name: holding_id, source: term_holdings_v.holding_id, column: holding_id, readonly: true}
+          - {name: price, label: 기준가}
+          - {name: date, label: 기준일, type: date, default: today}
+      - id: fund_redeem
+        label: 환매
+        tx: STP1280U05
+        lock: write_lock
+        needs_row: true
+        when: {fund: [Y], open: [Y]}
+        shows: [product_name, units, principal, value]
+        note: 환매한 좌수(비우면 전부)와 받은 세전 금액을 넣어요. 법인은 보통 다음 날 기준가로 환매돼요. 세금을 비우면 이익의 15.4%로 계산해요.
+        fields:
+          - {name: holding_id, source: term_holdings_v.holding_id, column: holding_id, readonly: true}
+          - {name: date, label: 환매일, type: date, default: today}
+          - {name: units, label: 환매 좌수, type: number}
+          - {name: proceeds, label: 받은 금액(세전), type: number}
+          - {name: tax, label: 원천징수, type: number}
+  - id: moves
+    title: 거래 이력
+    tab: contracts
+    tx: STP1280R02
+    load: master
+    master: contracts
+    link: {holding_id: holding_id}
+    columns:
+      - {name: date, source: term_position_ledger.date, format: date}
+      - {name: kind, source: term_position_ledger.kind, format: code}
+      - {name: principal_delta, source: term_position_ledger.principal_delta, format: money}
+      - {name: units_delta, source: term_position_ledger.units_delta, format: number}
+      - {name: accrued_delta, source: term_position_ledger.accrued_delta, format: money}
+      - {name: valuation_delta, source: term_position_ledger.valuation_delta, format: money}
+      - {name: interest, source: term_position_ledger.interest, format: money}
+      - {name: tax, source: term_position_ledger.tax, format: money}
+      - {name: cash, label: 예치금 증감, format: money, color: sign, help: "그 일로 증권예치금이 움직인 금액 (가입은 −)"}
+      - {name: recorded_at, label: 기록 시각, format: datetime}
+  - id: products
+    title: 상품
+    tab: products
+    tx: STP1280R03
+    load: open
+    key: product_id
+    meta: {products: 상품}
+    columns:
+      - {name: product_id, source: term_products.product_id, format: code}
+      - {name: asset_type, source: term_products.asset_type, format: code}
+      - {name: name, source: term_products.name}
+      - {name: inst_name, label: 기관}
+      - {name: contracts, label: 계약, format: number, help: "이 계좌에서 이 상품에 가입한 계약 수"}
+      - {name: open_contracts, label: 보유 계약, format: number}
+      - {name: created_by, source: term_products.created_by}
+      - {name: created_at, source: term_products.created_at, format: datetime}
+    actions:
+      - id: add
+        label: 추가
+        tx: STP1280U06
+        lock: write_lock
+        note: 증권사가 파는 상품 하나를 등록해요. 상품 ID는 자동으로 매기고, 등록한 뒤에는 고치지 않아요.
+        fields:
+          - {name: kind, source: term_products.asset_type, type: select, options: [RP, NOTE, MMF, BILL], default: RP}
+          - {name: name, source: term_products.name}
+  - id: rounds
+    title: 맞춰 본 회차
+    tab: recon
+    tx: STP1280R04
+    load: open
+    key: round_key
+    meta: {rounds: 회차, last: 마지막}
+    columns:
+      - {name: round_key, label: 회차 키, format: code, hidden: true}
+      - {name: base_date, source: asset_recons.base_date, format: date}
+      - {name: round_no, source: asset_recons.round_no, format: number}
+      - {name: source, source: asset_recons.source, format: code}
+      - {name: created_by, source: asset_recons.created_by}
+      - {name: compared, label: 맞춘 묶음, format: number}
+      - {name: gaps, label: 차이 묶음, format: number}
+      - {name: diff, label: 차이 합계, format: money, color: sign, help: "증권사 − 원장 (맞춰 보는 묶음만)"}
+      - {name: verdict, label: 결과, color: status, display: pill}
+    actions:
+      - id: typed
+        label: 추가
+        tx: STP1280U07
+        lock: write_lock
+        note: 증권사 화면(HTS 0891 계좌 자산비중 아래 표, 앱의 자산 화면)의 평가금액을 묶음별로 옮겨 적어요. 없는 자산은 0이나 빈칸이에요. 원장 금액은 지금 원장 값이에요.
+        fields:
+          - {name: base_date, source: asset_recons.base_date, type: date, default: today, at: base_date}
+          - {name: rp_note, label: RP·발행어음, type: number}
+          - {name: bill, label: CD·CP·전단채, type: number}
+          - {name: fund, label: 펀드·MMF, type: number}
+          - {name: els, label: ELS·DLS, type: number}
+          - {name: other, label: 그 밖, type: number}
+      - id: broker
+        label: 증권사에서 받기
+        tx: STP1280U08
+        lock: write_lock
+        note: 증권사 투자계좌자산현황을 받아 오늘 회차로 남겨요. 실전 계좌가 증권사와 연결된 화면에서만 돼요.
+  - id: groups
+    title: 자산 묶음별 금액
+    tab: recon
+    tx: STP1280R05
+    load: master
+    master: rounds
+    link: {round_key: round_key}
+    about: [base_date, round_no]
+    columns:
+      - {name: group_code, source: asset_recons.group_code, format: code}
+      - {name: broker_amount, source: asset_recons.broker_amount, format: money}
+      - {name: ledger_amount, source: asset_recons.ledger_amount, format: money}
+      - {name: diff, label: 차이, format: money, color: sign, help: "증권사 − 원장"}
+      - {name: verdict, label: 결과, color: status, display: pill}

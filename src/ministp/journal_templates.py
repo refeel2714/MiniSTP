@@ -81,6 +81,7 @@ KIND_NAMES = {
     "INTEREST_ACCRUAL": "이자 발생", "COUPON": "이자 지급", "REDEMPTION": "만기 상환",
     "BOND_VALUATION": "채권 평가", "BOND_VALUATION_REVERSAL": "채권 평가 환입", "BOND_AMORTIZATION": "채권 상각",
     "TERM_PLACEMENT": "단기금융 가입", "TERM_ACCRUAL": "단기금융 이자 발생", "TERM_REDEMPTION": "단기금융 상환",
+    "TERM_VALUATION": "MMF 평가",
 }
 SIDE_NAMES = {"D": "차변", "C": "대변"}
 
@@ -89,7 +90,7 @@ CATEGORIES = {"1": "자금·기초", "2": "체결", "3": "결제", "4": "평가"
               "7": "정정·조정"}
 KIND_CATEGORY = {
     "DEPOSIT": "1", "WITHDRAWAL": "1", "TRANSFER_IN": "1", "TRANSFER_OUT": "1", "OPENING": "1", "BOOK_CASH_MOVE": "1",
-    "TERM_PLACEMENT": "1", "TERM_ACCRUAL": "5", "TERM_REDEMPTION": "5",
+    "TERM_PLACEMENT": "1", "TERM_ACCRUAL": "5", "TERM_REDEMPTION": "5", "TERM_VALUATION": "4",
     "EXECUTION": "2", "LATE_EXECUTION": "2",
     "SETTLEMENT": "3",
     "VALUATION": "4", "VALUATION_REVERSAL": "4", "BOND_VALUATION": "4", "BOND_VALUATION_REVERSAL": "4",
@@ -158,12 +159,13 @@ EVENT_NAMES = {
     "JT-4001": "평가 환입", "JT-4021": "채권 평가 환입", "JT-4101": "평가 이익", "JT-4102": "평가 손실", "JT-4121": "채권 평가 이익",
     "JT-4122": "채권 평가 손실", "JT-4201": "FVOCI 평가 이익", "JT-4202": "FVOCI 평가 손실", "JT-4221": "FVOCI 채권 평가 이익",
     "JT-4222": "FVOCI 채권 평가 손실",
+    "JT-4141": "MMF 기준가 평가",
     # 5 이자·상각·상환
     "JT-5021": "채권 이자 발생", "JT-5022": "채권 이자 발생 환입", "JT-5023": "채권 이자 지급", "JT-5121": "채권 만기 상환 이익",
     "JT-5122": "채권 만기 상환 손실", "JT-5221": "FVOCI 채권 할인 상각", "JT-5222": "FVOCI 채권 할증 상각",
     "JT-5223": "FVOCI 채권 만기 상환 이익", "JT-5224": "FVOCI 채권 만기 상환 손실", "JT-5321": "상각후원가 채권 할인 상각",
     "JT-5322": "상각후원가 채권 할증 상각", "JT-5323": "상각후원가 채권 만기 상환 이익", "JT-5324": "상각후원가 채권 만기 상환 손실",
-    "JT-5041": "단기금융 이자 발생", "JT-5042": "단기금융 상환",
+    "JT-5041": "단기금융 이자 발생", "JT-5042": "단기금융 상환", "JT-5043": "MMF 환매",
     # 6 권리
     "JT-6001": "배당 인식", "JT-6002": "배당 입금", "JT-6003": "배당 인식 취소", "JT-6004": "분배금 인식", "JT-6005": "분배금 입금",
     "JT-6006": "분배금 인식 취소", "JT-6101": "병합 장부금액 내보냄", "JT-6102": "병합 장부금액 받음", "JT-6201": "FVOCI 병합 장부금액 내보냄",
@@ -582,6 +584,22 @@ TEMPLATES += (
         C(A.INTEREST_INCOME, "받은 이자가 미수수익보다 많은 만큼", "R-164"),
         D(A.INTEREST_INCOME, "받은 이자가 미수수익보다 적은 만큼 (중도 해지)", "R-164")),
         "이자는 받은 금액을 따라가요"),
+    # R-167 MMF: 좌수·기준가로 평가해요(FVPL). 가입은 JT-1041 그대로예요.
+    JournalTemplate("JT-4141", "TermPriceEvent", "TERM_VALUATION", "MMF 기준가 평가", (
+        D(A.TERM_VALUATION, "평가금액(좌수 × 기준가 ÷ 1,000) − 장부금액, 오를 때", "R-167"),
+        C(A.VALUATION_GAIN, "같은 금액", "R-167"),
+        D(A.VALUATION_LOSS, "장부금액 − 평가금액, 내릴 때", "R-167"),
+        C(A.TERM_VALUATION, "같은 금액", "R-167")),
+        "기준가를 넣을 때마다 그 차이만 잡아요(환입 없이 누적)"),
+    JournalTemplate("JT-5043", "TermRedemptionEvent", "TERM_REDEMPTION", "MMF 환매", (
+        D(A.CASH, "환매 대금 − 원천징수세액", "R-167"),
+        D(A.PREPAID_TAX, "원천징수세액 (환매 이익에 법인세 14% + 지방소득세 1.4% 추정)", "R-167"),
+        C(A.TERM_DEPOSIT, "환매 좌수의 매입원가 (좌수 비율)", "R-167"),
+        C(A.TERM_VALUATION, "환매 좌수의 평가조정 (좌수 비율, 이익일 때)", "R-167"),
+        D(A.TERM_VALUATION, "환매 좌수의 평가조정 (손실일 때)", "R-167"),
+        C(A.DISTRIBUTION_INCOME, "환매 대금 − 매입원가 − 평가조정, 남을 때", "R-167"),
+        D(A.DISTRIBUTION_INCOME, "모자랄 때", "R-167")),
+        "이미 평가로 잡은 몫은 평가조정에서 지우고 나머지만 분배금수익이에요"),
 )
 
 # 목록은 코드 순서(이벤트 성격 → 보유 목적 → 순번)예요.
@@ -592,7 +610,8 @@ REVERSALS = frozenset(t.code for t in TEMPLATES if any(ln.account is None for ln
 # 무작위 장부 시험(tests/unit/test_ledger_properties.py)이 이 쌍 밖에서는 두 모형이 함께 맞는 전표가 없는지 확인해요.
 CO_FIT: tuple[tuple[str, str], ...] = (("JT-2102", "JT-2103"), ("JT-2105", "JT-2106"), ("JT-2202", "JT-2203"), ("JT-2205", "JT-2206"),
                                     ("JT-2122", "JT-2123"), ("JT-2125", "JT-2126"), ("JT-5121", "JT-5122"),
-                                    ("JT-2322", "JT-2323"), ("JT-2222", "JT-2223"), ("JT-5323", "JT-5324"), ("JT-5223", "JT-5224"))
+                                    ("JT-2322", "JT-2323"), ("JT-2222", "JT-2223"), ("JT-5323", "JT-5324"), ("JT-5223", "JT-5224"),
+                                    ("JT-5042", "JT-5043"))
 
 
 def line_keys(t: JournalTemplate) -> list[tuple[str, str]]:
