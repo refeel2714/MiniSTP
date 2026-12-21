@@ -61,6 +61,18 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
         for i, st in enumerate(screen.guide, 1):
             out.append(f"| {i} | `{st.target}` | {_cell(st.title)} | {_cell(st.text)} | {_cell(st.rule)} |")
         out.append("")
+    if screen.assets:
+        from .definitions import asset_tabs
+        names = " · ".join(a["name"] for a in asset_tabs(screen))
+        filtered = ", ".join(f"{g.id}(`{g.asset_col}`)" for g in screen.grids if g.asset_col) or "없음"
+        out += ["## 자산 탭", "", f"조회조건 위에서 자산을 골라요: {names}. 사용 중인 상품 유형이 있는 묶음만 나와요.", "",
+                f"- 고른 자산의 줄만 받는 그리드(거르는 열): {filtered}. 상품 유형을 모르는 줄(예수금 같은 계좌 공통 줄)은 늘 보여요.",
+                "- 주소에 `?asset=묶음번호`를 붙이면 그 자산으로 열려요 (0 전체).", ""]
+        for t in screen.tabs:
+            if "assets" in t:
+                out.append(f"- 탭 {t['title']}: 자산 묶음 {', '.join(str(n) for n in t['assets'])}에서 보여요")
+        if any("assets" in t for t in screen.tabs):
+            out.append("")
     if screen.tabs or screen.layout == "split":
         out += ["## 화면 구성", ""]
         if screen.tabs:

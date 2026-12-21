@@ -188,8 +188,9 @@ def test_tools_blocks_and_the_block_request(ctx, sample, conn):
         "financials": ("운영", "MCP 서버 (DART 인터넷)"), "excel_sheet": ("운영", "MCP 서버 (첨부 폴더)"),
         "integrity_check": ("운영", "MCP 서버")}                          # 예정이던 넷은 12/11 운영으로
     assert "예정" not in {t["state"] for t in tools.values()}
-    assert tools["holdings"]["state"] == "운영" and tools["holdings"]["kinds"] == 3   # 번역·질문·실행 요청
+    assert tools["holdings"]["state"] == "운영" and tools["holdings"]["kinds"] == 4   # 번역·질문·실행 요청·간편 질문(R-165)
     assert tools["submit_order_plan"]["used_where"] == "AI 작업자 전용" and tools["submit_order_plan"]["kinds"] == 1
+    assert tools["open_screen"]["used_where"] == "AI 작업자 전용" and tools["open_screen"]["kinds"] == 1
     assert (tools["accounts"]["used_where"], tools["accounts"]["kinds"]) == ("MCP 서버 전용", 0)   # 부른 사람의 계좌
     given = {r["user"]: r["given"] for r in rows(run_tx("STP9200R02", ctx, {"name": "submit_translation"}))}
     assert given["AI 작업자 · 전략 번역"] is True and given["MCP 읽기 서버 (Claude 데스크톱·Claude Code)"] is False
@@ -390,3 +391,24 @@ def test_while_the_ai_works_the_answer_spot_shows_waiting_then_thinking_then_the
     doc = rows(run_tx("STP9100R02", ctx, {"job_date": a.job_date, "job_no": a.job_no}))
     assert [(d["who"], d["head"]) for d in doc][1:] == [("ai", "AI"), ("system", "결과")]
     assert press(client, "STP9100U03", job_date=b.job_date, job_no=b.job_no).status_code == 200
+
+
+def test_the_quick_ai_panel_asks_from_any_screen_and_shows_only_my_answer(ctx, sample, conn):
+    """간편 AI (R-165): 버튼 하나(STP9100U05)로 묻고, 답 자리(STP9100R05)는 맡긴 사람만 봐요."""
+    client = writer(sample)
+    r = press(client, "STP9100U05", question="결재 기다리는 주문 있어?", screen="STP-5100",
+              context="[자산 탭] 전체")
+    assert r.status_code == 200, r.json()
+    got = r.json()["data"]
+    assert got["kind"] == "QUICK" and got["heavy"] == "" and "간편 질문" in r.json()["message"]
+    j = ai_ops.get_job(conn, ctx.today, got["job_no"])
+    assert j.screen_id == "STP-5100" and j.prompt.endswith("[지금 화면] STP-5100\n[자산 탭] 전체")
+    [row] = rows(run_tx("STP9100R05", ctx, {"job_date": got["job_date"], "job_no": got["job_no"]}))
+    assert (row["kind"], row["status"], row["text"], json.loads(row["links"])) == ("QUICK", "QUEUED", "", [])
+    r = press(client, "STP9100U05", question="지난 6개월 손익을 엑셀로 뽑아 줘", screen="STP-3100")
+    heavy = r.json()["data"]
+    assert heavy["kind"] == "ASK" and heavy["heavy"] == "엑셀·파일을 만드는 일" and "AI 작업함" in r.json()["message"]
+    for d in (got, heavy):
+        assert press(client, "STP9100U03", job_date=d["job_date"], job_no=d["job_no"]).status_code == 200
+    with audit.acting_as("UI", "someone-else"), pytest.raises(Exception, match="내가 맡긴 작업만"):
+        run_tx("STP9100R05", ctx, {"job_date": got["job_date"], "job_no": got["job_no"]})

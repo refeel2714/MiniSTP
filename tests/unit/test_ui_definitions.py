@@ -888,3 +888,62 @@ def test_right_tabs_show_one_detail_at_a_time_instead_of_stacking():
     one = replace(s, grids=[g for g in s.grids if g.id in ("jobs", "result")])
     assert any("둘 이상일 때" in e for e in _layout_problems(one, "s"))
     assert sorted(k for k, x in screens.items() if x.right != "stack") == ["STP-0100", "STP-0400", "STP-5200", "STP-9100", "STP-9500", "STP-9510"]   # 화면 안내도 탭(개요·설명 단계·구성), 5200은 사용자의 화면 권한·그룹·결재 권한 (R-155), 변경 소식, 개발 요청도 탭(요청서·AI 해석·진행·증적)(전문·DB 변경)
+
+
+# ---------- 자산 탭 (12/17 화면 원칙: 조회·종목·결재·대사는 한 화면에 자산 탭) ----------
+
+def _asset_screen(assets, tabs=(), asset_col=None):
+    cols = [Column("symbol", "instruments.symbol", format="code"), Column("qty", "positions_v.qty", format="number")]
+    grids = [Grid("g", "보유", "STP1100R01", cols, load="open", asset_col=asset_col, tab=tabs[0]["id"] if tabs else None)]
+    if tabs:
+        grids.append(Grid("h", "다른 표", "STP1100R02", [Column("qty", "positions_v.qty", format="number")], load="open",
+                          tab=tabs[1]["id"]))
+    return {"STP-1100": Screen("STP-1100", "잔고", "", [], grids, tabs=list(tabs), assets=list(assets))}
+
+
+def test_asset_tabs_show_groups_in_use_with_all_first():
+    s = _asset_screen([0, 1, 2, 3, 4], asset_col="symbol")["STP-1100"]
+    assert resolve(s, CATALOG)["assets"] == [{"no": 0, "name": "전체"}, {"no": 1, "name": "주식"},
+                                            {"no": 2, "name": "ETF·ETN"}, {"no": 3, "name": "채권"}]   # 펀드는 아직 사용 전
+    assert validate(_asset_screen([0, 1, 2], asset_col="symbol"), CATALOG) == []
+
+
+@pytest.mark.parametrize("screens, problem", [
+    (_asset_screen([], asset_col="symbol"), "자산 탭(assets)이 없는 화면에서 asset_col"),
+    (_asset_screen([1, 1]), "겹치지 않는 자산 묶음 번호"),
+    (_asset_screen([1, 12]), "겹치지 않는 자산 묶음 번호"),
+    (_asset_screen([0, 4]), "사용 중인 묶음이 둘 이상"),
+    (_asset_screen([0, 1], asset_col="name"), "asset_col name은 이 그리드의 열"),
+    (_asset_screen([0, 1], tabs=[{"id": "a", "title": "가", "assets": [0, 3]}, {"id": "b", "title": "나"}]),
+     "화면의 assets"),
+    (_asset_screen([1, 2], tabs=[{"id": "a", "title": "가", "assets": [1]}, {"id": "b", "title": "나", "assets": [1]}]),
+     "자산 탭 ETF·ETN에서 보이는 탭이 없어요"),
+])
+def test_asset_tab_problems(screens, problem):
+    errs = validate(screens, CATALOG)
+    assert any(problem in e for e in errs), errs
+
+
+class _Conn:
+    def __init__(self, kinds):
+        self.kinds = kinds
+
+    def execute(self, sql, params):
+        codes = params[0]
+        return type("R", (), {"fetchall": lambda _: [(c, self.kinds[c]) for c in codes if c in self.kinds]})()
+
+
+def test_an_asset_tab_keeps_the_rows_of_its_group_and_the_rows_of_no_asset():
+    from ministp.queries import Dataset
+    from ministp.ui.transactions import by_asset_group
+    conn = _Conn({"005930": "STOCK", "069500": "ETF", "KR1035": "BOND"})
+    ds = Dataset(("symbol", "qty"), (("005930", 1), ("069500", 2), ("KR1035", 3), (None, 4)))
+    other = Dataset(("x",), ((1,),))
+    out = by_asset_group(conn, {"main": ds, "other": other}, "2:symbol")
+    assert [r[1] for r in out["main"].rows] == [2, 4] and out["other"] is other    # 예수금 같은 줄(None)은 남아요
+    assert by_asset_group(conn, {"main": ds}, "0:symbol")["main"] is ds               # 전체는 거르지 않아요
+    typed = Dataset(("asset_type", "v"), (("STOCK", 1), ("BOND", 2), ("STOCK,ETF,ETN", 3), (None, 4)))
+    assert [r[1] for r in by_asset_group(conn, {"m": typed}, "2:asset_type")["m"].rows] == [3, 4]
+    assert [r[1] for r in by_asset_group(conn, {"m": typed}, "3:asset_type")["m"].rows] == [2, 4]
+    with pytest.raises(TxError):
+        by_asset_group(conn, {"m": typed}, "x:asset_type")

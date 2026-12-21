@@ -1,7 +1,7 @@
 id: STP-1200
 title: 주문·체결 블로터
 added: 2026-11-26
-purpose: 왼쪽에서 주문마다 전송 → 접수 → 체결 → 결제 가운데 어디까지 왔는지 한 줄로 보고, 주문을 고르면 오른쪽에 접수 내용과 체결별 결제 예정일·결제일이 나와요. 결재 요청으로 나간 주문은 주문지 번호(R0001-02 = 그날 첫 주문지의 둘째 줄, 날짜는 따로)가 붙고, 오른쪽 아래에 그 주문지의 모든 줄과 체결률이 나와요. 주문지 번호 → 주문 ID(이 시스템이 낸 주문, S0003) → 증권사 주문번호 → 체결번호(E0003-01, 주문 순번을 따라감) 순서로 이어져요. 결제는 예수금 화면과 같은 원장에서 읽어요.
+purpose: 왼쪽에서 주문마다 전송 → 접수 → 체결 → 결제 가운데 어디까지 왔는지 한 줄로 보고, 주문을 고르면 오른쪽에 접수 내용과 체결별 결제 예정일·결제일이 나와요. 결재 요청으로 나간 주문은 주문지 번호(R0001-02 = 그날 첫 주문지의 둘째 줄, 날짜는 따로)가 붙고, 오른쪽 아래에 그 주문지의 모든 줄과 체결률이 나와요. 주문지 번호 → 주문 ID(이 시스템이 낸 주문, S0003) → 증권사 주문번호 → 체결번호(E0003-01, 주문 순번을 따라감) 순서로 이어져요. 결제는 예수금 화면과 같은 원장에서 읽어요. 위쪽 자산 탭(전체·주식·ETF·ETN·채권)으로 자산을 골라요. 주식·ETF·ETN은 이 블로터에서 보고, 채권은 그날의 채권 주문과 체결별 결제금액을 읽기만 해요(주문과 결재는 채권 주문 STP-1240, 두 번 누르면 그 화면으로).
 summary: 주문마다 전송 → 접수 → 체결 → 결제 가운데 어디까지 왔는지 봐요.
 guide:
   - target: conditions
@@ -21,11 +21,17 @@ guide:
     text: 결재 요청으로 나간 주문은 주문지 번호가 붙어요(R0001-02 = 그날 첫 주문지의 둘째 줄). 단건이든 바스켓이든 결재 요청 한 번이 주문지 하나예요. 여기에 그 주문지의 모든 줄과 체결률이 나와요.
 layout: split
 left: 58
+assets: [0, 1, 2, 3]
+tabs:
+  - {id: stock, title: 주식·ETF·ETN, assets: [0, 1, 2]}
+  - {id: bond, title: 채권, assets: [0, 3]}
 conditions:
   - {name: day, type: date, source: oms_orders.trade_date, default: today}
 grids:
   - id: orders
     title: 주문
+    tab: stock
+    asset_col: asset_type
     live: true
     key: client_id
     tx: STP1200R01
@@ -47,6 +53,7 @@ grids:
       - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
   - id: order
     title: 접수 내용
+    tab: stock
     tx: STP1200R02
     dataset: order
     load: master
@@ -68,6 +75,7 @@ grids:
       - {name: fill_rate, label: 체결률(%), format: rate}
   - id: fills
     title: 체결·결제
+    tab: stock
     tx: STP1200R02
     dataset: fills
     load: master
@@ -88,6 +96,7 @@ grids:
       - {name: exec_id, source: position_ledger.exec_id, format: code, hidden: true}
   - id: lines
     title: 주문지 줄
+    tab: stock
     tx: STP1200R02
     dataset: lines
     load: master
@@ -111,3 +120,43 @@ grids:
       - {name: reason, label: 사유}
       - {name: client_id, source: oms_orders.client_id, format: code, hidden: true}
       - {name: order_seq, label: 주문 ID, format: code, hidden: true}
+  - id: bonds
+    tab: bond
+    title: 채권 주문
+    live: true
+    tx: STP1200R03
+    load: open
+    key: request_key
+    meta: {orders: 요청·주문, waiting: 결재 대기, filled: 체결 액면, open: 미체결 액면}
+    drill: {screen: STP-1240, params: {date_from: trade_date, date_to: trade_date}}
+    columns:
+      - {name: request_key, label: 요청 키, format: code, hidden: true}
+      - {name: request_no, source: bond_order_requests.request_no, format: number}
+      - {name: state, label: 진행, color: status, display: pill}
+      - {name: trade_date, source: bond_order_requests.trade_date, format: date}
+      - {name: symbol, source: bond_order_requests.symbol, format: code, hidden: true}
+      - {name: name, source: bond_issues.name, display: badge, code: symbol}
+      - {name: side, source: bond_order_requests.side, format: code, color: side, display: pill}
+      - {name: face, source: bond_order_requests.face, format: money}
+      - {name: amount, label: 주문금액, format: money, help: "액면 × 지정가 ÷ 10,000, 경과이자 포함"}
+      - {name: filled_face, label: 체결 액면, format: money}
+      - {name: remaining, label: 미체결 액면, format: money}
+      - {name: client_id, source: bond_orders.client_id, format: code, hidden: true}
+      - {name: order_no, source: bond_order_acks.order_no, format: code}
+  - id: bond_fills
+    tab: bond
+    title: 체결과 결제금액
+    tx: STP1200R04
+    load: master
+    master: bonds
+    link: {client_id: client_id}
+    key: exec_id
+    columns:
+      - {name: exec_id, label: 체결 ID, format: code}
+      - {name: date, source: bond_position_ledger.date, format: date}
+      - {name: face, label: 체결 액면, format: money}
+      - {name: price, label: 체결가, format: rate}
+      - {name: amount, label: 체결금액, format: money}
+      - {name: accrued, label: 경과이자, format: money}
+      - {name: commission, label: 수수료, format: money}
+      - {name: cash, label: 결제금액, format: money, help: "그 체결로 예치금이 움직인 금액 (매수는 −)"}

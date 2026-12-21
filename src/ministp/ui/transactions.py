@@ -131,10 +131,19 @@ def _order(c: TxContext, p) -> TxResult:
     return TxResult({"order": order, "fills": d.fills, "lines": r.lines})
 
 
+# 자산 탭이 대사 줄을 가르는 상품 유형: 종목 줄은 그 종목의 유형, 채권 항목은 채권, 체결 수량(일자 줄)은 거래소 주식·ETF·ETN,
+# 예수금처럼 계좌 전체인 줄은 비워 둬서 어느 탭에서나 보여요
+_RECON_ASSET = {"BOND_FACE": "BOND", "BOND_EXEC_FACE": "BOND", "EXEC_QTY": "STOCK,ETF,ETN"}
+
+
 def _recon(c: TxContext, p) -> TxResult:
-    return TxResult({"main": q.recon_history(c.conn, p.get("date_from"), p.get("date_to"),
-                                             p.get("kind") or "DAILY_RECON", bool(p.get("only_breaks")),
-                                             c.account_id)})
+    ds = q.recon_history(c.conn, p.get("date_from"), p.get("date_to"), p.get("kind") or "DAILY_RECON",
+                         bool(p.get("only_breaks")), c.account_id)
+    item, key = ds.columns.index("item"), ds.columns.index("key")
+    keys = sorted({r[key] for r in ds.rows if r[item] not in _RECON_ASSET})
+    kinds = dict(c.conn.execute("select symbol, asset_type from instruments where symbol = any(%s)", (keys,)).fetchall()) if keys else {}
+    rows = tuple((*r, _RECON_ASSET.get(r[item]) or kinds.get(r[key])) for r in ds.rows)
+    return TxResult({"main": Dataset((*ds.columns, "asset_type"), rows)})
 
 
 MAX_CALENDAR_DAYS = 800   # 달력 보기는 두 해 남짓까지
@@ -274,9 +283,18 @@ def _close_steps(c: TxContext, p) -> TxResult:
     if not p.get("date"):
         raise TxError("영업일이 필요해요")
     try:
-        return TxResult({"main": q.close_steps(c.conn, c.calendar, c.fees, c.today, p["date"], c.account_id)})
+        steps = q.close_steps(c.conn, c.calendar, c.fees, c.today, p["date"], c.account_id)
     except KeyError as e:
         raise TxError(e.args[0]) from e
+    # R-161: 그날 앞에 일 마감을 하지 않은 영업일 ('오늘' 홈이 지금 할 일로 알려요)
+    from ..ops import OpsError, days_text, missed_days
+    try:
+        missed = missed_days(c.books, min(p["date"], c.today))
+    except (OpsError, LookupError, ValueError):   # 원장 검증에 실패한 장부: 단계 표가 그 까닭을 보여 주니 빠진 날 알림만 쉬어요
+        missed = []
+    return TxResult({"main": steps}, {"missed": days_text(missed) if missed else "", "missed_count": len(missed),
+                                      "missed_first": missed[0].isoformat() if missed else "",
+                                      "missed_last": missed[-1].isoformat() if missed else ""})
 
 
 def _events(c: TxContext, p) -> TxResult:
@@ -514,6 +532,13 @@ def _bond_orders(c: TxContext, p) -> TxResult:
                                      "waiting": f"{sum(r['status'] == 'PENDING' for r in rows):,}건", "user": user,
                                      "request_lock": write, "send_lock": send, "approve_lock": approve,
                                      "cancel_order_lock": write})
+
+
+def _blotter_bonds(c: TxContext, p) -> TxResult:
+    """블로터의 채권 탭 (자산 탭 틀): 채권 주문(STP-1240)의 목록을 그날 하루로, 읽기만 해요. 주문과 결재는 STP-1240에서."""
+    day = p.get("day") or c.today
+    res = _bond_orders(c, {"date_from": day, "date_to": day})
+    return TxResult(res.datasets, {k: res.meta[k] for k in ("orders", "waiting", "filled", "open")})
 
 
 def _approval_bonds(c: TxContext, p) -> TxResult:
@@ -4223,6 +4248,28 @@ def _job_doc_result(c: TxContext, j) -> TxResult:
     return TxResult({"main": Dataset(DOC_COLS, rows)}, {"title": title})
 
 
+QUICK_COLS = ("label", "kind", "status", "status_name", "message", "text", "links", "screen_id")
+
+
+def _quick_answer(c: TxContext, p) -> TxResult:
+    """간편 AI 패널 (R-165): 내가 맡긴 작업 하나의 지금 상태와 답, 화면 이동. 다른 사람의 작업은 보이지 않아요."""
+    import json
+    from .. import ai_ops, approval
+    if not p.get("job_date") or not p.get("job_no"):
+        raise TxError("LLM 요청번호가 필요해요")
+    try:
+        j = ai_ops.get_job(c.conn, p["job_date"], int(p["job_no"]))
+    except ai_ops.AiError as e:
+        raise TxError(str(e)) from None
+    if j.requested_by != approval.actor():
+        raise TxError("내가 맡긴 작업만 여기서 봐요")
+    res = j.result or {}
+    links = [x for x in res.get("links") or [] if isinstance(x, dict)]
+    row = (f"{j.job_date:%Y%m%d}-{j.label}", j.kind, j.status, ai_ops.STATUSES.get(j.status, j.status), j.message,
+           res.get("text") or "", json.dumps(links, ensure_ascii=False), j.screen_id)
+    return TxResult({"main": Dataset(QUICK_COLS, (row,))})
+
+
 def _ai_job_result(c: TxContext, p) -> TxResult:
     """STP-9100 오른쪽: 고른 작업을 문서로 (요청·질문·답, AI 답, 결과, 검토)."""
     return _job_doc_result(c, _job_of(c, p))
@@ -4424,6 +4471,8 @@ def _tool_info(name: str) -> tuple[str, str, str]:
     if name == "submit_order_plan":
         return ("주문안 내기", "작업 결과만", "AI 작업자만 써요. 실행 요청의 주문안을 작업 결과에 남겨요. 주문·결재 요청은 만들지 않고, "
                 "사람이 STP-1210으로 넘겨 결재 요청해요")
+    if name == "open_screen":
+        return ("화면 열어 주기", "읽기", "간편 AI만 써요. 답에 처리할 화면을 조회조건을 채워 최대 3개 붙이고, 처리는 사람이 그 화면에서 해요 (R-165)")
     if name in agent_tools.PLANNED:
         title, why = agent_tools.PLANNED[name]
         return title, "읽기", why
@@ -4435,7 +4484,7 @@ def _tool_info(name: str) -> tuple[str, str, str]:
 
 # ---------- STP-9200 도구·블록 (R-131) ----------
 
-WORKER_TOOLS = {"submit_translation": ("TRANSLATE", "CHECK"), "submit_order_plan": ("ACTION",)}   # 작업자만 쓰는 도구와 그 작업
+WORKER_TOOLS = {"submit_translation": ("TRANSLATE", "CHECK"), "submit_order_plan": ("ACTION",), "open_screen": ("QUICK",)}   # 작업자만 쓰는 도구와 그 작업
 MCP_ONLY = "accounts"      # MCP 서버만 주는 도구: 부른 사람이 볼 수 있는 계좌 (작업자는 맡긴 일의 계좌만 봐요)
 
 def _ai_tools(c: TxContext, p) -> TxResult:
@@ -5305,6 +5354,8 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1320R05", "그룹 주문의 계좌별 요청", {"group_key": "text"}, _group_members),
     Tx("STP1200R01", "주문·체결 블로터", {"day": "date"}, _blotter),
     Tx("STP1200R02", "주문의 접수와 체결별 결제, 나간 요청과 그 줄", {"client_id": "text"}, _order),
+    Tx("STP1200R03", "채권 주문 (그날)", {"day": "date"}, _blotter_bonds),
+    Tx("STP1200R04", "채권 주문의 체결", {"client_id": "text"}, _bond_order_fills),
     Tx("STP2100R01", "대사 결과", {"date_from": "date", "date_to": "date", "kind": "text", "only_breaks": "bool"},
        _recon),
     Tx("STP2100R02", "날짜별 대사 요약", {"date_from": "date", "date_to": "date", "kind": "text"}, _recon_days),
@@ -5488,6 +5539,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP8200R03", "실험 체결", {"run_id": "text"}, _lab_fills),
     Tx("STP9100R01", "AI 작업", {"date_from": "date", "date_to": "date", "kind": "text", "status": "text"}, _ai_jobs),
     Tx("STP9100R02", "AI 작업 결과", {"job_date": "date", "job_no": "int"}, _ai_job_result),
+    Tx("STP9100R05", "간편 AI의 답", {"job_date": "date", "job_no": "int"}, _quick_answer),
     Tx("STP9100R03", "AI 작업의 호출", {"job_date": "date", "job_no": "int"}, _ai_job_calls),
     Tx("STP9100R04", "실행 요청의 주문안", {"job_date": "date", "job_no": "int"}, _ai_job_plan),
     Tx("STP9200R01", "AI 도구", {}, _ai_tools),
@@ -5528,10 +5580,15 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
 ]}
 
 
+ASSET_PARAM = "_asset"   # 자산 탭(화면의 assets): "묶음번호:열" — 트랜잭션 조건이 아니라 결과를 거르는 값
+
+
 def run_tx(tx_id: str, ctx: TxContext, raw: dict) -> TxResult:
     tx = TRANSACTIONS.get(tx_id)
     if tx is None:
         raise TxError(f"없는 트랜잭션: {tx_id}")
+    raw = dict(raw)
+    asset = raw.pop(ASSET_PARAM, None)
     unknown = set(raw) - set(tx.params)
     if unknown:
         raise TxError(f"{tx_id}에 없는 조회조건: {', '.join(sorted(unknown))}")
@@ -5545,7 +5602,44 @@ def run_tx(tx_id: str, ctx: TxContext, raw: dict) -> TxResult:
         except (TypeError, ValueError) as e:
             raise TxError(f"{name} 값이 올바르지 않아요: {v}") from e
     res = tx.run(ctx, params)
-    return TxResult({k: _with_numbers(ctx, ds) for k, ds in res.datasets.items()}, res.meta)
+    datasets = res.datasets
+    if asset:
+        datasets = by_asset_group(ctx.conn, datasets, asset)
+    return TxResult({k: _with_numbers(ctx, ds) for k, ds in datasets.items()}, res.meta)
+
+
+def by_asset_group(conn, datasets: dict[str, Dataset], asset: str) -> dict[str, Dataset]:
+    """자산 탭 (12/17 화면 원칙: 조회·종목·결재·대사는 한 화면에 자산 탭): 그리드가 정한 열(`asset_col`)로 그 묶음의 줄만 남겨요.
+
+    열이 상품 유형(…asset_type)이면 그 값으로, 아니면 종목코드로 보고 종목(instruments)의 상품 유형으로 가려요.
+    상품 유형을 모르는 줄(예수금 같은 계좌 공통 줄, 빈 칸)은 어느 탭에서나 남겨요. 묶음 0은 전체라 거르지 않아요.
+    """
+    from .. import asset_catalog
+    group, _, col = str(asset).partition(":")
+    try:
+        group_no = int(group)
+    except ValueError:
+        raise TxError(f"자산 탭 값이 올바르지 않아요: {asset}") from None
+    if group_no == 0:
+        return datasets
+    if group_no not in {g.group_no for g in asset_catalog.GROUPS} or not col:
+        raise TxError(f"자산 탭 값이 올바르지 않아요: {asset}")
+    types = {str(t.asset_type) for t in asset_catalog.TYPES if t.group_no == group_no}
+    out = {}
+    for name, ds in datasets.items():
+        if col not in ds.columns:
+            out[name] = ds
+            continue
+        i = ds.columns.index(col)
+        if col.endswith("asset_type"):   # 여러 유형에 걸친 줄은 "STOCK,ETF"처럼 써요: 하나라도 그 묶음이면 남아요
+            kind = {r[i]: (r[i] if r[i] is None or not any(t in types for t in str(r[i]).split(","))
+                           else next(t for t in str(r[i]).split(",") if t in types)) for r in ds.rows}
+        else:
+            codes = sorted({r[i] for r in ds.rows if r[i]})
+            kind = dict(conn.execute("select symbol, asset_type from instruments where symbol = any(%s)",
+                                     (codes,)).fetchall()) if codes else {}
+        out[name] = Dataset(ds.columns, tuple(r for r in ds.rows if kind.get(r[i]) is None or str(kind[r[i]]) in types))
+    return out
 
 
 _REQUEST_KEY = re.compile(r"^(?P<day>\d{8})-(?P<rno>\d+)$")

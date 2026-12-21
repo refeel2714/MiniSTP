@@ -1096,6 +1096,7 @@
       h("span", { class: "grow" }),
       h("button", { type: "button", class: "jumpbtn", title: "화면이나 종목으로 바로 가기 (Ctrl+K)", onclick: openJump },
         calm() ? "화면·종목·할 일 찾기" : "바로 가기", h("kbd", { text: "Ctrl K" })),
+      QuickAI.button(),
       DATA.user ? whoChip() : null,
       accountPicker(),
       h("span", { class: "env", title: DATA.writable
@@ -1183,11 +1184,137 @@
   function lookSwitch() {
     return h("p", { class: "look" }, h("button", { type: "button", onclick: () => setLook(!calm()) }, calm() ? "예전 모양으로 보기" : "새 모양으로 보기"));
   }
-  // header on top, then the menu tree on the left and the page on the right
+  // header on top, then the menu tree on the left and the page on the right (and 간편 AI on the far right when it is open)
   function frame(screen, main) {
-    app.append(topbar(), h("div", { class: "frame" }, sidebar(screen), main));
+    app.append(topbar(), h("div", { class: "frame" }, sidebar(screen), main, QuickAI.panel()));
     Notices.start();
   }
+
+  // ---------- 간편 AI (R-165, 12/11 사용자 결정) ----------
+  // 화면 옆에서 짧게 묻고, 답과 함께 온 '화면 열기' 버튼으로 그 화면에 가서 사람이 처리해요. 읽기만 해요.
+  // 짧은 질문은 간편 질문으로 맡겨 여기서 답을 기다리고, 무거운 질문(엑셀·문서·긴 기간)은 서버가 AI 작업함(STP-9100)에
+  // 질문으로 맡겨 LLM 요청번호를 알려 줘요. 이 창의 대화는 이 탭에서만(sessionStorage) 이어지고 저장하지 않아요.
+  // 지금 화면의 맥락(화면, 자산 탭, 조회조건, 고른 행)은 화면이 quickContext로 알려 줘요.
+  let quickContext = () => ({ screen: "", text: "첫 화면 '오늘'" });
+  const QuickAI = (() => {
+    const KEY = "stpui.qai", OPEN = "qai.open";
+    const ASK_WHY = "조회 전용으로 열려 있어 물어볼 수 없어요. ui --write 로 다시 열어 주세요.";
+    const DONE = new Set(["DONE", "FAILED", "QUESTION", "CANCELED"]);
+    let box = null, list = null, input = null, sendBtn = null, busy = false;
+    const load = () => { try { return JSON.parse(sessionStorage.getItem(KEY) || "[]"); } catch (e) { return []; } };
+    const save = items => { try { sessionStorage.setItem(KEY, JSON.stringify(items.slice(-20))); } catch (e) { /* private */ } };
+    let items = load();
+    const isOpen = () => prefs.get(OPEN) === "1";
+    function toggle(on = !isOpen()) {
+      prefs.set(OPEN, on ? "1" : "0");
+      if (box) box.hidden = !on;
+      document.body.classList.toggle("qai-on", on);
+      document.querySelectorAll(".qaibtn").forEach(b => b.setAttribute("aria-pressed", String(on)));
+      window.dispatchEvent(new Event("resize"));
+      if (on && input) input.focus();
+    }
+    const linkHref = l => "/screen/" + l.screen + (Object.keys(l.params || {}).length ? "?" + new URLSearchParams(l.params) : "");
+    function bubble(it) {
+      if (it.who === "me") return h("div", { class: "qmsg me" }, h("p", { text: it.text }));
+      const kids = [];
+      if (it.state === "wait") kids.push(h("p", { class: "qwait" }, h("span", { class: "qdots", "aria-hidden": "true" }), it.note || "생각 중이에요"));
+      if (it.text) kids.push(h("div", { class: "qtext" }, mdBlocks(it.text)));
+      if (it.heavy) kids.push(h("div", { class: "qcard" },
+        h("b", { text: "AI 작업함에 맡겼어요" }), h("span", { class: "qno", text: it.label }),
+        h("small", { text: `${it.heavy}이라 길게 답해야 해요. 끝나면 알림이 오고, 답·표·엑셀은 AI 작업함에서 봐요.` }),
+        h("div", { class: "qlinks" },
+          h("a", { class: "qgo", href: "/screen/STP-9100", text: "AI 작업함에서 보기 ›" }),
+          it.question ? h("button", { type: "button", class: "qgo ghost", onclick: () => send(it.question, true), text: "여기서 짧게만 받기" }) : null)));
+      if (it.links && it.links.length) kids.push(h("div", { class: "qlinks" },
+        it.links.map(l => h("a", { class: "qgo", href: linkHref(l), title: `${l.screen} ${l.title}` }, l.label + " ›"))));
+      if (it.error) kids.push(h("p", { class: "qerr", text: it.error }));
+      if (it.label && !it.heavy && it.state !== "wait") kids.push(h("p", { class: "qmeta", text: `${it.label} · 읽기만 했어요 · 숫자는 화면 값 그대로` }));
+      return h("div", { class: "qmsg ai" }, kids);
+    }
+    function draw() {
+      if (!list) return;
+      list.replaceChildren(...(items.length ? items.map(bubble) : [h("div", { class: "qhello" },
+        h("p", { text: "지금 보는 화면에 대해 물어보세요. 답과 함께 처리할 화면을 열어 드려요." }),
+        h("ul", {}, ["오늘 마감하려면 뭐가 남았어?", "결재 대기 중인 요청 중에 한도에 걸리는 게 있어?", "이 종목 왜 대사 차이가 났어?"]
+          .map(q => h("li", {}, h("button", { type: "button", class: "qsuggest", onclick: () => { input.value = q; input.focus(); }, text: q })))))]));
+      list.scrollTop = list.scrollHeight;
+      save(items);
+    }
+    async function follow(it) {     // 답이 올 때까지: 처음에는 자주, 그다음은 천천히 (3분까지)
+      const started = Date.now();
+      while (Date.now() - started < 180000) {
+        await new Promise(r => setTimeout(r, Date.now() - started < 20000 ? 1500 : 4000));
+        let row;
+        try {
+          const res = await call("STP9100R05", { job_date: it.job_date, job_no: it.job_no });
+          const ds = res.datasets.main;
+          row = Object.fromEntries(ds.columns.map((c, i) => [c, ds.rows[0][i]]));
+        } catch (e) { it.state = "done"; it.error = e.message; draw(); return; }
+        if (DONE.has(row.status)) {
+          it.state = "done";
+          it.text = row.text || (row.status === "DONE" ? row.message : "");
+          if (row.status !== "DONE") it.error = `${row.status_name}: ${row.message}`;
+          try { it.links = JSON.parse(row.links || "[]"); } catch (e) { it.links = []; }
+          draw();
+          return;
+        }
+        it.note = row.status === "RUNNING" ? "답을 쓰고 있어요" : Date.now() - started > 15000
+          ? "차례를 기다리고 있어요. AI 작업자가 떠 있지 않으면 답이 오지 않아요 (AI 운영 STP-9400)" : "생각 중이에요";
+        draw();
+      }
+      it.state = "done";
+      it.error = "3분 안에 답이 오지 않았어요. AI 작업함(STP-9100)에서 이어서 보세요";
+      draw();
+    }
+    async function send(text, short = false) {
+      const q = (text ?? input.value).trim();
+      if (!q || busy) return;
+      if (!DATA.can_ask) { toast(ASK_WHY, true); return; }
+      busy = true; sendBtn.disabled = true;
+      if (!short) input.value = "";
+      const ctx = quickContext();
+      items.push({ who: "me", text: short ? q + " (여기서 짧게만)" : q });
+      const it = { who: "ai", state: "wait", note: "맡기는 중이에요" };
+      items.push(it);
+      draw();
+      try {
+        const res = await act("STP9100U05", { question: q, screen: ctx.screen, context: ctx.text, short });
+        Object.assign(it, res.data || {});
+        if (it.heavy) { it.state = "done"; it.question = q; draw(); }
+        else { it.note = "생각 중이에요"; draw(); follow(it); }
+      } catch (e) {
+        it.state = "done"; it.error = e.message; draw();
+      } finally { busy = false; sendBtn.disabled = false; }
+    }
+    function panel() {
+      input = h("textarea", { rows: 2, placeholder: DATA.can_ask ? "이 화면에 대해 물어보세요" : ASK_WHY, "aria-label": "간편 AI에 묻기",
+        disabled: !DATA.can_ask });
+      input.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+      });
+      sendBtn = h("button", { type: "button", class: "qsend", title: "보내기 (Enter)", "aria-label": "보내기", onclick: () => send(), disabled: !DATA.can_ask }, "↑");
+      list = h("div", { class: "qlist", "aria-live": "polite" });
+      box = h("aside", { class: "qai", "aria-label": "간편 AI", hidden: !isOpen() },
+        h("div", { class: "qhead" }, h("b", {}, h("span", { class: "qspark", "aria-hidden": "true", text: "✦" }), " 간편 AI"),
+          h("span", { class: "qhint", text: "읽기·이동만 · Ctrl J" }),
+          items.length ? h("button", { type: "button", class: "qclear", title: "이 창의 대화 지우기", onclick: () => { items = []; draw(); } }, "지우기") : null,
+          h("button", { type: "button", class: "qclose", title: "접기 (Ctrl+J)", "aria-label": "간편 AI 접기", onclick: () => toggle(false) }, "×")),
+        list,
+        h("div", { class: "qinput" }, input, sendBtn));
+      document.body.classList.toggle("qai-on", isOpen());
+      draw();
+      items.filter(it => it.who === "ai" && it.state === "wait" && it.job_no).forEach(follow);   // 화면을 옮겨도 기다리던 답은 이어서
+      return box;
+    }
+    function button() {
+      return h("button", { type: "button", class: "qaibtn", title: "간편 AI (Ctrl+J): 이 화면에 대해 묻고 관련 화면으로 가요",
+        "aria-pressed": String(isOpen()), onclick: () => toggle() }, h("span", { class: "qspark", "aria-hidden": "true", text: "✦" }), " 간편 AI");
+    }
+    document.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "j") { e.preventDefault(); toggle(); }
+    });
+    return { panel, button, toggle };
+  })();
   // Keep the current screen's line in view when the tree is taller than the window.
   function revealLeaf() {
     const on = document.querySelector(".tree a.on");
@@ -1211,18 +1338,47 @@
     const item = (cls, title, text, url, label) => h("div", { class: "titem " + cls }, h("i", { class: "tdot", "aria-hidden": "true" }),
       h("div", { class: "tmain" }, h("b", { text: title }), text ? h("small", { text }) : null),
       url ? h("a", { class: "tgo", href: url, text: label }) : null);
+    // 오늘 공지 (공지 캘린더 STP-0200): 오른쪽 칸에 중요한 것부터. 화면이 붙은 공지는 그 화면으로 가요
+    const notes = h("div", { class: "tnotes" }), notesHead = h("h2", { class: "thead", text: "오늘 공지" });
+    const LEVEL_TONE = { "중요": "bad", "주의": "warn", "안내": "info" };
+    function drawNotes(list) {
+      notesHead.textContent = list && list.length ? `오늘 공지 ${list.length}` : "오늘 공지";
+      if (!list) { notes.replaceChildren(h("div", { class: "tnone", text: "공지를 읽지 못했어요" })); return; }
+      const rank = { "중요": 0, "주의": 1, "안내": 2 };
+      const sorted = [...list].sort((a, b) => (rank[a.level] ?? 3) - (rank[b.level] ?? 3));
+      notes.replaceChildren(...(sorted.length ? sorted.map(n => h("a", { class: "tnote " + (LEVEL_TONE[n.level] || "info"),
+        href: n.screen ? "/screen/" + n.screen : "/screen/STP-0200", title: n.body || "" },
+        h("span", { class: "tlevel", text: n.level }),
+        h("span", { class: "tntext" }, h("b", { text: n.title }),
+          h("small", { text: [n.time, n.instrument_name, n.body].filter(Boolean).join(" · ") }))))
+        : [h("div", { class: "tnone", text: "오늘은 공지가 없어요" })]),
+        h("a", { class: "tmore", href: "/screen/STP-0200", text: "공지 캘린더 열기 ›" }));
+    }
     async function load() {
-      const [steps, asks] = await Promise.all([
-        call("STP2400R02", { date: day }).then(res => objects(res.datasets.main)).catch(() => null),
+      const [stepRes, asks, todays, devs] = await Promise.all([
+        call("STP2400R02", { date: day }).catch(() => null),
         call("STP5100R01", { status: "PENDING", trade_date: DATA.order_day || day }).then(res => objects(res.datasets.main)).catch(() => []),
+        call("STP0200R02", { date: day }).then(res => objects(res.datasets.main)).catch(() => null),
+        call("STP9500R01", { mine: true }).then(res => objects(res.datasets.main)).catch(() => []),
       ]);
+      drawNotes(todays);
+      const steps = stepRes && objects(stepRes.datasets.main);
       if (!steps) { flow.replaceChildren(h("div", { class: "empty", text: "오늘의 작업 단계를 읽지 못했어요. 마감 점검(STP-2400)에서 확인해요" })); return; }
+      // R-161 빠진 영업일: 일 마감을 하지 않은 지난 영업일이 있으면 맨 위에 (오늘을 마감하기 전에 채울지 정해야 해요)
+      const m = stepRes.meta || {};
+      const missed = m.missed_count ? [item("bad", `일 마감을 하지 않은 영업일 ${nf.format(m.missed_count)}일`,
+        `${m.missed}. 오늘을 마감하기 전에 지난 날부터 차례로 채우거나 건너뛸지 정해요`,
+        "/screen/STP-2400?" + new URLSearchParams({ date_from: m.missed_first, date_to: m.missed_last }), "빠진 날 보기")] : [];
+      // 개발 요청 가운데 내 차례 (보완·테스트·확인): 현업은 '지금' 한 줄 그대로
+      const mineNow = devs.filter(r => (r.can_edit && r.status === "RETURNED") || r.can_test || r.can_close);
+      const devItems = mineNow.map(r => item("ask", `개발 요청 ${r.request_text || r.request_no} · ${r.now}`, r.title,
+        "/screen/STP-9500", "개발 요청 열기"));
       const open = steps.filter(left), rest = steps.filter(r => !left(r));
       flow.replaceChildren(...steps.map(r => h("a", { class: "tstep " + (left(r) || "ok"), role: "listitem", href: stepUrl(r), title: r.detail || "" },
         h("span", { class: "tname", text: r.step }), h("span", { class: "tstate", text: r.state }))));
       const waiting = asks.length ? [item("ask", `결재 대기 ${nf.format(asks.length)}건`, asks.slice(0, 3).map(a => a.request_label || a.request_key).join(", ") + (asks.length > 3 ? " …" : ""),
         "/screen/STP-5100", "주문 결재 열기")] : [];
-      const jobs = [...waiting, ...open.map(r => item(left(r), r.kind === "선택" ? `${r.step} (선택)` : r.step, r.detail, stepUrl(r), r.screen ? `${screenTitle(r.screen)} 열기` : "마감 점검 열기"))];
+      const jobs = [...missed, ...waiting, ...devItems, ...open.map(r => item(left(r), r.kind === "선택" ? `${r.step} (선택)` : r.step, r.detail, stepUrl(r), r.screen ? `${screenTitle(r.screen)} 열기` : "마감 점검 열기"))];
       todoHead.textContent = jobs.length ? `지금 할 일 ${jobs.length}` : "지금 할 일";
       todo.replaceChildren(...(jobs.length ? jobs : [h("div", { class: "tnone", text: "지금 할 일이 없어요. 필수 단계가 모두 끝났어요" })]));
       doneHead.hidden = !rest.length;
@@ -1232,7 +1388,9 @@
       h("p", { class: "crumb", text: longDay + (DATA.user ? " · " + (DATA.user.name || DATA.user.id) : "") }),
       h("div", { class: "title" }, h("h1", { text: "오늘" })),
       h("p", { class: "purpose", text: "하루 일이 어디까지 왔는지예요. 칸이나 버튼을 누르면 그 화면이 오늘 날짜로 열려요." }),
-      flow, todoHead, todo, doneHead, done,
+      flow,
+      h("div", { class: "tcols" }, h("div", { class: "tleft" }, todoHead, todo, doneHead, done),
+        h("aside", { class: "tright", "aria-label": "오늘 공지" }, notesHead, notes)),
       h("details", { class: "tall" }, h("summary", { text: "모든 화면" }), DATA.tree.map(a => h("section", { class: "harea" },
         h("h2", {}, a.name, h("span", { class: "hnote", text: a.note })),
         h("div", { class: "tiles" }, a.groups.flatMap(g => g.screens.map(m => h("a", { class: "tile", href: "/screen/" + m.id },
@@ -1582,6 +1740,8 @@
       if (!list.length) return;
       for (const g of list) {
         const params = { ...paramsOf(g), ...(g.fixed || {}) };   // 고정 조회조건은 늘 같은 값
+        delete params._asset;
+        if (g.asset_col && asset) params._asset = `${asset}:${g.asset_col}`;   // 자산 탭: 고른 묶음의 줄만
         grids[g.id].params = params;
         const key = g.tx + JSON.stringify(params);
         if (!calls.has(key)) calls.set(key, { tx: g.tx, params, grids: [] });
@@ -1649,7 +1809,9 @@
         .then(() => load(list.filter(g => g.load === "input"), searchParams));
     }
 
+    let lastPick = null;     // 간편 AI가 읽는 '고른 행'
     function onSelect(master, row) {
+      lastPick = row ? { g: master, row } : null;
       syncArrows();
       const details = def.grids.filter(g => g.load === "master" && g.master === master.id);
       if (!details.length || !row) return;
@@ -1785,6 +1947,62 @@
       opening();
       toast("화면을 처음 상태로 되돌렸어요");
     }
+    // 자산 탭 (12/17 화면 원칙): 조회·종목·결재·대사는 한 화면에서 자산 묶음을 탭으로 골라요. asset_col이 있는 그리드는
+    // 고른 묶음의 줄만 받고(서버가 거름), assets가 붙은 화면 탭은 그 묶음에서만 보여요. 주소의 ?asset=번호로 열 수 있어요.
+    const ASSETS = def.assets || [];
+    const knownAsset = n => ASSETS.some(a => a.no === n);
+    const askedAsset = urlParams.has("asset") ? Number(urlParams.get("asset")) : NaN;
+    const savedAsset = prefs.get("asset." + def.id) === null ? NaN : Number(prefs.get("asset." + def.id));
+    let asset = knownAsset(askedAsset) ? askedAsset : knownAsset(savedAsset) ? savedAsset : ((ASSETS[0] || {}).no ?? 0);
+    let assetPanes = null;   // tabbed()가 채워요: 고른 묶음에 맞는 화면 탭만 보이게
+    function assetStrip() {
+      if (ASSETS.length < 2) return null;
+      const buttons = {};
+      const pick = no => {
+        if (no === asset) return;
+        asset = no;
+        prefs.set("asset." + def.id, String(no));
+        const u = new URL(location.href);
+        u.searchParams.set("asset", String(no));
+        history.replaceState(null, "", u.pathname + u.search);
+        mark();
+        if (assetPanes) assetPanes();
+        const shown = g => grids[g.id].params !== undefined || g.load === "open" || g.load === "input";
+        const list = def.grids.filter(g => g.asset_col && g.load !== "master" && shown(g));
+        def.grids.filter(g => g.asset_col && g.load === "master").forEach(g => grids[g.id].clear("목록에서 행을 고르세요"));
+        if (list.length) load(list, g => (g.load === "input" ? searchParams(g) : grids[g.id].params || searchParams(g)));
+      };
+      const mark = () => ASSETS.forEach(a => {
+        buttons[a.no].setAttribute("aria-checked", String(a.no === asset));
+        buttons[a.no].tabIndex = a.no === asset ? 0 : -1;
+      });
+      const strip = h("div", { class: "atabs", role: "radiogroup", "aria-label": "자산" },
+        h("span", { class: "alabel", text: "자산" }),
+        ASSETS.map(a => buttons[a.no] = h("button", { type: "button", role: "radio", class: "atab", "data-asset": a.no,
+          onclick: () => pick(a.no) }, a.name)));
+      strip.addEventListener("keydown", e => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        const i = ASSETS.findIndex(a => a.no === asset);
+        const next = ASSETS[(i + (e.key === "ArrowRight" ? 1 : ASSETS.length - 1)) % ASSETS.length];
+        pick(next.no);
+        buttons[next.no].focus();
+      });
+      mark();
+      return strip;
+    }
+    // 간편 AI의 맥락: 이 화면, 자산 탭, 조회조건, 고른 행(보이는 열만, 열두 칸까지)
+    quickContext = () => {
+      const vals = condValues(), lines = [`${def.id} ${def.title}`];
+      const a = ASSETS.find(x => x.no === asset);
+      if (a && ASSETS.length > 1) lines.push(`자산 탭: ${a.name}`);
+      const cv = def.conditions.filter(c => vals[c.name] !== undefined && vals[c.name] !== "").map(c => `${c.label}=${vals[c.name]}`);
+      if (cv.length) lines.push("조회조건: " + cv.join(", "));
+      if (lastPick) {
+        const cols = lastPick.g.columns.filter(c => !c.hidden && lastPick.row[c.name] != null && lastPick.row[c.name] !== "").slice(0, 12);
+        lines.push(`고른 행(${lastPick.g.title || lastPick.g.id}): ` + cols.map(c => `${c.label}=${codeName(c, lastPick.row[c.name]) ?? lastPick.row[c.name]}`).join(", "));
+      }
+      return { screen: def.id, text: lines.join("\n") };
+    };
     const conds = def.conditions.length ? h("form", { class: "conds", onsubmit: e => { e.preventDefault(); search(); } },
       h("div", { class: "condlist" }, def.conditions.flatMap(condField)),   // 조건이 넘치면 이 안에서만 두 줄, 버튼은 첫 줄 오른쪽
       h("div", { class: "condbtns" },
@@ -2022,15 +2240,17 @@
           buttons[t.id].tabIndex = t.id === id ? 0 : -1;
         });
         prefs.set(key, id);
+        if (ASSETS.length) prefs.set(key + "." + asset, id);
         window.dispatchEvent(new Event("resize"));   // the shown tab fits itself to the room it has
       };
       const strip = h("div", { class: "tabs", role: "tablist", "aria-label": def.title },
         def.tabs.map(t => buttons[t.id] = h("button", { type: "button", role: "tab", class: "tab", id: "tab-" + t.id,
           onclick: () => show(t.id) }, t.title)));
       strip.addEventListener("keydown", e => {   // ←/→ move between tabs
-        const i = def.tabs.findIndex(t => buttons[t.id] === document.activeElement);
+        const seen = def.tabs.filter(t => !buttons[t.id].hidden);
+        const i = seen.findIndex(t => buttons[t.id] === document.activeElement);
         if (i < 0 || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
-        const next = def.tabs[(i + (e.key === "ArrowRight" ? 1 : def.tabs.length - 1)) % def.tabs.length];
+        const next = seen[(i + (e.key === "ArrowRight" ? 1 : seen.length - 1)) % seen.length];
         show(next.id);
         buttons[next.id].focus();
       });
@@ -2038,11 +2258,25 @@
       const out = def.tabs.map(t => panes[t.id] = h("div", { class: "tabpane", role: "tabpanel", "aria-labelledby": "tab-" + t.id },
         t.layout === "row" ? rowView(list(t))
           : def.layout === "split" && t.layout !== "stack" ? splitView(list(t)) : list(t).flatMap(g => [grids[g.id].pre, grids[g.id].el].filter(Boolean))));
+      // 자산 탭: assets가 붙은 탭은 그 묶음에서만 보여요. 지금 탭이 숨으면 보이는 첫 탭으로, 하나만 남으면 탭 머리를 숨겨요
+      const fits = t => !ASSETS.length || !t.assets || t.assets.includes(asset);
       const saved = prefs.get(key);
-      const first = def.tabs.some(t => t.id === saved) ? saved : def.tabs[0].id;
+      const first = def.tabs.some(t => t.id === saved && fits(t)) ? saved : (def.tabs.find(fits) || def.tabs[0]).id;
       condsFor(first);
       def.tabs.forEach(t => { panes[t.id].hidden = t.id !== first; buttons[t.id].setAttribute("aria-selected", String(t.id === first));
         buttons[t.id].tabIndex = t.id === first ? 0 : -1; });
+      assetPanes = () => {
+        const seen = def.tabs.filter(fits);
+        def.tabs.forEach(t => { buttons[t.id].hidden = !fits(t); });
+        strip.hidden = seen.length < 2;
+        const now = def.tabs.find(t => !panes[t.id].hidden);
+        if (seen.length && (!now || !fits(now))) {
+          const back = seen.find(t => t.id === prefs.get(key + "." + asset)) || seen[0];
+          show(back.id);
+        }
+      };
+      def.tabs.forEach(t => { buttons[t.id].hidden = !fits(t); });
+      strip.hidden = def.tabs.filter(fits).length < 2;
       return [strip, ...out];
     }
     // The two sides fill what is left of the window, so a long list scrolls in place.
@@ -2215,6 +2449,7 @@
         h("a", { class: "spec", href: "/spec/" + def.id, title: "정의 파일과 DB 주석에서 생성한 화면정의서" }, "화면정의서")),
       def.summary ? h("p", { class: "purpose oneline" }, h("span", { text: def.summary }), guideButton())
         : h("p", { class: "purpose", text: def.purpose }),
+      assetStrip(),
       conds,
       (gridBox => (bottomGrips(gridBox), gridBox))(
         h("div", { class: "grids" }, def.tabs && def.tabs.length ? tabbed() : def.layout === "split" ? splitView() : panels)),

@@ -463,3 +463,55 @@ def test_ai_mandate_block_and_lab_commands(ai, broker, capsys, tmp_path):  # noq
     assert cli.run(["mandate", "confirm", "20261123-1", "--note", "확인"], **kw) == 0
     assert cli.run(["mandate", "revoke", "M001", "--reason", "시범 끝"], **kw) == 0
     assert "M001: 해제 (시범 끝)." in capsys.readouterr().out
+
+
+def test_a_quick_question_answers_with_screens_to_open_and_a_heavy_one_goes_to_the_work_box(ai):
+    """간편 AI (R-165, 12/11 사용자): 짧게 답하고 처리할 화면을 열어 줘요. 무거운 질문은 질문(ASK)으로 AI 작업함에."""
+    from ministp import quick_ai
+    conn = ai
+    assert quick_ai.heavy_reason("결재 대기가 몇 건이야?") == ""
+    assert quick_ai.heavy_reason("지난 3개월 매매를 엑셀로 줘") == "엑셀·파일을 만드는 일"
+    assert quick_ai.heavy_reason("전체 종목 손익을 비교 분석해 줘") == "분석·검토 의견"
+    with as_("lee"):
+        with pytest.raises(AiError, match="물어볼 것"):
+            quick_ai.ask(conn, "  ", DAY, account_id="A0001")
+        with pytest.raises(AiError, match="1,000자까지"):
+            quick_ai.ask(conn, "가" * 1001, DAY, account_id="A0001")
+        heavy = quick_ai.ask(conn, "올해 월별 손익을 표로 정리해 줘", DAY, account_id="A0001", screen_id="STP-3100")
+        short = quick_ai.ask(conn, "올해 월별 손익을 표로 정리해 줘", DAY, account_id="A0001", screen_id="STP-3100",
+                             short=True)
+        quick = quick_ai.ask(conn, "결재 기다리는 주문이 있어?", DAY, account_id="A0001", screen_id="STP-5100",
+                             context="[자산 탭] 전체\n[조회조건] 매매일=2026-11-20")
+    assert (heavy.job.kind, heavy.heavy) == ("ASK", "문서로 정리하는 일") and (short.job.kind, short.heavy) == ("QUICK", "")
+    assert quick.job.kind == "QUICK" and quick.job.screen_id == "STP-5100"
+    assert quick.job.prompt == "결재 기다리는 주문이 있어?\n\n[지금 화면] STP-5100\n[자산 탭] 전체\n[조회조건] 매매일=2026-11-20"
+    with as_("nobody"), pytest.raises(Exception, match="권한"):          # 계좌 권한은 질문과 같아요
+        quick_ai.ask(conn, "예수금은?", DAY, account_id="A0001")
+    for j in (heavy, short):                                              # 앞의 둘은 거둬요
+        with as_("lee"):
+            ai_ops.cancel(conn, j.job.job_date, j.job.job_no, DAY)
+
+    def script(system, messages, tools):
+        names = {t["name"] for t in tools}
+        assert "open_screen" in names and "attach_table" not in names and "submit_order_plan" not in names
+        assert "간편 AI" in system and messages[0]["content"].startswith("[간편 질문]")
+        n = sum(1 for m in messages if m["role"] == "assistant")
+        if n == 0:   # 없는 화면, 없는 조건, 없는 자산 탭은 오류로 돌아와요
+            return {"content": [tool("order_blotter", {}), tool("open_screen", {"screen": "STP-0000", "label": "x"}, 2),
+                                tool("open_screen", {"screen": "STP-5100", "label": "결재", "params": {"nope": "1"}}, 3),
+                                tool("open_screen", {"screen": "STP-5100", "label": "결재", "params": {"asset": "7"}}, 4)]}
+        errors = [b for b in messages[-1]["content"] if b.get("is_error")]
+        if n == 1:
+            assert len(errors) == 3 and "없는 화면" in str(errors[0]) and "없는 조회조건" in str(errors[1])
+            return {"content": [tool("open_screen", {"screen": "stp-5100", "label": "결재 대기 보기",
+                                                     "params": {"asset": "1"}}, 5),
+                                tool("open_screen", {"screen": "STP-5100", "label": "또", "params": {"asset": "1"}}, 6)]}
+        assert len(errors) == 1 and "이미 붙였어요" in str(errors[0])
+        return {"content": [text("결재를 기다리는 주식 주문은 STP-5100에서 바로 볼 수 있어요.")], "stop_reason": "end_turn"}
+
+    done = _run(conn, ai_worker.ReplayProvider(script))
+    assert done.kind == "QUICK" and done.status == "DONE", done.message
+    assert done.result["links"] == [{"screen": "STP-5100", "title": "주문 결재", "label": "결재 대기 보기",
+                                     "params": {"asset": "1"}}]
+    assert done.result["text"].startswith("결재를 기다리는")
+    assert ai_ops.calls(conn)[0][7] == "quick_v1"
