@@ -305,14 +305,16 @@ def index_markdown(screens: dict[str, Screen], catalog: dict, menu=None) -> str:
            "셋째 자리 C는 같은 대상을 다루는 화면의 순번이에요. 끝자리 D가 0이면 대표 화면이고, 1~9면 그 대표 화면(ABC0)에서 "
            "들어가는 딸린 화면이라 메뉴트리에 따로 나오지 않고 아래 표에서 대표 화면 뒤 괄호에 적어요. 조회와 처리는 번호가 아니라 트랜잭션 ID로 갈라요(R 조회, U 처리). "
            "분류는 [menu.yaml](../../src/ministp/ui/menu.yaml) 한 곳에 적고, 서버는 시작할 때 모든 화면번호가 분류에 들어가는지, "
-           "화면이 없는 분류가 없는지 확인해요. 왼쪽 메뉴트리와 첫 화면도 이 표를 그대로 그려요.",
+           "화면이 없는 분류가 없는지 확인해요. 왼쪽 메뉴트리와 첫 화면도 이 표를 그대로 그려요. "
+           "여러 자산의 화면이 섞인 중분류는 굵게 적은 소제목(주식·채권·단기금융·전 자산)으로 나눠요. 소제목은 메뉴에서 보이는 묶음일 뿐이라 화면번호는 그대로예요.",
            "", "| 대분류 | 중분류 | 화면 |", "|---|---|---|"]
     for area in menu_tree(menu, screens):
         for n, group in enumerate(area["groups"]):
             head = f"**{area['id']} {area['name']}**<br>{_cell(area['note'])}" if n == 0 else ""
-            shown = ", ".join(f"[{x['id']}]({x['id']}.md) {x['title']}"
+            shown = ", ".join((f"**{x['section']}** " if x.get("section") and x["section"] != (group["screens"][i - 1].get("section") if i else None) else "")
+                              + f"[{x['id']}]({x['id']}.md) {x['title']}"
                               + (" (딸린 화면 " + ", ".join(f"[{y['id']}]({y['id']}.md) {y['title']}" for y in x["subs"]) + ")"
-                                 if x["subs"] else "") for x in group["screens"])
+                                 if x["subs"] else "") for i, x in enumerate(group["screens"]))
             out.append(f"| {head} | {group['id']} {group['name']} | {shown} |")
     out += ["", "## 화면", "", "| 화면번호 | 화면명 | 그리드 | 트랜잭션 |", "|---|---|---|---|"]
     for s in screens.values():

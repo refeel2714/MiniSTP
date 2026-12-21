@@ -51,6 +51,8 @@
 [data-look="calm"] .tree a.on { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); font-weight: 600; }
 [data-look="calm"] .tree .grp > .gname { padding: 8px 8px 2px 20px; color: var(--faint); }
 [data-look="calm"] .tree .grp a { padding-left: 20px; }
+[data-look="calm"] .tree .sec { margin-left: 0; border-left: 0; padding: 7px 8px 1px 28px; font-size: 11px; font-weight: 500; color: var(--faint); }
+[data-look="calm"] .tree .sec ~ li > a { padding-left: 36px; }
 [data-look="calm"] .tree .quick { margin: 0 0 10px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
 [data-look="calm"] .tree .quick a { padding-left: 8px; }
 [data-look="calm"] .tree .quick .qname { display: block; padding: 10px 8px 4px; font-size: 11.5px; color: var(--faint); }

@@ -555,7 +555,11 @@ def test_every_shipped_screen_has_its_place_in_the_classification():
     # groups in the order menu.yaml lists them (업무 순서): 주문 준비(13) comes before 주문·체결(12)
     assert placed[:7] == ["STP-0100", "STP-0200", "STP-0300", "STP-0400", "STP-0500", "STP-0600", "STP-0700"]   # 0 시작하기
     placed = placed[7:]
-    assert placed[:8] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1320", "STP-1210", "STP-1230", "STP-1200"]   # 주식 주문·자산배분 현황·장부 배분 주문이 블로터보다 먼저 (first)
+    assert placed[:11] == ["STP-1100", "STP-1120", "STP-1300", "STP-1310", "STP-1320",
+                           "STP-1210", "STP-1230", "STP-1220", "STP-1240", "STP-1280", "STP-1200"]   # 주문·체결은 자산별 소제목 순서, 블로터는 맨 끝 (12/21)
+    (orders,) = [g for a in tree for g in a["groups"] if g["id"] == "12"]
+    assert [(s["section"], s["id"]) for s in orders["screens"]] == [
+        ("주식", "STP-1210"), ("주식", "STP-1230"), ("주식", "STP-1220"), ("채권", "STP-1240"), ("단기금융", "STP-1280"), ("전 자산", "STP-1200")]
     for a in tree:
         for g in a["groups"]:                                                    # the number says where a screen is
             assert g["id"].startswith(a["id"]) and all(s["id"][4:6] == g["id"] for s in g["screens"])
@@ -689,6 +693,33 @@ def test_a_group_can_put_its_screens_in_working_order():
     assert menu_problems(menu, screens) == []
     bad = [MenuArea("1", "주문", "", (MenuGroup("12", "주문·체결", ("STP-1300",)),))]
     assert any("first에 적은 STP-1300" in e for e in menu_problems(bad, screens))
+
+
+def test_a_group_can_split_its_screens_under_asset_headings():
+    """소제목(sections, 12/21 사용자: 주문·체결을 자산별로): 소제목 순서대로 놓고 화면마다 소제목 이름을 달아요.
+    그 중분류의 대표 화면을 빠짐없이 한 번씩 담아야 하고(새 화면이 소제목 없이 끼지 않게), first와는 함께 쓰지 않아요."""
+    from ministp.ui.definitions import MenuArea, MenuGroup, menu_problems, menu_tree
+    screens = {sid: Screen(sid, sid, "", [], []) for sid in ("STP-1200", "STP-1210", "STP-1240", "STP-1241")}
+    screens["STP-1240"] = Screen("STP-1240", "채권 주문", "", [], [Grid("g", "목록", "STP1240R01", [Column("x", label="x")], drill={"screen": "STP-1241", "params": {}})])
+
+    def group(*sections, first=()):
+        return [MenuArea("1", "주문", "", (MenuGroup("12", "주문·체결", first, sections),))]
+    menu = group(("주식", ("STP-1210",)), ("채권", ("STP-1240",)), ("전 자산", ("STP-1200",)))
+    assert menu_problems(menu, screens) == []
+    shown = menu_tree(menu, screens)[0]["groups"][0]["screens"]
+    assert [(s["section"], s["id"]) for s in shown] == [("주식", "STP-1210"), ("채권", "STP-1240"), ("전 자산", "STP-1200")]
+    assert shown[1]["subs"] == [{"id": "STP-1241", "title": "STP-1241"}]     # 딸린 화면은 대표 화면을 따라가요
+
+    def problems(menu):
+        return "\n".join(menu_problems(menu, screens))
+    assert "STP-1200 STP-1200가 어느 소제목에도 없어요" in problems(group(("주식", ("STP-1210",)), ("채권", ("STP-1240",))))
+    assert "STP-1210가 소제목에 두 번 있어요" in problems(group(("주식", ("STP-1210", "STP-1200")), ("채권", ("STP-1240", "STP-1210"))))
+    assert "STP-1241는 그 중분류의 대표 화면이 아니에요" in problems(group(("주식", ("STP-1210", "STP-1200", "STP-1240", "STP-1241"))))
+    assert "STP-1300는 그 중분류의 대표 화면이 아니에요" in problems(group(("주식", ("STP-1210", "STP-1200", "STP-1240", "STP-1300"))))
+    assert "소제목 주식이 두 번 있어요" in problems(group(("주식", ("STP-1210", "STP-1200")), ("주식", ("STP-1240",))))
+    assert "first는 함께 적지 않아요" in problems(group(("전부", ("STP-1210", "STP-1200", "STP-1240")), first=("STP-1210",)))
+    plain = menu_tree([MenuArea("1", "주문", "", (MenuGroup("12", "주문·체결"),))], screens)[0]["groups"][0]["screens"]
+    assert {s["section"] for s in plain} == {None}                           # 소제목이 없는 중분류
 
 
 BAND_COLUMNS = [Column("dr", label="차변", format="money"), Column("symbol", "instruments.symbol", format="code"),

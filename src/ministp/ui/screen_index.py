@@ -78,7 +78,8 @@ def tree(today: dt.date, keyword: str | None = None, only_new: bool = False) -> 
                     sub = x is not s
                     group_rows.append((f"S:{x.id}", "", "", x.id, ("└ " if sub else "") + x.title, x.summary,
                                        len(x.guide), None if sub else len(subs), x.added or None,
-                                       "새 화면" if _is_new(x, today) else "", f"{a['name']} › {g['name']}"))
+                                       "새 화면" if _is_new(x, today) else "",
+                                       " › ".join(filter(None, (a["name"], g["name"], m.get("section"))))))
             if group_rows:
                 area_rows.append((f"G:{g['id']}", "sub", f"{g['id']} {g['name']}", None, None, None, None, None, None,
                                   "", a["name"]))
