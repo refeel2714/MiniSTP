@@ -135,7 +135,7 @@ def test_applying_keeps_every_row_and_puts_the_ledger_in_the_default_account(old
     assert old.execute("select code, name, normal_side from accounts_chart where code = any(%s) order by code",
                        ([c for c, _, _ in chart],)).fetchall() == [(c, v2.get(c, n), s) for c, n, s in chart]
     assert old.execute("select code from accounts_chart where code <> all(%s) order by code",
-                       ([c for c, _, _ in chart],)).fetchall() == [("1040",), ("1050",), ("1120",), ("1130",), ("1200",), ("1300",), ("1310",), ("1320",), ("1330",), ("1340",), ("3110",), ("3120",), ("3130",), ("4040",), ("4050",), ("4060",), ("4090",), ("5060",), ("5090",)]
+                       ([c for c, _, _ in chart],)).fetchall() == [("1040",), ("1050",), ("1120",), ("1130",), ("1200",), ("1210",), ("1300",), ("1310",), ("1320",), ("1330",), ("1340",), ("3110",), ("3120",), ("3130",), ("4040",), ("4050",), ("4060",), ("4090",), ("5060",), ("5090",)]
     assert old.execute("select code from accounts_chart where not in_use").fetchall() == [("5050",)]
     for t in WITH_ACCOUNT:
         assert old.execute(f"select distinct account_id from {t}").fetchall() == [(DEFAULT_ACCOUNT,)], t
