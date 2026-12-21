@@ -35,8 +35,8 @@ def test_a_note_accrues_at_each_close_and_matures_into_cash(conn, broker):  # no
     broker.orders[FRI] = {}
     p = term_products.register(conn, "발행어음", "어느 증권 발행어음 1개월", "tester")
     assert p.product_id == "M0001" and p.asset_type == "NOTE"
-    with pytest.raises(TermError, match="RP·발행어음·CP"):
-        term_products.register(conn, "MMF", "머니마켓", "tester")
+    with pytest.raises(TermError, match="RP·발행어음·MMF·CP"):
+        term_products.register(conn, "ELS", "주가연계", "tester")
     with pytest.raises(psycopg.errors.RaiseException, match="단기금융"):
         conn.execute("insert into instruments (symbol, name, market, asset_type) values ('Q1', 'RP', 'KOSPI', 'RP')")
 
@@ -88,3 +88,72 @@ def test_term_commands(conn, broker, capsys):  # noqa: F811
     assert "M0001 RP" in out.replace("  ", " ") or "M0001  RP" in out
     assert "T0001" in out and "원금 600,000" in out and "T0002" in out and "만기 2027-02-19" in out
     assert "CP·전단채·CD는 만기일과 만기 액면" in out
+
+
+def test_mmf_is_stored_priced_redeemed_and_checked(conn, broker, capsys):  # noqa: F811
+    """R-167: MMF 가입·기준가·환매가 단기금융 보유 원장(좌수·평가조정)에 남고, 무결성 점검이 1210 잔액까지 맞춰 봐요."""
+    broker.set_day(FRI)
+    open_books(books(conn), broker, FRI)
+    now = lambda: dt.datetime(2026, 11, 20, 10, 0)    # noqa: E731
+    assert cli.run(["term", "product-add", "MMF", "법인 MMF"], environ=ENV, now=now) == 0
+    assert cli.run(["term", "place", "M0001", "10000000", "--units", "9990000", "--date", "2026-11-20"],
+                   environ=ENV, now=now) == 0
+    assert cli.run(["term", "place", "M0001", "10000000", "--rate", "3", "--date", "2026-11-20"], environ=ENV, now=now) == 1
+    assert cli.run(["term", "price", "T0001", "1001.20", "--date", "2026-11-20"], environ=ENV, now=now) == 0
+    out = capsys.readouterr().out
+    assert "MMF는 산 좌수" in out and "평가금액 10,001,988원, 평가손익 +1,988원" in out
+    row = conn.execute("select principal, units, valuation from term_holdings_v where holding_id = 'T0001'").fetchone()
+    assert row == (10_000_000, 9_990_000, 1_988)
+    assert _check(conn, "terms").ok
+    assert cli.run(["term", "redeem", "T0001", "--units", "4995000", "--proceeds", "5001500", "--tax", "0",
+                    "--date", "2026-11-20"], environ=ENV, now=now) == 0
+    assert cli.run(["term", "list"], environ=ENV, now=now) == 0
+    out = capsys.readouterr().out
+    assert "MMF 환매: 손익 +1,500원" in out and "4,995,000좌" in out
+    led = books(conn).ledger
+    h = led.term_holdings()["T0001"]
+    assert (h.units, h.principal, h.valuation) == (4_995_000, 5_000_000, 994)
+    assert conn.execute("select kind, units_delta, valuation_delta from term_position_ledger order by id").fetchall() == [
+        ("PLACE", 9_990_000, 0), ("PRICE", 0, 1_988), ("REDEEM", -4_995_000, -994)]
+    assert all(c.ok for c in integrity_report(conn, CAL, FEES, {KODEX.symbol: KODEX})), [
+        (c.key, c.detail) for c in integrity_report(conn, CAL, FEES, {KODEX.symbol: KODEX}) if not c.ok]
+
+
+def test_asset_recon_compares_typed_broker_numbers_with_the_contracts(conn, broker, capsys):  # noqa: F811
+    """R-167: 증권사 자산현황(직접 입력)을 묶음별로 남기고 원장 금액과 맞춰 봐요. 원장에 없는 ELS가 증권사에 있으면 차이."""
+    from ministp import asset_recon as ar
+    broker.set_day(FRI)
+    open_books(books(conn), broker, FRI)
+    now = lambda: dt.datetime(2026, 11, 20, 10, 0)    # noqa: E731
+    term_products.register(conn, "RP", "수시 RP", "tester")
+    term_products.register(conn, "MMF", "법인 MMF", "tester")
+    term_products.place(books(conn), conn, FRI, "M0001", 3_000_000, "2.5")
+    term_products.place(books(conn), conn, FRI, "M0002", 1_000_000, units=1_000_000)
+    assert cli.run(["term", "recon"], environ=ENV, now=now) == 0
+    assert "맞춰 본 기록이 없어요" in capsys.readouterr().out
+    assert cli.run(["term", "recon", "--set", "RP=3000000", "--set", "MMF=1000000", "--set", "ELS=0"],
+                   environ=ENV, now=now) == 0
+    out = capsys.readouterr().out
+    assert "1회차" in out and "증권사와 같아요" in out
+    assert cli.run(["term", "recon", "--set", "RP=3000205", "--set", "ELS=50000000"], environ=ENV, now=now) == 0
+    out = capsys.readouterr().out
+    assert "2회차" in out and "RP·발행어음 +205원" in out and "ELS·DLS +50,000,000원" in out
+    r = ar.latest(conn, "A0001", FRI)
+    assert [(x.group, x.broker, x.ledger, x.verdict) for x in r.rows] == [
+        ("ELS", 50_000_000, 0, "차이"), ("RP_NOTE", 3_000_205, 3_000_000, "차이")]
+    assert cli.run(["term", "recon", "--set", "모르는=1"], environ=ENV, now=now) == 1
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("update asset_recons set broker_amount = 0")
+
+
+def test_asset_recon_reads_the_kis_rows_by_their_order():
+    from ministp import asset_recon as ar
+    rows = [{"evlu_amt": "0"} for _ in range(20)]
+    rows[0]["evlu_amt"], rows[1]["evlu_amt"], rows[7]["evlu_amt"] = "1000", "2000", "3000"
+    rows[11]["evlu_amt"], rows[12]["evlu_amt"], rows[17]["evlu_amt"], rows[19]["evlu_amt"] = "40", "50", "600", "6690"
+    got = ar.from_kis(rows)
+    assert (got["STOCK"], got["FUND"], got["RP_NOTE"], got["BILL"], got["CASH"], got["TOTAL"]) == (
+        1000, 2000, 3000, 90, 600, 6690)
+    assert ar.from_kis([{"evlu_amt": "7"}] + [{}] * 16)["FUND"] == 7          # 21번 계좌: 첫 줄이 수익증권
+    with pytest.raises(ar.AssetReconError, match="19행"):
+        ar.from_kis([{}] * 19)

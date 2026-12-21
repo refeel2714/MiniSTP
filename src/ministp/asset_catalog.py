@@ -71,7 +71,7 @@ TYPES: tuple[AssetTypeInfo, ...] = (
     AssetTypeInfo(T.GSTOCK, 7, "해외주식", "API", "GENERAL", False, "외화 예수금·환전·환율 평가가 함께 필요해요"),
     AssetTypeInfo(T.RP, 8, "RP", "BOOKED", "GENERAL", True, "환매조건부채권. 약정 이율로 이자가 쌓여요"),
     AssetTypeInfo(T.NOTE, 8, "발행어음", "BOOKED", "GENERAL", True, "증권사가 발행한 어음. 약정 이율로 이자가 쌓여요"),
-    AssetTypeInfo(T.MMF, 8, "MMF", "BOOKED", "GENERAL", False, "머니마켓펀드. 법인은 다음 날 기준가로 환매해요"),
+    AssetTypeInfo(T.MMF, 8, "MMF", "BOOKED", "GENERAL", True, "머니마켓펀드. 좌수와 1,000좌당 기준가로 평가해요(R-167)"),
     AssetTypeInfo(T.BILL, 8, "CP·전단채·CD", "BOOKED", "GENERAL", True, "할인해서 사고 만기에 액면을 받아요"),
     AssetTypeInfo(T.GOLD, 9, "금현물", "BOOKED", "GOLD", False, "1g 단위, 당일 결제. 금융상품이 아니라 원가 기준"),
 )
@@ -116,7 +116,7 @@ def instrument_types() -> tuple[AssetType, ...]:
 
 
 def term_types() -> tuple[AssetType, ...]:
-    """단기금융 계약으로 다루는 사용 중 유형 (R-164: RP·발행어음·CP·전단채·CD)."""
+    """단기금융 계약으로 다루는 사용 중 유형 (R-164: RP·발행어음·CP·전단채·CD, R-167: MMF)."""
     return tuple(t.asset_type for t in TYPES if t.in_use and t.group_no in CONTRACT_GROUPS)
 
 

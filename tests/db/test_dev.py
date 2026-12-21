@@ -389,7 +389,7 @@ def test_the_dev_command_walks_a_request_and_records_the_deploy(team, capsys, tm
     out = capsys.readouterr().out
     assert "운영 배포를 남겼어요 (커밋 abcdef1" in out
     deploy = dev.records(conn, 1)[-1]
-    assert deploy[1] == "DEPLOY" and deploy[7] == "abcdef1" and deploy[8][-1].startswith("0058_")
+    assert deploy[1] == "DEPLOY" and deploy[7] == "abcdef1" and deploy[8][-1].startswith("0059_")
     assert deploy[11]["ok"] is True and deploy[11]["checks"] > 0 and deploy[9] and deploy[10] == "2.58"
     attach = tmp_path / "회의록.txt"
     attach.write_bytes("배포 확인".encode())

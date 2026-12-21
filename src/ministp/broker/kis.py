@@ -39,6 +39,9 @@ CHART_PATH = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice"
 TR_CHART = "FHKST03010100"
 INDEX_PATH = "/uapi/domestic-stock/v1/quotations/inquire-index-price"   # 국내업종 현재지수 (R-119)
 TR_INDEX = "FHPUP02100000"
+# 투자계좌자산현황조회 (R-167): HTS [0891] 계좌 자산비중의 자산 종류별 합계. 실전만 있어요(모의투자 미지원, API 문서).
+ASSET_PATH = "/uapi/domestic-stock/v1/trading/inquire-account-balance"
+TR_ASSET = "CTRP6548R"
 ETF_COMPONENTS_PATH = "/uapi/etfetn/v1/quotations/inquire-component-stock-price"   # ETF 구성종목시세 (R-154)
 TR_ETF_COMPONENTS = "FHKST121600C0"
 MAX_PAGES = 20
@@ -405,6 +408,21 @@ class KisClient:
                 break
             rows += new
         return {**body, "output2": rows, "ministp_tr_cont": conts}
+
+    @property
+    def asset_summary_supported(self) -> bool:
+        return self.cfg.env == "live"
+
+    def get_asset_summary(self) -> list[dict]:
+        """투자계좌자산현황 output1 그대로 (행 순서가 자산 종류, `asset_recon.from_kis`가 묶어요). 조회만 해요."""
+        if not self.asset_summary_supported:
+            raise KisError(f"{TR_ASSET}: 증권사가 모의투자에는 자산현황 조회를 주지 않아요. 증권사 화면의 숫자를 넣어 맞춰 봐요.")
+        _, body = self._get(ASSET_PATH, TR_ASSET, {"CANO": self.cfg.account_no, "ACNT_PRDT_CD": self.cfg.product_code,
+                                                   "INQR_DVSN_1": "", "BSPR_BF_DT_APLY_YN": ""})
+        rows = body.get("output1")
+        if not isinstance(rows, list):
+            raise KisError(f"{TR_ASSET}: 자산현황 행(output1)이 없는 응답이에요")
+        return rows
 
     def place_order(self, symbol: str, side: str, qty: int, limit_price: int | None) -> OrderAck:
         """현금 주문. limit_price=None means a market order (시장가)."""

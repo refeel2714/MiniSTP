@@ -1,6 +1,6 @@
 # MiniSTP ERD
 
-ERD 버전: v2.58 · 스키마 해시: `f309b4564ace`
+ERD 버전: v2.59 · 스키마 해시: `8366c99750ae`
 
 이 문서는 `scripts/gen_erd.py`가 `src/ministp/store/schema.sql`로 만든 DB에서 읽어 생성해요. 직접 고치지 말고 스키마의 한글 주석(COMMENT)을 고친 뒤 다시 생성하세요. 모든 원장 테이블은 append-only(수정·삭제 불가)예요.
 
@@ -343,7 +343,7 @@ erDiagram
     }
     term_products {
         text product_id PK "상품 ID"
-        text asset_type FK "상품 유형 (RP·발행어음·CP·전단채·CD)"
+        text asset_type FK "상품 유형 (RP·발행어음·MMF·CP·전단채·CD)"
         text name "상품명"
         text inst_id FK "발행·판매 기관 ID"
         text created_by "등록자"
@@ -360,6 +360,20 @@ erDiagram
         bigint accrued_delta "미수수익 증감"
         bigint interest "이자수익"
         bigint tax "원천징수세액"
+        bigint units_delta "좌수 증감"
+        bigint valuation_delta "평가조정 증감"
+    }
+    asset_recons {
+        bigint id PK "행 번호"
+        text account_id FK "계좌 ID"
+        date base_date "기준일"
+        integer round_no "회차"
+        text source "출처"
+        text group_code "자산 묶음"
+        bigint broker_amount "증권사 금액"
+        bigint ledger_amount "원장 금액"
+        text created_by "입력자"
+        timestamptz created_at "입력 시각"
     }
     institution_profiles {
         bigint id PK "행 번호"
@@ -1665,6 +1679,7 @@ erDiagram
     asset_types ||--o{ term_products : "asset_type"
     institutions ||--o{ term_products : "inst_id"
     ledger_events ||--o{ term_position_ledger : "event_seq, account_id"
+    trading_accounts ||--o{ asset_recons : "account_id"
     institutions ||--o{ institution_profiles : "inst_id"
     institutions ||--o{ institution_roles : "inst_id"
     institution_loads ||--o{ institution_load_items : "load_id"
@@ -2264,12 +2279,12 @@ erDiagram
 | `inst_class` | 기관 상세 분류 (ID 앞 두 글자) | text | Y |  |
 | `created_at` | 등록 시각 | timestamp with time zone | Y |  |
 
-### term_products — 단기금융 상품 (RP·발행어음·CP, 상품 ID는 M + 순번 4자리, 수정·삭제 불가) (테이블)
+### term_products — 단기금융 상품 (RP·발행어음·MMF·CP, 상품 ID는 M + 순번 4자리, 수정·삭제 불가) (테이블)
 
 | 컬럼 | 한글명 | 타입 | 필수 | 키 |
 |---|---|---|---|---|
 | `product_id` | 상품 ID | text | Y | PK |
-| `asset_type` | 상품 유형 (RP·발행어음·CP·전단채·CD) | text | Y | FK → asset_types.asset_type |
+| `asset_type` | 상품 유형 (RP·발행어음·MMF·CP·전단채·CD) | text | Y | FK → asset_types.asset_type |
 | `name` | 상품명 | text | Y |  |
 | `inst_id` | 발행·판매 기관 ID | text |  | FK → institutions.inst_id |
 | `created_by` | 등록자 | text | Y |  |
@@ -2289,6 +2304,23 @@ erDiagram
 | `accrued_delta` | 미수수익 증감 | bigint | Y |  |
 | `interest` | 이자수익 | bigint | Y |  |
 | `tax` | 원천징수세액 | bigint | Y |  |
+| `units_delta` | 좌수 증감 | bigint | Y |  |
+| `valuation_delta` | 평가조정 증감 | bigint | Y |  |
+
+### asset_recons — 증권사 자산현황 맞춰 보기 (회차마다 자산 묶음별 한 줄, 수정·삭제 불가) (테이블)
+
+| 컬럼 | 한글명 | 타입 | 필수 | 키 |
+|---|---|---|---|---|
+| `id` | 행 번호 | bigint | Y | PK |
+| `account_id` | 계좌 ID | text | Y | FK → trading_accounts.account_id |
+| `base_date` | 기준일 | date | Y |  |
+| `round_no` | 회차 | integer | Y |  |
+| `source` | 출처 | text | Y |  |
+| `group_code` | 자산 묶음 | text | Y |  |
+| `broker_amount` | 증권사 금액 | bigint | Y |  |
+| `ledger_amount` | 원장 금액 | bigint |  |  |
+| `created_by` | 입력자 | text | Y |  |
+| `created_at` | 입력 시각 | timestamp with time zone | Y |  |
 
 ### institution_profiles — 기관 정보 이력 (변경은 새 행으로 추가) (테이블)
 
@@ -4063,6 +4095,8 @@ erDiagram
 | `interest` | 이자수익 누계 | numeric |  |  |
 | `tax` | 원천징수세액 누계 | numeric |  |  |
 | `closed_on` | 끝난 날 (원금을 다 돌려받은 날) | date |  |  |
+| `units` | 남은 좌수 (MMF) | numeric |  |  |
+| `valuation` | 평가조정 (MMF) | numeric |  |  |
 
 ### cash_balance_v — 계좌별 예수금 잔액 (뷰)
 
@@ -4637,3 +4671,4 @@ erDiagram
 | v2.56 | 2026-12-17 | 단기금융 RP·발행어음·CP(스펙 R-164 v1.123, 도입 순서 3단계, 초안). 상품 `term_products`(상품 ID M+4자리, 유형 RP·NOTE·BILL, 기관)와 단기금융 보유 원장 `term_position_ledger`(이벤트마다 계약별 한 줄: 원금·미수수익 증감, 이자수익, 원천징수) 신설, 둘 다 수정·삭제·비우기 금지. 뷰 `term_holdings_v`(계약별 합계, 가입 조건은 첫 가입 이벤트에서). 상품 유형 RP·NOTE·BILL을 사용으로 바꾸고, 종목 등록 트리거는 단기금융 유형을 종목으로 받지 않는다. 계정 1200 단기금융상품, 공통코드 그룹 단기금융 보유 변동 유형과 이벤트·전표·예수금 사유 코드 9개 추가(마이그레이션 `0056_term_products`). 기존 행은 바뀌지 않는다. |
 | v2.57 | 2026-12-21 | 간편 AI(스펙 R-165 v1.124, 12/11 사용자 결정, 초안). 표는 늘지 않는다. AI 작업과 모델 설정의 작업 종류 CHECK에 QUICK(간편 질문)을 더하고 공통코드 AI_JOB_KIND에 한 줄. 기존 행은 바뀌지 않는다. 마이그레이션 `0057_quick_ai`. |
 | v2.58 | 2026-12-21 | 전략 번역 써 보기(스펙 R-166 v1.125, 12/21 사용자 결정, 초안). 표는 늘지 않는다. 전략 버전의 종류 CHECK에 PAIR_SWITCH(페어 전환)를 더하고 공통코드 STRATEGY_KIND·STRATEGY_STATUS에 한 줄씩. 블록 대기 상태는 블록 요청서에서 계산한다. 기존 행은 바뀌지 않는다. 마이그레이션 `0058_pair_switch`. |
+| v2.59 | 2026-12-21 | 단기금융 마무리(스펙 R-167 v1.126, 12/21 사용자 요청, 초안). MMF를 단기금융 계약으로 받는다: 상품 `term_products`의 유형 CHECK에 MMF, 단기금융 보유 원장 `term_position_ledger`에 좌수 증감 `units_delta`·평가조정 증감 `valuation_delta` 칸과 변동 유형 PRICE(기준가 반영), 뷰 `term_holdings_v`에 좌수·평가조정 칸(끝에). 증권사 투자계좌자산현황을 회차마다 자산 묶음별로 남기는 `asset_recons`(수정·삭제·비우기 금지) 신설. 계정 1210 단기금융상품 평가조정, 상품 유형 MMF 사용, 공통코드 그룹 자산현황 묶음·출처와 이벤트·전표·변동 유형 코드 3개 추가(마이그레이션 `0059_mmf_asset_recon`). 기존 행은 바뀌지 않고 새 칸은 0이다. |

@@ -326,16 +326,18 @@ def compare_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DE
 
 def compare_terms(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> list[Compared]:
     """R-164: the short-term product ledger against a replay, and its totals against the accounts."""
-    stored = conn.execute("select date, holding_id, kind, principal_delta, accrued_delta, interest, tax"
-                          " from term_position_ledger where account_id = %s", (account_id,)).fetchall()
-    expected = [(m.date, m.holding_id, m.kind, m.principal_delta, m.accrued_delta, m.interest, m.tax)
-                for m in ledger.term_moves()]
+    stored = conn.execute("select date, holding_id, kind, principal_delta, accrued_delta, interest, tax, units_delta,"
+                          " valuation_delta from term_position_ledger where account_id = %s", (account_id,)).fetchall()
+    expected = [(m.date, m.holding_id, m.kind, m.principal_delta, m.accrued_delta, m.interest, m.tax, m.units_delta,
+                 m.valuation_delta) for m in ledger.term_moves()]
     held = ledger.term_holdings().values()
     return [Compared("단기금융 보유 원장 행 수", len(stored), len(expected), REPLAY),
             Compared("한쪽에만 있는 단기금융 행 수", _unlike(stored, expected), 0, "하나도 없어야 함"),
             Compared("단기금융 원금 합계", int(sum(r[3] for r in stored)),
                      ledger.account_balance(Account.TERM_DEPOSIT), "계정 1200 잔액"),
-            Compared("단기금융 미수수익 합계", int(sum(r[4] for r in stored)), sum(h.accrued for h in held), REPLAY)]
+            Compared("단기금융 미수수익 합계", int(sum(r[4] for r in stored)), sum(h.accrued for h in held), REPLAY),
+            Compared("MMF 평가조정 합계", int(sum(r[8] for r in stored)),
+                     ledger.account_balance(Account.TERM_VALUATION), "계정 1210 잔액")]
 
 
 PLAIN = {"events": compare_events, "guards": compare_guards, "balanced": compare_balanced, "rights": compare_rights,

@@ -1,5 +1,5 @@
 -- MiniSTP ledger schema (spec 03).
--- ERD version: 2.58  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
+-- ERD version: 2.59  (bump on every schema change, then run scripts/gen_erd.py) Append-only tables are enforced in the DB,
 -- not just in application code.
 
 create table if not exists accounts_chart (
@@ -224,7 +224,7 @@ insert into asset_types (asset_type, group_no, name, order_route, account_type, 
     ('GSTOCK', 7, '해외주식', 'API', 'GENERAL', false, '외화 예수금·환전·환율 평가가 함께 필요해요', '{}'),
     ('RP', 8, 'RP', 'BOOKED', 'GENERAL', true, '환매조건부채권. 약정 이율로 이자가 쌓여요', '{}'),
     ('NOTE', 8, '발행어음', 'BOOKED', 'GENERAL', true, '증권사가 발행한 어음. 약정 이율로 이자가 쌓여요', '{}'),
-    ('MMF', 8, 'MMF', 'BOOKED', 'GENERAL', false, '머니마켓펀드. 법인은 다음 날 기준가로 환매해요', '{}'),
+    ('MMF', 8, 'MMF', 'BOOKED', 'GENERAL', true, '머니마켓펀드. 좌수와 1,000좌당 기준가로 평가해요(R-167)', '{}'),
     ('BILL', 8, 'CP·전단채·CD', 'BOOKED', 'GENERAL', true, '할인해서 사고 만기에 액면을 받아요', '{}'),
     ('GOLD', 9, '금현물', 'BOOKED', 'GOLD', false, '1g 단위, 당일 결제. 금융상품이 아니라 원가 기준', '{}')
 on conflict (asset_type) do nothing;
@@ -524,7 +524,7 @@ create table if not exists institutions (
 -- 합계가 보유다(term_holdings_v). 원장을 재생한 값과 같은지 무결성 점검이 확인한다.
 create table if not exists term_products (
     product_id  text primary key check (product_id ~ '^M[0-9]{4}$'),
-    asset_type  text not null references asset_types (asset_type) check (asset_type in ('RP', 'NOTE', 'BILL')),
+    asset_type  text not null references asset_types (asset_type) check (asset_type in ('RP', 'NOTE', 'MMF', 'BILL')),
     name        text not null check (btrim(name) <> ''),
     inst_id     text references institutions (inst_id),
     created_by  text not null check (created_by <> ''),
@@ -537,18 +537,41 @@ create table if not exists term_position_ledger (
     account_id      text not null,
     date            date not null,
     holding_id      text not null check (holding_id <> ''),
-    kind            text not null check (kind in ('PLACE', 'RATE', 'ACCRUAL', 'REDEEM')),
+    kind            text not null check (kind in ('PLACE', 'RATE', 'ACCRUAL', 'REDEEM', 'PRICE')),
     principal_delta bigint not null,
     accrued_delta   bigint not null,
     interest        bigint not null default 0,
     tax             bigint not null default 0 check (tax >= 0),
+    units_delta     bigint not null default 0,     -- v2.59 (R-167): MMF 좌수
+    valuation_delta bigint not null default 0,     -- v2.59 (R-167): MMF 평가조정 (1210)
     constraint term_position_ledger_event_account_fkey
         foreign key (event_seq, account_id) references ledger_events (seq, account_id),
     unique (event_seq, holding_id),
     check (kind in ('PLACE', 'REDEEM') or principal_delta = 0),
-    check (kind <> 'RATE' or (accrued_delta = 0 and interest = 0 and tax = 0))
+    check (kind <> 'RATE' or (accrued_delta = 0 and interest = 0 and tax = 0)),
+    constraint term_position_ledger_price_check check (
+        kind <> 'PRICE' or (principal_delta = 0 and accrued_delta = 0 and units_delta = 0 and interest = 0 and tax = 0)),
+    constraint term_position_ledger_units_check check (kind in ('PLACE', 'REDEEM') or units_delta = 0)
 );
 create index if not exists term_position_ledger_account_idx on term_position_ledger (account_id, holding_id, id);
+
+-- ERD v2.59 (R-167): 증권사 자산현황 맞춰 보기. 한 번 맞춰 볼 때마다(계좌·기준일·회차) 자산 묶음마다 한 줄. 원장 금액은
+-- 그때 원장이 가진 값이고, 맞춰 보지 않는 묶음(주식·채권·예수금은 다른 대사가 맞춰요)은 비어 있다.
+create table if not exists asset_recons (
+    id             bigserial primary key,
+    account_id     text not null references trading_accounts (account_id),
+    base_date      date not null,
+    round_no       integer not null check (round_no > 0),
+    source         text not null check (source in ('BROKER', 'MANUAL')),
+    group_code     text not null check (group_code in ('STOCK', 'BOND', 'FUND', 'ELS', 'RP_NOTE', 'BILL', 'OTHER',
+                                                       'CASH', 'TOTAL')),
+    broker_amount  bigint not null,
+    ledger_amount  bigint,
+    created_by     text not null check (created_by <> ''),
+    created_at     timestamptz not null default now(),
+    unique (account_id, base_date, round_no, group_code)
+);
+create index if not exists asset_recons_account_idx on asset_recons (account_id, base_date, round_no);
 
 
 create table if not exists institution_profiles (
@@ -2444,7 +2467,7 @@ begin
                              'allocation_symbol_targets', 'rebalance_schedules', 'rebalance_runs', 'etf_pdf_loads', 'etf_pdf_items',
                              'app_user_profiles', 'screen_roles', 'screen_role_versions', 'role_screens',
                              'user_roles', 'app_user_credentials', 'login_events',
-                             'announcement_rules', 'term_products', 'term_position_ledger'] loop
+                             'announcement_rules', 'term_products', 'term_position_ledger', 'asset_recons'] loop
         if not exists (select 1 from pg_trigger where tgname = t || '_append_only') then
             execute format('create trigger %I before update or delete on %I
                             for each row execute function ministp_forbid_change()',
@@ -3058,7 +3081,8 @@ create or replace view term_holdings_v as
 select l.account_id, l.holding_id, p.payload ->> 'product_id' as product_id, min(l.date) as opened_on,
        (p.payload ->> 'maturity')::date as maturity, sum(l.principal_delta) as principal,
        sum(l.accrued_delta) as accrued, sum(l.interest) as interest, sum(l.tax) as tax,
-       case when sum(l.principal_delta) = 0 then max(l.date) filter (where l.kind = 'REDEEM') end as closed_on
+       case when sum(l.principal_delta) = 0 then max(l.date) filter (where l.kind = 'REDEEM') end as closed_on,
+       sum(l.units_delta) as units, sum(l.valuation_delta) as valuation   -- v2.59 (R-167): MMF
   from term_position_ledger l
   join lateral (select e.payload from ledger_events e where e.account_id = l.account_id
                    and e.event_type = 'TermPlacementEvent' and e.payload ->> 'holding_id' = l.holding_id
@@ -5828,9 +5852,9 @@ comment on column bond_cashflows.period_start is '이자 기간 시작일 (포�
 comment on column bond_cashflows.period_end is '이자 기간 끝일 (약정 지급일, 불포함)';
 comment on column bond_cashflows.interest is '이자 (액면 10,000원당 원)';
 comment on column bond_cashflows.principal is '원금 (액면 10,000원당 원, 마지막 회차만)';
-comment on table term_products is '단기금융 상품 (RP·발행어음·CP, 상품 ID는 M + 순번 4자리, 수정·삭제 불가)';
+comment on table term_products is '단기금융 상품 (RP·발행어음·MMF·CP, 상품 ID는 M + 순번 4자리, 수정·삭제 불가)';
 comment on column term_products.product_id is '상품 ID';
-comment on column term_products.asset_type is '상품 유형 (RP·발행어음·CP·전단채·CD)';
+comment on column term_products.asset_type is '상품 유형 (RP·발행어음·MMF·CP·전단채·CD)';
 comment on column term_products.name is '상품명';
 comment on column term_products.inst_id is '발행·판매 기관 ID';
 comment on column term_products.created_by is '등록자';
@@ -5970,6 +5994,21 @@ comment on column term_holdings_v.accrued is '미수수익';
 comment on column term_holdings_v.interest is '이자수익 누계';
 comment on column term_holdings_v.tax is '원천징수세액 누계';
 comment on column term_holdings_v.closed_on is '끝난 날 (원금을 다 돌려받은 날)';
+comment on column term_holdings_v.units is '남은 좌수 (MMF)';
+comment on column term_holdings_v.valuation is '평가조정 (MMF)';
+comment on column term_position_ledger.units_delta is '좌수 증감';
+comment on column term_position_ledger.valuation_delta is '평가조정 증감';
+comment on table asset_recons is '증권사 자산현황 맞춰 보기 (회차마다 자산 묶음별 한 줄, 수정·삭제 불가)';
+comment on column asset_recons.id is '행 번호';
+comment on column asset_recons.account_id is '계좌 ID';
+comment on column asset_recons.base_date is '기준일';
+comment on column asset_recons.round_no is '회차';
+comment on column asset_recons.source is '출처';
+comment on column asset_recons.group_code is '자산 묶음';
+comment on column asset_recons.broker_amount is '증권사 금액';
+comment on column asset_recons.ledger_amount is '원장 금액';
+comment on column asset_recons.created_by is '입력자';
+comment on column asset_recons.created_at is '입력 시각';
 comment on view bond_positions_v is '채권 보유 (채권 보유 원장의 합)';
 comment on column bond_positions_v.account_id is '계좌 ID';
 comment on column bond_positions_v.symbol is '종목번호';

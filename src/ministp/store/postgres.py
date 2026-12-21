@@ -16,7 +16,7 @@ from importlib.resources import files
 import psycopg
 
 from ..accounting import Account
-from ..ledger import (BOND_EVENTS, TERM_EVENTS, TermAccrualEvent, TermPlacementEvent, TermRateEvent, TermRedemptionEvent, AdjustmentCancelEvent, AdjustmentEvent, BondAccrualEvent, BondCouponEvent, BondExecutionEvent,
+from ..ledger import (BOND_EVENTS, TERM_EVENTS, TermAccrualEvent, TermPlacementEvent, TermPriceEvent, TermRateEvent, TermRedemptionEvent, AdjustmentCancelEvent, AdjustmentEvent, BondAccrualEvent, BondCouponEvent, BondExecutionEvent,
                       BondRedemptionEvent, BookCashMoveEvent, CostCorrectionEvent, DayClosedEvent, DepositEvent, DividendAccrualEvent,
                       DividendCancelEvent, DividendPaymentEvent, ExecutionEvent, LateExecutionEvent, Ledger, NavEvent,
                       OpeningPositionEvent, RevaluationEvent, SettlementEvent, ShareChangeEvent, Side, TransferInEvent,
@@ -28,7 +28,7 @@ EVENT_TYPES = {cls.__name__: cls for cls in
                 DividendCancelEvent, WithdrawalEvent, TransferOutEvent, TransferInEvent, AdjustmentEvent,
                 AdjustmentCancelEvent, CostCorrectionEvent, ShareChangeEvent, BookCashMoveEvent,
                 BondExecutionEvent, BondAccrualEvent, BondCouponEvent, BondRedemptionEvent,
-                TermPlacementEvent, TermRateEvent, TermAccrualEvent, TermRedemptionEvent)}
+                TermPlacementEvent, TermRateEvent, TermAccrualEvent, TermRedemptionEvent, TermPriceEvent)}
 DATE_FIELDS = {"date", "trade_date", "booked_on", "effective", "period_end", "maturity"}
 DEFAULT_ACCOUNT = "A0001"    # the account every pre-v2.0 row belongs to
 DEFAULT_COMPANY = "C0001"
@@ -45,7 +45,7 @@ class SchemaError(RuntimeError):
     pass
 
 
-OMIT_IF_NONE = {"broker_cost", "booked_on", "maturity_amount"}   # booked_on: a bond fill of an open day; v2.20: an opening from the broker keeps the payload it always had
+OMIT_IF_NONE = {"broker_cost", "booked_on", "maturity_amount", "units"}   # units: v2.59 MMF only   # booked_on: a bond fill of an open day; v2.20: an opening from the broker keeps the payload it always had
 OMIT_IF_EMPTY = {"bond_prices"}  # v2.40: a valuation without bonds keeps the payload it always had
 
 
@@ -118,7 +118,8 @@ def term_rows(ledger: Ledger, ev) -> list[tuple]:
     """What a short-term product event adds to term_position_ledger (R-164): one row per contract it touched."""
     moves = ledger.term_moves()
     n = len(ev.accruals) if isinstance(ev, TermAccrualEvent) else 1
-    return [(m.date, m.holding_id, m.kind, m.principal_delta, m.accrued_delta, m.interest, m.tax) for m in moves[-n:]]
+    return [(m.date, m.holding_id, m.kind, m.principal_delta, m.accrued_delta, m.interest, m.tax, m.units_delta,
+             m.valuation_delta) for m in moves[-n:]]
 
 
 def close_row(ledger: Ledger, ev) -> tuple:
@@ -278,7 +279,8 @@ class PostgresLedgerStore:
                 with self.conn.cursor() as cur:
                     cur.executemany(
                         "insert into term_position_ledger (event_seq, date, holding_id, kind, principal_delta,"
-                        " accrued_delta, interest, tax, account_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        " accrued_delta, interest, tax, units_delta, valuation_delta, account_id)"
+                        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                         [(seq, *row, acct) for row in term_rows(ledger, ev)])
             if isinstance(ev, ExecutionEvent):   # R-120: 체결을 장부에 나눈 몫도 같은 트랜잭션에서
                 from ..allocation import allocate_execution

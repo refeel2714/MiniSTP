@@ -62,7 +62,8 @@ APPEND_ONLY_TABLES = ("ledger_events", "journal_entries", "journal_lines", "posi
                       "app_user_profiles", "screen_roles", "screen_role_versions", "role_screens", "user_roles",
                       "app_user_credentials", "login_events",
                       "announcement_rules",   # 공지 (v2.49)
-                      "term_products", "term_position_ledger")   # 단기금융 (v2.56)
+                      "term_products", "term_position_ledger",   # 단기금융 (v2.56)
+                      "asset_recons")   # 증권사 자산현황 맞춰 보기 (v2.59)
 BALANCE_TRIGGERS = ("journal_entries_balanced", "journal_lines_balanced",
                     "book_journal_entries_balanced", "book_journal_lines_balanced")   # 장부 전표 (ERD v2.27)
 # R-78 in the database: no entry, cash row or close dated inside a closed day (ERD v2.2).
@@ -556,19 +557,24 @@ def check_bonds(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFA
 def check_terms(conn: psycopg.Connection, ledger: Ledger, account_id: str = DEFAULT_ACCOUNT) -> Check:
     """R-164: the short-term product ledger holds one row per contract per event, the rows a replay makes, and its
     totals are the contracts (원금·미수수익); 1200 단기금융상품 is the principal left."""
-    stored = conn.execute("select date, holding_id, kind, principal_delta, accrued_delta, interest, tax"
-                          " from term_position_ledger where account_id = %s order by id", (account_id,)).fetchall()
-    expected = [(m.date, m.holding_id, m.kind, m.principal_delta, m.accrued_delta, m.interest, m.tax)
-                for m in ledger.term_moves()]
+    stored = conn.execute("select date, holding_id, kind, principal_delta, accrued_delta, interest, tax, units_delta,"
+                          " valuation_delta from term_position_ledger where account_id = %s order by id",
+                          (account_id,)).fetchall()
+    expected = [(m.date, m.holding_id, m.kind, m.principal_delta, m.accrued_delta, m.interest, m.tax, m.units_delta,
+                 m.valuation_delta) for m in ledger.term_moves()]
     diff = _row_diff(stored, expected, lambda r: f"{r[0]} {r[2]} {r[1]}(원금 {r[3]:+,} 미수수익 {r[4]:+,})")
-    totals = {h: (int(p), int(a)) for h, p, a in conn.execute(
-        "select holding_id, principal, accrued from term_holdings_v where account_id = %s", (account_id,))}
-    mem = {k: (h.principal, h.accrued) for k, h in ledger.term_holdings().items()}
+    totals = {h: (int(p), int(a), int(u), int(v)) for h, p, a, u, v in conn.execute(
+        "select holding_id, principal, accrued, units, valuation from term_holdings_v where account_id = %s",
+        (account_id,))}
+    mem = {k: (h.principal, h.accrued, h.units, h.valuation) for k, h in ledger.term_holdings().items()}
     diff += [f"{k} 저장 {totals.get(k)} / 재생 {mem.get(k)}" for k in sorted(set(totals) | set(mem))
              if totals.get(k) != mem.get(k)]
-    principal = sum(p for p, _ in mem.values())
+    principal = sum(v[0] for v in mem.values())
     if ledger.account_balance(Account.TERM_DEPOSIT) != principal:
         diff.append(f"1200 단기금융상품 {ledger.account_balance(Account.TERM_DEPOSIT):,} / 원금 합계 {principal:,}")
+    valuation = sum(v[3] for v in mem.values())     # R-167: MMF 평가조정
+    if ledger.account_balance(Account.TERM_VALUATION) != valuation:
+        diff.append(f"1210 단기금융상품 평가조정 {ledger.account_balance(Account.TERM_VALUATION):,} / 평가조정 합계 {valuation:,}")
     if diff:
         return Check("terms", "단기금융 계약", False, f"다른 행: {_some(diff)}")
     if not stored:

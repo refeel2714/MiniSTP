@@ -178,7 +178,8 @@ SEED: tuple[CodeGroup, ...] = (
                   ("TermPlacementEvent", "단기금융 가입", "RP·발행어음·CP 가입·추가 입금 (R-164)"),
                   ("TermRateEvent", "약정 이율 변경", "수시 RP의 이율이 바뀐 날, 전표 없음 (R-164)"),
                   ("TermAccrualEvent", "단기금융 이자 발생", "그날까지의 이자를 미수수익으로 인식 (R-164)"),
-                  ("TermRedemptionEvent", "단기금융 상환", "만기 상환·해지·일부 출금·이자 수령 (R-164)"))),
+                  ("TermRedemptionEvent", "단기금융 상환", "만기 상환·해지·일부 출금·이자 수령, MMF 환매 (R-164·R-167)"),
+                  ("TermPriceEvent", "MMF 기준가 반영", "MMF 평가금액과 장부금액의 차이를 평가조정으로 (R-167)"))),
     CodeGroup("JOURNAL_KIND", "전표 유형", "분개 전표가 만들어진 이유.", "journal_entries.kind", (
         ("DEPOSIT", "입금", ""),
         ("OPENING", "시작 보유", ""),
@@ -206,7 +207,8 @@ SEED: tuple[CodeGroup, ...] = (
         ("BOND_AMORTIZATION", "채권 상각", "상각후원가·FVOCI 장부: 유효이자와 표면이자의 차이를 장부금액에 반영 (R-145)"),
         ("TERM_PLACEMENT", "단기금융 가입", "RP·발행어음·CP 원금을 단기금융상품으로 (R-164)"),
         ("TERM_ACCRUAL", "단기금융 이자 발생", "그날까지의 이자를 미수수익과 이자수익으로 (R-164)"),
-        ("TERM_REDEMPTION", "단기금융 상환", "원금·미수수익을 증권예치금과 선납세금으로 정리 (R-164)"))),
+        ("TERM_REDEMPTION", "단기금융 상환", "원금·미수수익을 증권예치금과 선납세금으로 정리 (R-164)"),
+        ("TERM_VALUATION", "MMF 평가", "MMF 기준가로 평가조정과 평가손익 (R-167)"))),
     CodeGroup("CASH_REASON", "예수금 변동 사유", "예수금이 움직인 이유. 예수금은 결제일에만 변해요 (R-13).",
               "cash_ledger.reason", (
                   ("DEPOSIT", "입금", ""),
@@ -874,7 +876,22 @@ SEED: tuple[CodeGroup, ...] = (
                   ("PLACE", "가입", "원금이 늘어요 (추가 입금 포함)"),
                   ("RATE", "이율 변경", "금액은 그대로, 그날부터 이자가 새 이율로 쌓여요"),
                   ("ACCRUAL", "이자 발생", "그날까지의 이자를 미수수익으로 잡아요"),
-                  ("REDEEM", "상환", "원금·이자를 받아 원금과 미수수익이 줄어요"))),
+                  ("REDEEM", "상환", "원금·이자를 받아 원금과 미수수익이 줄어요"),
+                  ("PRICE", "기준가 반영", "MMF 기준가로 평가조정이 바뀌어요 (R-167)"))),
+    CodeGroup("ASSET_RECON_GROUP", "자산현황 묶음", "증권사 투자계좌자산현황을 원장과 맞춰 보는 자산 묶음 (R-167).",
+              "asset_recons.group_code", (
+                  ("STOCK", "주식", "주식·ETF·ETN. 잔고 대사가 종목별로 맞춰요"),
+                  ("BOND", "채권", "채권 잔고 대사가 맞춰요"),
+                  ("FUND", "펀드·MMF", "원장의 MMF 평가금액과 맞춰 봐요"),
+                  ("ELS", "ELS·DLS", "아직 원장에 없는 자산이라 증권사에 있으면 차이예요"),
+                  ("RP_NOTE", "RP·발행어음", "원장의 원금 + 미수이자와 맞춰 봐요"),
+                  ("BILL", "CD·CP·전단채", "원장의 매입금액 + 쌓인 할인액과 맞춰 봐요"),
+                  ("OTHER", "그 밖", "IMA·랩·신탁·해외·금현물·외화 등 원장에 없는 자산"),
+                  ("CASH", "예수금", "예수금 대사가 맞춰요"),
+                  ("TOTAL", "합계", "증권사가 준 합계"))),
+    CodeGroup("ASSET_RECON_SOURCE", "자산현황 출처", "증권사 자산현황 숫자를 어디서 받았는지 (R-167).", "asset_recons.source", (
+        ("BROKER", "증권사 조회", "증권사 투자계좌자산현황 조회로 받음 (실전 계좌만)"),
+        ("MANUAL", "직접 입력", "증권사 화면(HTS 0891 계좌 자산비중)의 숫자를 옮겨 적음"))),
     CodeGroup("PRICE_TYPE", "평가가격 유형", "평가가격이 어떤 값인지 (R-149).", "valuation_prices.price_type", (
         ("CLOSE", "종가", "시장의 그날 종가"),
         ("QUOTE", "현재가", "받은 시각의 시장 가격"),
@@ -1212,7 +1229,7 @@ SUBSET_CODES = {"instrument_master.market": "MARKET",          # 주식 마스�
                 "company_hold_purposes.purpose": "HOLD_PURPOSE", "disclosure_events.purpose": "HOLD_PURPOSE",
                 "ai_job_events.status": "AI_JOB_STATUS", "block_request_events.status": "BLOCK_REQUEST_STATUS",
                 "mcp_calls.outcome": "AI_CALL_OUTCOME",
-                "term_products.asset_type": "ASSET_TYPE"}     # 단기금융 상품은 RP·발행어음·CP만 (v2.56)
+                "term_products.asset_type": "ASSET_TYPE"}     # 단기금융 상품은 RP·발행어음·MMF·CP만 (v2.56, v2.59)
 
 
 def check(conn: psycopg.Connection) -> list[str]:

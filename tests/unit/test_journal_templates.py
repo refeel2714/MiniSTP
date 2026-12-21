@@ -147,8 +147,9 @@ def test_template_codes_follow_the_numbering_rule():
 def test_old_two_digit_codes_map_one_to_one_and_the_migration_says_the_same():
     from ministp.journal_templates import OLD_CODES, TEMPLATES_BY_CODE
     assert sorted(OLD_CODES) == [f"JT-{n:02d}" for n in range(1, 78)]
-    # 다시 채번(0046) 뒤에 생긴 모형은 옛 코드가 없어요: 단기금융(R-164)
-    assert sorted(OLD_CODES.values()) == sorted(set(TEMPLATES_BY_CODE) - {"JT-1041", "JT-5041", "JT-5042"})
+    # 다시 채번(0046) 뒤에 생긴 모형은 옛 코드가 없어요: 단기금융(R-164), MMF(R-167)
+    assert sorted(OLD_CODES.values()) == sorted(set(TEMPLATES_BY_CODE) - {"JT-1041", "JT-5041", "JT-5042", "JT-4141",
+                                                                          "JT-5043"})
     assert (OLD_CODES["JT-03"], OLD_CODES["JT-04"], OLD_CODES["JT-48"], OLD_CODES["JT-16"]) == (
         "JT-2101", "JT-2102", "JT-2121", "JT-6001")
     sql = files("ministp.store").joinpath("migrations/0046_journal_masters.sql").read_text(encoding="utf-8")
