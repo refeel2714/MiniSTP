@@ -287,8 +287,11 @@ def _close_steps(c: TxContext, p) -> TxResult:
     except KeyError as e:
         raise TxError(e.args[0]) from e
     # R-161: 그날 앞에 일 마감을 하지 않은 영업일 ('오늘' 홈이 지금 할 일로 알려요)
-    from ..ops import days_text, missed_days
-    missed = missed_days(c.books, min(p["date"], c.today))
+    from ..ops import OpsError, days_text, missed_days
+    try:
+        missed = missed_days(c.books, min(p["date"], c.today))
+    except (OpsError, KeyError):   # 원장 검증에 실패한 장부: 단계 표가 그 까닭을 보여 주니 빠진 날 알림만 쉬어요
+        missed = []
     return TxResult({"main": steps}, {"missed": days_text(missed) if missed else "", "missed_count": len(missed),
                                       "missed_first": missed[0].isoformat() if missed else "",
                                       "missed_last": missed[-1].isoformat() if missed else ""})
