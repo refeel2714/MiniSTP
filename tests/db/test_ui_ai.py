@@ -138,7 +138,7 @@ def test_a_question_for_an_excel_gets_tables_copied_from_the_tools(ctx):
 
 def test_the_call_log_shows_what_went_out_after_masking(ctx):
     calls = rows(run_tx("STP9310R01", ctx, {}))
-    assert len(calls) == 10 and {c["outcome"] for c in calls} == {"정상"}
+    assert len(calls) == 12 and {c["outcome"] for c in calls} == {"정상"}
     opinion = next(c for c in calls if c["job_text"] == "J0003")
     assert opinion["masked"] >= 1
     sent = [r["text"] for r in rows(run_tx("STP9310R02", ctx, {"call_id": opinion["call_id"]}))]
@@ -232,7 +232,7 @@ def test_a_question_is_answered_and_a_job_is_queued_then_canceled(ctx, sample, c
     # 답 자리에 차례 기다림 (12/10 사용자 "AI 관련 트랜지션은 AI 친화적 UI"): 앞에 몇 건, 작업자가 떠 있는지, 답은 저절로
     assert talk[3]["head"] == "AI · 차례 기다림" and "저절로" in talk[3]["text"], talk[3]
     assert "다음 차례" in talk[3]["text"] or "앞에 기다리는 일이" in talk[3]["text"]
-    assert press(client, "STP9100U03", job_date=ctx.today, job_no=11).status_code == 200
+    assert press(client, "STP9100U03", job_date=ctx.today, job_no=13).status_code == 200
     long = "삼성전자 비중이 한도에 얼마나 가까운지 봐 줘.\n\n넘을 것 같으면 얼마나 팔아야 하는지,\n근거와 화면 번호도 같이."
     r = press(client, "STP9100U01", kind="질문", prompt=long)               # 요청 상자의 줄글: 줄바꿈 그대로
     assert r.status_code == 200, r.json()
@@ -291,7 +291,7 @@ def test_operations_models_checks_limits_and_workers(ctx, sample, conn):
     assert r.status_code == 400 and "회귀 시험" in r.json()["error"]
     assert press(client, "STP9400U02", prompt="claude-haiku-5-5").status_code == 200
     lims = rows(run_tx("STP9400R05", ctx, {}))
-    assert [(x["scope_name"], x["daily_calls"], x["used_calls"]) for x in lims] == [("전체", 200, 10)]
+    assert [(x["scope_name"], x["daily_calls"], x["used_calls"]) for x in lims] == [("전체", 200, 12)]
     assert press(client, "STP9400U03", scope="사용자", scope_key="kim.trader", daily_cost_won="1000",
                  reason="시범").status_code == 200
     assert press(client, "STP9400U04", scope="사용자", scope_key="kim.trader", daily_calls="5",
@@ -300,9 +300,9 @@ def test_operations_models_checks_limits_and_workers(ctx, sample, conn):
     lims = rows(run_tx("STP9400R05", ctx, {}))
     assert [(x["scope_name"], x["scope_key"], x["daily_calls"]) for x in lims] == [("사용자", "kim.trader", 5)]
     usage = {u["kind_name"]: u for u in rows(run_tx("STP9400R06", ctx, {}))}
-    assert usage["전략 번역"]["calls"] == 3 and usage["회귀 시험"]["blocked"] == 0
+    assert usage["전략 번역"]["calls"] == 5 and usage["회귀 시험"]["blocked"] == 0
     workers = rows(run_tx("STP9400R07", ctx, {}))
-    assert workers[0]["worker_id"] == "sample-worker" and workers[0]["alive"] == "멈춤" and workers[0]["done"] == 10
+    assert workers[0]["worker_id"] == "sample-worker" and workers[0]["alive"] == "멈춤" and workers[0]["done"] == 12
     keys = {k["item"]: k["state"] for k in rows(run_tx("STP9400R08", ctx, {}))}
     assert set(keys) == {"ANTHROPIC_API_KEY", "ant auth login", "anthropic SDK"}
 
