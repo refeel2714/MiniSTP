@@ -157,3 +157,59 @@ def test_asset_recon_reads_the_kis_rows_by_their_order():
     assert ar.from_kis([{"evlu_amt": "7"}] + [{}] * 16)["FUND"] == 7          # 21번 계좌: 첫 줄이 수익증권
     with pytest.raises(ar.AssetReconError, match="19행"):
         ar.from_kis([{}] * 19)
+
+
+def test_screen_records_terms_and_shows_them_with_the_broker_numbers(conn, broker):  # noqa: F811
+    """STP-1280: 버튼이 명령 창과 같은 함수로 가입·기준가·상환·환매·자산현황을 남기고, 그리드는 트랜잭션이 준 열을 보여요.
+    샘플 DB에는 단기금융 계약이 없어서 상세 그리드(거래 이력·묶음별 금액)는 여기서 확인해요."""
+    from ministp import audit
+    from ministp.ui.actions import ActionContext, ActionError, run_action
+    from ministp.ui.definitions import load_screens
+    from ministp.ui.transactions import TxContext, output_problems, run_tx
+    broker.set_day(FRI)
+    open_books(books(conn), broker, FRI)
+    ctx = ActionContext(conn, CAL, FEES, FRI)
+    with audit.acting_as("UI", "tester", tx="STP1280U06"):
+        assert "M0001" in run_action("STP1280U06", ctx, {"kind": "RP", "name": "수시 RP"})
+        run_action("STP1280U06", ctx, {"kind": "MMF", "name": "법인 MMF"})
+        with pytest.raises(ActionError, match="RP·발행어음·MMF·CP"):
+            run_action("STP1280U06", ctx, {"kind": "ELS", "name": "주가연계"})
+    with audit.acting_as("UI", "tester", tx="STP1280U01"):
+        assert "가입 T0001" in run_action("STP1280U01", ctx, {"product_id": "M0001", "amount": "3000000", "rate": "2.5"})
+        assert "9,990,000좌" in run_action("STP1280U01", ctx, {"product_id": "M0002", "amount": "10000000",
+                                                                  "units": "9990000"})
+        with pytest.raises(ActionError, match="기록하지 않았어요: MMF는 산 좌수"):
+            run_action("STP1280U01", ctx, {"product_id": "M0002", "amount": "1000", "rate": "3"})
+    assert "평가손익 +1,988원" in run_action("STP1280U03", ctx, {"holding_id": "T0002", "price": "1001.20"})
+    assert "약정 이율 2.7%" in run_action("STP1280U02", ctx, {"holding_id": "T0001", "rate": "2.7"})
+    assert "남은 원금 2,000,000원" in run_action("STP1280U04", ctx, {"holding_id": "T0001", "principal": "1000000"})
+    assert "남은 4,995,000좌" in run_action("STP1280U05", ctx, {"holding_id": "T0002", "units": "4995000",
+                                                              "proceeds": "5001500", "tax": "0"})
+    assert "1회차" in run_action("STP1280U07", ctx, {"rp_note": "2000000", "fund": "5000994", "els": "0"})
+    with pytest.raises(ActionError, match="증권사 연결 없이"):
+        run_action("STP1280U08", ctx, {})
+
+    class Live:
+        asset_summary_supported = True
+
+        def get_asset_summary(self):
+            rows = [{"evlu_amt": "0"} for _ in range(20)]
+            rows[1]["evlu_amt"], rows[7]["evlu_amt"] = "5000994", "2000100"
+            return rows
+    ctx.broker = lambda books, day: Live()
+    assert "RP·발행어음 +100원" in run_action("STP1280U08", ctx, {})
+    ctx.broker = lambda books, day: object()
+    with pytest.raises(ActionError, match="실전 계좌만"):
+        run_action("STP1280U08", ctx, {})
+    assert {a for (a,) in conn.execute("select distinct action from audit_log")} >= {"TERM_PRODUCT", "TERM_RECORD",
+                                                                                   "ASSET_RECON"}
+
+    tx = TxContext(conn, CAL, FEES, FRI)
+    assert output_problems({"STP-1280": load_screens()["STP-1280"]}, tx) == []
+    rows = run_tx("STP1280R01", tx, {"state": "보유 중"}).datasets["main"].records()
+    assert [(r["holding_id"], r["fund"], r["rate_ok"], r["value"]) for r in rows] == [
+        ("T0001", "N", "Y", 2_000_000), ("T0002", "Y", "N", 5_000_994)]
+    moves = run_tx("STP1280R02", tx, {"holding_id": "T0002"}).datasets["main"].records()
+    assert [(m["kind"], m["cash"]) for m in moves] == [("PLACE", -10_000_000), ("PRICE", 0), ("REDEEM", 5_001_500)]
+    rounds = run_tx("STP1280R04", tx, {}).datasets["main"].records()
+    assert [(r["round_no"], r["source"], r["verdict"]) for r in rounds] == [(2, "BROKER", "차이"), (1, "MANUAL", "일치")]

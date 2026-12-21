@@ -12,6 +12,8 @@
 import datetime as dt
 from dataclasses import dataclass
 
+from . import audit
+
 GROUPS = ("STOCK", "BOND", "FUND", "ELS", "RP_NOTE", "BILL", "OTHER", "CASH", "TOTAL")
 NAMES = {"STOCK": "주식", "BOND": "채권", "FUND": "펀드·MMF", "ELS": "ELS·DLS", "RP_NOTE": "RP·발행어음",
          "BILL": "CD·CP·전단채", "OTHER": "그 밖", "CASH": "예수금", "TOTAL": "합계"}
@@ -96,6 +98,8 @@ def record(conn, account_id: str, day: dt.date, source: str, amounts: dict[str, 
             "insert into asset_recons (account_id, base_date, round_no, source, group_code, broker_amount,"
             " ledger_amount, created_by) values (%s, %s, %s, %s, %s, %s, %s, %s)",
             [(account_id, day, last + 1, source, g, amounts[g], mine.get(g), by) for g in GROUPS if g in amounts])
+    audit.record(conn, "ASSET_RECON", account_id=account_id, target=f"{day:%Y%m%d}-{last + 1}",
+                 detail={"source": source, **{g: amounts[g] for g in GROUPS if g in amounts}})
     return last + 1
 
 

@@ -63,6 +63,9 @@ insert into accounts_chart (code, name, normal_side) values ('1210', '단기금�
 update asset_types set in_use = true, description = '머니마켓펀드. 좌수와 1,000좌당 기준가로 평가해요(R-167)'
  where asset_type = 'MMF';
 
+update common_codes set description = '만기 상환·해지·일부 출금·이자 수령, MMF 환매 (R-164·R-167)'
+ where group_id = 'EVENT_TYPE' and code = 'TermRedemptionEvent';
+
 insert into code_groups (group_id, name, description, used_by, fixed) values
     ('ASSET_RECON_GROUP', '자산현황 묶음', '증권사 투자계좌자산현황을 원장과 맞춰 보는 자산 묶음 (R-167).',
      'asset_recons.group_code', true),
@@ -81,7 +84,10 @@ insert into common_codes (group_id, code, name, description, sort_order) values
     ('ASSET_RECON_GROUP', 'CASH', '예수금', '예수금 대사가 맞춰요', 8),
     ('ASSET_RECON_GROUP', 'TOTAL', '합계', '증권사가 준 합계', 9),
     ('ASSET_RECON_SOURCE', 'BROKER', '증권사 조회', '증권사 투자계좌자산현황 조회로 받음 (실전 계좌만)', 1),
-    ('ASSET_RECON_SOURCE', 'MANUAL', '직접 입력', '증권사 화면(HTS 0891 계좌 자산비중)의 숫자를 옮겨 적음', 2);
+    ('ASSET_RECON_SOURCE', 'MANUAL', '직접 입력', '증권사 화면(HTS 0891 계좌 자산비중)의 숫자를 옮겨 적음', 2),
+    ('AUDIT_ACTION', 'TERM_PRODUCT', '단기금융 상품 등록', 'RP·발행어음·MMF·CP 상품 하나를 등록함 (R-164)', 133),
+    ('AUDIT_ACTION', 'TERM_RECORD', '단기금융 기록', '단기금융 가입·이율 변경·MMF 기준가·상환·환매를 원장에 기록함 (R-164, R-167)', 134),
+    ('AUDIT_ACTION', 'ASSET_RECON', '자산현황 맞춰 보기', '증권사 자산현황 숫자를 받아 원장과 맞춰 본 회차를 남김 (R-167)', 135);
 
 comment on table asset_recons is '증권사 자산현황 맞춰 보기 (회차마다 자산 묶음별 한 줄, 수정·삭제 불가)';
 comment on column asset_recons.id is '행 번호';

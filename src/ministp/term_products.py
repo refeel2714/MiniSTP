@@ -15,7 +15,7 @@ import datetime as dt
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from . import asset_catalog
+from . import asset_catalog, audit
 from .ledger import TermError, TermHolding, fund_cost, interest_withholding
 
 KIND_NAMES = {"RP": "RP", "NOTE": "발행어음", "MMF": "MMF", "BILL": "CP·전단채·CD"}
@@ -51,6 +51,7 @@ def register(conn, kind: str, name: str, by: str, inst_id: str | None = None) ->
     pid = f"M{int(last[1:]) + 1 if last else 1:04d}"
     conn.execute("insert into term_products (product_id, asset_type, name, inst_id, created_by) values (%s, %s, %s, %s, %s)",
                  (pid, asset, name.strip(), inst_id or None, by))
+    audit.record(conn, "TERM_PRODUCT", target=pid, detail={"kind": asset, "name": name.strip(), "inst": inst_id or None})
     return TermProduct(pid, asset, name.strip(), inst_id or None)
 
 
@@ -90,8 +91,24 @@ def place(books, conn, day: dt.date, product_id: str, amount: int, rate: str | N
     existing = ledger.term_holdings().get(hid)
     if existing is not None and holding_id is None:
         raise TermError(f"계약번호 {hid}가 이미 있어요")
-    return ledger.place_term(day, hid, product.product_id, amount, parse_rate(rate), maturity, maturity_amount,
-                             units if product.asset_type == "MMF" else None)
+    h = ledger.place_term(day, hid, product.product_id, amount, parse_rate(rate), maturity, maturity_amount,
+                          units if product.asset_type == "MMF" else None)
+    _log(books, "place", hid, day, amount=amount, units=units, rate=rate, maturity=maturity)
+    return h
+
+
+def _log(books, what: str, holding_id: str, day: dt.date, **detail) -> None:
+    """화면·명령 창에서 사람이 한 단기금융 기록을 감사 로그에 남겨요 (일 마감의 자동 상환·이자는 남기지 않아요)."""
+    audit.record(books.conn, "TERM_RECORD", account_id=books.account_id, target=holding_id,
+                 detail={"what": what, "date": day, **detail})
+
+
+def set_rate(books, day: dt.date, holding_id: str, text: str) -> TermHolding:
+    """수시 계약의 약정 이율 변경 (그날부터의 이자)."""
+    hid = holding_id.strip().upper()
+    h = books.ledger.set_term_rate(day, hid, parse_rate(text))
+    _log(books, "rate", hid, day, rate=text)
+    return h
 
 
 def parse_price(text: str | None) -> Decimal:
@@ -107,7 +124,10 @@ def parse_price(text: str | None) -> Decimal:
 
 def price(books, day: dt.date, holding_id: str, text: str) -> tuple[TermHolding, int]:
     """MMF 기준가 반영: (계약, 이번에 잡은 평가손익)."""
-    return books.ledger.price_term(day, holding_id.strip().upper(), parse_price(text))
+    hid = holding_id.strip().upper()
+    got = books.ledger.price_term(day, hid, parse_price(text))
+    _log(books, "price", hid, day, price=text)
+    return got
 
 
 def redeem_fund(books, day: dt.date, holding_id: str, units: int | None, proceeds: int,
@@ -126,7 +146,9 @@ def redeem_fund(books, day: dt.date, holding_id: str, units: int | None, proceed
     cost = fund_cost(h, units)
     gain = proceeds - cost
     tax = interest_withholding(max(gain, 0)) if tax is None else tax
-    return ledger.redeem_term(day, hid, cost, gain, tax, units), gain, tax
+    h = ledger.redeem_term(day, hid, cost, gain, tax, units)
+    _log(books, "fund-redeem", hid, day, units=units, proceeds=proceeds, tax=tax)
+    return h, gain, tax
 
 
 def interest_due_on(h: TermHolding, day: dt.date) -> int:
@@ -136,7 +158,7 @@ def interest_due_on(h: TermHolding, day: dt.date) -> int:
 
 
 def redeem(books, day: dt.date, holding_id: str, principal: int | None = None, interest: int | None = None,
-           tax: int | None = None) -> tuple[TermHolding, int, int]:
+           tax: int | None = None, logged: bool = True) -> tuple[TermHolding, int, int]:
     """상환·해지·일부 출금. 원금을 비우면 전부, 이자를 비우면 약정대로 붙은 이자(중도 해지 이율이 다르면 실제 금액을 적어요),
     세금을 비우면 기본 원천징수. (계약, 세전 이자, 원천징수)를 돌려줘요."""
     ledger = books.ledger
@@ -150,7 +172,10 @@ def redeem(books, day: dt.date, holding_id: str, principal: int | None = None, i
     if interest is None:
         interest = interest_due_on(h, day) if principal == h.principal else 0
     tax = interest_withholding(interest) if tax is None else tax
-    return ledger.redeem_term(day, hid, principal, interest, tax), interest, tax
+    h = ledger.redeem_term(day, hid, principal, interest, tax)
+    if logged:
+        _log(books, "redeem", hid, day, principal=principal, interest=interest, tax=tax)
+    return h, interest, tax
 
 
 def daily(books, day: dt.date) -> list[str]:
@@ -159,7 +184,7 @@ def daily(books, day: dt.date) -> list[str]:
     ledger, notes = books.ledger, []
     for hid, h in ledger.term_holdings(open_only=True).items():
         if h.maturity is not None and day >= h.maturity:
-            _, gross, tax = redeem(books, day, hid)
+            _, gross, tax = redeem(books, day, hid, logged=False)
             notes.append(f"단기금융 만기 {hid}: 원금 {h.principal:,}원과 이자 {gross:,}원(원천징수 {tax:,}원 추정)을 받았어요. "
                          "증권사 거래내역과 다르면 수동 조정으로 맞춰 주세요.")
     accrued = ledger.accrue_terms(day)
@@ -173,4 +198,4 @@ def daily(books, day: dt.date) -> list[str]:
 
 
 __all__ = ["KIND_NAMES", "TermProduct", "daily", "interest_due_on", "next_holding_id", "parse_price", "parse_rate",
-           "place", "price", "products", "redeem", "redeem_fund", "register"]
+           "place", "price", "products", "redeem", "redeem_fund", "register", "set_rate"]

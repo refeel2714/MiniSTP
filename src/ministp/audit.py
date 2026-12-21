@@ -163,6 +163,9 @@ ACTIONS = {
     "AI_SOURCE": "AI 소스 반출 설정",
     "BASKET_SAVE": "바스켓 저장",
     "MARKET_HOURS": "거래시간 저장",
+    "TERM_PRODUCT": "단기금융 상품 등록",
+    "TERM_RECORD": "단기금융 기록",
+    "ASSET_RECON": "자산현황 맞춰 보기",
 }
 MESSAGE_MAX = 500
 

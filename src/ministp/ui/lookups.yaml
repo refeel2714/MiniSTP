@@ -230,3 +230,16 @@ saved_basket:
     - {name: note, source: saved_baskets.note}
     - {name: set_by, source: saved_baskets.set_by}
     - {name: created_at, source: saved_baskets.created_at, format: datetime}
+term_product:
+  # 단기금융 가입(STP-1280)의 상품 칸: 등록한 단기금융 상품 (R-164, R-167). 모든 계좌가 같이 써요.
+  title: 단기금융 상품 찾기
+  jump: false
+  tx: STP1280R03
+  value: product_id
+  shows: name
+  columns:
+    - {name: product_id, source: term_products.product_id, format: code}
+    - {name: asset_type, source: term_products.asset_type, format: code}
+    - {name: name, source: term_products.name}
+    - {name: inst_name, label: 기관}
+    - {name: open_contracts, label: 보유 계약, format: number}

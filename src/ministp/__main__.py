@@ -340,6 +340,13 @@ def audited(args, today: dt.date):
             args, "strategy_id", None) or getattr(args, "request", None), None
     if cmd == "block" and what == "status":
         return "BLOCK_STATUS", None, args.request_id, {"status": args.status}
+    if cmd == "term" and what == "product-add":
+        return "TERM_PRODUCT", None, None, {"kind": args.kind, "name": args.name}
+    if cmd == "term" and what in ("place", "rate", "price", "redeem"):
+        return "TERM_RECORD", args.account, getattr(args, "holding_id", None) or getattr(args, "product_id", None), {
+            "what": what, "date": args.date or today}
+    if cmd == "term" and what == "recon" and args.set:
+        return "ASSET_RECON", args.account, None, {"date": args.date or today, "set": args.set}
     if cmd == "bond" and what == "add":
         return "BOND_ISSUE", None, args.isin, {"name": args.name}
     if cmd == "price" and what in ("add", "carry", "load"):
@@ -676,7 +683,7 @@ def _terms(conn, args, books, today: dt.date) -> int:
         if args.what == "recon":
             return _term_recon(conn, args, books, today)
         if args.what == "rate":
-            h = led.set_term_rate(args.date or today, args.holding_id.strip().upper(), term_products.parse_rate(args.rate))
+            h = term_products.set_rate(books, args.date or today, args.holding_id, args.rate)
             print(f"{h.holding_id} 약정 이율 {h.rate}%: {args.date or today}부터의 이자에 써요.")
             return 0
         if args.what == "redeem" and args.proceeds is not None:
