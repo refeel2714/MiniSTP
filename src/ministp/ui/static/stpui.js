@@ -1211,18 +1211,47 @@
     const item = (cls, title, text, url, label) => h("div", { class: "titem " + cls }, h("i", { class: "tdot", "aria-hidden": "true" }),
       h("div", { class: "tmain" }, h("b", { text: title }), text ? h("small", { text }) : null),
       url ? h("a", { class: "tgo", href: url, text: label }) : null);
+    // 오늘 공지 (공지 캘린더 STP-0200): 오른쪽 칸에 중요한 것부터. 화면이 붙은 공지는 그 화면으로 가요
+    const notes = h("div", { class: "tnotes" }), notesHead = h("h2", { class: "thead", text: "오늘 공지" });
+    const LEVEL_TONE = { "중요": "bad", "주의": "warn", "안내": "info" };
+    function drawNotes(list) {
+      notesHead.textContent = list && list.length ? `오늘 공지 ${list.length}` : "오늘 공지";
+      if (!list) { notes.replaceChildren(h("div", { class: "tnone", text: "공지를 읽지 못했어요" })); return; }
+      const rank = { "중요": 0, "주의": 1, "안내": 2 };
+      const sorted = [...list].sort((a, b) => (rank[a.level] ?? 3) - (rank[b.level] ?? 3));
+      notes.replaceChildren(...(sorted.length ? sorted.map(n => h("a", { class: "tnote " + (LEVEL_TONE[n.level] || "info"),
+        href: n.screen ? "/screen/" + n.screen : "/screen/STP-0200", title: n.body || "" },
+        h("span", { class: "tlevel", text: n.level }),
+        h("span", { class: "tntext" }, h("b", { text: n.title }),
+          h("small", { text: [n.time, n.instrument_name, n.body].filter(Boolean).join(" · ") }))))
+        : [h("div", { class: "tnone", text: "오늘은 공지가 없어요" })]),
+        h("a", { class: "tmore", href: "/screen/STP-0200", text: "공지 캘린더 열기 ›" }));
+    }
     async function load() {
-      const [steps, asks] = await Promise.all([
-        call("STP2400R02", { date: day }).then(res => objects(res.datasets.main)).catch(() => null),
+      const [stepRes, asks, todays, devs] = await Promise.all([
+        call("STP2400R02", { date: day }).catch(() => null),
         call("STP5100R01", { status: "PENDING", trade_date: DATA.order_day || day }).then(res => objects(res.datasets.main)).catch(() => []),
+        call("STP0200R02", { date: day }).then(res => objects(res.datasets.main)).catch(() => null),
+        call("STP9500R01", { mine: true }).then(res => objects(res.datasets.main)).catch(() => []),
       ]);
+      drawNotes(todays);
+      const steps = stepRes && objects(stepRes.datasets.main);
       if (!steps) { flow.replaceChildren(h("div", { class: "empty", text: "오늘의 작업 단계를 읽지 못했어요. 마감 점검(STP-2400)에서 확인해요" })); return; }
+      // R-161 빠진 영업일: 일 마감을 하지 않은 지난 영업일이 있으면 맨 위에 (오늘을 마감하기 전에 채울지 정해야 해요)
+      const m = stepRes.meta || {};
+      const missed = m.missed_count ? [item("bad", `일 마감을 하지 않은 영업일 ${nf.format(m.missed_count)}일`,
+        `${m.missed}. 오늘을 마감하기 전에 지난 날부터 차례로 채우거나 건너뛸지 정해요`,
+        "/screen/STP-2400?" + new URLSearchParams({ date_from: m.missed_first, date_to: m.missed_last }), "빠진 날 보기")] : [];
+      // 개발 요청 가운데 내 차례 (보완·테스트·확인): 현업은 '지금' 한 줄 그대로
+      const mineNow = devs.filter(r => (r.can_edit && r.status === "RETURNED") || r.can_test || r.can_close);
+      const devItems = mineNow.map(r => item("ask", `개발 요청 ${r.request_text || r.request_no} · ${r.now}`, r.title,
+        "/screen/STP-9500", "개발 요청 열기"));
       const open = steps.filter(left), rest = steps.filter(r => !left(r));
       flow.replaceChildren(...steps.map(r => h("a", { class: "tstep " + (left(r) || "ok"), role: "listitem", href: stepUrl(r), title: r.detail || "" },
         h("span", { class: "tname", text: r.step }), h("span", { class: "tstate", text: r.state }))));
       const waiting = asks.length ? [item("ask", `결재 대기 ${nf.format(asks.length)}건`, asks.slice(0, 3).map(a => a.request_label || a.request_key).join(", ") + (asks.length > 3 ? " …" : ""),
         "/screen/STP-5100", "주문 결재 열기")] : [];
-      const jobs = [...waiting, ...open.map(r => item(left(r), r.kind === "선택" ? `${r.step} (선택)` : r.step, r.detail, stepUrl(r), r.screen ? `${screenTitle(r.screen)} 열기` : "마감 점검 열기"))];
+      const jobs = [...missed, ...waiting, ...devItems, ...open.map(r => item(left(r), r.kind === "선택" ? `${r.step} (선택)` : r.step, r.detail, stepUrl(r), r.screen ? `${screenTitle(r.screen)} 열기` : "마감 점검 열기"))];
       todoHead.textContent = jobs.length ? `지금 할 일 ${jobs.length}` : "지금 할 일";
       todo.replaceChildren(...(jobs.length ? jobs : [h("div", { class: "tnone", text: "지금 할 일이 없어요. 필수 단계가 모두 끝났어요" })]));
       doneHead.hidden = !rest.length;
@@ -1232,7 +1261,9 @@
       h("p", { class: "crumb", text: longDay + (DATA.user ? " · " + (DATA.user.name || DATA.user.id) : "") }),
       h("div", { class: "title" }, h("h1", { text: "오늘" })),
       h("p", { class: "purpose", text: "하루 일이 어디까지 왔는지예요. 칸이나 버튼을 누르면 그 화면이 오늘 날짜로 열려요." }),
-      flow, todoHead, todo, doneHead, done,
+      flow,
+      h("div", { class: "tcols" }, h("div", { class: "tleft" }, todoHead, todo, doneHead, done),
+        h("aside", { class: "tright", "aria-label": "오늘 공지" }, notesHead, notes)),
       h("details", { class: "tall" }, h("summary", { text: "모든 화면" }), DATA.tree.map(a => h("section", { class: "harea" },
         h("h2", {}, a.name, h("span", { class: "hnote", text: a.note })),
         h("div", { class: "tiles" }, a.groups.flatMap(g => g.screens.map(m => h("a", { class: "tile", href: "/screen/" + m.id },

@@ -847,3 +847,17 @@ def test_the_blotter_shows_bond_orders_on_its_bond_tab(client, sample):
     assert {t["id"]: t["assets"] for t in screen["tabs"]} == {"stock": [0, 1, 2], "bond": [0, 3]}
     res = client.post("/api/tx/STP1200R03", json={"params": {"day": str(sample.last_day)}})
     assert res.status_code == 200 and "orders" in res.json()["meta"]
+
+
+# ---------- '오늘' 홈 (R-161 빠진 영업일) ----------
+
+def test_the_day_steps_say_which_business_days_before_it_were_never_closed(sample):
+    later = CAL.add_business_days(sample.last_day, 2)
+    app = ui_app.create_app(URL, calendar=CAL, fees=FEES, today=later, allowed_hosts=["testserver"])
+    c = TestClient(app)
+    meta = c.post("/api/tx/STP2400R02", json={"params": {"date": str(later)}}).json()["meta"]
+    gap = CAL.add_business_days(sample.last_day, 1)
+    assert (meta["missed_count"], meta["missed_first"], meta["missed_last"]) == (1, str(gap), str(gap))
+    assert meta["missed"] == gap.strftime("%m-%d")
+    meta = c.post("/api/tx/STP2400R02", json={"params": {"date": str(sample.last_day)}}).json()["meta"]
+    assert meta["missed_count"] == 0 and meta["missed"] == ""

@@ -283,9 +283,15 @@ def _close_steps(c: TxContext, p) -> TxResult:
     if not p.get("date"):
         raise TxError("영업일이 필요해요")
     try:
-        return TxResult({"main": q.close_steps(c.conn, c.calendar, c.fees, c.today, p["date"], c.account_id)})
+        steps = q.close_steps(c.conn, c.calendar, c.fees, c.today, p["date"], c.account_id)
     except KeyError as e:
         raise TxError(e.args[0]) from e
+    # R-161: 그날 앞에 일 마감을 하지 않은 영업일 ('오늘' 홈이 지금 할 일로 알려요)
+    from ..ops import days_text, missed_days
+    missed = missed_days(c.books, min(p["date"], c.today))
+    return TxResult({"main": steps}, {"missed": days_text(missed) if missed else "", "missed_count": len(missed),
+                                      "missed_first": missed[0].isoformat() if missed else "",
+                                      "missed_last": missed[-1].isoformat() if missed else ""})
 
 
 def _events(c: TxContext, p) -> TxResult:
