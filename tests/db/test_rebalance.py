@@ -37,7 +37,8 @@ def test_base_dates_are_the_last_business_day_of_the_period():
     assert rebalance.base_date(CAL, _sched("OFF"), 2026, 11) is None
     assert rebalance.next_base_date(CAL, _sched("MONTH_END"), D("2026-11-20")) == D("2026-11-30")
     assert rebalance.next_base_date(CAL, _sched("MONTH_END"), D("2026-12-01")) == D("2026-12-30")
-    assert rebalance.next_base_date(CAL, _sched("QUARTER_END"), D("2026-12-31")) is None    # 달력은 2027-01-31까지
+    assert rebalance.next_base_date(CAL, _sched("QUARTER_END"), D("2026-12-31")) == D("2027-03-31")
+    assert rebalance.next_base_date(CAL, _sched("QUARTER_END"), D("2027-12-31")) is None    # 달력은 2027-12-31까지
     assert rebalance.next_base_date(CAL, _sched("MONTH_END", since=D("2026-12-05")), D("2026-11-20")) == D("2026-12-30")
     assert rebalance.is_base_date(CAL, _sched("MONTH_DAY", 20), D("2026-11-20"))
     assert not rebalance.is_base_date(CAL, _sched("MONTH_END"), D("2026-11-20"))

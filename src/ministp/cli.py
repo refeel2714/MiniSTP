@@ -26,15 +26,27 @@ def ask_missing(environ, prefix: str = "MINISTP_KIS", who: str = "") -> dict:
 
 # KRX holidays needed for T+2 around the paper-trading period. Extend yearly
 # (spec R-10: dates in an unloaded year raise instead of guessing).
+# 2027: 한국거래소 정보데이터시스템 '증시일정 > 휴장일'(open.krx.co.kr, 2027년 조회, 2026-12-21 확인)의
+# 16일 그대로. 새해 첫 거래일 2027-01-04는 10시 개장(관례, R-157)이고 휴장은 아니에요.
 KRX_HOLIDAYS = {
     dt.date(2026, 12, 25), dt.date(2026, 12, 31),
-    dt.date(2027, 1, 1),
+    dt.date(2027, 1, 1),                          # 신정
+    dt.date(2027, 2, 8), dt.date(2027, 2, 9),     # 설날, 설날(대체휴일)
+    dt.date(2027, 3, 1),                          # 삼일절
+    dt.date(2027, 5, 3),                          # 노동절(대체휴일)
+    dt.date(2027, 5, 5),                          # 어린이날
+    dt.date(2027, 5, 13),                         # 석가탄신일
+    dt.date(2027, 7, 19),                         # 제헌절(대체휴일)
+    dt.date(2027, 8, 16),                         # 광복절(대체휴일)
+    dt.date(2027, 9, 14), dt.date(2027, 9, 15), dt.date(2027, 9, 16),   # 추석
+    dt.date(2027, 10, 4),                         # 개천절(대체휴일)
+    dt.date(2027, 10, 11),                        # 한글날(대체휴일)
+    dt.date(2027, 12, 27),                        # 성탄절(대체휴일)
+    dt.date(2027, 12, 31),                        # 연말휴장일
 }
-# 2027 is loaded only so that late-December trades can settle in January. Its other
-# closures (설 연휴 in early February onwards) are not registered yet, so dates after
-# this raise instead of being taken for business days. Move it when KRX publishes
-# the 2027 holidays and they are added above.
-KRX_VERIFIED_UNTIL = dt.date(2027, 1, 31)
+# 2027 is fully registered. 2028 is not loaded, so trades whose settlement falls in
+# 2028 (from 2027-12-29 under T+2) raise until the 2028 holidays are added (R-10).
+KRX_VERIFIED_UNTIL = dt.date(2027, 12, 31)
 
 
 def krx_calendar() -> BusinessCalendar:

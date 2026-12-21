@@ -154,7 +154,9 @@ def screen_markdown(screen: Screen, catalog: dict, lookups=None, menu=None) -> s
                          " AI가 차례를 기다리거나(`wait`) 생각 중(`think`)이면 답 자리에 그 표시가 나오고, 답이 오면 그 자리에 답이 차례로 나타나요."
                          " 그리드 머리의 `내보내기`로 Markdown 파일(.md), 인쇄(PDF로 저장), Markdown 복사를 해요"
                          + (f". 데이터셋 열 `{d['sheets']}`에 표가 있으면 엑셀(.xlsx)도 받아요(표마다 시트 하나, 숫자는 숫자로,"
-                            " 맨 앞 시트는 요청·답)" if d.get("sheets") else ""))
+                            " 맨 앞 시트는 요청·답)" if d.get("sheets") else "")
+                         + (f". 열 `{d['links']}`에 바로가기가 있으면 글 아래에 그 업무 화면으로 가는 단추가 붙어요"
+                            "(볼 권한이 없는 화면은 빠져요)" if d.get("links") else ""))
         if g.view == "taccount":
             t = g.taccount
             facts.append(f"- 표시: T계정 (계정 `{t['account']}`마다 T 하나, 차변 `{t['debit']}`은 왼쪽, 대변 `{t['credit']}`은 오른쪽)."
