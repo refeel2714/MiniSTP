@@ -41,6 +41,10 @@ class ActionContext:
     broker: object = None
     now: object = None                  # () -> 지금 시각. 일 마감의 15:40·미래 날짜 규칙이 봐요
 
+    def moment(self) -> dt.datetime:
+        """장중·주문일을 가르는 '지금': 화면 서버의 시계(샘플 DB는 그날 장 마감 뒤). 없으면 오늘 + 벽시계 시각."""
+        return self.now() if self.now else dt.datetime.combine(self.today, dt.datetime.now().time())
+
 
 @dataclass(frozen=True)
 class Action:
@@ -582,7 +586,7 @@ def _numbers(keys) -> str:
 
 
 def _request(c: ActionContext, p, self_approve: bool) -> str:
-    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    now = c.moment()
     day = approval.order_day(c.calendar, now)
     if lock := order_date_lock(p.get("order_date"), day):
         raise ActionError(lock)
@@ -626,7 +630,7 @@ def _group_request(c: ActionContext, p) -> str:
         raise ActionError(str(e)) from e
     if not [t for t in targets if t.weight > 0]:
         raise ActionError("배분 비율이 있는 종목이 없어요")
-    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    now = c.moment()
     day = approval.order_day(c.calendar, now)
     try:
         g = group_orders.submit(c.conn, c.calendar, c.fees, c.today, day, amounts, targets, Side(side),
@@ -712,7 +716,7 @@ def _bond_request(c: ActionContext, p, self_approve: bool) -> str:
     side = (p["side"] or "").upper()
     if side not in ("BUY", "SELL"):
         raise ActionError(f"매매구분은 BUY 또는 SELL이에요: {p['side']}")
-    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    now = c.moment()
     day = approval.order_day(c.calendar, now)
     try:
         key = bond_approval.submit(_books(c), c.today, day, p["symbol"].strip().upper(), Side(side), p["face"],
@@ -982,7 +986,7 @@ def _rebalance_request(c: ActionContext, p) -> str:
     """STP-1120 리밸런싱 주문안 → 결재 요청 (R-122). R-152부터 수동 실행으로 리밸런싱 실행 이력에도 남아요."""
     from .. import rebalance as rb
     from ..basket import load_portfolio
-    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    now = c.moment()
     books = _books(c)
     pf = load_portfolio(books, c.conn, c.today, now)
     sched = rb.schedule_on(c.conn, books.account_id, c.today)
@@ -1302,7 +1306,7 @@ def _strategy_event(action: str):
 def _strategy_signal_request(c: ActionContext, p) -> str:
     from .. import strategy_ops as so
     from ..basket import load_portfolio
-    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    now = c.moment()
     books = _books(c)
     pf = load_portfolio(books, c.conn, c.today, now)
     try:

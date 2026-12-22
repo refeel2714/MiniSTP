@@ -345,7 +345,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
         jumps = [{**j, "into": [t for t in j["into"] if acc.can_read(t["id"])]} for j in jump]
         data = {"menu": seen, "jump": [j for j in jumps if j["into"]], "today": day.isoformat(), "db": db_name,
                 "label": label,
-                "order_day": approval.order_day(calendar, dt.datetime.combine(day, dt.datetime.now().time())).isoformat(),
+                "order_day": approval.order_day(calendar, now()).isoformat(),
                 "accounts": accounts(uid), "default_account": DEFAULT_ACCOUNT, "codes": code_names(),
                 "user": who(uid, acc), "logos": logos(),
                 "tree": visible_tree(acc), "path": menu_path(classes, screen_id) if screen_id else [],   # 화면 분류
@@ -554,7 +554,7 @@ def create_app(dsn: str, *, calendar: BusinessCalendar, fees: FeeSchedule, today
                     raise TxError(f"등록되지 않은 계좌예요: {account}")
                 market_hours.attach(conn, calendar)     # R-160: 날짜별 거래시간은 요청마다 새로
                 result = run_tx(tx_id, TxContext(conn, calendar, fees, business_day(), account, master_dir,
-                                                     dart_key, dart_dir, dart_download, books_cache, server), params)
+                                                     dart_key, dart_dir, dart_download, books_cache, server, now), params)
         except (TxError, OpsError, CalendarNotLoadedError) as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except psycopg.Error as e:

@@ -8,6 +8,7 @@ need (화면 기획서: 조회 트랜잭션 하나 = 조회 서비스 하나).
 """
 import datetime as dt
 import json
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -367,6 +368,67 @@ def order_blotter(conn: psycopg.Connection, day: dt.date, account_id: str = DEFA
                                 and s.payload->'notice'->>'order_no' = a.order_no) n on true
          where o.trade_date = %s and o.account_id = %s
          order by o.created_at desc""", (day, account_id))
+
+
+# ---------- 바로 가기 창(Ctrl+K)의 주문·체결 찾기 ----------
+# 화면에 보이는 번호(주문 ID S0003, 체결번호 E0003-01, 주문지 번호 R0001-02), 증권사 주문번호, 종목코드·종목명으로
+# 한 계좌의 주문(주식·ETF·ETN, oms_orders)을 찾아요. 번호는 날마다 1부터라 여러 날이 나오면 최근 날부터예요.
+_FIND_ORDER = re.compile(r"^S0*(\d{1,4})$")
+_FIND_EXEC = re.compile(r"^E0*(\d{1,4})(?:-0*(\d{1,2}))?$")
+_FIND_REQUEST = re.compile(r"^R0*(\d{1,4})(?:-0*(\d{1,2}))?$")
+FIND_COLUMNS = ("kind", "trade_date", "client_id", "symbol", "instrument_name", "asset_type", "side", "qty", "order_no",
+                "request_no", "line_no", "exec_id", "exec_qty", "exec_price")
+
+
+def find_orders(conn: psycopg.Connection, text: str, account_id: str = DEFAULT_ACCOUNT, limit: int = 20) -> Dataset:
+    """바로 가기 창의 주문·체결: kind 주문 또는 체결. 체결은 체결번호(E…)로 찾을 때만 줄마다 나와요.
+    찾는 말: S0003 · E0003(-01) · R0001(-02) · 증권사 주문번호 · 종목코드 · 종목명 일부. 맞지 않으면 빈 표."""
+    q = "".join((text or "").split()).upper()
+    if not q:
+        return Dataset(FIND_COLUMNS, ())
+    seq = r"(regexp_match(o.client_id, 'S\d{8}-(\d+)$'))[1]::int"
+    fill_no = None
+    if m := _FIND_ORDER.match(q):
+        cond, args = f"{seq} = %s", [int(m[1])]
+    elif m := _FIND_EXEC.match(q):
+        cond, args = f"{seq} = %s", [int(m[1])]
+        fill_no = int(m[2]) if m[2] else 0
+    elif m := _FIND_REQUEST.match(q):
+        cond, args = "s.request_no = %s", [int(m[1])]
+        if m[2]:
+            cond, args = cond + " and s.line_no = %s", args + [int(m[2])]
+    elif q.isdigit():
+        cond, args = "(a.order_no = %s or ltrim(a.order_no, '0') = ltrim(%s, '0') or o.symbol = %s)", [q, q, q]
+    elif len(q) >= 2 or not q.isascii():
+        like = "%" + q.replace("\\", "").replace("%", "").replace("_", "") + "%"
+        cond, args = "(upper(i.name) like %s or o.symbol like %s)", [like, q + "%"]
+    else:
+        return Dataset(FIND_COLUMNS, ())
+    orders = conn.execute(f"""
+        select o.trade_date, o.client_id, o.symbol, i.name, i.asset_type, o.side, o.qty, a.order_no, s.request_no,
+               s.line_no
+          from oms_orders o
+          join instruments i on i.symbol = o.symbol
+          left join oms_order_acks a using (client_id)
+          left join order_sends s on s.client_id = o.client_id
+         where o.account_id = %s and {cond}
+         order by o.trade_date desc, o.created_at desc
+         limit %s""", [account_id, *args, limit]).fetchall()
+    if fill_no is None:
+        return Dataset(FIND_COLUMNS, tuple(("주문", *r, None, None, None) for r in orders))
+    rows = []
+    for r in orders:   # 체결번호: 그 주문의 체결마다 (E0003-02 = 주문 S0003의 둘째 체결)
+        if not r[7]:
+            continue
+        prefix = f"{r[0]:%Y%m%d}-{r[7]}-"
+        for exec_id, qty, price in conn.execute(
+                "select e.payload->>'exec_id', (e.payload->>'qty')::bigint, (e.payload->>'price')::numeric"
+                "  from ledger_events e where e.event_type = 'ExecutionEvent' and e.account_id = %s"
+                "   and e.payload->>'exec_id' like %s order by e.seq", (account_id, prefix + "%")).fetchall():
+            if fill_no and int(exec_id.rsplit("-", 1)[1]) != fill_no:
+                continue
+            rows.append(("체결", *r, exec_id, qty, price))
+    return Dataset(FIND_COLUMNS, tuple(rows[:limit]))
 
 
 # 주문 진행 단계: where an order stands on its way to cash. Each step is done · now · stop · wait.

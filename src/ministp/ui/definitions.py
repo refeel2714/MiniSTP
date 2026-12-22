@@ -1612,6 +1612,8 @@ def usages(screens: dict[str, Screen]) -> dict[str, list[str]]:
 # 여러 화면이 함께 쓰는 것이라(어느 화면의 입력 칸에서든 열려요) 화면을 하나라도 쓸 수 있는 사용자면 돼요.
 SHARED_TX = frozenset({"STP4610R03",    # 자동 채번 미리 보기 (stpui.js AUTO_TX)
                        "STP9100R05"})   # 간편 AI의 답 (R-165): 모든 화면 옆 패널이 읽어요. 맡긴 사람만 봐요
+# 그리드는 없지만 한 화면의 것으로 보는 조회: 바로 가기 창(Ctrl+K)의 주문·체결 찾기는 블로터를 볼 수 있는 사람만
+SCREEN_TX = {"STP1200R05": "STP-1200"}
 SHARED_WRITE_TX = frozenset({"STP9100U05"})   # 간편 AI에 묻기 (R-165): 모든 화면 옆 패널. 계좌 권한은 ai_ops.submit이 봐요
 
 
@@ -1633,6 +1635,9 @@ def tx_screens(screens: dict[str, "Screen"], lookups: dict[str, "Lookup"]) -> Tx
             if g.transfer:
                 for k in ("add", "remove"):
                     writes.setdefault(g.transfer[k], set()).add(s.id)
+    for tx, sid in SCREEN_TX.items():
+        if sid in screens:
+            reads.setdefault(tx, set()).add(sid)
     return TxScreens({k: frozenset(v) for k, v in reads.items()}, {k: frozenset(v) for k, v in writes.items()},
                      frozenset({lk.tx for lk in lookups.values()}) | SHARED_TX)
 

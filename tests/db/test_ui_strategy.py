@@ -44,8 +44,21 @@ def conn(sample):
 
 @pytest.fixture
 def ctx(conn, sample):
-    with audit.acting_as("UI"):
-        yield TxContext(conn, CAL, FEES, sample.last_day)
+    with audit.acting_as("UI"):   # 샘플 화면 서버처럼 '지금'은 그날 장 마감 뒤
+        yield TxContext(conn, CAL, FEES, sample.last_day, now=lambda: dt.datetime.combine(sample.last_day, ui_app.EVENING))
+
+
+def wall_clock_at(monkeypatch, hour: int):
+    """벽시계를 낮 시각으로 묶어요: 샘플 화면은 벽시계가 장중이어도 지난날의 장 마감 뒤를 봐야 해요."""
+    class Midday(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime.combine(dt.date.today(), dt.time(hour, 0))
+    shim = type(dt)("dt_shim")
+    shim.__dict__.update({k: getattr(dt, k) for k in ("date", "time", "timedelta", "timezone")}, datetime=Midday)
+    from ministp.ui import actions, transactions
+    for mod in (ui_app, actions, transactions):
+        monkeypatch.setattr(mod, "dt", shim)
 
 
 def writer(sample) -> TestClient:
@@ -84,7 +97,7 @@ def test_the_sample_has_a_running_strategy_and_one_waiting_for_the_pc_user(ctx):
     assert [g["strategy_id"] for g in rows(run_tx("STP8300R01", ctx, {}))] == ["T001"]
 
 def test_a_strategy_goes_from_a_version_to_a_requested_basket(sample, conn, ctx, monkeypatch):
-    monkeypatch.setattr(so, "is_intraday", lambda calendar, now: False)    # 시계와 상관없이 장 마감 뒤처럼
+    wall_clock_at(monkeypatch, 10)    # 12/21 시연 영상: 샘플 화면을 낮에 열면 장중으로 보고 결재 요청이 막혔어요
     client = writer(sample)
     state = approval.account_state(ctx.books, ctx.today)
     sym = sorted(state.prices)[0]
@@ -135,6 +148,7 @@ def test_a_strategy_goes_from_a_version_to_a_requested_basket(sample, conn, ctx,
     assert len(made) == before + 1
     new = max(made, key=lambda x: x.key)
     assert (new.status, new.order_type, new.created_by) == ("PENDING", "BASKET", ME)
+    assert new.key.trade_date == CAL.add_business_days(ctx.today, 1)   # 다음 영업일 시가
     sent = rows(run_tx("STP8300R04", ctx, {}))
     assert sent[0]["strategy_id"] == sid and sent[0]["request_key"] == f"{new.key.trade_date:%Y%m%d}-{new.key.request_no}"
     assert sent[0]["status"] == "결재 대기" and sent[0]["version_text"] == "v1"
@@ -150,3 +164,16 @@ def test_a_strategy_goes_from_a_version_to_a_requested_basket(sample, conn, ctx,
     r = press(client, "STP8100U06", strategy_id=sid, reason="화면 시험 끝")
     assert r.status_code == 200 and "중지" in r.json()["message"]
     assert sid not in {g["strategy_id"] for g in rows(run_tx("STP8300R01", ctx, {}))}
+
+
+def test_the_sample_screens_live_after_that_day_s_close_whatever_the_wall_clock(sample, monkeypatch):
+    """샘플 DB는 지난날에 살아요: 벽시계가 장중(10시)이어도 주문일 기본값은 다음 영업일, 신호는 장중이 아니에요."""
+    wall_clock_at(monkeypatch, 10)
+    client = writer(sample)
+    data = json.loads(re.search(r'<script id="stpui-data" type="application/json">(.*?)</script>',
+                                client.get("/screen/STP-8300").text, re.S).group(1))
+    assert data["today"] == str(sample.last_day)
+    assert data["order_day"] == str(CAL.add_business_days(sample.last_day, 1))
+    r = client.post("/api/tx/STP8300R01", json={"params": {}})
+    assert r.status_code == 200, r.text
+    assert not r.json()["meta"]["verdict"].startswith("장중")
