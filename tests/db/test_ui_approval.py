@@ -3,6 +3,7 @@
 화면은 읽기만 하고, 줄마다 단건·묶음 결과와 버튼이 잠기는 이유를 같은 계산에서 보여 줘요. 버튼은 CLI와 같은 결재 함수를
 부르고, 잠겨 있던 버튼을 억지로 눌러도 서버가 같은 검사로 거부해요.
 """
+import datetime as dt
 import json
 import os
 import re
@@ -43,7 +44,8 @@ def conn(sample):
 @pytest.fixture
 def ctx(conn, sample):
     with audit.acting_as("UI"):      # 화면 서버처럼: 읽는 사람도 PC 로그인 이름
-        yield TxContext(conn, CAL, FEES, sample.last_day)
+        yield TxContext(conn, CAL, FEES, sample.last_day,   # 샘플 화면 서버처럼 그날 장 마감 뒤
+                        now=lambda: dt.datetime.combine(sample.last_day, ui_app.EVENING))
 
 
 def writer(sample) -> TestClient:

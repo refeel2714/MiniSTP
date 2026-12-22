@@ -121,6 +121,12 @@ def _blotter(c: TxContext, p) -> TxResult:
     return TxResult({"main": q.blotter_view(orders, c.books.ledger, c.today)})
 
 
+def _find_orders(c: TxContext, p) -> TxResult:
+    """바로 가기 창(Ctrl+K)의 주문·체결 찾기: 지금 계좌의 주문을 번호·증권사 주문번호·종목으로. 고르면 STP-1200 그날의 그 주문."""
+    ds = q.find_orders(c.conn, p.get("q") or "", c.account_id)
+    return TxResult({"main": ds}, {"found": len(ds.rows)})
+
+
 def _order(c: TxContext, p) -> TxResult:
     if not p.get("client_id"):
         raise TxError("내부 주문번호가 필요해요")
@@ -5502,6 +5508,7 @@ TRANSACTIONS: dict[str, Tx] = {t.tx_id: t for t in [
     Tx("STP1200R02", "주문의 접수와 체결별 결제, 나간 요청과 그 줄", {"client_id": "text"}, _order),
     Tx("STP1200R03", "채권 주문 (그날)", {"day": "date"}, _blotter_bonds),
     Tx("STP1200R04", "채권 주문의 체결", {"client_id": "text"}, _bond_order_fills),
+    Tx("STP1200R05", "주문·체결 찾기 (바로 가기 창)", {"q": "text"}, _find_orders),
     Tx("STP2100R01", "대사 결과", {"date_from": "date", "date_to": "date", "kind": "text", "only_breaks": "bool"},
        _recon),
     Tx("STP2100R02", "날짜별 대사 요약", {"date_from": "date", "date_to": "date", "kind": "text"}, _recon_days),
@@ -5811,10 +5818,10 @@ def _with_numbers(ctx: TxContext, ds: Dataset) -> Dataset:
             labels = {}
     if "exec_id" in cols and "exec_no" not in cols:
         i = cols.index("exec_id")
-        add.append(("exec_no", lambda r: labels.get(r[i], (None, r[i]))[1] if r[i] else None))
+        add.append(("exec_no", lambda r, i=i: labels.get(r[i], (None, r[i]))[1] if r[i] else None))
     if "ref_id" in cols and "ref_no" not in cols:
         i = cols.index("ref_id")
-        add.append(("ref_no", lambda r: labels.get(r[i], (None, r[i]))[1] if r[i] else None))
+        add.append(("ref_no", lambda r, i=i: labels.get(r[i], (None, r[i]))[1] if r[i] else None))
     if "client_id" in cols and "order_seq" not in cols:
         i = cols.index("client_id")
         from ..numbering import order_number
@@ -5823,7 +5830,7 @@ def _with_numbers(ctx: TxContext, ds: Dataset) -> Dataset:
         if "request_no" in cols:
             i, j = cols.index("request_no"), cols.index("line_no") if "line_no" in cols else None
             from ..numbering import request_number
-            add.append(("request_label", lambda r: request_number(r[i], r[j] if j is not None else None)))
+            add.append(("request_label", lambda r, i=i, j=j: request_number(r[i], r[j] if j is not None else None)))
         elif "request_key" in cols:
             i = cols.index("request_key")
             from ..numbering import request_number

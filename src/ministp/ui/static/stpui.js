@@ -720,6 +720,33 @@
     if (document.querySelector("dialog[open]")) return;
     const here = DATA.screen ? DATA.screen.id : null;
     let items = [], sel = 0, picked = null, typed = "";   // picked: the code whose screen is being chosen
+    // 주문·체결 (Ctrl+K): 번호(S0003·E0003-01·R0001)·증권사 주문번호·종목으로 지금 계좌의 주문을 서버에서 찾아요.
+    // 블로터(STP-1200)를 볼 수 있을 때만. 고르면 블로터의 그날, 그 주문 줄이 골라진 채로 열려요.
+    const canFind = DATA.menu.some(m => m.id === "STP-1200");
+    const found = {}, ORDERISH = /^([sre]\d|\d{3,})/;
+    let findTimer = null, waiting = null;                    // waiting: 아직 묻지 않은 말 (빨리 치는 동안은 마지막 말만)
+    function findOrders(q) {
+      if (!canFind || !q || found[q] !== undefined || (q.length < 2 && !/[^\x00-\x7f]/.test(q))) return;
+      if (waiting !== null) delete found[waiting];
+      clearTimeout(findTimer);
+      found[q] = null;                                        // 찾는 중
+      waiting = q;
+      findTimer = setTimeout(() => { waiting = null; call("STP1200R05", { q }).then(res => {
+        const ds = res.datasets.main;
+        found[q] = ds.rows.map(r => Object.fromEntries(ds.columns.map((c, i) => [c, r[i]])));
+      }).catch(() => { found[q] = []; }).finally(() => { if (dlg.open && !picked && squash(input.value) === q) render(true); }); }, 180);
+    }
+    const orderRow = r => {
+      const side = r.side === "BUY" ? "매수" : r.side === "SELL" ? "매도" : r.side;
+      const what = r.kind === "체결" ? `${side} ${nf.format(r.exec_qty)}주 체결 · ${nf.format(r.exec_price)}원`
+        : `${side} ${nf.format(r.qty)}주`;
+      return {
+        el: [h("span", { class: "sid", text: r.kind === "체결" ? r.exec_no : r.order_seq }),
+          h("span", { class: "jt", text: `${r.instrument_name} ${what}` }),
+          h("span", { class: "jnote", text: [String(r.trade_date).slice(5), r.request_label, "STP-1200"].filter(Boolean).join(" · ") })],
+        go: () => { location.href = "/screen/STP-1200?" + new URLSearchParams({ day: r.trade_date, row: r.client_id }); },
+      };
+    };
     const input = h("input", { type: "text", class: "lkfilter", autocomplete: "off", spellcheck: "false",   // text, not search: Esc closes at once
       role: "combobox", "aria-expanded": "true", "aria-controls": "jump-list", "aria-label": "바로 가기" });
     const crumb = h("div", { class: "jcrumb" });
@@ -749,7 +776,8 @@
           go: () => open(lk, row, t), here: t.id === here })) }];
       }
       crumb.replaceChildren();
-      input.placeholder = calm() ? "화면, 종목, 할 일을 찾아요" : "화면번호, 화면명, 종목코드나 종목명";
+      input.placeholder = calm() ? "화면, 종목, 주문, 할 일을 찾아요"
+        : canFind ? "화면번호, 화면명, 종목, 주문·체결 번호" : "화면번호, 화면명, 종목코드나 종목명";
       hint.textContent = "↑↓ 이동 · Enter 열기 · Esc 닫기 · Ctrl+K 어디서나";
       const groups = [];
       if (calm()) {                                           // 새 모양: 할 일(명령)도 찾아요. 비어 있으면 자주 쓰는 화면이 먼저
@@ -782,6 +810,12 @@
               text: lk.into.length === 1 ? `${lk.into[0].id} ${lk.into[0].title}` : `화면 ${lk.into.length}곳 ›` })],
             go: () => { if (lk.into.length === 1) open(lk, x[1], lk.into[0]); else pick(lk, x[1]); } })) });
       }
+      if (q && canFind) {
+        findOrders(q);
+        const hit = found[q];
+        if (hit === null && ORDERISH.test(q)) groups.push({ title: "주문·체결", note: "찾는 중이에요", rows: [] });
+        else if (hit && hit.length) groups.push({ title: "주문·체결", note: hit.length >= 20 ? "최근 20건" : null, rows: hit.map(orderRow) });
+      }
       return groups;
     }
     function render(keep) {
@@ -798,7 +832,8 @@
       if (!items.length) {
         box.append(h("div", { class: "jempty", text: squash(input.value) ? "맞는 화면이나 코드가 없어요" : "열 수 있는 화면이 없어요" }));
       } else if (!picked && !squash(input.value) && DATA.jump.length) {
-        box.append(h("div", { class: "jtip", text: `코드나 이름을 넣으면 ${DATA.jump.map(lk => lk.title.replace(/\s*찾기$/, "")).join(", ")}도 찾아요` }));
+        const also = DATA.jump.map(lk => lk.title.replace(/\s*찾기$/, "")).concat(canFind ? ["주문·체결(S0003, E0003-01, R0001, 증권사 주문번호)"] : []);
+        box.append(h("div", { class: "jtip", text: `코드나 이름을 넣으면 ${also.join(", ")}도 찾아요` }));
       }
       show();
     }
@@ -815,6 +850,7 @@
     function back() { picked = null; input.value = typed; render(); input.focus(); }
 
     input.addEventListener("input", () => render());
+    dlg.addEventListener("close", () => clearTimeout(findTimer));
     input.addEventListener("keydown", e => {
       if (e.isComposing) return;                              // 한글 조합 중의 Enter는 글자를 끝내는 키
       if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, items.length - 1); show(); }
