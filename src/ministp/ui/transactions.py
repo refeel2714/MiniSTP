@@ -34,6 +34,11 @@ class TxContext:
     dart_download: object = None        # (url) -> bytes; tests pass a fake
     books_cache: object = None          # ops.BooksCache: the screen server keeps a replayed ledger while its events stand
     server: dict = field(default_factory=dict)   # STP-0700: 이 화면 서버의 환경·처리 버튼·증권사 연결
+    now: object = None                  # () -> 화면 서버의 '지금'. 샘플 DB(지난날)는 그날 장 마감 뒤예요
+
+    def moment(self) -> dt.datetime:
+        """장중·주문일을 가르는 '지금': 화면 서버의 시계. 시계가 없으면 오늘 + 벽시계 시각."""
+        return self.now() if self.now else dt.datetime.combine(self.today, dt.datetime.now().time())
 
     @cached_property
     def books(self) -> Books:
@@ -1737,7 +1742,7 @@ def _order_lines(c: TxContext, p) -> TxResult:
 def _order_view(c: TxContext, p) -> tuple[dt.date, dt.date | None]:
     """(지금 낼 수 있는 주문일, 조회만 할 주문일). 12/6 사용자: 주문일이 낼 수 있는 날이 아니면 이 화면은 그날 주문 내역 조회예요."""
     from .. import approval
-    day = approval.order_day(c.calendar, dt.datetime.combine(c.today, dt.datetime.now().time()))
+    day = approval.order_day(c.calendar, c.moment())
     want = p.get("order_date")
     return day, (want if want is not None and want != day else None)
 
@@ -2417,7 +2422,7 @@ def _limit_status(c: TxContext, p) -> TxResult:
     if acct and acct != c.account_id:
         if c.conn.execute("select 1 from trading_accounts where account_id = %s", (acct,)).fetchone() is None:
             return TxResult({"main": Dataset(USAGE_COLUMNS, ())}, {"account": acct, "guide": "등록되지 않은 계좌"})
-        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct, c.master_dir, books_cache=c.books_cache)
+        c = TxContext(c.conn, c.calendar, c.fees, c.today, acct, c.master_dir, books_cache=c.books_cache, now=c.now)
     state = approval.account_state(c.books, c.today)
     g = state.guide
     usage = _limit_usage(state)
@@ -3348,7 +3353,7 @@ def _alloc_status(c: TxContext):
     """STP-1120: 바스켓 시뮬레이션과 같은 계좌의 지금 모습(현재가, 보유, 결제 후 예수금)."""
     from .. import asset_allocation as aa
     from ..basket import load_portfolio
-    now = dt.datetime.now()
+    now = c.moment()
     pf = load_portfolio(c.books, c.conn, c.today, now)
     return aa.account_status(c.conn, c.books, pf, c.today), pf
 
@@ -3409,7 +3414,7 @@ def _alloc_plan(c: TxContext, p) -> TxResult:
     """STP-1120 아래: 리밸런싱 주문안 (범위 밖 자산군, 또는 전부). 계산만 하고 쓰지 않아요."""
     from .. import asset_allocation as aa
     from ..basket import load_portfolio
-    pf = load_portfolio(c.books, c.conn, c.today, dt.datetime.now())
+    pf = load_portfolio(c.books, c.conn, c.today, c.moment())
     try:
         st, lines = aa.plan_for(c.conn, c.books, pf, c.today, all_classes=p.get("scope") == "전부")
     except aa.AssetAllocationError as e:
@@ -3886,7 +3891,7 @@ def _strategy_events(c: TxContext, p) -> TxResult:
 def _signals_now(c: TxContext):
     from .. import strategy_ops as so
     from ..basket import load_portfolio
-    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    now = c.moment()
     pf = load_portfolio(c.books, c.conn, c.today, now)
     return so.signals(c.books, pf, c.today, c.calendar, now), pf
 
@@ -4321,7 +4326,7 @@ def _ai_job_plan(c: TxContext, p) -> TxResult:
     if j.account_id != c.account_id:
         return TxResult({"main": Dataset(PLAN_COLS, ())},
                         {"problem": f"계좌 {j.account_id}의 일이에요. 위쪽 계좌를 바꿔요", "check": None, "basis": None})
-    now = dt.datetime.combine(c.today, dt.datetime.now().time())
+    now = c.moment()
     pf = load_portfolio(c.books, c.conn, c.today, now)
     names = _master_names(c, so.plan_symbols(plan)) | {s: i.name for s, i in pf.instruments.items()}
     lines, inputs, problem = so.plan_lines(plan, pf, names)
