@@ -2697,7 +2697,7 @@ def _unallocated_fills(c: TxContext, p) -> TxResult:
     rows = []
     for u in waiting:
         try:
-            split, why = rule_split(c.conn, None, c.account_id, u, bl)
+            split, why = rule_split(c.conn, c.books.ledger, c.account_id, u, bl)
         except AllocationError as e:
             split, why = {}, str(e)
         got = {b: q for b, q in split.items() if q}   # 칸에는 요약만, 장부별 수량은 작은 창 (여러 값을 한 칸에 늘어놓지 않기)

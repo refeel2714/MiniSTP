@@ -828,6 +828,23 @@ def unallocated(conn: psycopg.Connection, account_id: str, *, upto: dt.date | No
         "                 and a.exec_id = u.exec_id) order by u.event_seq", (account_id, upto, upto))]
 
 
+def _sellable_since(ledger, bl: "BookLedger", u: "Unallocated") -> dict[str, int]:
+    """미배분 매도 `u`를 장부마다 몇 주까지 받을 수 있는지: 그 체결 때의 장부 보유와 그 뒤 모든 시점의 보유 중 가장 작은 값.
+    지금 보유로 나누면 체결 뒤에 산 장부가 그 전에 판 것이 되어 그 장부의 보유가 체결일에 음수가 돼요(12/14 야간 무작위 시험)."""
+    at = next((n for n, ev in enumerate(ledger.events) if getattr(ev, "exec_id", None) == u.exec_id), None)
+    running: dict[str, int] = {}
+    least: dict[str, int] = {}
+    for m in bl.moves:
+        if m.symbol != u.symbol or m.book_id == UNALLOCATED:
+            continue
+        if at is not None and m.event >= at and m.book_id not in least:
+            least[m.book_id] = running.get(m.book_id, 0)            # 체결 때 보유
+        running[m.book_id] = running.get(m.book_id, 0) + m.qty_delta
+        if m.book_id in least:
+            least[m.book_id] = min(least[m.book_id], running[m.book_id])
+    return {b: least.get(b, q) for b, q in running.items()}
+
+
 def rule_split(conn: psycopg.Connection, ledger, account_id: str, u: "Unallocated", bl=None) -> tuple[dict[str, int], str]:
     """미배분 체결을 나눌 규칙 (12/2 사용자 질문 뒤: 사전배분이 원칙이라 체결 뒤에는 사람이 장부를 고르지 않아요).
     매수: 계좌 기본 비율표에 FVOCI 장부가 없으면 그 비율표대로, 아니면(또는 비율표가 없으면) 기본 장부에 전부.
@@ -843,12 +860,12 @@ def rule_split(conn: psycopg.Connection, ledger, account_id: str, u: "Unallocate
         return {default.book_id: u.qty}, ("기본 장부 (기본 비율표에 FVOCI 장부가 있어 쓰지 않음)" if r else "기본 장부")
     if bl is None:
         bl = book_ledger(conn, ledger, account_id)
-    held = {b: ps[u.symbol].qty for b, ps in bl.positions.items()
-            if b in mine and u.symbol in ps and ps[u.symbol].qty > 0}
+    held = {b: q for b, q in _sellable_since(ledger, bl, u).items() if b in mine and q > 0}
     fvpl = {b: q for b, q in held.items() if mine[b].purpose != "FVOCI"}
     fvoci = {b: q for b, q in held.items() if mine[b].purpose == "FVOCI"}
     if u.qty > sum(held.values()):
-        raise AllocationError(f"장부들이 가진 {u.symbol}이 {sum(held.values()):,}주라 매도 {u.qty:,}주를 나눌 수 없어요.")
+        raise AllocationError(f"체결일({u.trade_date})부터 지금까지 장부들이 계속 가진 {u.symbol}이 {sum(held.values()):,}주라 "
+                              f"매도 {u.qty:,}주를 나눌 수 없어요.")
     take = min(u.qty, sum(fvpl.values()))
     out = {b: q for b, q in (split_by(take, fvpl) if take else {}).items() if q}
     if u.qty > take:
