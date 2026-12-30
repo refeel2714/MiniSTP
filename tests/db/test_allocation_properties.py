@@ -614,3 +614,27 @@ def test_a_working_sell_order_keeps_the_shares_of_its_book():
         m.books_add_up_to_the_account()
     finally:
         m.teardown()
+
+
+def test_a_late_unallocated_sell_leaves_the_shares_a_book_already_sells():
+    """찾은 것 (12/30 야간 무작위 시험, 이슈 #201): 미배분 매도를 확정할 때 장부 보유만 보고 나눠, 그 장부가 이미 내 둔
+    매도 주문의 주식까지 가져갔어요. 그 주문이 체결되자 장부 보유가 음수가 됐어요. 이제 확정도 주문 검증처럼 결재 중이거나
+    나가 있는 매도 수량을 빼고 나눠요."""
+    m = AllocationMachine()
+    try:
+        m.start(cash_=50_000_000, start_prices={"KP": 10_000, "KQ": 10_000, "ET": 10_000},
+                opening=[("KP", 10, 10_000)], ratio=None)                       # 기본 장부 B0001에 10주
+        assert m.request(Line("KP", Side.BUY, 10, 10_000), {"B0003": 10}, fills=[(100, 10_000)])   # B0003에 10주
+        assert m.request(Line("KP", Side.SELL, 8, 10_000), {"B0001": 8})        # B0001의 8주 매도가 나가 있어요 (미체결)
+        (working,) = m.live_orders()
+        cid = m.session.submit(m.day, "KP", Side.SELL, 6, 10_000)               # 요청 없이 6주 매도, 다 체결
+        m._fill(m.order_no(cid), 100, 10_000)
+        (u,) = allocation.unallocated(m.conn, ACCT)
+        with as_("kim"):                                                        # 남은 몫 B0001 2주 : B0003 10주
+            assert allocation.assign_execution(m.conn, m.led, ACCT, u.exec_id, "요청 없이 나간 주문", m.day) == {
+                "B0001": 1, "B0003": 5}
+        m._fill(working.order_no, 100, 10_000)                                  # 나가 있던 8주가 체결돼도 B0001은 1주
+        assert allocation.book_ledger(m.conn, m.led, ACCT).positions["B0001"]["KP"].qty == 1
+        m.books_add_up_to_the_account()
+    finally:
+        m.teardown()

@@ -845,7 +845,8 @@ def _sellable_since(ledger, bl: "BookLedger", u: "Unallocated") -> dict[str, int
     return {b: least.get(b, q) for b, q in running.items()}
 
 
-def rule_split(conn: psycopg.Connection, ledger, account_id: str, u: "Unallocated", bl=None) -> tuple[dict[str, int], str]:
+def rule_split(conn: psycopg.Connection, ledger, account_id: str, u: "Unallocated", bl=None,
+               day: dt.date | None = None) -> tuple[dict[str, int], str]:
     """미배분 체결을 나눌 규칙 (12/2 사용자 질문 뒤: 사전배분이 원칙이라 체결 뒤에는 사람이 장부를 고르지 않아요).
     매수: 계좌 기본 비율표에 FVOCI 장부가 없으면 그 비율표대로, 아니면(또는 비율표가 없으면) 기본 장부에 전부.
           FVOCI는 취득 전에 지정해야 해서 체결 뒤에는 FVOCI로 보내지 않아요.
@@ -860,11 +861,13 @@ def rule_split(conn: psycopg.Connection, ledger, account_id: str, u: "Unallocate
         return {default.book_id: u.qty}, ("기본 장부 (기본 비율표에 FVOCI 장부가 있어 쓰지 않음)" if r else "기본 장부")
     if bl is None:
         bl = book_ledger(conn, ledger, account_id)
-    held = {b: q for b, q in _sellable_since(ledger, bl, u).items() if b in mine and q > 0}
+    pending = pending_sells(conn, account_id, day)       # 장부가 이미 팔기로 잡은 수량(결재 중·승인·나가 있는 주문)은 빼요
+    held = {b: q - pending.get((b, u.symbol), 0) for b, q in _sellable_since(ledger, bl, u).items()}
+    held = {b: q for b, q in held.items() if b in mine and q > 0}
     fvpl = {b: q for b, q in held.items() if mine[b].purpose != "FVOCI"}
     fvoci = {b: q for b, q in held.items() if mine[b].purpose == "FVOCI"}
     if u.qty > sum(held.values()):
-        raise AllocationError(f"체결일({u.trade_date})부터 지금까지 장부들이 계속 가진 {u.symbol}이 {sum(held.values()):,}주라 "
+        raise AllocationError(f"체결일({u.trade_date})부터 장부들이 계속 가졌고 다른 매도에 잡히지 않은 {u.symbol}이 {sum(held.values()):,}주라 "
                               f"매도 {u.qty:,}주를 나눌 수 없어요.")
     take = min(u.qty, sum(fvpl.values()))
     out = {b: q for b, q in (split_by(take, fvpl) if take else {}).items() if q}
@@ -896,7 +899,7 @@ def assign_execution(conn: psycopg.Connection, ledger, account_id: str, exec_id:
         if conn.execute("select 1 from day_closes where account_id = %s and date >= %s",
                         (account_id, booked)).fetchone():
             raise AllocationError(f"{booked}은(는) 이미 마감했어요. 미배분 체결은 마감 전에 확정해요.")
-        alloc, basis = rule_split(conn, ledger, account_id, u)
+        alloc, basis = rule_split(conn, ledger, account_id, u, day=today)
         r = ledger.execution_result(exec_id)
         fees, tax = split_by(r.commission, alloc), split_by(r.tx_tax + r.rural_tax, alloc)
         with conn.cursor() as cur:
