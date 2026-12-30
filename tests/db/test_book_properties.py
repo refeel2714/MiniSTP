@@ -294,3 +294,25 @@ def test_a_reverse_split_leaves_no_cost_in_a_book_without_shares(three_books):
     from ministp import journal_templates as jt
     assert [jt.fitting("BOOK_COST_MOVE", [(ln.code, ln.debit) for ln in e.lines])[0].code
             for e in bl.entries if e.kind == "BOOK_COST_MOVE"] == ["JT-6101", "JT-6102"]
+
+
+def test_an_unallocated_sell_is_split_by_what_the_books_held_on_its_trade_date(three_books):
+    """찾은 것 4 (12/14 야간 무작위 시험, 이슈 #201): 미배분 매도를 날이 지난 뒤 확정하면, 그 사이에 산 장부까지 지금 보유
+    비율로 나눠 받았어요. 그 장부는 매도일에 주식이 없었으니 보유가 그날 음수가 되고, 그 뒤 매수의 장부금액이 주식 없이
+    남아 장부 평가금액 합이 계좌보다 커졌어요. 이제 매도는 체결일부터 지금까지 계속 가진 장부들에만 나눠요."""
+    conn, day = three_books, STARTS[-1]
+    books = load_books(conn, CAL, FEES)
+    led = books.ledger
+    led.deposit(day, 10_000_000)
+    with as_("kim"):
+        led.execute("X0001", day, "KP", Side.BUY, 10, 10_000)                # 기본 장부가 10주
+        allocation.assign_execution(conn, led, ACCT, "X0001", "요청 없이 나간 주문", day)
+        led.execute("X0002", day, "KP", Side.SELL, 3, 11_000)                # 그날 3주를 팔고 미배분으로 둬요
+        allocation.add_ratio(conn, ACCT, "신사업", allocation.parse_ratio("B0003=100"), make_default=True)
+        next_day = CAL.add_business_days(day, 1)
+        led.execute("X0003", next_day, "KP", Side.BUY, 5, 12_000)            # 다음 날 신사업부가 5주
+        assert allocation.assign_execution(conn, led, ACCT, "X0003", "요청 없이 나간 주문", next_day) == {"B0003": 5}
+        assert allocation.assign_execution(conn, led, ACCT, "X0002", "요청 없이 나간 주문", next_day) == {"B0001": 3}
+    bl = allocation.book_ledger(conn, led, ACCT)
+    assert {b: held["KP"].qty for b, held in bl.positions.items() if "KP" in held} == {"B0001": 7, "B0003": 5}
+    check_books(led, bl)
